@@ -55,10 +55,6 @@ arbetern never deletes session records, session events or audit objects. Add an
 S3 lifecycle rule on `sessions/`, `session-index/done/` and `audit/` if you
 want them to expire.
 
-Prefixes of the agent-era layout (`chat/`, `project-sessions/`,
-`sessions/<channel>/<thread>.json`, `user-context/<agent>/…`) are removed or
-rewritten by the migration command; see [MIGRATION.md](MIGRATION.md).
-
 ## What is sensitive in the bucket
 
 - `sessions/<id>/events/` holds what people asked and what the tools returned.
@@ -304,10 +300,10 @@ Any failure of the embedding model or the index falls back to the latest ten
 turns for that request.
 
 The scheduling replica repairs the index every hour: entries whose vector is
-missing are embedded, and vectors whose entry no longer exists are deleted.
-Only the documents under `user-context/assistant/` count as existing, so the
-vectors of a per-agent document the migration has not merged are deleted too.
-That needs `s3vectors:GetVectors` and `s3vectors:ListVectors` on the index.
+missing, or was stored without the `label` metadata recall filters on, are
+embedded, and vectors whose entry no longer exists are deleted. Only the
+documents under `user-context/assistant/` count as existing. That needs
+`s3vectors:GetVectors` and `s3vectors:ListVectors` on the index.
 
 The embedding model must be an Amazon Titan model on Bedrock
 (`amazon.titan-embed-text-v2:0`, 1024 dimensions, is the default). When
@@ -320,9 +316,9 @@ dimension as the model.
 The same index also holds one vector per workflow and dashboard, keyed
 `registry/<kind>/<label>/<id>` and built from the name, description, schedule
 and prompt or sources. The leader re-embeds changed descriptors every five
-minutes (a manifest of content hashes avoids re-embedding unchanged ones) and
-removes deleted ones. Sessions get the `find_workflow` and `find_dashboard`
-tools (integration `arbetern` in the access policy), and the Workflows and
-Dashboards pages search by meaning through `/api/workflows/_search` and
-`/api/dashboards/_search`; without an index both fall back to plain text
-matching.
+minutes (a manifest of hashes over each vector's text and metadata avoids
+re-embedding unchanged ones) and removes deleted ones. Sessions get the
+`find_workflow` and `find_dashboard` tools (integration `arbetern` in the
+access policy), and the Workflows and Dashboards pages search by meaning
+through `/api/workflows/_search` and `/api/dashboards/_search`; without an
+index both fall back to plain text matching.

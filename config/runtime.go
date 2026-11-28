@@ -46,6 +46,8 @@ type Runtime struct {
 	PlannerPlanTimeout    time.Duration
 	PlannerRewriteTimeout time.Duration
 	PlannerNarrowTools    bool
+	// PlannerProfilesPerHour caps the profiles the hourly pass asks the planner for; zero turns profile writing off.
+	PlannerProfilesPerHour int
 
 	ModelFast    string
 	ModelGeneral string
@@ -131,7 +133,7 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_MAX_LIFETIME", &r.SessionsMaxLifetime, 8 * time.Hour},
 		{"SESSIONS_START_DEADLINE", &r.SessionsStartDeadline, 2 * time.Minute},
 		{"SESSIONS_START_GRACE", &r.SessionsStartGrace, 8 * time.Minute},
-		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, 45 * time.Second},
+		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, 20 * time.Second},
 		{"PLANNER_REWRITE_TIMEOUT", &r.PlannerRewriteTimeout, 4 * time.Second},
 	}
 	for _, d := range durations {
@@ -148,6 +150,7 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, 4},
 		{"SESSIONS_MAX_STEPS", &r.SessionsMaxSteps, 200},
 		{"PLANNER_SLOTS", &r.PlannerSlots, 2},
+		{"PLANNER_PROFILES_PER_HOUR", &r.PlannerProfilesPerHour, 6},
 	}
 	for _, i := range ints {
 		n, err := envInt(i.name, i.fallback)

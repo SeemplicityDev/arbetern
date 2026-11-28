@@ -131,7 +131,7 @@ oauth2-proxy:
                 claim: email
 ```
 
-The render fails when this block is missing, when `preserveRequestValue` is set on it, or when `oauth2-proxy.config.configFile` still carries the legacy options (`upstreams`, `set_xauthrequest`, `provider` and the like).
+The render fails when this block is missing, when `preserveRequestValue` is set on it, or when `oauth2-proxy.config.configFile` sets options that belong in `alphaConfig` (`upstreams`, `set_xauthrequest`, `provider` and the like).
 
 The signed-in address is then matched to a Slack member by email, which is what the `users:read.email` scope is for. An address no member has is treated as anonymous.
 
@@ -186,7 +186,7 @@ Every tool call a session makes is recorded, and so is every refusal, every conf
 | `tool` | A tool call ran. Carries the session, the principal, the tool, the integration, read or write, the arguments and how long it took. Credentials in the arguments are redacted, the text is cut at 2,000 characters, and arguments that carry content rather than control data (sheet rows and ranges, Drive file names, knowledge-base search terms) are recorded as their shape only. |
 | `deny` | A call was refused, with the reason. |
 | `confirm` | A confirmation was answered or expired. |
-| `policy` | The policy was saved, or the migration command ran. |
+| `policy` | The policy was saved. |
 
 Entries are buffered in memory and written to the state bucket every 10 seconds as JSON-lines objects under `audit/<YYYY-MM-DD>/`. Access admins read them in the console under **Admin → Audit log**, one UTC day at a time, or from `GET /api/access/audit?day=YYYY-MM-DD`, which returns up to 500 entries.
 
@@ -196,16 +196,7 @@ The log is flushed on shutdown. If the bucket cannot be written for long enough 
 
 A state bucket without `policy/guardrail.json` denies everything, and the server logs `no policy at policy/guardrail.json: everything is denied until one is saved`.
 
-**A new deployment.** Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Admin → Access policy**, paste a policy and save. Start small: your own domain in `use`, the integrations you have configured, and the service principals your workflows and projects need.
-
-**An existing agent-era deployment.** The migration command builds the first policy from what the old deployment allowed and installs it:
-
-```sh
-S3_BACKEND_ARN=arn:aws:s3:::acme-arbetern-state/prod /app/arbetern-migrate -from old-deployment.json
-S3_BACKEND_ARN=arn:aws:s3:::acme-arbetern-state/prod /app/arbetern-migrate -from old-deployment.json -apply
-```
-
-It never changes a policy that is already stored. [MIGRATION.md](MIGRATION.md) has the whole runbook.
+Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Admin → Access policy**, paste a policy and save. Start small: your own domain in `use`, the integrations you have configured, and the service principals your workflows and projects need.
 
 ## Changing the policy
 

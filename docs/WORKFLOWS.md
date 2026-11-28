@@ -6,7 +6,7 @@ Workflows and dashboards are the unattended work of a deployment: a prompt that 
 
 | Property | Meaning |
 |---|---|
-| `label` | A free-form group name, lower-case letters, digits and dashes. It groups items in the console, is part of the item's address (`/ui/<label>/workflow/<id>`, `/api/workflows/<label>/<id>`), and is the default service principal. |
+| `label` | A free-form group name, lower-case letters, digits and dashes. It groups items in the console, is part of the item's address (`/ui/<label>/workflow/<id>`, `/api/workflows/<label>/<id>`), and is the default service principal. Changing it moves the item with everything it has: see [Changing a label](#changing-a-label). |
 | `run_as` | The service principal the item runs as. Empty means the label. |
 | `skills` | Ids of skills pinned into the session of every run, up to 16. A skill that does not exist, or that the principal may not use, is left out and the session's harness notes say so. At most four are loaded: the first four that are left, in the order listed. |
 
@@ -53,7 +53,7 @@ Routes:
 |---|---|
 | `GET /api/workflows` | List; `?label=` narrows it. |
 | `GET /api/workflows/<label>/<id>` | One workflow with its run history. |
-| `PATCH /api/workflows/<label>/<id>` | Change fields. |
+| `PATCH /api/workflows/<label>/<id>` | Change fields; a new `label` moves it. |
 | `DELETE /api/workflows/<label>/<id>` | Delete. |
 | `POST /api/workflows/<label>/<id>/run` | Run now. |
 
@@ -85,11 +85,32 @@ Routes:
 |---|---|
 | `GET /api/dashboards` | List; `?label=` narrows it. |
 | `GET /api/dashboards/<label>/<id>` | The dashboard with its latest data or report. |
-| `PATCH /api/dashboards/<label>/<id>` | Set `run_as` and `skills` of a prompt dashboard. |
+| `PATCH /api/dashboards/<label>/<id>` | Move it to a new `label`; set `run_as` and `skills` of a prompt dashboard. |
 | `DELETE /api/dashboards/<label>/<id>` | Delete. |
 | `POST /api/dashboards/<label>/<id>/render` | Render a prompt dashboard with the given inputs. |
 
 Each dashboard has a page at `/ui/<label>/dashboard/<id>`.
+
+## Changing a label
+
+A label is part of an item's address, so changing it moves the item to a new address. Everything else goes along: its run history, its enabled or paused state, its last run and result, its data or report, its creation fields, its source and, for a prompt dashboard, every instance rendered from it. Nothing is left under the old label.
+
+- **An item from git.** Change `label` in its descriptor, or move the file into the new label's directory, and merge. The next sync moves it. See [GITOPS.md](GITOPS.md#changing-a-label). The console and the API refuse to change the label of an item from git, and say so.
+- **An item made in the console.** Open it, press **Edit**, change **Label** and save: the page then opens the item at its new address. Over the API, send `PATCH /api/workflows/<label>/<id>` or `PATCH /api/dashboards/<label>/<id>` with `{"label": "<new label>"}`, alone or with other changes; it takes the `automation_admin` role. An instance of a prompt dashboard moves with its template, and on its own only once its template is gone.
+
+A move is refused:
+
+- while the item runs, or for a dashboard while it or one of its instances refreshes (409; try again once that has finished);
+- when the new label already holds an item with the same id (409);
+- for an enabled workflow, or a prompt dashboard, without `run_as`, when the new label is not a service principal in the access policy (400, with the message a save gives). Set `run_as` in the same change to keep the service it runs as.
+
+After a move:
+
+- The schedule carries on at the new address. A run that was due while it moved runs once, as after a restart.
+- Workflows that run after it (`on_success` or `on_failure` with its old `<label>/<id>` as `ref`) are pointed at the new address.
+- A run queued before the move, or interrupted and resumed after it, runs at the new address.
+- Search finds it under the new label after the catalogue's next sync, within 5 minutes.
+- Its old console address says where it went. Links to the old address elsewhere, such as in Slack messages, are not rewritten.
 
 ## Where they are stored
 

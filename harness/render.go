@@ -12,7 +12,7 @@ import (
 
 const (
 	maxPromptRunes = 2000
-	maxBriefRunes  = 500
+	maxBriefRunes  = 1200
 	maxFieldRunes  = 120
 )
 

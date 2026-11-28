@@ -72,26 +72,8 @@ type Connector struct {
 	CreatedBy       string            `json:"created_by,omitempty"`
 	CreatedAt       string            `json:"created_at"`
 	UpdatedAt       string            `json:"updated_at,omitempty"`
-	// LegacyAgents is what a document written before the access policy still carries; nothing sets or enforces it.
-	LegacyAgents []string `json:"legacy_agents,omitempty"`
 	// ClearedHeaders names the stored headers an update dropped because the URL moved to another server; only that update's result carries it.
 	ClearedHeaders []string `json:"cleared_headers,omitempty"`
-}
-
-// UnmarshalJSON also reads the list from its former name, agents.
-func (c *Connector) UnmarshalJSON(raw []byte) error {
-	type plain Connector
-	doc := struct {
-		*plain
-		Agents []string `json:"agents"`
-	}{plain: (*plain)(c)}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return err
-	}
-	if len(c.LegacyAgents) == 0 {
-		c.LegacyAgents = doc.Agents
-	}
-	return nil
 }
 
 // Patch carries the fields a PATCH request may change; nil means unchanged.

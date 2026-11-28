@@ -46,10 +46,14 @@ func (b *backend) ListManaged() []core.ManagedItem {
 
 func (b *backend) Delete(label, id string) error { return b.reg.Delete(label, id) }
 
+func (b *backend) Move(ctx context.Context, label, id, newLabel string) error {
+	_, err := b.reg.Move(ctx, label, id, newLabel)
+	return err
+}
+
 type fileSpec struct {
 	ID           string                  `json:"id"`
 	Label        string                  `json:"label"`
-	Agent        string                  `json:"agent"`
 	Name         string                  `json:"name"`
 	ShortName    string                  `json:"short_name"`
 	Description  string                  `json:"description"`
@@ -74,7 +78,7 @@ func (b *backend) Parse(ctx context.Context, dirLabel, repoPath string, body []b
 	if strings.TrimSpace(spec.ID) == "" {
 		return "", "", nil, nil
 	}
-	label, err := core.ResolveLabel(dirLabel, spec.Label, spec.Agent, spec.RunAs)
+	label, err := core.ResolveLabel(dirLabel, spec.Label, spec.RunAs)
 	if err != nil {
 		return "", spec.ID, nil, err
 	}

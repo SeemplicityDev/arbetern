@@ -38,7 +38,6 @@ function connectorCard(c) {
   const server = c.server_name ? ' · ' + c.server_name + (c.server_version ? ' ' + c.server_version : '') : '';
   const integration = 'mcp:' + c.id;
   const id = escapeHtml(c.id);
-  const legacy = c.legacy_agents || [];
   return `<article class="card${c.enabled ? '' : ' off'}">
       <div class="card-head">
         <div><div class="card-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</div><div class="card-sub" title="${escapeHtml(c.url)}">${escapeHtml(host(c.url) + server)}</div></div>
@@ -47,7 +46,6 @@ function connectorCard(c) {
       ${c.description ? `<div class="card-desc">${escapeHtml(c.description)}</div>` : ''}
       ${c.last_error ? `<div class="card-note">${escapeHtml(c.last_error)}</div>` : ''}
       <div class="card-scope start"><span class="scope-label">Governed as</span><code class="tool-chip">${escapeHtml(integration)}</code><span class="scope-label">${escapeHtml(yourAccess(integration))}</span></div>
-      ${legacy.length ? `<div class="card-note">It used to be limited to the agents ${escapeHtml(legacy.join(', '))}. That no longer applies: who reaches it is decided by the access policy under <code>${escapeHtml(integration)}</code>.</div>` : ''}
       ${toolsHtml(tools)}
       <div class="card-foot">
         <span>${headers.length ? plural(headers.length, 'header') + ' · ' : ''}${c.last_check ? 'checked ' + escapeHtml(timeAgo(c.last_check)) : 'never checked'}</span>

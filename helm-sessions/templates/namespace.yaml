@@ -1,4 +1,6 @@
 {{- include "sessions.validate" . }}
+{{- $shared := include "sessions.shared" . }}
+{{- if not $shared }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -12,6 +14,7 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/warn-version: latest
 ---
+{{- end }}
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -20,6 +23,10 @@ metadata:
   labels:
     {{- include "sessions.labels" . | nindent 4 }}
 spec:
+  {{- if $shared }}
+  scopes:
+    - Terminating
+  {{- end }}
   hard:
     {{- with .Values.quota.pods }}
     pods: {{ . | quote }}
@@ -33,6 +40,8 @@ spec:
     {{- with .Values.quota.limitsMemory }}
     limits.memory: {{ . | quote }}
     {{- end }}
+    {{- if not $shared }}
     {{- with .Values.quota.ephemeralStorage }}
     requests.ephemeral-storage: {{ . | quote }}
+    {{- end }}
     {{- end }}

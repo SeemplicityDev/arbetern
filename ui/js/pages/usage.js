@@ -101,18 +101,18 @@ function paintCost(d) {
   const cin = t.cached_prompt_tokens || 0, pin = (t.prompt_tokens || 0) + cin;
   byId('s-cache').textContent = (pin ? Math.round(cin / pin * 100) : 0) + '%';
   renderBars(byId('bars'), fillDaily(d.daily), r => r.counts.cost_usd || 0, v => money4(v), byId('axis-from'), byId('axis-to'));
-  billingRows(byId('t-label'), d.by_agent, r => labelChip(r.key));
+  billingRows(byId('t-label'), d.by_label, r => labelChip(r.key));
   billingRows(byId('t-source'), d.by_source, r => sourceTagHtml(r.key));
   billingRows(byId('t-user'), d.by_user, r => `<span title="${escapeHtml(r.key)}">${escapeHtml(userLabel(r))}</span>`);
   billingRows(byId('t-model'), d.by_model, r => escapeHtml(r.key));
-  billingRows(byId('t-wf'), d.by_workflow, r => escapeHtml(r.name || r.key) + (r.agent ? ` <small class="muted">${escapeHtml(r.agent)}</small>` : ''));
+  billingRows(byId('t-wf'), d.by_workflow, r => escapeHtml(r.name || r.key) + (r.label ? ` <small class="muted">${escapeHtml(r.label)}</small>` : ''));
   statTable(byId('t-recent'), 'No turns recorded yet',
     [{ label: 'Time' }, { label: 'Label' }, { label: 'Source' }, { label: 'Model' }, { label: 'Tokens', n: true }, { label: 'Cost', n: true }],
     (d.recent || []).slice(0, 30),
     e => {
       const subject = eventSubject(e);
       const who = subject && subject.name ? ` · ${escapeHtml(subject.name)}` : (e.user_id ? ` · ${escapeHtml(names.get(e.user_id) || e.user_id)}` : '');
-      return [escapeHtml(new Date(e.at).toLocaleString()), labelChip(e.agent), `${sourceTagHtml(e.source)}${who}`, escapeHtml(e.model),
+      return [escapeHtml(new Date(e.at).toLocaleString()), labelChip(e.label), `${sourceTagHtml(e.source)}${who}`, escapeHtml(e.model),
         num(tok(e.total_tokens)), num(money4(e.cost_usd), 'cost')];
     });
   byId('recent-meta').textContent = d.recent && d.recent.length ? `${Math.min(30, d.recent.length)} shown` : '';
@@ -137,7 +137,7 @@ function paintPerf(sum) {
   renderBars(byId('perf-bars'), fillDailyLatency(sum.daily), d => d.latency.p95_ms || 0, v => ms(v), byId('perf-axis-from'), byId('perf-axis-to'));
   renderHistogram(byId('p-hist'), l);
   byId('p-hist-meta').textContent = l.count ? `${plural(l.count, 'turn')} · ${windowLabel()}` : '';
-  perfTurnTable(byId('p-label'), sum.by_agent, r => labelChip(r.key));
+  perfTurnTable(byId('p-label'), sum.by_label, r => labelChip(r.key));
   perfTurnTable(byId('p-source'), sum.by_source, r => sourceTagHtml(r.key));
   perfOutcomes(byId('p-outcome'), sum.by_outcome);
   perfQueue(byId('p-queue'), sum.queue);

@@ -26,6 +26,14 @@ contextSize: 65536
 parallel: 2
 # Keep equal to resources.limits.cpu; threads beyond the CPU limit only add throttling.
 threads: 8
+# Prompt tokens read in one step. The server takes a new request, and lets go of a
+# cancelled one, only between steps, so a small step starts a plan within seconds
+# while another call is reading; 256 reads as fast as the default 2048 on CPU.
+batchSize: 256
+# MiB of memory for prompt states a slot moved on from, so a plan finds its cached
+# catalogue again after a rewrite or a profile used the slot. With the weights and
+# the context it must fit resources.limits.memory.
+promptCacheMiB: 2048
 extraArgs: []
 env: {}
 

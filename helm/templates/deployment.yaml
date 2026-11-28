@@ -465,6 +465,11 @@ spec:
             - name: PLANNER_NARROW_TOOLS
               value: "true"
             {{- end }}
+            {{- $perHour := $.Values.planner.profilesPerHour }}
+            {{- if or (kindIs "float64" $perHour) (kindIs "int64" $perHour) (kindIs "int" $perHour) (and (kindIs "string" $perHour) $perHour) }}
+            - name: PLANNER_PROFILES_PER_HOUR
+              value: {{ include "arbetern.envValue" $perHour | quote }}
+            {{- end }}
             {{- end }}
             {{- range $name, $key := dict "MODEL_FAST" "fast" "MODEL_GENERAL" "general" "MODEL_CODE" "code" "MODEL_HEAVY" "heavy" }}
             {{- with get $.Values.models $key }}

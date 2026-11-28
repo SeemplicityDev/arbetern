@@ -3,6 +3,7 @@ package dashboards
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ import (
 //	GET    /api/dashboards                      → list (optional ?label=)
 //	GET    /api/dashboards/<label>/<id>         → latest stored JSON
 //	DELETE /api/dashboards/<label>/<id>         → delete
-//	PATCH  /api/dashboards/<label>/<id>         → set run_as / skills of a prompt dashboard
+//	PATCH  /api/dashboards/<label>/<id>         → move to a new label / set run_as and skills of a prompt dashboard
 //	POST   /api/dashboards/<label>/<id>/render  → render a prompt instance
 func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(req *http.Request, label, id string) bool) {
 	crud.Mount(apiMux, crud.Spec{
@@ -63,6 +64,7 @@ func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label,
 const maxUpdateBytes = 16 << 10
 
 type updateRequest struct {
+	Label  *string   `json:"label"`
 	RunAs  *string   `json:"run_as"`
 	Skills *[]string `json:"skills"`
 }
@@ -73,20 +75,73 @@ func (r *Registry) handleUpdate(w http.ResponseWriter, req *http.Request, label,
 		http.NotFound(w, req)
 		return
 	}
-	if existing.Source == "gitops" {
-		http.Error(w, "dashboard is managed via GitOps and cannot be edited from the UI; edit the file in the source repo instead", http.StatusForbidden)
-		return
-	}
 	var body updateRequest
 	req.Body = http.MaxBytesReader(w, req.Body, maxUpdateBytes)
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	newLabel := label
+	if body.Label != nil {
+		newLabel = strings.TrimSpace(*body.Label)
+	}
+	if existing.Source == "gitops" {
+		msg := "dashboard is managed via GitOps and cannot be edited from the UI; edit the file in the source repo instead"
+		if newLabel != label {
+			msg = crud.GitOpsLabelNote("dashboard")
+		}
+		http.Error(w, msg, http.StatusForbidden)
+		return
+	}
+	opts := UpdateOpts{RunAs: body.RunAs, Skills: body.Skills}
+	edits := opts.RunAs != nil || opts.Skills != nil
+	if body.Label != nil && newLabel == label && !edits {
+		httpx.WriteJSON(w, http.StatusOK, existing)
+		return
+	}
 	ctx, cancel := context.WithTimeout(req.Context(), 30*time.Second)
 	defer cancel()
-	updated, err := r.Update(ctx, label, id, UpdateOpts(body))
+	var moved *Dashboard
+	if newLabel != label {
+		if err := crud.CheckLabel(newLabel); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := r.checkMovable(existing); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		probe := *existing
+		probe.Label = newLabel
+		if edits {
+			if err := applyUpdate(&probe, opts); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		// The move itself changes the service only of a prompt dashboard without run_as; other edits are checked as Update checks them.
+		if probe.Kind == KindPrompt && (probe.RunAs == "" || edits) {
+			if err := r.CheckService(probe.ServiceName()); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		var err error
+		if moved, err = r.Move(ctx, label, id, newLabel); err != nil {
+			http.Error(w, err.Error(), crud.MoveStatus(err))
+			return
+		}
+		label = newLabel
+		if !edits {
+			httpx.WriteJSON(w, http.StatusOK, moved)
+			return
+		}
+	}
+	updated, err := r.Update(ctx, label, id, opts)
 	if err != nil {
+		if moved != nil {
+			err = fmt.Errorf("moved to %s/%s, but the other changes were not saved: %w", label, id, err)
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

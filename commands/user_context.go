@@ -29,6 +29,7 @@ type UserContextStore struct {
 	index  atomic.Pointer[vectors.Index]
 	tasks  atomic.Pointer[queue.Queue]
 	enrich atomic.Pointer[ProfileEnricher]
+	budget atomic.Int64
 }
 
 // ProfileEnricher supplies what a profile needs beyond the stored turns; every answer is best-effort.
@@ -38,12 +39,15 @@ type ProfileEnricher interface {
 	Person(ctx context.Context, ids []string) PersonFacts
 	// ChannelName returns the label to show for a channel, or the reason there is none.
 	ChannelName(ctx context.Context, id string) (label, reason string)
-	// Summarize folds turns, newest first, into the profile prose it is given; ErrNoSummarizer means nothing writes prose here.
+	// Summarize folds turns, newest first, into the profile prose it is given; ErrNoSummarizer means nothing writes prose here, ErrSummarizerBusy that it cannot take the work now.
 	Summarize(ctx context.Context, current string, turns []UserContextTurn) (string, error)
 }
 
-// ErrNoSummarizer is what Summarize returns when nothing is configured to write profile prose.
-var ErrNoSummarizer = errors.New("user context: no summarizer")
+// The ways Summarize declines without blaming the person: nothing writes prose here, or the summarizer is busy or away.
+var (
+	ErrNoSummarizer   = errors.New("user context: no summarizer")
+	ErrSummarizerBusy = errors.New("user context: summarizer busy or away")
+)
 
 // PersonFacts is what the platform knows about a person outside their turns.
 type PersonFacts struct {
@@ -62,8 +66,7 @@ const (
 	userContextPrefix = "user-context/"
 	userContextDocs   = userContextPrefix + UserContextLabel + "/"
 	userProfilePrefix = "user-profiles/"
-	// The metadata field keeps the name it was first stored under: every vector in the index is filtered by it.
-	vectorLabelField = "agent"
+	vectorLabelField  = "label"
 
 	// An indexed store keeps more history, because only the relevant part of it is recalled.
 	userContextMaxEntries         = 50
@@ -93,14 +96,16 @@ const (
 	userProfileWriteTimeout = 60 * time.Second
 
 	// Prose costs a model call, so one pass asks for at most this many, rewrites one only when it is this old and stops asking after this many failures in a row.
-	userProfileSummaryBudget   = 25
+	userProfileSummaryBudget   = 6
 	userProfileSummaryMinAge   = 6 * time.Hour
 	userProfileSummaryFailures = 3
-	userProfileSummaryTimeout  = 2 * time.Minute
-	// The prose is written from this many of the newest turns, with the answers of the latest few cut to this length.
-	userProfileSummaryTurns   = 60
-	userProfileSummaryAnswers = 15
-	userProfileSummaryAnswer  = 400
+	// Includes the wait for a planner with nothing else to do.
+	userProfileSummaryTimeout = 10 * time.Minute
+	// A person whose prose failed is asked again once their turns change or this long after.
+	userProfileSummaryBackoff = 24 * time.Hour
+	// The prose is written from this many of the newest questions, each cut to this length, without the answers.
+	userProfileSummaryTurns    = 20
+	userProfileSummaryQuestion = 160
 )
 
 var (
@@ -185,6 +190,20 @@ func (s *UserContextStore) enricher() ProfileEnricher {
 		return *e
 	}
 	return nil
+}
+
+// SetSummaryBudget sets how many profiles one hourly pass may ask prose for; n below one keeps the default.
+func (s *UserContextStore) SetSummaryBudget(n int) {
+	if s != nil && n > 0 {
+		s.budget.Store(int64(n))
+	}
+}
+
+func (s *UserContextStore) summaryBudget() int {
+	if n := s.budget.Load(); n > 0 {
+		return int(n)
+	}
+	return userProfileSummaryBudget
 }
 
 // Semantic reports whether recall is similarity-based.
@@ -406,6 +425,9 @@ type UserContextProfile struct {
 	Summary    string    `json:"summary,omitempty"`
 	SummaryAt  time.Time `json:"summary_at,omitempty"`
 	SummaryFor string    `json:"summary_for,omitempty"`
+	// SummaryFailedFor is the Fingerprint whose prose last failed, at SummaryFailedAt.
+	SummaryFailedAt  time.Time `json:"summary_failed_at,omitempty"`
+	SummaryFailedFor string    `json:"summary_failed_for,omitempty"`
 	// Fingerprint covers the identities and the turns, not when the profile was built.
 	Fingerprint string `json:"fingerprint,omitempty"`
 
@@ -706,9 +728,12 @@ func (s *UserContextStore) writeProfile(ctx context.Context, prof UserContextPro
 		changed := false
 		err := updateDoc(ctx, s.b, profileKey(id), func(d *UserContextProfile) bool {
 			next := prof
-			// A profile built without its prose must not erase the prose that is stored.
+			// A profile built without its prose must not erase the prose that is stored, nor the record of a failed attempt.
 			if next.Summary == "" {
 				next.Summary, next.SummaryAt, next.SummaryFor = d.Summary, d.SummaryAt, d.SummaryFor
+				if next.SummaryFailedFor == "" {
+					next.SummaryFailedAt, next.SummaryFailedFor = d.SummaryFailedAt, d.SummaryFailedFor
+				}
 			}
 			if changed = !sameContent(d, &next); changed {
 				*d = next
@@ -766,20 +791,24 @@ func staleSummary(p *UserContextProfile) bool {
 	return p.SummaryFor != p.Fingerprint && time.Since(p.SummaryAt) >= userProfileSummaryMinAge
 }
 
+func summaryDue(p *UserContextProfile) bool {
+	if p.SummaryFailedFor == p.Fingerprint && time.Since(p.SummaryFailedAt) < userProfileSummaryBackoff {
+		return false
+	}
+	return staleSummary(p)
+}
+
 func summaryTurns(turns []UserContextTurn) []UserContextTurn {
 	out := make([]UserContextTurn, 0, min(len(turns), userProfileSummaryTurns))
 	for _, t := range turns {
 		if len(out) == userProfileSummaryTurns {
 			break
 		}
-		if strings.TrimSpace(t.Question) == "" {
+		q := text.Truncate(strings.TrimSpace(t.Question), userProfileSummaryQuestion)
+		if q == "" {
 			continue
 		}
-		if len(out) < userProfileSummaryAnswers {
-			t.Answer = text.Truncate(t.Answer, userProfileSummaryAnswer)
-		} else {
-			t.Answer = ""
-		}
+		t.Question, t.Answer = q, ""
 		out = append(out, t)
 	}
 	return out
@@ -800,12 +829,13 @@ func (s *UserContextStore) summarize(ctx context.Context, p *UserContextProfile,
 		return errors.New("the summarizer returned no text")
 	}
 	p.Summary, p.SummaryAt, p.SummaryFor = prose, time.Now().UTC(), p.Fingerprint
+	p.SummaryFailedAt, p.SummaryFailedFor = time.Time{}, ""
 	return nil
 }
 
 type summaryPass struct {
 	budget, written, failed, waiting, failedInARow int
-	noSummarizer                                   bool
+	noSummarizer, busy                             bool
 	firstFailure                                   error
 }
 
@@ -813,7 +843,7 @@ func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, p *UserCo
 	switch {
 	case sp.noSummarizer:
 		return
-	case sp.budget <= 0 || sp.failedInARow >= userProfileSummaryFailures:
+	case sp.busy || sp.budget <= 0 || sp.failedInARow >= userProfileSummaryFailures:
 		sp.waiting++
 		return
 	}
@@ -824,9 +854,13 @@ func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, p *UserCo
 		sp.failedInARow = 0
 	case errors.Is(err, ErrNoSummarizer):
 		sp.noSummarizer = true
+	case errors.Is(err, ErrSummarizerBusy), ctx.Err() != nil:
+		sp.busy = true
+		sp.waiting++
 	default:
 		sp.failed++
 		sp.failedInARow++
+		p.SummaryFailedAt, p.SummaryFailedFor = time.Now().UTC(), p.Fingerprint
 		if sp.firstFailure == nil {
 			sp.firstFailure = err
 		}
@@ -894,7 +928,7 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
 	}
 	expected := map[string]bool{}
 	people, written := 0, 0
-	summaries := summaryPass{budget: userProfileSummaryBudget}
+	summaries := summaryPass{budget: s.summaryBudget()}
 	unnamed := map[string]string{}
 	for _, ids := range s.groupIdentities(ctx, sources) {
 		if ctx.Err() != nil {
@@ -918,8 +952,9 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
 		}
 		if cached := s.cachedProfile(ctx, prof.Identities); cached != nil {
 			prof.Summary, prof.SummaryAt, prof.SummaryFor = cached.Summary, cached.SummaryAt, cached.SummaryFor
+			prof.SummaryFailedAt, prof.SummaryFailedFor = cached.SummaryFailedAt, cached.SummaryFailedFor
 		}
-		if turns := summaryTurns(prof.Turns); len(turns) > 0 && staleSummary(&prof) {
+		if turns := summaryTurns(prof.Turns); len(turns) > 0 && summaryDue(&prof) {
 			summaries.write(ctx, s, &prof, turns)
 		}
 		for _, c := range prof.Metrics.Channels {
@@ -961,6 +996,9 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
 	// One line for every pass, failures included: nothing due, a failing summarizer and a spent budget read differently only when counted apart.
 	line := fmt.Sprintf("[user-context] profiles: %d person(s), %d copy(ies) written, %d summarised (%d failed, %d waiting), %d stale removed",
 		people, written, summaries.written, summaries.failed, summaries.waiting, removed)
+	if summaries.busy {
+		line += "; the summarizer was busy or away, so the rest wait for the next pass"
+	}
 	if summaries.firstFailure != nil {
 		line += fmt.Sprintf("; first summary failure: %v", summaries.firstFailure)
 	}
@@ -1169,7 +1207,6 @@ func (s *UserContextStore) StartGC(ctx context.Context, interval time.Duration) 
 	})
 }
 
-// sweep covers every label under the prefix, so documents the migration has not merged still expire.
 func (s *UserContextStore) sweep(ctx context.Context) {
 	objs, err := s.b.List(ctx, userContextPrefix)
 	if err != nil {
@@ -1261,11 +1298,16 @@ func (s *UserContextStore) repair(ctx context.Context) {
 	}
 	grace := time.Now().Add(-userContextOrphanGrace).Unix()
 	var orphans []string
+	var unfiltered []vectors.Item
 	err = index.Each(ctx, func(key string, meta map[string]any) bool {
 		if strings.Count(key, "/") != 2 || strings.HasPrefix(key, "registry/") {
 			return true
 		}
-		if _, ok := expected[key]; ok {
+		if item, ok := expected[key]; ok {
+			// Recall filters on the label, so a vector stored without it is never found and is written again.
+			if meta != nil && meta[vectorLabelField] != UserContextLabel {
+				unfiltered = append(unfiltered, item)
+			}
 			return true
 		}
 		if at, ok := meta["at"].(float64); ok && int64(at) > grace {
@@ -1283,6 +1325,13 @@ func (s *UserContextStore) repair(ctx context.Context) {
 			log.Printf("[user-context] repair delete error: %v", err)
 		} else {
 			log.Printf("[user-context] repair removed %d orphan vector(s)", len(orphans))
+		}
+	}
+	if len(unfiltered) > 0 {
+		if err := index.Upsert(ctx, unfiltered); err != nil {
+			log.Printf("[user-context] repair re-index error: %v", err)
+		} else {
+			log.Printf("[user-context] repair re-indexed %d vector(s) stored without the label", len(unfiltered))
 		}
 	}
 }

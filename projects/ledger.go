@@ -936,32 +936,6 @@ func (l *Ledger) postponeTask(id, reason string, now time.Time) bool {
 	return true
 }
 
-// ResetInFlight requeues every task and follow-up round a session was still working, without counting the attempt, and returns how many it reset.
-func (l *Ledger) ResetInFlight(reason string, now time.Time) int {
-	msg := interruptedError(reason, "")
-	n := 0
-	for i := range l.Tasks {
-		t := &l.Tasks[i]
-		switch {
-		case isActive(t.Status) && t.Outcome == nil:
-			started := t.Status == StatusRunning
-			l.requeue(t, msg, now)
-			if started {
-				tr := l.track(t.Fingerprint)
-				tr.Attempts = max(tr.Attempts-1, 0)
-			}
-			n++
-		case t.Status == StatusPROpen && t.Review != nil:
-			for _, rd := range t.Review.Rounds {
-				if isActive(rd.Status) && rd.Outcome == nil && l.postponeRound(t.ID, rd.N, []Status{StatusDispatching, StatusRunning}, msg, now) {
-					n++
-				}
-			}
-		}
-	}
-	return n
-}
-
 func interruptedError(reason, detail string) string {
 	if _, cause, ok := strings.Cut(reason, ":"); ok {
 		reason = cause

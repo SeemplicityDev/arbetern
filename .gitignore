@@ -1,5 +1,4 @@
 arbetern
-/arbetern-migrate
 /arbetern-session
 # I don't believe in merged unit tests in AI era
 *_test.go
@@ -22,7 +21,6 @@ arbetern
 *.local.values.yaml
 /migration.local.json
 *.png
-!screenshots/*.png
 !assets/*.png
 !ui/logo.png
 

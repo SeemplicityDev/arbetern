@@ -3,7 +3,6 @@
 .claude
 *.local.values.yaml
 docs/
-screenshots/
 assets/
 *.md
 !README.md

@@ -1,11 +1,11 @@
 package workflows
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/crud"
@@ -16,7 +16,7 @@ import (
 //
 //	GET    /api/workflows                    → list (optional ?label=)
 //	GET    /api/workflows/<label>/<id>       → get
-//	PATCH  /api/workflows/<label>/<id>       → partial update
+//	PATCH  /api/workflows/<label>/<id>       → partial update; a new "label" moves it
 //	DELETE /api/workflows/<label>/<id>       → delete
 //	POST   /api/workflows/<label>/<id>/run   → run now (returns 202)
 func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(req *http.Request, label, id string) bool) {
@@ -56,8 +56,8 @@ func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label,
 		// back-offs); blocking the HTTP response that long ties up the "Run
 		// now" UI button and is usually killed by intermediate proxies before
 		// the tick completes. The caller polls GET /api/workflows/<label>/<id>
-		// to see results in run history. The per-workflow busy try-lock inside runOnce still
-		// prevents concurrent runs of the same workflow.
+		// to see results in run history. runOnce still prevents concurrent
+		// runs of the same workflow.
 		if err := r.Trigger(req.Context(), label, id, "manual:api"); err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return true
@@ -89,35 +89,36 @@ const maxUpdateBytes = 256 << 10
 // intentional edits, so a missing field means "unchanged" rather than "clear".
 func (r *Registry) handleAPIUpdate(label, id string, w http.ResponseWriter, req *http.Request) {
 	req.Body = http.MaxBytesReader(w, req.Body, maxUpdateBytes)
-	// Reject UI edits to gitops-managed workflows. Toggling enabled is the
-	// only allowed mutation; everything else is reverted on the next reconcile.
-	if existing, ok := r.Get(label, id); ok && existing.Source == "gitops" {
-		bodyBytes, _ := io.ReadAll(req.Body)
-		_ = req.Body.Close()
-		var peek map[string]json.RawMessage
-		if err := json.Unmarshal(bodyBytes, &peek); err != nil {
-			http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest)
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(req.Body).Decode(&raw); err != nil {
+		http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	existing, ok := r.Get(label, id)
+	if !ok {
+		http.Error(w, fmt.Sprintf("workflow %s/%s not found", label, id), http.StatusNotFound)
+		return
+	}
+	newLabel := label
+	if v, ok := raw["label"]; ok {
+		if err := json.Unmarshal(v, &newLabel); err != nil {
+			http.Error(w, "'label' must be a string", http.StatusBadRequest)
 			return
 		}
-		onlyEnabled := len(peek) > 0
-		for k := range peek {
-			if k != "enabled" {
-				onlyEnabled = false
-				break
-			}
+		newLabel = strings.TrimSpace(newLabel)
+		delete(raw, "label")
+	}
+	// Reject UI edits to gitops-managed workflows. Toggling enabled is the
+	// only allowed mutation; everything else is reverted on the next reconcile.
+	if existing.Source == "gitops" {
+		if newLabel != label {
+			http.Error(w, crud.GitOpsLabelNote("workflow"), http.StatusForbidden)
+			return
 		}
-		if !onlyEnabled {
+		if _, onlyEnabled := raw["enabled"]; !onlyEnabled || len(raw) != 1 {
 			http.Error(w, "workflow is managed via GitOps and cannot be edited from the UI; edit the file in the source repo instead", http.StatusForbidden)
 			return
 		}
-		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-	}
-	var raw map[string]json.RawMessage
-	dec := json.NewDecoder(req.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&raw); err != nil {
-		http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest)
-		return
 	}
 	var opts UpdateOpts
 	if v, ok := raw["name"]; ok {
@@ -194,8 +195,41 @@ func (r *Registry) handleAPIUpdate(label, id string, w http.ResponseWriter, req 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	var moved *Workflow
+	if newLabel != label {
+		if err := crud.CheckLabel(newLabel); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		probe := *existing
+		probe.Label = newLabel
+		if err := applyUpdate(&probe, opts); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// The move itself changes the service only of a workflow without run_as; other edits are checked as Update checks them.
+		if probe.Enabled && (probe.RunAs == "" || len(raw) > 0) {
+			if err := r.CheckService(probe.ServiceName()); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		var err error
+		if moved, err = r.Move(ctx, label, id, newLabel); err != nil {
+			http.Error(w, err.Error(), crud.MoveStatus(err))
+			return
+		}
+		label = newLabel
+		if len(raw) == 0 {
+			httpx.WriteJSON(w, http.StatusOK, moved)
+			return
+		}
+	}
 	updated, err := r.Update(ctx, label, id, opts)
 	if err != nil {
+		if moved != nil {
+			err = fmt.Errorf("moved to %s/%s, but the other changes were not saved: %w", label, id, err)
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

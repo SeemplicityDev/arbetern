@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -122,8 +123,9 @@ func (c *Index) desired() map[string]item {
 	return out
 }
 
-func hash(text string) string {
-	sum := sha256.Sum256([]byte(text))
+func hash(it item) string {
+	meta, _ := json.Marshal(it.meta)
+	sum := sha256.Sum256(append([]byte(it.text+"\x00"), meta...))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -144,7 +146,7 @@ func (c *Index) Sync(ctx context.Context) error {
 	var upserts []vectors.Item
 	next := make(map[string]string, len(want))
 	for k, it := range want {
-		h := hash(it.text)
+		h := hash(it)
 		next[k] = h
 		if have.Items[k] == h {
 			continue
@@ -204,14 +206,6 @@ func (c *Index) StartSync(ctx context.Context, interval time.Duration) {
 	})
 }
 
-// Vectors embedded before the field was renamed carry the label as "agent" until their text next changes.
-func labelFilter(label string) map[string]any {
-	return map[string]any{"$or": []any{
-		map[string]any{"label": map[string]any{"$eq": label}},
-		map[string]any{"agent": map[string]any{"$eq": label}},
-	}}
-}
-
 // Search returns the descriptors closest to query. kind and label narrow the
 // search when set.
 func (c *Index) Search(ctx context.Context, kind, label, query string, k int) ([]Hit, error) {
@@ -225,7 +219,7 @@ func (c *Index) Search(ctx context.Context, kind, label, query string, k int) ([
 		clauses = append(clauses, vectors.Eq(map[string]any{"kind": kind}))
 	}
 	if label != "" {
-		clauses = append(clauses, labelFilter(label))
+		clauses = append(clauses, vectors.Eq(map[string]any{"label": label}))
 	}
 	filter := vectors.And(clauses...)
 	matches, err := ix.Query(ctx, query, k*2, filter)

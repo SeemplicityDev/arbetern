@@ -6,7 +6,7 @@ metadata:
   labels:
     {{- include "sessions.labels" . | nindent 4 }}
 spec:
-  podSelector: {}
+  {{- include "sessions.policyPodSelector" . | nindent 2 }}
   policyTypes:
     - Ingress
     - Egress
@@ -19,7 +19,7 @@ metadata:
   labels:
     {{- include "sessions.labels" . | nindent 4 }}
 spec:
-  podSelector: {}
+  {{- include "sessions.policyPodSelector" . | nindent 2 }}
   policyTypes:
     - Egress
   egress:

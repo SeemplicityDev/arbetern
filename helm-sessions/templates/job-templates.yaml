@@ -1,4 +1,4 @@
-{{- /* Takes (dict "root" $ "size" "light"|"code"). The runner fills in the name, namespace, deadline, gateway URL and the token Secret's name. */}}
+{{- /* Takes (dict "root" $ "size" "light"|"code"). The runner fills in the name, namespace, the Job's deadline, gateway URL and the token Secret's name. */}}
 {{- define "sessions.job" -}}
 {{- $ := .root -}}
 {{- $size := index $.Values.sizes .size -}}
@@ -20,6 +20,7 @@ spec:
         {{- include "sessions.selectorLabels" $ | nindent 8 }}
     spec:
       restartPolicy: Never
+      activeDeadlineSeconds: {{ $.Values.podActiveDeadlineSeconds | int64 }}
       serviceAccountName: {{ include "sessions.serviceAccount" $ }}
       automountServiceAccountToken: false
       enableServiceLinks: false

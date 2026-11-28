@@ -2,11 +2,16 @@
 {{- $full := include "arbetern.fullname" . }}
 {{- $sa := include "arbetern.serviceAccountName" . }}
 {{- $proxied := or .Values.ingress.enabled .Values.httpRoute.enabled }}
-arbetern runs as the Deployment {{ $full }} in {{ $ns }}. Every request becomes a session pod in {{ .Values.sessions.namespace }}.
+{{- $shared := eq .Values.sessions.namespace $ns }}
+arbetern runs as the Deployment {{ $full }} in {{ $ns }}. Every request becomes a session pod in {{ if $shared }}the same namespace{{ else }}{{ .Values.sessions.namespace }}{{ end }}.
 
 1. Order of the three releases
-
+{{ if $shared }}
+   a. helm-sessions, installed into {{ $ns }}. Its namespace equals orchestrator.namespace, so session pods run next to
+      arbetern, fenced by their labels. Its values must name this release:
+{{- else }}
    a. helm-sessions, installed into {{ $ns }} (not into {{ .Values.sessions.namespace }}, which it creates). Its values must name this release:
+{{- end }}
 
         namespace:                    {{ .Values.sessions.namespace }}
         orchestrator.namespace:       {{ $ns }}

@@ -45,7 +45,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -200,22 +199,6 @@ type Workflow struct {
 	Running bool `json:"running,omitempty"`
 }
 
-// UnmarshalJSON also reads the label from "agent", the field's former name.
-func (w *Workflow) UnmarshalJSON(b []byte) error {
-	type plain Workflow
-	aux := struct {
-		*plain
-		Agent string `json:"agent"`
-	}{plain: (*plain)(w)}
-	if err := json.Unmarshal(b, &aux); err != nil {
-		return err
-	}
-	if w.Label == "" {
-		w.Label = aux.Agent
-	}
-	return nil
-}
-
 // ServiceName is the service principal the workflow runs as: RunAs, else the label.
 func (w *Workflow) ServiceName() string { return crud.EffectiveService(w.RunAs, w.Label) }
 
@@ -272,14 +255,6 @@ type Executor interface {
 type runner struct {
 	cancel context.CancelFunc
 	done   chan struct{}
-	// busy is set to 1 while this workflow has a tick in flight. It is used
-	// as a non-blocking try-lock so overlapping triggers (e.g. a manual
-	// /run firing while a scheduled tick is mid-execution, or a very slow
-	// tick whose runtime exceeds the inter-fire delta before it finishes)
-	// do not spawn a concurrent second run of the same workflow, which
-	// would double-post to Slack, double-create PRs, and race on
-	// persistence.
-	busy atomic.Int32
 }
 
 // Registry is the cached view of the stored workflows plus their goroutines.
@@ -292,6 +267,8 @@ type Registry struct {
 	// serviceCheck, when set, vets the service name of a workflow saved by a person.
 	serviceCheck func(name string) error
 	runners      map[string]*runner // key: label/id
+	// working holds the label/id of every run or move in progress on this replica; an overlapping trigger is skipped.
+	working map[string]bool
 	// baseCtx is the long-lived registry context, set by StartAllEnabled.
 	// Runner goroutines derive their context from this, NOT from per-request
 	// contexts passed to Create/Update — otherwise the HTTP handler returning
@@ -315,9 +292,7 @@ const QueueTopic = "workflow-run"
 const queueRunTimeout = 30 * time.Minute
 
 type runTask struct {
-	Label string `json:"label"`
-	// Agent is the former name of Label, still present in payloads queued before the rename.
-	Agent   string `json:"agent,omitempty"`
+	Label   string `json:"label"`
 	ID      string `json:"id"`
 	Trigger string `json:"trigger"`
 }
@@ -342,10 +317,7 @@ func (r *Registry) runQueued(ctx context.Context, payload []byte) error {
 	if err := json.Unmarshal(payload, &t); err != nil {
 		return err
 	}
-	if t.Label == "" {
-		t.Label = t.Agent
-	}
-	_, err := r.runOnce(ctx, t.Label, t.ID, t.Trigger)
+	_, err := r.runOnce(ctx, r.labelNow(t.Label, t.ID), t.ID, t.Trigger)
 	return err
 }
 
@@ -383,6 +355,7 @@ func (r *Registry) UseJournal(j *journal.Journal) {
 			if !ok {
 				return fmt.Errorf("malformed journal target %q", e.Target)
 			}
+			label = r.labelNow(label, id)
 			if w, found := r.docs.Get(store.Key(label, id)); !found || !w.Enabled {
 				return fmt.Errorf("workflow %s is gone or disabled", e.Target)
 			}
@@ -393,7 +366,7 @@ func (r *Registry) UseJournal(j *journal.Journal) {
 			if !ok {
 				return
 			}
-			r.recordInterrupted(ctx, label, id, e, reason)
+			r.recordInterrupted(ctx, r.labelNow(label, id), id, e, reason)
 		},
 	})
 }
@@ -468,6 +441,7 @@ func New(b *store.Backend, exec Executor) *Registry {
 		b:        b,
 		executor: exec,
 		runners:  make(map[string]*runner),
+		working:  make(map[string]bool),
 	}
 }
 
@@ -501,6 +475,40 @@ func (r *Registry) CheckService(name string) error {
 
 func key(label, id string) string { return label + "/" + id }
 
+func runLock(label, id string) string { return "locks/workflows/" + label + "/" + id }
+
+func (r *Registry) claim(k string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.working[k] {
+		return false
+	}
+	r.working[k] = true
+	return true
+}
+
+func (r *Registry) unclaim(k string) {
+	r.mu.Lock()
+	delete(r.working, k)
+	r.mu.Unlock()
+}
+
+func (r *Registry) labelNow(label, id string) string {
+	if _, ok := r.docs.Get(store.Key(label, id)); ok {
+		return label
+	}
+	var labels []string
+	r.docs.Range(func(_ string, w *Workflow) {
+		if w.ID == id {
+			labels = append(labels, w.Label)
+		}
+	})
+	if len(labels) == 1 {
+		return labels[0]
+	}
+	return label
+}
+
 // Re-exported so the http layer (in this same package) can keep using the
 // short names without importing internal/store directly.
 var (
@@ -532,6 +540,12 @@ func (r *Registry) applyChanges(changes []store.Change[Workflow]) {
 	r.mu.RLock()
 	active := r.active
 	r.mu.RUnlock()
+	gone := map[string]bool{}
+	for _, c := range changes {
+		if c.New == nil && c.Old != nil {
+			gone[c.Old.ID+"@"+c.Old.CreatedAt] = true
+		}
+	}
 	for _, c := range changes {
 		switch {
 		case c.New == nil:
@@ -541,16 +555,26 @@ func (r *Registry) applyChanges(changes []store.Change[Workflow]) {
 		case !active:
 		case c.Old == nil:
 			if c.New.Enabled {
-				mode := startNow
-				if c.New.Source == "gitops" {
-					mode = startQuiet
-				}
-				r.startRunner(c.New, mode)
+				r.startRunner(c.New, r.arrival(c.New, gone))
 			}
 		default:
 			r.reconcileRunner(c.Old, c.New)
 		}
 	}
+}
+
+func (r *Registry) arrival(w *Workflow, gone map[string]bool) startMode {
+	moved := gone[w.ID+"@"+w.CreatedAt]
+	r.docs.Range(func(_ string, o *Workflow) {
+		moved = moved || (o.ID == w.ID && o.Label != w.Label && o.CreatedAt == w.CreatedAt)
+	})
+	switch {
+	case moved:
+		return startCatchUp
+	case w.Source == "gitops":
+		return startQuiet
+	}
+	return startNow
 }
 
 // reconcileRunner restarts or stops the runner of a workflow whose stored
@@ -766,17 +790,16 @@ func (r *Registry) activeRuns() map[string]bool {
 }
 
 // isRunningIn answers for one workflow against an already-fetched active set.
-// The local busy flag alone is not enough: runners exist only on the replica
-// holding the scheduling lease, while a manual or queued run is claimed by
-// whichever replica drains the queue. A run on the other pod would otherwise
-// read as finished, and the console would show the previous run's status —
-// "ok" — while the workflow was still going. The journal is written and
-// heartbeated by whoever runs the tick, so it answers for every replica.
+// What this replica runs is not enough: a manual or queued run is claimed by
+// whichever replica drains the queue, and a run on another pod would read as
+// finished, showing the previous run's status while the workflow was still
+// going. The journal is written and heartbeated by whoever runs the tick, so
+// it answers for every replica.
 func (r *Registry) isRunningIn(active map[string]bool, label, id string) bool {
 	r.mu.RLock()
-	run := r.runners[key(label, id)]
+	busy := r.working[key(label, id)]
 	r.mu.RUnlock()
-	return (run != nil && run.busy.Load() != 0) || active[label+"/"+id]
+	return busy || active[label+"/"+id]
 }
 
 // UpdateOpts carries the editable fields of a workflow. Any field left at
@@ -1148,6 +1171,82 @@ func (r *Registry) Delete(label, id string) error {
 	return nil
 }
 
+// Move stores the workflow under newLabel with everything else kept, unless it is running, and repoints the triggers naming it.
+func (r *Registry) Move(ctx context.Context, label, id, newLabel string) (*Workflow, error) {
+	if err := crud.CheckLabel(newLabel); err != nil {
+		return nil, err
+	}
+	cur, ok := r.Get(label, id)
+	if !ok {
+		return nil, fmt.Errorf("workflow %s/%s %w", label, id, crud.ErrNotFound)
+	}
+	if newLabel == label {
+		return cur, nil
+	}
+	moved, err := r.relocate(ctx, label, id, newLabel)
+	if err != nil {
+		return nil, err
+	}
+	r.stopRunner(label, id)
+	if moved.Enabled {
+		r.startRunner(moved, startCatchUp)
+	}
+	r.retarget(ctx, key(label, id), key(newLabel, id))
+	log.Printf("[workflows] moved %s/%s to %s/%s (%q, %d runs kept)", label, id, newLabel, id, moved.Name, len(moved.Runs))
+	return moved, nil
+}
+
+func (r *Registry) relocate(ctx context.Context, label, id, newLabel string) (*Workflow, error) {
+	busy := fmt.Errorf("workflow %s/%s cannot move while %w: try again once the run has finished", label, id, crud.ErrBusy)
+	for _, k := range []string{key(label, id), key(newLabel, id)} {
+		if !r.claim(k) {
+			return nil, busy
+		}
+		defer r.unclaim(k)
+	}
+	if r.activeRuns()[key(label, id)] {
+		return nil, busy
+	}
+	for _, lock := range []string{runLock(label, id), runLock(newLabel, id)} {
+		_, release, ok, err := store.NewLease(r.b, lock, store.InstanceID(), runLeaseTTL).Acquire(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("workflow %s/%s cannot move: %w", label, id, err)
+		}
+		if !ok {
+			return nil, busy
+		}
+		defer release()
+	}
+	moved, err := crud.Relocate(ctx, r.b, r.docs, store.Key(label, id), store.Key(newLabel, id), func(w *Workflow) { w.Label = newLabel })
+	switch {
+	case errors.Is(err, crud.ErrTaken):
+		return nil, fmt.Errorf("workflow %s/%s cannot move: %s/%s %w", label, id, newLabel, id, err)
+	case err != nil:
+		return nil, fmt.Errorf("move workflow %s/%s to %s: %w", label, id, newLabel, err)
+	}
+	return moved, nil
+}
+
+func (r *Registry) retarget(ctx context.Context, from, to string) {
+	var listeners []string
+	r.docs.Range(func(k string, w *Workflow) {
+		if w.Trigger.Ref == from {
+			listeners = append(listeners, k)
+		}
+	})
+	for _, k := range listeners {
+		_, err := r.docs.Update(ctx, k, func(w *Workflow) error {
+			if w.Trigger.Ref == from {
+				w.Trigger.Ref = to
+			}
+			return nil
+		})
+		if err != nil {
+			log.Printf("[workflows] %s still triggers on %s, which moved to %s: %v", k, from, to, err)
+		}
+	}
+}
+
 // StopAll cancels every tick goroutine and stops new ones from starting until
 // StartAllEnabled runs again. Safe to call at shutdown.
 func (r *Registry) StopAll() {
@@ -1310,9 +1409,9 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 			// that takes longer than the inter-fire delta does not block
 			// later ticks of THIS workflow from starting on time, and
 			// does not block any other workflow's runner (each workflow
-			// has its own startRunner goroutine). runOnce uses the per-
-			// workflow `busy` try-lock so an overlapping tick is skipped
-			// rather than run concurrently.
+			// has its own startRunner goroutine). runOnce claims the
+			// workflow so an overlapping tick is skipped rather than run
+			// concurrently.
 			safego.Go("workflows: tick "+label+"/"+id, func() {
 				_, _ = r.runOnce(ctx, label, id, "schedule")
 			})
@@ -1331,9 +1430,9 @@ func (r *Registry) RunOnce(ctx context.Context, label, id, trigger string) (stri
 // runOnce performs the actual execution: one executor call per tick, carrying
 // the prompt of a monoflow or the prompts of every task.
 //
-// A per-workflow `busy` try-lock on this replica plus a per-workflow lease in
-// the bucket prevent the same workflow from running concurrently with
-// itself, here or on another replica. Overlapping triggers are skipped with
+// A per-workflow claim on this replica plus a per-workflow lease in the bucket
+// prevent the same workflow from running concurrently with itself, or while
+// it moves, here or on another replica. Overlapping triggers are skipped with
 // a logged warning — this protects against double-posts, double-PRs, and
 // write races that would otherwise happen if a slow tick (or manual /run)
 // overlapped another trigger.
@@ -1344,19 +1443,16 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (
 	}
 	r.mu.RLock()
 	exec := r.executor
-	run := r.runners[key(label, id)]
 	r.mu.RUnlock()
 	if exec == nil {
 		return "", fmt.Errorf("workflow executor not configured")
 	}
-	if run != nil {
-		if !run.busy.CompareAndSwap(0, 1) {
-			log.Printf("[workflows] skip %s/%s (%s): already running", label, id, triggeredBy)
-			return "", fmt.Errorf("workflow %s/%s is already running", label, id)
-		}
-		defer run.busy.Store(0)
+	if !r.claim(key(label, id)) {
+		log.Printf("[workflows] skip %s/%s (%s): already running or moving", label, id, triggeredBy)
+		return "", fmt.Errorf("workflow %s/%s is already running", label, id)
 	}
-	lease := store.NewLease(r.b, "locks/workflows/"+label+"/"+id, store.InstanceID(), runLeaseTTL)
+	defer r.unclaim(key(label, id))
+	lease := store.NewLease(r.b, runLock(label, id), store.InstanceID(), runLeaseTTL)
 	held, release, acquired, err := lease.Acquire(ctx)
 	switch {
 	case err != nil:
@@ -1368,7 +1464,17 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (
 		defer release()
 		ctx = held
 	}
-	w := *orig
+	// The cache can lag a move or a delete made on another replica by one refresh.
+	stored, _, err := store.GetJSON[Workflow](ctx, r.b, Prefix+store.Key(label, id))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		log.Printf("[workflows] skip %s/%s (%s): it was moved or deleted", label, id, triggeredBy)
+		return "", fmt.Errorf("workflow %s/%s not found", label, id)
+	case err != nil:
+		log.Printf("[workflows] %s/%s could not be re-read, running the cached copy: %v", label, id, err)
+		stored = orig
+	}
+	w := *stored
 	if triggeredBy == "" {
 		triggeredBy = w.triggerType()
 	}
@@ -1499,8 +1605,6 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (
 	} else if autoDisabled {
 		log.Printf("[workflows] AUTO-DISABLED %s/%s after %d consecutive failures: %v",
 			label, id, MaxConsecutiveFailures, firstError)
-		// The runner goroutine exits on ctx.Done(); our defer on
-		// run.busy.Store(0) above already keeps the try-lock consistent.
 		r.stopRunner(label, id)
 	}
 

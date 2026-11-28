@@ -1,6 +1,6 @@
 # The planner
 
-The planner is a small model you host yourself. Before a session starts work, arbetern asks it to turn the person's request into a plan for that one request. It never answers the request and never calls a tool. In the background it also keeps a short written profile of each person, which it reads again when it plans that person's next request. It is optional: without it every request runs unchanged on a default harness.
+The planner is a small model you host yourself. Before a session starts work, arbetern asks it to turn the person's request into a plan for that one request. It never answers the request and never calls a tool. In the background it also keeps a short written profile of each person, which every later session of that person is handed. It is optional: without it every request runs unchanged on a default harness.
 
 ## What it decides
 
@@ -8,14 +8,20 @@ For a new session of a person (a Slack thread or a console conversation) the pla
 
 | Field | What it is | Bounds |
 |---|---|---|
-| Prompt | The request rewritten so the session can act on it without other context. References such as "it" or "same as last time" are resolved from the thread and the person's recent requests. Names, ids, numbers and links are kept as written. | 2,000 characters |
-| Brief | What this person usually means and wants, from their profile and their recent requests. Often empty. | 500 characters |
+| Prompt | The request rewritten so the session can act on it without other context. References such as "it" or "same as last time" are resolved from the thread and the person's earlier requests. Names, ids, numbers and links are kept as written. A request that stands on its own comes back unchanged or empty, and the person's words go through as they wrote them. | 400 characters |
 | Skills | Which of the skills the person may use are worth loading. | 4 |
-| Tool groups | Which integrations the request needs. Used only with `PLANNER_NARROW_TOOLS=true`; otherwise the session is offered every tool the person may use. Slack and arbetern's own tools are always offered. | |
+| Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; otherwise the session is offered every tool the person may use. Slack and arbetern's own tools are always offered. | |
 | Model tier | `fast`, `general`, `code` or `heavy`, which map to `MODEL_FAST`, `MODEL_GENERAL`, `MODEL_CODE` and `MODEL_HEAVY`. | |
 | Pod size | `light` or `code`. | |
 
-For a follow-up in a running session it only rewrites the message into one clear instruction, using the last exchange and the person's profile.
+What the planner reads for a plan, and why so little: on a CPU every token it reads or writes is time the person waits for.
+
+- **The catalogue**, in the system message: the fixed instructions, then each skill the person may use with the start of its description, the tool groups when narrowing is on, and the tiers and sizes. People with the same access get the same bytes, so llama.cpp serves this part from its prompt cache and reads it only once.
+- **The request** and what resolves it, in the user message: the newest three of the person's earlier requests (120 characters each), the newest 500 characters of the thread (whole lines) and the request itself. A request longer than 1,200 characters is planned from its first 1,200; its prompt is then left out and the person's words go through as written.
+
+The answer is held to a grammar of one JSON object on one line, so the planner writes nothing but the fields.
+
+For a follow-up in a running session it only rewrites the message into one clear instruction, from the message and the start of the last exchange (300 characters). A clear message comes back unchanged.
 
 The planner picks from a catalogue arbetern gives it, and the catalogue holds only what the person's access covers. An id the planner invents is dropped. It cannot grant anything: the gateway checks every call against the access policy whatever the plan says.
 
@@ -25,15 +31,16 @@ Workflows, dashboards and projects do not use the planner. Their harness comes f
 
 ## The profile of a person
 
-The planner also writes what arbetern knows about a person as prose: up to 1,200 characters of plain text on what they work on, the systems, repositories and channels they use most and how they like their answers. The profile is stored with the person's [memory](STATE.md#per-person-memory), shown to them on the console's Profile page and given back to the planner with their next request.
+The planner also writes what arbetern knows about a person as prose: up to 1,200 characters of plain text on what they work on, the systems, repositories and channels they use most and how they like their answers. The profile is stored with the person's [memory](STATE.md#per-person-memory), shown to them on the console's Profile page, and handed to each of their sessions as the brief: "Preferences inferred from this person's earlier requests". The session gets it whether or not the plan came through.
 
-The replica holding the scheduling lease writes profiles once an hour. For each person who has no profile yet, or has had new turns since theirs was written, it sends the profile written before and up to 60 of their newest turns, with the answers of the latest 15, and stores what comes back. The oldest turns are left out when the input would not fit.
+The replica holding the scheduling lease writes profiles once an hour. For each person who has no profile yet, or has had new turns since theirs was written, it sends the profile written before and the person's newest 20 requests, each cut to 160 characters and without the answers, and stores what comes back.
 
-- One pass asks for at most 25 profiles. The others wait for the next hour.
+- **It never competes with a plan.** A profile call starts only when no plan or rewrite of this replica is waiting or running and the planner's `/slots` reports no slot at work, which covers the other replicas. A plan or rewrite that starts while a profile call runs cuts it short, and the profile call starts again once the planner is quiet; the log line counts this as `yielded=`. Profile calls run one at a time.
+- One pass asks for at most `PLANNER_PROFILES_PER_HOUR` profiles (6). The others wait for the next hour. `0` turns profile writing off.
 - A profile is rewritten only when it is at least six hours old.
-- A profile call waits for a free slot the way a plan does, and gives up after two minutes.
-- After three failures in a row the pass stops asking until the next hour. A profile that could not be written stays as it was.
-- Without `PLANNER_URL` no profile is written. Profiles written earlier are kept and shown, and nothing reads them.
+- One attempt may take two minutes. A profile call waits at most ten minutes for a quiet planner; then the pass leaves the rest to the next hour and counts them as waiting.
+- A person whose profile failed is asked again once they have new turns, or after 24 hours. After three failures in a row the pass stops asking until the next hour. A planner that is busy or away counts against nobody. A profile that could not be written stays as it was.
+- Without `PLANNER_URL`, or with `PLANNER_PROFILES_PER_HOUR=0`, no profile is written. Profiles written earlier are kept, shown and handed to sessions.
 
 ## When it is down or slow
 
@@ -42,7 +49,7 @@ Planning runs beside the pod start, so a healthy planner adds no wait.
 | Situation | What happens |
 |---|---|
 | `PLANNER_URL` is empty | Every request runs with the default harness and the person's own words. The log says so once at start. |
-| The planner does not answer within `PLANNER_PLAN_TIMEOUT` (45s) | The session starts with the default harness. The pod is released at the latest 15 seconds after that timeout, and never later than the start deadline. |
+| The planner does not answer within `PLANNER_PLAN_TIMEOUT` (20s) | The session starts with the default harness. The pod is released at the latest 15 seconds after that timeout, and never later than the start deadline. What the planner read before the timeout stays in its cache, so the next plan is faster. |
 | The planner is unreachable or answers 5xx | The same, at once. After three such failures in a row arbetern skips the planner for 15 seconds, then tries again. |
 | All slots are busy | A new session waits for a slot until the plan timeout. A follow-up does not wait: it goes through unchanged. |
 | A follow-up rewrite takes longer than `PLANNER_REWRITE_TIMEOUT` (4s) | The follow-up goes through unchanged. A follow-up is held for at most that timeout plus one second. |
@@ -58,10 +65,11 @@ A session that fell back says why in the notes of its harness, for example "The 
 |---|---|---|---|
 | `PLANNER_URL` | `planner.url` | empty | Base URL of the planner, for example `http://arbetern-planner.arbetern.svc:9931`. |
 | `PLANNER_MODEL` | `planner.model` | `planner` | The model name sent with each call: `model.alias` of `helm-planner`. |
-| `PLANNER_SLOTS` | `planner.slots` | `2` | Calls in flight at once, per arbetern replica. Match `parallel` of `helm-planner`. |
-| `PLANNER_PLAN_TIMEOUT` | `planner.planTimeout` | `45s` | Longest wait for a plan. |
+| `PLANNER_SLOTS` | `planner.slots` | `2` | Plans and rewrites in flight at once, per arbetern replica. Match `parallel` of `helm-planner`. |
+| `PLANNER_PLAN_TIMEOUT` | `planner.planTimeout` | `20s` | Longest wait for a plan. |
 | `PLANNER_REWRITE_TIMEOUT` | `planner.rewriteTimeout` | `4s` | Longest wait for a follow-up rewrite. |
 | `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | Let the plan's tool groups cut down the tools a session is offered. |
+| `PLANNER_PROFILES_PER_HOUR` | `planner.profilesPerHour` | `6` | Profiles the hourly pass asks for; `0` turns profile writing off. |
 | `MODEL_FAST`, `MODEL_GENERAL`, `MODEL_CODE`, `MODEL_HEAVY` | `models.*` | `haiku`, `sonnet`, `sonnet`, `opus` | The model of each tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or an Anthropic model ID. |
 
 The slots are counted per replica. With two arbetern replicas and `PLANNER_SLOTS=2`, up to four calls can reach a planner that serves two at a time; the others queue inside the planner and may run into the timeout. Either accept that or raise `parallel`.
@@ -86,6 +94,8 @@ Its NOTES print the address to put into `planner.url` of the server chart. With 
 | `contextSize` | `65536` | Context tokens across all slots. Each slot gets `contextSize / parallel`. |
 | `parallel` | `2` | Slots: requests served at once. |
 | `threads` | `8` | CPU threads. Keep equal to `resources.limits.cpu`. |
+| `batchSize` | `256` | Prompt tokens read in one step (`--batch-size` and `--ubatch-size`). The server starts a new request, and lets go of a cancelled one, only between steps. |
+| `promptCacheMiB` | `2048` | Memory for prompt states a slot moved on from (`--cache-ram`), so a plan finds its catalogue again after a rewrite or a profile call used the slot. |
 | `resources` | 8 CPU, 16Gi, requests equal to limits | |
 | `clients.namespaceSelector`, `clients.podSelector` | the namespace `arbetern`, pods labelled `app.kubernetes.io/name: arbetern` | Who may call the planner. Both empty is refused. |
 | `egress.httpsCIDRs` | `0.0.0.0/0` | TCP 443 destinations for the weights fetch. The registry redirects to a CDN, so a narrow list breaks the fetch. |
@@ -98,28 +108,47 @@ How it behaves:
 - **Updates recreate the pod**, so two copies of the model never have to fit on the node at once. The planner is away for the length of a start; requests in that window use the default harness.
 - **Network.** A NetworkPolicy admits only the pods matching `clients`, and lets the planner reach only DNS and TCP 443. The planner holds no credentials and has no service account token.
 - **No GPU.** The defaults run on CPU.
+- **The prompt cache.** Qwen3.5 is a hybrid model: llama.cpp can reuse a cached prefix only from a checkpoint, and it keeps one where a message starts. That is why everything that repeats sits in the system message. A slot taken over by another call keeps its state in `promptCacheMiB`; a call cut short keeps what it had read in its slot. After a restart the first plan of each catalogue reads the whole of it.
 
 If the server chart is not installed in the namespace `arbetern`, or its pods carry another name label, set `clients` to match, or every call is dropped by the NetworkPolicy and looks like an unreachable planner.
 
 ## Sizing
 
-The defaults (8 CPU, 16Gi, two slots of 32,768 tokens each) are a starting point; no measurements ship with the repository. Size it from your own log instead. Every call writes one line on the arbetern side, in this form (the numbers are made up):
+Every call writes one line on the arbetern side, in this form (the numbers are made up):
 
 ```
-[planner] plan read=1840 cached=5210 wrote=212 ms=3900
-[planner] rewrite read=310 cached=880 wrote=41 ms=650
-[planner] profile read=4300 cached=260 wrote=230 ms=38000
+[planner] plan read=140 cached=890 wrote=45 ms=6200
+[planner] rewrite read=120 cached=180 wrote=20 ms=3900
+[planner] profile read=1250 cached=210 wrote=180 ms=41000 yielded=1
 ```
 
-`read` is uncached prompt tokens, `cached` the part served from the prompt cache, `wrote` the output tokens and `ms` the whole call including the wait for a slot. A failed call ends with `err=...`.
+`read` is uncached prompt tokens, `cached` the part served from the prompt cache, `wrote` the output tokens and `ms` the whole call including the wait for a slot, and for a profile the wait for a quiet planner. `yielded` counts how often a profile call gave way to a plan or a rewrite. A failed call ends with `err=...`.
 
 - `ms` for `plan` well under `PLANNER_PLAN_TIMEOUT` and for `rewrite` well under `PLANNER_REWRITE_TIMEOUT`: nothing to do.
-- Many `err=planner: deadline passed`: add CPU and threads, or raise the timeouts. A plan that arrives late is thrown away, so a planner that is always late is worse than none.
+- `cached=0` on most plans: the prompt cache does not hold the catalogue. Check that `promptCacheMiB` is set and that the pod is not restarting.
+- Many `err=planner: deadline passed` on plans: add CPU and threads, or raise `PLANNER_PLAN_TIMEOUT`. A plan that arrives late is thrown away, so a planner that is always late is worse than none.
+- Many `err=planner: deadline passed` on rewrites: a warm rewrite needs about 4 seconds at 8 CPU. Raise `PLANNER_REWRITE_TIMEOUT` to `6s`, or accept that follow-ups go through unchanged.
 - Many `err=planner: no free slot` on rewrites: raise `parallel` (and `contextSize` with it, to keep the tokens per slot) and `PLANNER_SLOTS`.
-- A plan call reads the whole catalogue: every skill description and tool name the person may use. The largest request must fit one slot.
-- A `profile` call reads up to 24,000 characters of a person's profile and turns and holds one slot while it runs, so plans and rewrites have one slot fewer during the hourly pass. Many `profile` lines that end in `err=planner: deadline passed` mean the planner is too slow for them: the same pass stops after three, and the server's log line `[user-context] profiles: ...` counts them as failed.
+- The pass line `[user-context] profiles: ...` says how many profiles were written, failed or wait, and when the planner stayed busy.
 
-Memory is dominated by the weights plus the context of all slots; 16Gi leaves room for both with the default model.
+Memory is the weights, the context of all slots, the checkpoints of the hybrid model and `promptCacheMiB`. With the defaults that is about 10 GiB of the 16Gi; keep `promptCacheMiB` small enough that the sum stays under the limit, since llama.cpp's own default of 8 GiB does not fit beside the rest.
+
+### Measured
+
+On an Apple M4 Pro, llama.cpp of the pinned release in Docker with 8 CPUs and 8 threads, the planner reads about 150 tokens per second and writes about 48 with one slot busy. On the cluster (8 vCPU arm64) it read 56 tokens per second with one slot busy and 43 with both; writing was not measured there and is taken as 12 to 16 tokens per second, the Mac's rate scaled like reading. The plans below use a catalogue shaped like production (every built-in skill and a tool group for every integration), a profile of 1,200 characters, ten earlier requests of 800 characters and an ordinary request; "thread" adds a thread of 16,000 characters.
+
+| | Before | After |
+|---|---|---|
+| Plan system message (catalogue) | 2,146 tokens | 882 tokens |
+| Plan, read when the catalogue is cached | 512 to 6,413 tokens (thread) | 124 to 259 tokens (thread) |
+| Plan, written | 170 to 287 tokens | 41 to 82 tokens |
+| Profile call, read | 5,395 tokens | about 1,255 tokens |
+| First plan after a restart, Mac / cluster (estimate) | 32 s / about 85 s | 7.4 s / about 24 s |
+| Later plan, Mac / cluster (estimate) | 12 to 18 s / 28 to 49 s | 1.6 to 1.8 s / 5 to 7 s |
+| Later plan with a thread, Mac / cluster (estimate) | 63 s / about 150 s | 3.3 s / 10 to 12 s |
+| Profile call, Mac / cluster (estimate) | 41 s / about 115 s | 11 to 13 s / 33 to 43 s |
+
+A plan of 1.3 s on the Mac took 10 s beside a profile call that did not give way, and 2.9 s beside one that gave way with `batchSize` 256 (5.1 s with llama.cpp's default of 2048): the plan waits for the step the server is in. On the cluster one step of 256 tokens is about 5 seconds.
 
 ## Running it locally
 
@@ -139,7 +168,8 @@ Start the server with the chart's arguments, scaled to the machine:
 
 ```sh
 llama-server --model planner.gguf --host 127.0.0.1 --port 9931 --alias planner \
-  --ctx-size 65536 --parallel 2 --threads 8 --reasoning off --no-webui --metrics
+  --ctx-size 65536 --parallel 2 --threads 8 --batch-size 256 --ubatch-size 256 --cache-ram 2048 \
+  --reasoning off --no-webui --metrics
 ```
 
 Wait for the health check, then point arbetern at it:
@@ -149,4 +179,4 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9931/health   # 200 wh
 export PLANNER_URL=http://127.0.0.1:9931
 ```
 
-arbetern calls one route, `POST /v1/chat/completions`, with a JSON schema as `response_format` and thinking switched off; `GET /health` is called only by the chart's probes. Any server that speaks that API and honours the schema can stand in for llama.cpp; only llama.cpp at the pinned release is what the chart runs.
+arbetern calls `POST /v1/chat/completions` with thinking switched off and a GBNF grammar in llama.cpp's `grammar` field, and `GET /slots` to see whether the planner is busy before and during a profile call; `GET /health` is called only by the chart's probes. A server that does not honour `grammar` may answer in a form arbetern cannot use, which falls back to the default harness; one without `/slots` makes profile calls give way only to the plans of their own replica. Only llama.cpp at the pinned release is what the chart runs.

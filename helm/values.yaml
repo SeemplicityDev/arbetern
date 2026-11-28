@@ -99,6 +99,8 @@ env:
 # only through the session gateway. Install helm-sessions before this chart.
 sessions:
   # Namespace the Jobs are created in: `namespace` of the helm-sessions release.
+  # This release's own namespace runs session pods next to arbetern; any other
+  # is a namespace of their own, which helm-sessions creates.
   namespace: arbetern-sessions
   # The ConfigMap helm-sessions creates in this release's namespace,
   # "<helm-sessions release name>-job-templates", and its two keys. The pod
@@ -118,7 +120,9 @@ sessions:
     url: ""
   # Labels of the session pods (set by helm-sessions' Job templates). The
   # NetworkPolicy below admits the gateway port only from pods carrying them
-  # in sessions.namespace.
+  # in sessions.namespace. When that is this release's namespace, they must
+  # include app.kubernetes.io/name: arbetern-session or
+  # app.kubernetes.io/component: session, which admission keeps to session pods.
   podSelector:
     app.kubernetes.io/name: arbetern-session
     app.kubernetes.io/component: session
@@ -139,9 +143,10 @@ planner:
   url: ""             # e.g. http://arbetern-planner.<namespace>.svc:9931, printed by helm-planner's NOTES
   model: ""           # planner   helm-planner's model.alias
   slots: ""           # 2         helm-planner's parallel
-  planTimeout: ""     # 45s
+  planTimeout: ""     # 20s
   rewriteTimeout: ""  # 4s
   narrowTools: false  # let the plan narrow the tools a session is offered
+  profilesPerHour: "" # 6         profiles the hourly pass writes, only while no plan needs the planner; 0 turns it off
 
 # Models per tier: a label (haiku, sonnet, opus, fable) or an Anthropic model
 # ID (claude-...). Empty keeps the default named on each line.
@@ -425,7 +430,7 @@ secretValues:
 #
 # The proxy runs on its alpha configuration, because that is the only way it
 # sends X-Auth-Request-Email to the upstream: the header is taken from the
-# signed-in session, and a copy the client sent is removed. The legacy
+# signed-in session, and a copy the client sent is removed. The
 # set_xauthrequest option only sets the header on responses and lets a client's
 # own copy through, so the render refuses it.
 oauth2-proxy:

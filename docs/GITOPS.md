@@ -15,7 +15,8 @@ dashboards-only, or both, against the same or different repositories.
 GitOps-managed entries are flagged in the console: both views show a banner
 linking back to the source file, and the API rejects edits and deletes on
 gitops-managed objects (toggling a workflow's `enabled` flag is the one
-allowed mutation).
+allowed mutation). Their label is changed in git too: see
+[Changing a label](#changing-a-label).
 
 This turns workflow management into a normal pull-request flow: someone
 opens a PR adding `arbetern/workflows/aws-daily-cost.json` with
@@ -71,17 +72,15 @@ label in its `label` field, and `ticket-triage.json` has the label
 ### Labels
 
 - A file in a label directory takes the directory name as its label. A
-  `label` or `agent` field in it is ignored.
+  `label` field in it is ignored.
 - A file directly under the base path takes its `label` field. When `label`
-  is absent, it takes `agent`, the field's former name, which files written
-  for earlier releases carry with the name of their directory. When both are
-  absent, its `run_as` is the label.
+  is absent, its `run_as` is the label.
 - A label is lowercase letters, digits and hyphens, at most 63 characters,
   starting with a letter or digit. A `run_as` that is not a valid label (one
   with `:` or `/`, for example) cannot stand in for one: set `label`.
-- A file directly under the base path with none of the three, or with an
-  invalid label, is skipped with a `parse <path>: ...` line in the log. What
-  it synced before stays as it is.
+- A file directly under the base path with neither, or with an invalid
+  label, is skipped with a `parse <path>: ...` line in the log. What it
+  synced before stays as it is.
 - When two files name the same label and `id`, the first one read wins and
   the other is logged as a duplicate. Files directly under the base path are
   read before label directories.
@@ -92,9 +91,48 @@ A stored item is identified by its label and its `id`, not by its path.
 Moving a descriptor, out of its label directory into the base path or to
 another file name, keeps the stored item, its run history and its enabled
 state as long as its label and `id` stay the same: the next poll updates its
-`source_ref` and prunes nothing. A file whose label or `id` changes is a
-different item: the old one is pruned (with `prune` on) and a new one starts
-without history.
+`source_ref` and prunes nothing. A label that changes moves the item, as
+the next section describes. A file whose `id` changes is a different item:
+the old one is pruned (with `prune` on) and a new one starts without
+history.
+
+### Changing a label
+
+Change `label` in the descriptor, or move the file into the new label's
+directory, and the next poll moves the stored item to the new label before
+it applies the descriptor. The item keeps everything it has: its run
+history, its enabled or paused state, its last run and result, its creation
+fields and, for a prompt dashboard, the instances rendered from it. Nothing
+is pruned and nothing is created twice, with `prune` on or off, and the
+file may be renamed, or moved between the base path and a label directory,
+in the same change.
+
+A poll moves an item when the descriptor names an `id` under a label that
+holds no item yet, and exactly one item synced from git has that `id` under
+a label git no longer gives it. It logs
+`moved <old label>/<id> to <new label>/<id> with its history`, counts the
+moves in its summary line, and lists them in the sync status under `moved`
+(old `<label>/<id>` to new), with `moved_at`; the status keeps the moves of
+the last poll that made any. Otherwise:
+
+- A workflow that is running, or a dashboard that is refreshing, is not
+  moved: the poll fails for that item, keeps it where it is, and moves it on
+  a later poll.
+- When the descriptor the item was last synced from could not be read or
+  used on this poll, the item stays where it is and nothing is created under
+  the new label until a poll reads it.
+- When several items synced from git have the `id` under other labels, none
+  of them is moved: the new label gets a new item, without history.
+- When the new label already holds an item with that `id` that did not come
+  from git, the poll fails for that item and changes neither.
+
+Workflows whose `trigger.ref` names the old `<label>/<id>` are pointed at the
+new one. A descriptor in git is the source of truth for its own trigger, so
+change the `trigger.ref` of every descriptor that names a moved workflow in
+the same change, or the next poll sets it back to the old address.
+
+To change the label of an item made in the console, see
+[WORKFLOWS.md](WORKFLOWS.md#changing-a-label).
 
 Paths are not rewritten when files move:
 
@@ -116,7 +154,7 @@ reconciles).
 
 ```json
 {
-  "id": "c8df2f8d27e3d875",
+  "id": "0123456789abcdef",
   "label": "platform",
   "name": "Daily AWS cost report",
   "short_name": "aws-daily-cost",
@@ -134,8 +172,7 @@ reconciles).
 | Field         | Required          | Notes                                                                                              |
 |---------------|-------------------|----------------------------------------------------------------------------------------------------|
 | `id`          | yes               | Stable identifier (also the object name in the state bucket). Lowercase letters, digits and hyphens, 1 to 63 characters, starting with a letter or digit. |
-| `label`       | yes\*\*           | The item's label. \*\* Directly under the base path, unless `agent` or `run_as` gives it. Ignored in a label directory. See [Labels](#labels). |
-| `agent`       | optional          | Former name of `label`, read when `label` is absent.                                               |
+| `label`       | yes\*\*           | The item's label. \*\* Directly under the base path, unless `run_as` gives it. Ignored in a label directory. Changing it moves the item: see [Changing a label](#changing-a-label). |
 | `name`        | yes               | Human-readable title shown in the console.                               |
 | `short_name`  | optional          | Slugified from `name` when omitted.                                                                |
 | `description` | optional          | One-line description for the UI.                                                                   |
@@ -144,7 +181,7 @@ reconciles).
 | `prompt_path` | optional          | Load the prompt from a companion file. See [Prompt files](#prompt-files) below. Wins over `prompt` if both are set. |
 | `tasks`       | yes\*             | Ordered list of `{name, prompt}` for multi-step (subflows) workflows.                              |
 | `model`       | optional          | Model for this workflow's runs: a label (`opus`, `sonnet`, `haiku`, `fable`) or an Anthropic model ID; an older ID runs on its family's current model. Empty uses the general tier (`MODEL_GENERAL`). |
-| `run_as`      | optional          | Service principal the workflow runs as. Empty means the label. It must be declared under `services` in the access policy. Directly under the base path it is also the label when neither `label` nor `agent` is set. |
+| `run_as`      | optional          | Service principal the workflow runs as. Empty means the label. It must be declared under `services` in the access policy. Directly under the base path it is also the label when `label` is not set. |
 | `skills`      | optional          | Ids of skills pinned into every run's session.                                                     |
 | `trigger`     | optional          | `{ "type": "schedule" }` (default), `manual`, `on_success`/`on_failure` (with `"ref":"<label>/<id>"`). |
 | `enabled`     | optional          | Defaults to `true`.                                                                                |
@@ -223,8 +260,7 @@ Dashboard files have the dashboards-registry shape, with runtime fields
 | Field           | Required    | Notes                                                                              |
 |-----------------|-------------|------------------------------------------------------------------------------------|
 | `id`            | yes         | Stable identifier; same character set as workflows.                                |
-| `label`         | yes\*\*     | As for workflows. A `sources` dashboard cannot set `run_as`, so directly under the base path it needs `label` or `agent`. |
-| `agent`         | optional    | Former name of `label`, read when `label` is absent.                               |
+| `label`         | yes\*\*     | As for workflows. A `sources` dashboard cannot set `run_as`, so directly under the base path it needs `label`. |
 | `name`          | yes         | Human-readable title.                                                              |
 | `short_name`    | optional    | Slugified from `name` when omitted.                                                |
 | `description`   | optional    | One-line description for the UI.                                                   |
@@ -233,7 +269,7 @@ Dashboard files have the dashboards-registry shape, with runtime fields
 | `sources`       | yes\*       | `sources` dashboards only: array of `{name, type, args}` refreshed on every sync.  |
 | `prompt`        | yes\*       | `prompt` dashboards only: the report prompt. `\*` `sources` OR (`prompt`/`prompt_path`) is required for its kind. |
 | `prompt_path`   | optional    | `prompt` dashboards: load the prompt from a companion file (relative to the descriptor). Wins over `prompt`. |
-| `run_as`        | optional    | `prompt` dashboards: service principal the renders run as. Empty means the label. Directly under the base path it is also the label when neither `label` nor `agent` is set. |
+| `run_as`        | optional    | `prompt` dashboards: service principal the renders run as. Empty means the label. Directly under the base path it is also the label when `label` is not set. |
 | `skills`        | optional    | `prompt` dashboards: ids of skills pinned into every render's session.             |
 
 **Prompt dashboards (`kind: "prompt"`)** are defined like a workflow. Any
@@ -252,13 +288,15 @@ Every poll the syncer:
 1. Lists `<basePath>`, then each label directory in it.
 2. Reads every `*.json` directly under the base path and in the label
    directories, parses it, and keys the result by `(label, id)`.
-3. For each desired workflow, calls `Registry.Upsert` — either creating a
+3. Moves every item whose label changed in git to its new label. See
+   [Changing a label](#changing-a-label).
+4. For each desired workflow, calls `Registry.Upsert` — either creating a
    new workflow or applying any field that differs (a content fingerprint
    skips no-op writes so the stored JSON and the schedule are not
    bounced when nothing changed). An item whose service principal is not
    declared in the access policy is still synced, with a warning in the sync
    status and the log, and fails when it runs.
-4. If `prune` is enabled, finds every locally-stored workflow that was
+5. If `prune` is enabled, finds every locally-stored workflow that was
    previously synced from this source (`source = "gitops"`) but is no
    longer present in git, and deletes it. A workflow whose label directory
    or file could not be listed, read or parsed on this poll is not deleted,
@@ -378,6 +416,8 @@ spec:
 
 - Each syncer logs one summary line per reconcile under its own prefix:
   `[gitopssync]` for workflows, `[dashboards/gitopssync]` for dashboards.
+  It counts what was created, updated, left unchanged, failed, pruned and
+  moved.
 - A failed read of an individual file (bad JSON, a missing `id` or label, an
   error from GitHub, and so on) does not abort the rest of the tick: that
   file is logged and skipped, and what it last synced stays stored.

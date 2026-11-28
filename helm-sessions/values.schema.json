@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["namespace", "orchestrator", "image", "sizes", "ttlSecondsAfterFinished", "quota", "jobControllerUser"],
+  "required": ["namespace", "orchestrator", "image", "sizes", "ttlSecondsAfterFinished", "podActiveDeadlineSeconds", "quota", "jobControllerUser"],
   "definitions": {
     "dnsLabel": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
     "dnsName": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
@@ -63,6 +63,7 @@
       }
     },
     "ttlSecondsAfterFinished": {"type": "integer", "minimum": 0},
+    "podActiveDeadlineSeconds": {"type": "integer", "minimum": 1, "maximum": 2147483647},
     "quota": {
       "type": "object",
       "additionalProperties": false,

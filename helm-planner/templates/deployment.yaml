@@ -69,6 +69,12 @@ spec:
             - {{ .Values.parallel | quote }}
             - "--threads"
             - {{ .Values.threads | quote }}
+            - "--batch-size"
+            - {{ .Values.batchSize | quote }}
+            - "--ubatch-size"
+            - {{ .Values.batchSize | quote }}
+            - "--cache-ram"
+            - {{ .Values.promptCacheMiB | quote }}
             - "--reasoning"
             - "off"
             - "--no-webui"

@@ -133,22 +133,6 @@ type Dashboard struct {
 	Skills []string `json:"skills,omitempty"`
 }
 
-// UnmarshalJSON also reads the label from "agent", the field's former name.
-func (d *Dashboard) UnmarshalJSON(b []byte) error {
-	type plain Dashboard
-	aux := struct {
-		*plain
-		Agent string `json:"agent"`
-	}{plain: (*plain)(d)}
-	if err := json.Unmarshal(b, &aux); err != nil {
-		return err
-	}
-	if d.Label == "" {
-		d.Label = aux.Agent
-	}
-	return nil
-}
-
 // ServiceName is the service principal a prompt dashboard renders as: RunAs, else the label.
 func (d *Dashboard) ServiceName() string { return crud.EffectiveService(d.RunAs, d.Label) }
 
@@ -205,6 +189,9 @@ type Registry struct {
 	// serviceCheck, when set, vets the service name of a prompt dashboard saved by a person.
 	serviceCheck func(name string) error
 	runners      map[string]*runner // key: label/id
+	// syncing counts the syncs in progress on this replica; no sync starts on a label/id in moving.
+	syncing map[string]int
+	moving  map[string]bool
 	// baseCtx is the long-lived registry context, set by StartAll. Runner
 	// goroutines derive their context from it rather than from the request
 	// that created the dashboard.
@@ -226,6 +213,8 @@ func New(b *store.Backend, exec Executor) *Registry {
 		b:        b,
 		executor: exec,
 		runners:  make(map[string]*runner),
+		syncing:  make(map[string]int),
+		moving:   make(map[string]bool),
 	}
 }
 
@@ -259,6 +248,26 @@ func (r *Registry) CheckService(name string) error {
 
 func key(label, id string) string { return label + "/" + id }
 
+func syncLock(k string) string { return "locks/dashboards/" + k }
+
+func (r *Registry) begin(k string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.moving[k] {
+		return false
+	}
+	r.syncing[k]++
+	return true
+}
+
+func (r *Registry) end(k string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.syncing[k]--; r.syncing[k] <= 0 {
+		delete(r.syncing, k)
+	}
+}
+
 // Re-exported so the http layer (in this same package) can keep the short
 // names. The actual rules live in internal/store.
 var (
@@ -290,6 +299,12 @@ func (r *Registry) applyChanges(changes []store.Change[Dashboard]) {
 	r.mu.RLock()
 	active := r.active
 	r.mu.RUnlock()
+	gone := map[string]bool{}
+	for _, c := range changes {
+		if c.New == nil && c.Old != nil {
+			gone[c.Old.ID+"@"+c.Old.CreatedAt] = true
+		}
+	}
 	for _, c := range changes {
 		switch {
 		case c.New == nil:
@@ -298,15 +313,25 @@ func (r *Registry) applyChanges(changes []store.Change[Dashboard]) {
 			}
 		case !active:
 		case c.Old == nil:
-			mode := startNow
-			if c.New.Source == "gitops" {
-				mode = startQuiet
-			}
-			r.startRunner(c.New, mode)
+			r.startRunner(c.New, r.arrival(c.New, gone))
 		case c.Old.SyncInterval != c.New.SyncInterval || c.Old.Kind != c.New.Kind:
 			r.startRunner(c.New, startQuiet)
 		}
 	}
+}
+
+func (r *Registry) arrival(d *Dashboard, gone map[string]bool) startMode {
+	moved := gone[d.ID+"@"+d.CreatedAt]
+	r.docs.Range(func(_ string, o *Dashboard) {
+		moved = moved || (o.ID == d.ID && o.Label != d.Label && o.CreatedAt == d.CreatedAt)
+	})
+	switch {
+	case moved:
+		return startCatchUp
+	case d.Source == "gitops":
+		return startQuiet
+	}
+	return startNow
 }
 
 // StartAll launches a sync goroutine for every loaded dashboard WITHOUT
@@ -404,21 +429,7 @@ type UpdateOpts struct {
 // Update sets the service and the pinned skills of a prompt dashboard that is not a rendered instance.
 func (r *Registry) Update(ctx context.Context, label, id string, opts UpdateOpts) (*Dashboard, error) {
 	updated, err := r.docs.Update(ctx, store.Key(label, id), func(d *Dashboard) error {
-		if d.Kind != KindPrompt {
-			return fmt.Errorf("run_as and skills apply to prompt dashboards only")
-		}
-		if d.TemplateID != "" {
-			return fmt.Errorf("dashboard %s/%s is an instance of %s; set run_as and skills on the template", label, id, d.TemplateID)
-		}
-		runAs, skills := d.RunAs, d.Skills
-		if opts.RunAs != nil {
-			runAs = *opts.RunAs
-		}
-		if opts.Skills != nil {
-			skills = *opts.Skills
-		}
-		var err error
-		if d.RunAs, d.Skills, err = crud.NormalizeRun(runAs, skills); err != nil {
+		if err := applyUpdate(d, opts); err != nil {
 			return err
 		}
 		return r.CheckService(d.ServiceName())
@@ -431,6 +442,25 @@ func (r *Registry) Update(ctx context.Context, label, id string, opts UpdateOpts
 	}
 	log.Printf("[dashboards] updated %s/%s (run_as=%q, %d skills)", label, id, updated.RunAs, len(updated.Skills))
 	return updated, nil
+}
+
+func applyUpdate(d *Dashboard, opts UpdateOpts) error {
+	if d.Kind != KindPrompt {
+		return fmt.Errorf("run_as and skills apply to prompt dashboards only")
+	}
+	if d.TemplateID != "" {
+		return fmt.Errorf("dashboard %s/%s is an instance of %s; set run_as and skills on the template", d.Label, d.ID, d.TemplateID)
+	}
+	runAs, skills := d.RunAs, d.Skills
+	if opts.RunAs != nil {
+		runAs = *opts.RunAs
+	}
+	if opts.Skills != nil {
+		skills = *opts.Skills
+	}
+	var err error
+	d.RunAs, d.Skills, err = crud.NormalizeRun(runAs, skills)
+	return err
 }
 
 // List returns all dashboards, optionally filtered by label (empty = all),
@@ -480,6 +510,116 @@ func (r *Registry) Delete(label, id string) error {
 	}
 	log.Printf("[dashboards] deleted %s/%s", label, id)
 	return nil
+}
+
+// Move stores the dashboard and the instances rendered from it under newLabel with everything else kept, unless one of them is refreshing.
+func (r *Registry) Move(ctx context.Context, label, id, newLabel string) (*Dashboard, error) {
+	if err := crud.CheckLabel(newLabel); err != nil {
+		return nil, err
+	}
+	d, ok := r.Get(label, id)
+	if !ok {
+		return nil, fmt.Errorf("dashboard %s/%s %w", label, id, crud.ErrNotFound)
+	}
+	if err := r.checkMovable(d); err != nil {
+		return nil, err
+	}
+	if newLabel == label {
+		return d, nil
+	}
+	// Instances go first, so a move cut short leaves the template behind and a retry finishes it.
+	ids := append(r.instanceIDs(label, id), id)
+	for _, x := range ids {
+		if _, taken := r.Get(newLabel, x); taken {
+			return nil, fmt.Errorf("dashboard %s/%s cannot move: %s/%s %w", label, id, newLabel, x, crud.ErrTaken)
+		}
+	}
+	release, err := r.hold(ctx, label, newLabel, ids)
+	if errors.Is(err, crud.ErrBusy) {
+		return nil, fmt.Errorf("dashboard %s/%s cannot move while %w: it or one of its instances is refreshing; try again once that has finished", label, id, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("dashboard %s/%s cannot move: %w", label, id, err)
+	}
+	var moved []*Dashboard
+	defer func() {
+		release()
+		for _, m := range moved {
+			r.stopRunner(label, m.ID)
+			r.startRunner(m, startCatchUp)
+		}
+	}()
+	for _, x := range ids {
+		m, err := crud.Relocate(ctx, r.b, r.docs, store.Key(label, x), store.Key(newLabel, x), func(d *Dashboard) { d.Label = newLabel })
+		if errors.Is(err, crud.ErrTaken) {
+			return nil, fmt.Errorf("dashboard %s/%s cannot move: %s/%s %w", label, id, newLabel, x, err)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("move dashboard %s/%s to %s: %w", label, x, newLabel, err)
+		}
+		moved = append(moved, m)
+	}
+	log.Printf("[dashboards] moved %s/%s to %s/%s with %d instances", label, id, newLabel, id, len(ids)-1)
+	return moved[len(moved)-1], nil
+}
+
+func (r *Registry) checkMovable(d *Dashboard) error {
+	if d.TemplateID == "" {
+		return nil
+	}
+	if _, ok := r.Get(d.Label, d.TemplateID); !ok {
+		return nil
+	}
+	return fmt.Errorf("dashboard %s/%s is an instance of %s: move the template and its instances move with it", d.Label, d.ID, d.TemplateID)
+}
+
+func (r *Registry) instanceIDs(label, templateID string) []string {
+	var ids []string
+	r.docs.Range(func(_ string, d *Dashboard) {
+		if d.Label == label && d.TemplateID == templateID {
+			ids = append(ids, d.ID)
+		}
+	})
+	sort.Strings(ids)
+	return ids
+}
+
+func (r *Registry) hold(ctx context.Context, label, newLabel string, ids []string) (release func(), err error) {
+	var keys []string
+	for _, id := range ids {
+		keys = append(keys, key(label, id), key(newLabel, id))
+	}
+	r.mu.Lock()
+	for _, k := range keys {
+		if r.syncing[k] > 0 || r.moving[k] {
+			r.mu.Unlock()
+			return nil, crud.ErrBusy
+		}
+	}
+	for _, k := range keys {
+		r.moving[k] = true
+	}
+	r.mu.Unlock()
+	release = func() {
+		r.mu.Lock()
+		for _, k := range keys {
+			delete(r.moving, k)
+		}
+		r.mu.Unlock()
+	}
+	for _, k := range keys {
+		_, free, ok, err := store.NewLease(r.b, syncLock(k), store.InstanceID(), syncLeaseTTL).Acquire(ctx)
+		if err != nil || !ok {
+			release()
+			if err != nil {
+				return nil, fmt.Errorf("lock %s: %w", k, err)
+			}
+			return nil, crud.ErrBusy
+		}
+		prev := release
+		release = func() { free(); prev() }
+	}
+	return release, nil
 }
 
 // StopAll cancels every sync goroutine and stops new ones from starting until
@@ -796,11 +936,15 @@ func (r *Registry) startRunner(d *Dashboard, mode startMode) {
 // against the latest descriptor. A per-dashboard lease keeps two replicas
 // from refreshing the same dashboard at once.
 func (r *Registry) syncOne(ctx context.Context, label, id string) {
+	if !r.begin(key(label, id)) {
+		return
+	}
+	defer r.end(key(label, id))
 	d, ok := r.docs.Get(store.Key(label, id))
 	if !ok {
 		return
 	}
-	lease := store.NewLease(r.b, "locks/dashboards/"+label+"/"+id, store.InstanceID(), syncLeaseTTL)
+	lease := store.NewLease(r.b, syncLock(key(label, id)), store.InstanceID(), syncLeaseTTL)
 	held, release, acquired, err := lease.Acquire(ctx)
 	switch {
 	case err != nil:
@@ -811,6 +955,16 @@ func (r *Registry) syncOne(ctx context.Context, label, id string) {
 	default:
 		defer release()
 		ctx = held
+	}
+	// The cache can lag a move or a delete made on another replica by one refresh.
+	stored, _, err := store.GetJSON[Dashboard](ctx, r.b, Prefix+store.Key(label, id))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return
+	case err != nil:
+		log.Printf("[dashboards] %s/%s could not be re-read, syncing the cached copy: %v", label, id, err)
+	default:
+		d = stored
 	}
 
 	// Prompt-driven dashboards render through the prompt renderer, not the

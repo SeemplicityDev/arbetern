@@ -81,7 +81,7 @@ To run without Slack or Anthropic, point `SLACK_API_URL` and `ANTHROPIC_BASE_URL
 
 ### Kubernetes
 
-Three charts, installed in this order. The examples use the namespace `arbetern` for the server and `arbetern-sessions` for session pods.
+Three charts, installed in this order. The examples run everything in the namespace `arbetern`: session pods run next to the server, fenced by their labels. They can also have a namespace of their own ([docs/SESSIONS.md](docs/SESSIONS.md#the-helm-sessions-chart)).
 
 1. **Build the two images.** The server image from [Dockerfile](Dockerfile), the session image from [runner/Dockerfile](runner/Dockerfile):
 
@@ -90,11 +90,12 @@ Three charts, installed in this order. The examples use the namespace `arbetern`
    docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 -t registry.example.com/arbetern/session:1.0.0 --push .
    ```
 
-2. **`helm-sessions`**: the namespace session pods run in, its admission rules, network policy and quota, and the Job templates. Install it into the server's namespace; it creates the sessions namespace itself. The session image is pinned by digest.
+2. **`helm-sessions`**: the fence around session pods (admission rules, network policy and quota) and the Job templates. Install it into the server's namespace, and set `namespace` to that namespace; any other `namespace` is one it creates for session pods. The session image is pinned by digest.
 
    ```sh
    kubectl create namespace arbetern
    helm upgrade --install arbetern-sessions ./helm-sessions --namespace arbetern \
+     --set namespace=arbetern \
      --set image.repository=registry.example.com/arbetern/session \
      --set image.digest=sha256:<digest of the session image>
    ```
@@ -113,7 +114,7 @@ Three charts, installed in this order. The examples use the namespace `arbetern`
    helm upgrade --install arbetern ./helm --namespace arbetern -f deploy.local.values.yaml
    ```
 
-The server chart's NOTES print the values the other two releases must agree on and the commands that check the result. [docs/SESSIONS.md](docs/SESSIONS.md) explains each piece. An existing agent-era deployment follows [docs/MIGRATION.md](docs/MIGRATION.md) instead.
+The server chart's NOTES print the values the other two releases must agree on and the commands that check the result. [docs/SESSIONS.md](docs/SESSIONS.md) explains each piece.
 
 ## Guides
 
@@ -128,7 +129,6 @@ The server chart's NOTES print the values the other two releases must agree on a
 | Projects | [docs/PROJECTS.md](docs/PROJECTS.md) |
 | MCP connectors | [docs/MCP.md](docs/MCP.md) |
 | What lives where in the state bucket | [docs/STATE.md](docs/STATE.md) |
-| Moving an agent-era deployment to this model | [docs/MIGRATION.md](docs/MIGRATION.md) |
 
 Integrations. Each guide says how to obtain and set the credential; who may use an integration is granted in the access policy under the id in the second column.
 
@@ -216,9 +216,10 @@ Every setting is an environment variable. The Helm chart sets most of them from 
 | `PLANNER_URL` | Base URL of the planner. Empty: requests run unplanned. | empty | `planner.url` |
 | `PLANNER_MODEL` | Model name sent to the planner. | `planner` | `planner.model` |
 | `PLANNER_SLOTS` | Planner calls in flight at once; match the planner's `parallel`. | `2` | `planner.slots` |
-| `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `45s` | `planner.planTimeout` |
+| `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `20s` | `planner.planTimeout` |
 | `PLANNER_REWRITE_TIMEOUT` | Longest wait for the rewrite of a follow-up. | `4s` | `planner.rewriteTimeout` |
 | `PLANNER_NARROW_TOOLS` | `true` lets the plan cut down the tools a session is offered. | `false` | `planner.narrowTools` |
+| `PLANNER_PROFILES_PER_HOUR` | Profiles the planner may write in one hourly pass; `0` writes none. | `6` | `planner.profilesPerHour` |
 | `MODEL_FAST` | Model of the fast tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or an Anthropic model ID. | `haiku` | `models.fast` |
 | `MODEL_GENERAL` | Model of the general tier. | `sonnet` | `models.general` |
 | `MODEL_CODE` | Model of the code tier. | `sonnet` | `models.code` |

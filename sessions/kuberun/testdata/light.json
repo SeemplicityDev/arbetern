@@ -19,6 +19,7 @@
         }
       },
       "spec": {
+        "activeDeadlineSeconds": 86400,
         "automountServiceAccountToken": false,
         "containers": [
           {

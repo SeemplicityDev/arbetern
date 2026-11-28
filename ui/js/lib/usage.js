@@ -199,7 +199,7 @@ export function perfSlowest(el, turns) {
     [{ label: 'Time' }, { label: 'Label' }, { label: 'Source' }, { label: 'Outcome' },
       { label: 'Total', n: true }, { label: 'Model', n: true }, { label: 'Tools', n: true }, { label: 'Rounds', n: true }],
     turns,
-    e => [escapeHtml(new Date(e.at).toLocaleString()), labelChip(e.agent),
+    e => [escapeHtml(new Date(e.at).toLocaleString()), labelChip(e.label),
       sourceTagHtml(e.source), escapeHtml(outcomeLabel(e.outcome)),
       num(ms(e.duration_ms)), num(ms(e.model_ms)), num(ms(e.tool_ms)), num(fmtInt(e.rounds))]);
 }

@@ -3,7 +3,7 @@
 # deploy.local.values.yaml is gitignored and must never be committed.
 #
 # Install order (see README.md and docs/SESSIONS.md):
-#   1. helm-sessions   into the same namespace as this release
+#   1. helm-sessions   into the same namespace as this release, with namespace set to it
 #   2. helm-planner    optional
 #   3. this chart:     helm upgrade --install arbetern ./helm --namespace arbetern -f deploy.local.values.yaml
 #
@@ -34,7 +34,10 @@ env:
 
 # Where session pods run. These must agree with the helm-sessions release.
 sessions:
-  namespace: arbetern-sessions
+  # This release's namespace: session pods run next to arbetern. Another name
+  # (for example arbetern-sessions) gives them a namespace of their own, which
+  # helm-sessions creates.
+  namespace: arbetern
   jobTemplates:
     configMap: arbetern-sessions-job-templates   # "<helm-sessions release name>-job-templates"
   gateway:

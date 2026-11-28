@@ -23,7 +23,6 @@ var (
 
 // Attribution says what is behind a pull request arbetern opened: the entry path, and the person, workflow or project it acted for.
 type Attribution struct {
-	// Label is the label a workflow is filed under; the marker spells it "agent".
 	Label        string
 	Source       origin.Source
 	UserID       string // Slack member id of the person who asked
@@ -39,7 +38,7 @@ func (a Attribution) Marker() string {
 	var b strings.Builder
 	b.WriteString(prMarkerPrefix)
 	for _, kv := range [][2]string{
-		{"agent", a.Label}, {"source", string(a.Source)}, {"user", a.UserID},
+		{"label", a.Label}, {"source", string(a.Source)}, {"user", a.UserID},
 		{"workflow", markerValue(a.WorkflowID)}, {"project", markerValue(a.ProjectID)}, {"task", markerValue(a.TaskID)},
 	} {
 		if v := strings.TrimSpace(kv[1]); v != "" {
@@ -90,7 +89,7 @@ func (a Attribution) requester() string {
 func ParseAttribution(body string) Attribution {
 	attrs := markerAttrs(body)
 	a := Attribution{
-		Label:      attrs["agent"],
+		Label:      attrs["label"],
 		Source:     origin.Source(attrs["source"]),
 		WorkflowID: attrs["workflow"],
 		ProjectID:  attrs["project"],

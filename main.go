@@ -480,11 +480,14 @@ func (p *profileEnricher) channelNameReason(id string, err error) string {
 func (p *profileEnricher) Summarize(ctx context.Context, current string, turns []commands.UserContextTurn) (string, error) {
 	in := planner.ProfileInput{Current: current, Turns: make([]planner.Turn, len(turns))}
 	for i, t := range turns {
-		in.Turns[i] = planner.Turn{At: t.At, Question: t.Question, Answer: t.Answer}
+		in.Turns[i] = planner.Turn{At: t.At, Question: t.Question}
 	}
 	prose, _, err := p.planner.Profile(ctx, in)
-	if errors.Is(err, planner.ErrDisabled) {
+	switch {
+	case errors.Is(err, planner.ErrDisabled):
 		return "", commands.ErrNoSummarizer
+	case errors.Is(err, planner.ErrBusy), errors.Is(err, planner.ErrDown):
+		return "", fmt.Errorf("%w: %v", commands.ErrSummarizerBusy, err)
 	}
 	return prose, err
 }
@@ -1610,7 +1613,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("runtime: %v", err)
 	}
-	userContextStore.SetEnricher(newProfileEnricher(slackClient, rt.planner))
+	profiles := rt.planner
+	if cfg.Runtime.PlannerProfilesPerHour == 0 {
+		profiles = nil
+	}
+	userContextStore.SetEnricher(newProfileEnricher(slackClient, profiles))
+	userContextStore.SetSummaryBudget(cfg.Runtime.PlannerProfilesPerHour)
 	wfRegistry.SetExecutor(workflowRuns{rt})
 	dashRegistry.SetPromptRenderer(dashboardRuns{rt})
 	wfRegistry.SetServiceCheck(rt.checkService)

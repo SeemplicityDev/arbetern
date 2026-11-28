@@ -1,5 +1,6 @@
-# The namespace this chart creates for session pods. It must differ from orchestrator.namespace
-# and from the namespace the release itself is installed in.
+# Where session pods run. orchestrator.namespace runs them next to arbetern, fenced by their
+# labels ("shared"). Any other name is a namespace of its own that this chart creates
+# ("separate"); it must then differ from the namespace the release is installed in.
 namespace: arbetern-sessions
 
 # The arbetern release that creates session Jobs and serves their gateway.
@@ -12,7 +13,7 @@ orchestrator:
   gatewayPort: 8081
 
 # The session image. Admission accepts exactly <repository>@<digest>, so a tag never runs.
-# The namespace admits no pull Secret, so the nodes themselves must be able to pull it.
+# Session pods use no pull Secret, so the nodes themselves must be able to pull it.
 image:
   repository: ""           # e.g. registry.example.com/arbetern/session
   digest: ""               # sha256:<64 hex characters>
@@ -46,7 +47,16 @@ sizes:
 
 ttlSecondsAfterFinished: 300
 
-# Hard caps on the namespace, whatever arbetern asks for. An empty entry is left out.
+# Every session pod's own deadline. The runner gives each Job the session's lifetime plus
+# 10 minutes, so this only has to outlast the longest session (sessions.maxLifetime of the
+# server, up to 10 hours for project sessions). Admission requires it, and in a shared
+# namespace the quota counts session pods by it.
+podActiveDeadlineSeconds: 86400
+
+# Hard caps on session pods, whatever arbetern asks for. An empty entry is left out.
+# In a shared namespace the quota counts only pods with a deadline (scope Terminating),
+# which Kubernetes cannot combine with ephemeral storage: ephemeralStorage applies to a
+# separate namespace only.
 quota:
   pods: "20"
   requestsCpu: "16"

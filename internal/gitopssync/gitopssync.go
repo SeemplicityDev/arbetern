@@ -16,6 +16,7 @@ import (
 	"log"
 	"maps"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -83,6 +84,8 @@ type Backend interface {
 	// Delete removes a managed item from the registry. Called only when
 	// Config.Prune is true.
 	Delete(label, id string) error
+	// Move stores the managed item label/id under newLabel with its history and state, and removes it from label.
+	Move(ctx context.Context, label, id, newLabel string) error
 }
 
 // UpsertFunc applies one parsed item to the registry. changed reports
@@ -92,12 +95,12 @@ type Backend interface {
 // the sync status and never fails the reconcile.
 type UpsertFunc func(ctx context.Context, sourceRef string) (changed bool, warning string, err error)
 
-// ResolveLabel is the label a descriptor syncs under: its label directory, else its "label", "agent" or "run_as" field.
-func ResolveLabel(dirLabel, label, agent, runAs string) (string, error) {
+// ResolveLabel is the label a descriptor syncs under: its label directory, else its "label" or "run_as" field.
+func ResolveLabel(dirLabel, label, runAs string) (string, error) {
 	if dirLabel != "" {
 		return dirLabel, nil
 	}
-	for _, f := range [...]struct{ name, value string }{{"label", label}, {"agent", agent}, {"run_as", runAs}} {
+	for _, f := range [...]struct{ name, value string }{{"label", label}, {"run_as", runAs}} {
 		v := strings.TrimSpace(f.value)
 		if v == "" {
 			continue
@@ -107,7 +110,7 @@ func ResolveLabel(dirLabel, label, agent, runAs string) (string, error) {
 		}
 		return v, nil
 	}
-	return "", errors.New(`no label: a descriptor directly under the base path needs "label", "agent" or "run_as"`)
+	return "", errors.New(`no label: a descriptor directly under the base path needs "label" or "run_as"`)
 }
 
 // Syncer is the long-lived reconcile loop.
@@ -128,7 +131,9 @@ type Syncer struct {
 	lastSync time.Time
 	managed  map[string]string // label/id -> repo path from last successful sync
 	warnings map[string]string // label/id -> problem with an item the last sync applied
-	owner    string            // resolved repo owner (cached for SyncNow)
+	moved    map[string]string // old label/id -> new label/id, from the last sync that moved anything
+	movedAt  time.Time
+	owner    string // resolved repo owner (cached for SyncNow)
 	running  bool              // a reconcile is currently in progress
 	onStatus func(Status)
 }
@@ -148,6 +153,9 @@ type Status struct {
 	Running   bool      `json:"running"`
 	// Warnings maps "<label>/<id>" to a problem with an item that was synced all the same.
 	Warnings map[string]string `json:"warnings,omitempty"`
+	// Moved maps the old "<label>/<id>" of each item the last sync that moved anything moved to its new one; MovedAt is when.
+	Moved   map[string]string `json:"moved,omitempty"`
+	MovedAt time.Time         `json:"moved_at,omitzero"`
 }
 
 // New validates cfg and returns a Syncer. Call Start to begin polling.
@@ -243,6 +251,9 @@ func (s *Syncer) Status() Status {
 	}
 	if len(s.warnings) > 0 {
 		st.Warnings = maps.Clone(s.warnings)
+	}
+	if len(s.moved) > 0 {
+		st.Moved, st.MovedAt = maps.Clone(s.moved), s.movedAt
 	}
 	return st
 }
@@ -403,8 +414,14 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 		}
 	}
 
+	moves, failed := s.relabel(ctx, want, missed)
+	arrived := make(map[string]bool, len(moves))
+	for _, k := range moves {
+		arrived[k] = true
+	}
+
 	sourceRefBase := fmt.Sprintf("%s/%s@%s", owner, s.cfg.Repo, branch)
-	created, updated, unchanged, failed := 0, 0, 0, 0
+	created, updated, unchanged := 0, 0, 0
 	warnings := map[string]string{}
 	for k, d := range want {
 		changed, warning, err := d.upsert(ctx, sourceRefBase+":"+d.path)
@@ -423,7 +440,7 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 			unchanged++
 			continue
 		}
-		if _, alreadyManaged := s.managed[k]; alreadyManaged {
+		if _, alreadyManaged := s.managed[k]; alreadyManaged || arrived[k] {
 			updated++
 		} else {
 			created++
@@ -450,14 +467,68 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 	s.mu.Lock()
 	s.managed = newManaged
 	s.warnings = warnings
+	if len(moves) > 0 {
+		s.moved, s.movedAt = moves, time.Now().UTC()
+	}
 	s.mu.Unlock()
 
-	log.Printf("%s reconciled: %d created, %d updated, %d unchanged, %d failed, %d pruned, %d with warnings (total managed=%d)",
-		s.prefix, created, updated, unchanged, failed, pruned, len(warnings), len(newManaged))
+	log.Printf("%s reconciled: %d created, %d updated, %d unchanged, %d failed, %d pruned, %d moved, %d with warnings (total managed=%d)",
+		s.prefix, created, updated, unchanged, failed, pruned, len(moves), len(warnings), len(newManaged))
 	if failed > 0 {
 		return fmt.Errorf("%d item(s) failed to upsert", failed)
 	}
 	return nil
+}
+
+// relabel moves the one managed item git no longer wants where it is to the empty key git now names its id under.
+// A key it cannot move to yet is dropped from want, so no second item starts beside the one still waiting.
+func (s *Syncer) relabel(ctx context.Context, want map[string]desired, missed unread) (map[string]string, int) {
+	managed := s.backend.ListManaged()
+	stored := make(map[string]bool, len(managed))
+	left := map[string][]ManagedItem{}
+	for _, m := range managed {
+		k := m.Label + "/" + m.ID
+		stored[k] = true
+		if _, ok := want[k]; !ok {
+			left[m.ID] = append(left[m.ID], m)
+		}
+	}
+	moves := map[string]string{}
+	failed := 0
+	for _, k := range slices.Sorted(maps.Keys(want)) {
+		label, id, _ := strings.Cut(k, "/")
+		from := left[id]
+		if stored[k] || len(from) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(from, missed.covers) {
+			log.Printf("%s %s (%s) waits: a descriptor of the managed item it may move from could not be read or used on this reconcile", s.prefix, k, want[k].path)
+			delete(want, k)
+			continue
+		}
+		if len(from) > 1 {
+			var olds []string
+			for _, m := range from {
+				olds = append(olds, m.Label+"/"+m.ID)
+			}
+			slices.Sort(olds)
+			log.Printf("%s %s (%s): %d managed items have its id (%s), so none is moved there", s.prefix, k, want[k].path, len(from), strings.Join(olds, ", "))
+			continue
+		}
+		old := from[0].Label + "/" + id
+		if err := s.backend.Move(ctx, from[0].Label, id, label); err != nil {
+			log.Printf("%s move %s to %s (%s): %v; it stays where it is until a later sync", s.prefix, old, k, want[k].path, err)
+			delete(want, k)
+			missed.ids[id] = true
+			failed++
+			continue
+		}
+		log.Printf("%s moved %s to %s with its history (%s now names label %q)", s.prefix, old, k, want[k].path, label)
+		moves[old] = k
+		stored[k] = true
+		delete(left, id)
+	}
+	return moves, failed
 }
 
 func (s *Syncer) warningOf(k string) string {

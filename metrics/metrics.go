@@ -57,7 +57,7 @@ const (
 type Turn struct {
 	At time.Time `json:"at"`
 	// Label is the label of the workflow or dashboard that ran, else the kind of session.
-	Label   string        `json:"agent"`
+	Label   string        `json:"label"`
 	Source  origin.Source `json:"source"`
 	Model   string        `json:"model"`
 	Outcome string        `json:"outcome"`
@@ -180,7 +180,7 @@ type monthData struct {
 	Month   string               `json:"month"`
 	Totals  TurnStat             `json:"totals"`
 	Days    map[string]*TurnStat `json:"days"`
-	Labels  map[string]*TurnStat `json:"agents"`
+	Labels  map[string]*TurnStat `json:"labels"`
 	Sources map[string]*TurnStat `json:"sources"`
 	Models  map[string]*TurnStat `json:"models"`
 	Calls   map[string]*CallStat `json:"calls"`

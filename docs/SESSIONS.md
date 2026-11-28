@@ -61,7 +61,7 @@ Unattended sessions use shorter limits: a workflow or dashboard session is idle 
 
 In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sessions.startDeadline`, `sessions.startGrace`, `sessions.idleTimeout`, `sessions.maxLifetime`, `sessions.maxSteps` and `sessions.maxTokens`. Empty keeps the default.
 
-The sessions namespace has its own hard caps as a ResourceQuota (`quota` in `helm-sessions`): 20 pods, 16 CPU and 32Gi of memory requested by default. Keep `SESSIONS_MAX_OPEN` and the quota in step: a Job the quota refuses has no pod, and its session ends as `interrupted:not_started`.
+Session pods have their own hard caps as a ResourceQuota (`quota` in `helm-sessions`): 20 pods, 16 CPU and 32Gi of memory requested by default, and 100Gi of ephemeral storage in a separate namespace. Keep `SESSIONS_MAX_OPEN` and the quota in step: a Job the quota refuses has no pod, and its session ends as `interrupted:not_started`.
 
 ## The gateway
 
@@ -113,11 +113,14 @@ It contains:
 
 It runs as uid and gid 10001 on a read-only root filesystem. Writable space is the volumes of the Job template only: `/home/runner`, `/tmp`, `/etc/opencode` and, in a code session, `/workspace`.
 
-The chart admits the image by digest only. After pushing, take the digest (`docker buildx imagetools inspect registry.example.com/arbetern/session:1.0.0`) and set it as `image.digest` of `helm-sessions`. The sessions namespace admits no pull Secret, so the nodes themselves must be able to pull the image.
+The chart admits the image by digest only. After pushing, take the digest (`docker buildx imagetools inspect registry.example.com/arbetern/session:1.0.0`) and set it as `image.digest` of `helm-sessions`. Session pods use no pull Secret, so the nodes themselves must be able to pull the image.
 
 ## The helm-sessions chart
 
-`helm-sessions` creates the fence session pods run inside. Install it before the server, into the server's namespace, not into the namespace it creates:
+`helm-sessions` creates the fence session pods run inside. Install it before the server, into the server's namespace. Session pods run in one of two places:
+
+- **The server's namespace** (`namespace` equal to `orchestrator.namespace`). Everything runs in one namespace; session pods are fenced by their labels. This is the simpler one to run.
+- **A namespace of their own** (any other `namespace`), which the chart creates with the `restricted` Pod Security Standard. The release must then not be installed into that namespace.
 
 ```sh
 helm upgrade --install arbetern-sessions ./helm-sessions --namespace arbetern -f sessions.values.yaml
@@ -125,7 +128,7 @@ helm upgrade --install arbetern-sessions ./helm-sessions --namespace arbetern -f
 
 ```yaml
 # sessions.values.yaml
-namespace: arbetern-sessions          # created by this chart
+namespace: arbetern                   # where session pods run; any other name is a namespace this chart creates
 orchestrator:
   namespace: arbetern                 # where the server runs
   serviceAccount: arbetern            # the server's service account
@@ -137,23 +140,28 @@ image:
   digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
+Every session pod carries `app.kubernetes.io/name=arbetern-session` and `app.kubernetes.io/component=session`. In the server's namespace these labels are what the fence keys on: admission keeps them to session pods, and the NetworkPolicies select by them.
+
 What it installs:
 
-- **The namespace**, with the `restricted` Pod Security Standard enforced, and a **ResourceQuota** (`quota`).
-- **Admission rules** (ValidatingAdmissionPolicy; the chart refuses to render on a cluster without it). In the sessions namespace:
-  - only the server's service account may create Jobs, and only Jobs named `arbetern-session-...` that run exactly one container with exactly the pinned image, the session ServiceAccount, no service account token, no host namespaces, no init or ephemeral containers, no privilege escalation, only `emptyDir` volumes and the Secret named after the Job, and no Secret read through the environment;
-  - a Job's pod template cannot be changed afterwards;
-  - only the server's service account may write Secrets, and only ones named after and owned by a session Job;
-  - only the cluster's Job controller may create pods (`jobControllerUser`; clusters whose controller manager does not use per-controller service accounts need `system:kube-controller-manager`).
-- **NetworkPolicies**: everything denied by default; egress allowed to cluster DNS and to the gateway port of the server's pods. `egress.extraCIDRs` adds TCP 443 destinations, such as a package mirror. Nothing may connect to a session pod.
-- **RBAC**: a Role in the sessions namespace that lets the server create, read and delete Jobs, create Secrets, and read pods and events.
-- **Job templates**: a ConfigMap in the server's namespace, named `<release name>-job-templates`, with `light.json` and `code.json`. The server mounts it and fills in the Job name, the deadline, the gateway address and the token Secret for each session.
+- **Admission rules** (ValidatingAdmissionPolicy; the chart refuses to render on a cluster without it). In a namespace of their own they cover every Job, Secret and pod there; in the server's namespace they cover session objects only, and Helm's objects, other Jobs, other Secrets and the server's own pods are left alone:
+  - only the server's service account may create session Jobs, and it may create no other Job. A session Job is named `arbetern-session-...`, and runs exactly one container with exactly the pinned image, the session ServiceAccount, no service account token, no init or ephemeral containers, only `emptyDir` volumes and the Secret named after the Job, no Secret read through the environment, the two labels above on its pods and a pod deadline (`podActiveDeadlineSeconds`). In the server's namespace a Job counts as a session Job when the server creates it, when it is named `arbetern-session-...`, or when its pods would carry a session label;
+  - a session Job's pod template cannot be changed afterwards, and no Job's pod template can take a session label;
+  - the server's service account may delete session Jobs only;
+  - only the server's service account may write session Secrets (named `arbetern-session-...`), and it may write no other Secret; each is of type Opaque and owned by the Job of the same name;
+  - only the cluster's Job controller may create session pods, and only for a session Job (`jobControllerUser`; clusters whose controller manager does not use per-controller service accounts need `system:kube-controller-manager`). In the server's namespace a pod counts as a session pod when it carries either label, the `arbetern.io/session-hash` label by which the server finds a session's pods, or a session Job as its owner. Like its Job, a session pod mounts no Secret but its Job's and reads none through its environment;
+  - session pods must pass what Pod Security `restricted` checks: run as non-root, no privilege escalation, no privileged container, all capabilities dropped, a `RuntimeDefault` or `Localhost` seccomp profile, no host namespaces or host ports, only `emptyDir` and Secret volumes, no sysctls, no Unconfined AppArmor profile and no SELinux user or role. In a namespace of their own, Pod Security `restricted` is enforced as well;
+  - no pod gains or loses a session label after it is created, not through `pods/status` either, and the spec of a session pod cannot change, ephemeral containers included.
+- **NetworkPolicies**: everything denied by default for session pods; egress allowed to cluster DNS and to the gateway port of the server's pods. `egress.extraCIDRs` adds TCP 443 destinations, such as a package mirror. Nothing may connect to a session pod. In a namespace of their own the policies select every pod there; in the server's namespace they select pods by the two labels.
+- **A ResourceQuota** (`quota`). In the server's namespace it is scoped to pods that set `spec.activeDeadlineSeconds` on the pod (`Terminating`). Session pods always do: the template sets `podActiveDeadlineSeconds` and admission requires it. The server, oauth2-proxy, the planner and a Job of your own set no deadline on their pods and are not counted; a pod of yours that sets one is, and must then request CPU and memory and limit memory. Kubernetes does not let a scoped quota count ephemeral storage, so `quota.ephemeralStorage` applies to a namespace of their own only.
+- **RBAC**: a Role in the sessions namespace that lets the server create, read and delete Jobs, create Secrets, and read pods and events. RBAC cannot limit reads by name, so in the server's namespace the server can read every Job and pod there.
+- **Job templates**: a ConfigMap in the server's namespace, named `<release name>-job-templates`, with `light.json` and `code.json`. The server mounts it and fills in the Job name, the Job's deadline, the gateway address and the token Secret for each session.
 
-`sizes.light` and `sizes.code` set the resources of the two pod sizes. `nodeSelector`, `tolerations` and `affinity` place session pods; a non-empty `nodeSelector` is also enforced by admission.
+`sizes.light` and `sizes.code` set the resources of the two pod sizes. `nodeSelector`, `tolerations` and `affinity` place session pods; a non-empty `nodeSelector` is also enforced by admission. `podActiveDeadlineSeconds` (one day) is each pod's own deadline, a backstop behind the Job's; keep it above the longest session.
 
 ## How the server chart fits
 
-The two releases must agree on five values. The server chart's NOTES print them after an install:
+The two releases must agree on five values. The server chart's NOTES print them after an install. With session pods in the server's namespace, the first two rows name that one namespace:
 
 | Server chart (`helm/`) | `helm-sessions` |
 |---|---|
@@ -165,10 +173,54 @@ The two releases must agree on five values. The server chart's NOTES print them 
 
 Also:
 
-- `orchestrator.podSelector` must match the server's pods, and `sessions.podSelector` of the server chart must match the labels of session pods (the default does).
+- `orchestrator.podSelector` must match the server's pods, and `sessions.podSelector` of the server chart must match the labels of session pods (the default does). In the server's namespace it must include `app.kubernetes.io/name: arbetern-session` or `app.kubernetes.io/component: session`, the labels admission keeps to session pods; the render fails otherwise.
 - The server's NetworkPolicy admits the gateway port only from session pods in the sessions namespace, and the console port only from `networkPolicy.consoleFrom`, or from the bundled oauth2-proxy when that is empty. With neither, the console port admits every source. It needs a CNI that enforces NetworkPolicy.
 - The server pods stay in `ContainerCreating` until the Job-templates ConfigMap exists.
 - A different service account name or namespace on either side makes every session fail to start, because admission accepts Jobs from exactly one account.
+
+## Moving session pods into the release namespace
+
+A deployment whose session pods run in a namespace of their own (`arbetern-sessions`) moves them next to the server with two upgrades. Sessions open at that moment end: their pods go with the old namespace. New sessions fail to start until the second upgrade has rolled out, so do both together.
+
+1. **Point both values files at the release namespace.**
+
+   ```yaml
+   # sessions.values.yaml
+   namespace: arbetern            # equal to orchestrator.namespace
+   ```
+
+   ```yaml
+   # deploy.local.values.yaml
+   sessions:
+     namespace: arbetern
+   ```
+
+   If you changed `sessions.podSelector` of the server chart, it must still include `app.kubernetes.io/name: arbetern-session` or `app.kubernetes.io/component: session`; the render fails otherwise.
+
+2. **Upgrade `helm-sessions`, then the server.**
+
+   ```sh
+   helm upgrade arbetern-sessions ./helm-sessions --namespace arbetern -f sessions.values.yaml
+   helm upgrade arbetern ./helm --namespace arbetern -f deploy.local.values.yaml
+   kubectl --namespace arbetern rollout status deployment/arbetern
+   ```
+
+   The first upgrade installs the fence in `arbetern` (admission rules for session objects only, NetworkPolicies that select session pods by their labels, the quota, the session ServiceAccount and the Role) and deletes `arbetern-sessions` with everything in it. It adds no label to the `arbetern` namespace and leaves the objects already in it alone. The second points the server's Jobs and its NetworkPolicy at `arbetern`.
+
+3. **Check.**
+
+   ```sh
+   kubectl get namespace arbetern-sessions                   # NotFound once it has terminated
+   kubectl get validatingadmissionpolicies                   # six arbetern-session-..., no arbetern-sessions-...
+   kubectl --namespace arbetern get resourcequota arbetern-sessions -o jsonpath='{.spec.scopes}'   # ["Terminating"]
+   kubectl auth can-i create jobs.batch --namespace arbetern --as system:serviceaccount:arbetern:arbetern
+   ```
+
+   Then mention the bot. The Job `arbetern-session-...` and its pod appear in `arbetern` (`kubectl --namespace arbetern get jobs,pods -l app.kubernetes.io/component=session`) and the answer arrives in the thread.
+
+What sharing the namespace means for everything else in it is in [The helm-sessions chart](#the-helm-sessions-chart): a Job, Secret or pod of your own is admitted as before unless it claims a session's name or labels, and a pod of yours that sets `spec.activeDeadlineSeconds` is counted by the sessions' quota.
+
+To move back, set both values to `arbetern-sessions` again and run the same two upgrades.
 
 ## Reading a session in the console
 
@@ -188,7 +240,7 @@ The opener, or the person a request runs for, can stop a running request from he
 
 ## When a session does not start
 
-Work from the outside in.
+Work from the outside in. The commands assume session pods run in `arbetern`, next to the server; with a namespace of their own, use its name (for example `arbetern-sessions`) for the Jobs, pods and events.
 
 1. **What the person saw.** "I can't start another session right now" is a limit (`SESSIONS_MAX_OPEN` or `SESSIONS_MAX_PER_PERSON`). "I couldn't start a session for this" followed by a detail is a start failure; the detail is the cluster's own message with addresses removed.
 2. **The session's page.** `Runner` empty: the Job was never created. Look at the detail and at the server log.
@@ -202,7 +254,7 @@ Work from the outside in.
 4. **Is the server allowed to create Jobs?**
 
    ```sh
-   kubectl auth can-i create jobs.batch --namespace arbetern-sessions \
+   kubectl auth can-i create jobs.batch --namespace arbetern \
      --as system:serviceaccount:arbetern:arbetern
    ```
 
@@ -211,17 +263,17 @@ Work from the outside in.
 6. **Is there a Job without a pod?**
 
    ```sh
-   kubectl --namespace arbetern-sessions get jobs,pods
-   kubectl --namespace arbetern-sessions describe job arbetern-session-<id>
-   kubectl --namespace arbetern-sessions get events --sort-by=.lastTimestamp
+   kubectl --namespace arbetern get jobs,pods -l app.kubernetes.io/component=session
+   kubectl --namespace arbetern describe job arbetern-session-<id>
+   kubectl --namespace arbetern get events --sort-by=.lastTimestamp
    ```
 
-   `exceeded quota` is the ResourceQuota. `forbidden: pods in this namespace are created only by the Job controller` means `jobControllerUser` does not match your cluster.
+   `exceeded quota` is the ResourceQuota. A refusal saying that pods are created only by the Job controller means `jobControllerUser` does not match your cluster.
 7. **Is the pod pending?** `ImagePullBackOff`: the nodes cannot pull the session image, or the digest is wrong. `Pending` with no node: nothing fits the size's requests, or the `nodeSelector` matches no node. A pending pod keeps its session for the start deadline plus the start grace.
 8. **Is the pod running but not checked in?**
 
    ```sh
-   kubectl --namespace arbetern-sessions logs job/arbetern-session-<id>
+   kubectl --namespace arbetern logs job/arbetern-session-<id>
    ```
 
    `ARBETERN_GATEWAY_URL is not set` or a connection error means the pod cannot reach the gateway: check `sessions.gateway.url`, the egress NetworkPolicy's `orchestrator.podSelector` and `gatewayPort`, and the server's NetworkPolicy. An `unauthorized` answer means the session had already ended when the pod arrived.

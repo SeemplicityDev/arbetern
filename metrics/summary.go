@@ -56,7 +56,7 @@ type Summary struct {
 	// retained month with activity in the window, which is exact for the
 	// common full-window cases and generous for a sub-month one.
 	Turns     TurnRow    `json:"turns"`
-	ByLabel   []TurnRow  `json:"by_agent"`
+	ByLabel   []TurnRow  `json:"by_label"`
 	BySource  []TurnRow  `json:"by_source"`
 	ByModel   []TurnRow  `json:"by_model"`
 	ByOutcome []CountRow `json:"by_outcome"`

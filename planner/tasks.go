@@ -11,18 +11,22 @@ import (
 	"github.com/justmike1/arbetern/internal/text"
 )
 
+// The planner reads few tokens per request: on a CPU every token it reads or writes costs time a person waits for.
 const (
-	maxPromptChars   = 2000
-	maxBriefChars    = 500
-	maxRewriteChars  = 800
-	maxProfileChars  = 1200
-	maxSkills        = 4
-	rewriteInputMax  = 2000
-	turnQuestionMax  = 800
-	turnAnswerMax    = 600
-	planMaxTokens    = 1500
-	rewriteMaxTokens = 400
-	profileMaxTokens = 900
+	maxPromptChars  = 400
+	maxProfileChars = 1200
+	maxSkills       = 4
+	requestViewMax  = 1200
+	threadViewMax   = 500
+	recentViewMax   = 3
+	followUpMax     = 1000
+	lastExchangeMax = 300
+	profileTurnsMax = 20
+	turnQuestionMax = 160
+
+	planMaxTokens    = 300
+	rewriteMaxTokens = 160
+	profileMaxTokens = 600
 )
 
 // Option is one choice the planner may pick, with the description it picks by.
@@ -31,7 +35,7 @@ type Option struct {
 	Description string
 }
 
-// Catalog lists everything the planner may pick from for one request.
+// Catalog lists everything the planner may pick from for one request; a list left empty is not offered.
 type Catalog struct {
 	Skills     []Option
 	ToolGroups []Option
@@ -39,19 +43,17 @@ type Catalog struct {
 	Sizes      []Option
 }
 
-// PlanInput is one request with the history that shapes it; Recent holds earlier requests, newest last.
+// PlanInput is one request with the context that resolves it; Recent holds earlier requests, newest last.
 type PlanInput struct {
 	Request string
 	Thread  string
-	Profile string
 	Recent  []string
 	Catalog Catalog
 }
 
-// Plan is the planner's answer; every id in it comes from the catalogue it was given.
+// Plan is the planner's answer; Prompt is empty when the request stands on its own, and every id comes from the catalogue.
 type Plan struct {
 	Prompt     string
-	Brief      string
 	Skills     []string
 	ToolGroups []string
 	Model      string
@@ -62,17 +64,15 @@ type Plan struct {
 type RewriteInput struct {
 	Request      string
 	LastExchange string
-	Profile      string
 }
 
-// Turn is one finished question and answer.
+// Turn is one earlier request of a person.
 type Turn struct {
 	At       time.Time
 	Question string
-	Answer   string
 }
 
-// ProfileInput is a person's current profile and the turns to fold into it.
+// ProfileInput is a person's current profile and the requests to fold into it.
 type ProfileInput struct {
 	Current string
 	Turns   []Turn
@@ -80,25 +80,27 @@ type ProfileInput struct {
 
 type planAnswer struct {
 	Prompt     string   `json:"prompt"`
-	Brief      string   `json:"brief"`
 	Skills     []string `json:"skills"`
 	ToolGroups []string `json:"tool_groups"`
 	Model      string   `json:"model"`
 	Size       string   `json:"size"`
 }
 
-// Plan rewrites a request, writes the brief and picks skills, tool groups, model tier and size from the catalogue.
+// Plan resolves a request's references and picks skills, tool groups, model tier and size from the catalogue.
 func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Stats, error) {
 	if !c.Enabled() {
 		return Plan{}, Stats{}, ErrDisabled
 	}
-	request, budget, err := checkRequest(in.Request, c.cfg.MaxInputChars)
-	if err != nil {
-		return Plan{}, Stats{}, err
+	request := clean(in.Request)
+	if request == "" {
+		return Plan{}, Stats{}, fmt.Errorf("%w: empty request", ErrInvalid)
 	}
-	thread, profile := clean(in.Thread), clean(in.Profile)
-	recent := lines(in.Recent)
-	fit(budget, &thread, &recent, &profile)
+	label := "request"
+	view := text.TruncatePlain(request, requestViewMax)
+	cut := view != request
+	if cut {
+		label = "request, cut"
+	}
 	catalog := in.Catalog.normalized()
 
 	var answer planAnswer
@@ -107,8 +109,8 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Stats, error) {
 		timeout:   c.cfg.PlanTimeout,
 		wait:      true,
 		system:    planSystem(catalog),
-		user:      block("profile", profile) + block("recent requests", bullets(recent)) + block("thread", thread) + block("request", request),
-		format:    planFormat(catalog),
+		user:      block("earlier requests", bullets(newest(in.Recent))) + block("thread", tailLines(clean(in.Thread), threadViewMax)) + block(label, view),
+		grammar:   planGrammar(catalog),
 		maxTokens: planMaxTokens,
 	}, &answer)
 	if err != nil {
@@ -116,33 +118,33 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Stats, error) {
 	}
 	plan := Plan{
 		Prompt:     capRunes(clean(answer.Prompt), maxPromptChars),
-		Brief:      capRunes(clean(answer.Brief), maxBriefChars),
 		Skills:     known(answer.Skills, catalog.Skills),
 		ToolGroups: known(answer.ToolGroups, catalog.ToolGroups),
 		Model:      first(known([]string{answer.Model}, catalog.Models)),
 		Size:       first(known([]string{answer.Size}, catalog.Sizes)),
 	}
+	// A rewrite of half a request would read as the whole of it.
+	if cut {
+		plan.Prompt = ""
+	}
 	if len(plan.Skills) > maxSkills {
 		plan.Skills = plan.Skills[:maxSkills]
-	}
-	if plan.Prompt == "" {
-		return Plan{}, st, fmt.Errorf("%w: empty prompt", ErrInvalid)
 	}
 	return plan, st, nil
 }
 
-// Rewrite clarifies a follow-up in a running session; it fails at once with ErrBusy when no slot is free.
+// Rewrite resolves what a follow-up refers to, or returns "" when it stands on its own; it fails at once with ErrBusy when no slot is free.
 func (c *Client) Rewrite(ctx context.Context, in RewriteInput) (string, Stats, error) {
 	if !c.Enabled() {
 		return "", Stats{}, ErrDisabled
 	}
-	request, budget, err := checkRequest(in.Request, min(c.cfg.MaxInputChars, rewriteInputMax))
-	if err != nil {
-		return "", Stats{}, err
+	request := clean(in.Request)
+	switch {
+	case request == "":
+		return "", Stats{}, fmt.Errorf("%w: empty request", ErrInvalid)
+	case len(request) > followUpMax:
+		return "", Stats{}, fmt.Errorf("%w: follow-up of %d bytes is above the cap of %d", ErrInvalid, len(request), followUpMax)
 	}
-	last, profile := clean(in.LastExchange), clean(in.Profile)
-	var none []string
-	fit(budget, &last, &none, &profile)
 
 	var answer struct {
 		Prompt string `json:"prompt"`
@@ -151,21 +153,17 @@ func (c *Client) Rewrite(ctx context.Context, in RewriteInput) (string, Stats, e
 		kind:      "rewrite",
 		timeout:   c.cfg.RewriteTimeout,
 		system:    rewriteSystem,
-		user:      block("profile", profile) + block("last exchange", last) + block("message", request),
-		format:    responseFormat("rewrite", []property{{"prompt", stringSchema(1, maxRewriteChars)}}),
+		user:      block("last exchange", text.Truncate(clean(in.LastExchange), lastExchangeMax)) + block("message", request),
+		grammar:   grammar([]field{{"prompt", stringRule(0, maxPromptChars)}}),
 		maxTokens: rewriteMaxTokens,
 	}, &answer)
 	if err != nil {
 		return "", st, err
 	}
-	prompt := capRunes(clean(answer.Prompt), maxRewriteChars)
-	if prompt == "" {
-		return "", st, fmt.Errorf("%w: empty prompt", ErrInvalid)
-	}
-	return prompt, st, nil
+	return capRunes(clean(answer.Prompt), maxPromptChars), st, nil
 }
 
-// Profile folds turns into a person's compact profile of at most 1200 characters.
+// Profile folds a person's newest requests into their profile of at most 1200 characters; it runs only while no plan or rewrite needs the planner.
 func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Stats, error) {
 	if !c.Enabled() {
 		return "", Stats{}, ErrDisabled
@@ -174,21 +172,19 @@ func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Stats, e
 	if len(turns) == 0 {
 		return "", Stats{}, fmt.Errorf("%w: no turns", ErrInvalid)
 	}
-	current := clean(in.Current)
-	var none string
-	fit(c.cfg.MaxInputChars, &none, &turns, &current)
 
 	var answer struct {
 		Profile string `json:"profile"`
 	}
 	st, err := c.run(ctx, call{
-		kind:      "profile",
-		timeout:   c.cfg.ProfileTimeout,
-		wait:      true,
-		system:    profileSystem,
-		user:      block("current profile", current) + block("turns", strings.Join(turns, "\n\n")),
-		format:    responseFormat("profile", []property{{"profile", stringSchema(1, maxProfileChars)}}),
-		maxTokens: profileMaxTokens,
+		kind:       "profile",
+		timeout:    c.cfg.ProfileTimeout,
+		wait:       true,
+		background: true,
+		system:     profileSystem,
+		user:       block("current profile", capRunes(clean(in.Current), maxProfileChars)) + block("requests, oldest first", strings.Join(turns, "\n")),
+		grammar:    grammar([]field{{"profile", stringRule(1, maxProfileChars)}}),
+		maxTokens:  profileMaxTokens,
 	}, &answer)
 	if err != nil {
 		return "", st, err
@@ -200,45 +196,35 @@ func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Stats, e
 	return profile, st, nil
 }
 
-func checkRequest(raw string, limit int) (string, int, error) {
-	request := clean(raw)
-	if request == "" {
-		return "", 0, fmt.Errorf("%w: empty request", ErrInvalid)
-	}
-	if len(request) > limit {
-		return "", 0, fmt.Errorf("%w: request of %d bytes is above the input cap of %d", ErrInvalid, len(request), limit)
-	}
-	return request, limit - len(request), nil
-}
-
-func lines(items []string) []string {
+func newest(items []string) []string {
 	var out []string
-	for _, item := range items {
-		if line := oneLine(item, recentItemMax); line != "" {
+	for i := len(items) - 1; i >= 0 && len(out) < recentViewMax; i-- {
+		if line := oneLine(items[i], recentItemMax); line != "" {
 			out = append(out, line)
 		}
 	}
+	slices.Reverse(out)
 	return out
 }
 
 func renderTurns(turns []Turn) []string {
 	sorted := slices.Clone(turns)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].At.Before(sorted[j].At) })
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].At.After(sorted[j].At) })
 	var out []string
 	for _, t := range sorted {
-		q := text.Truncate(clean(t.Question), turnQuestionMax)
+		if len(out) == profileTurnsMax {
+			break
+		}
+		q := oneLine(t.Question, turnQuestionMax)
 		if q == "" {
 			continue
 		}
-		entry := "asked: " + q
 		if !t.At.IsZero() {
-			entry = "[" + t.At.UTC().Format("2006-01-02 15:04") + "] " + entry
+			q = t.At.UTC().Format("2006-01-02") + ": " + q
 		}
-		if a := text.Truncate(clean(t.Answer), turnAnswerMax); a != "" {
-			entry += "\nanswered: " + a
-		}
-		out = append(out, entry)
+		out = append(out, "- "+q)
 	}
+	slices.Reverse(out)
 	return out
 }
 

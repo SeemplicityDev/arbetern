@@ -1,7 +1,7 @@
-// Package crud provides the shared HTTP handlers for the workflows and
-// dashboards CRUD APIs: the REST list/get/delete verbs with their GitOps 403
-// gate. Per-package extras (POST /<id>/run, PATCH/PUT for workflows) are wired
-// in via Spec.Custom.
+// Package crud holds what the workflows and dashboards registries share: the
+// REST list/get/delete verbs with their GitOps 403 gate, the run_as and skills
+// rules, and moving an item to another label. Per-package extras (POST
+// /<id>/run, PATCH) are wired in via Spec.Custom.
 package crud
 
 import (
@@ -88,13 +88,8 @@ func Mount(apiMux *http.ServeMux, spec Spec) {
 	})
 }
 
-// LabelParam reads the label filter of a query, accepting its old name "agent".
-func LabelParam(q url.Values) string {
-	if v := q.Get("label"); v != "" {
-		return v
-	}
-	return q.Get("agent")
-}
+// LabelParam reads the label filter of a query.
+func LabelParam(q url.Values) string { return q.Get("label") }
 
 // ViewPath is the management-console page that renders one entity.
 func ViewPath(kind, label, id string) string {

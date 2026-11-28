@@ -47,7 +47,6 @@ type choice struct {
 	groups []string
 	tier   string
 	size   Size
-	brief  string
 }
 
 // Compile builds the harness and prompt for a new interactive session, falling back to the default harness when the planner cannot help.
@@ -60,7 +59,6 @@ func (c *Compiler) Compile(ctx context.Context, r Request) (Harness, Prompt) {
 	plan, _, err := c.planner.Plan(ctx, planner.PlanInput{
 		Request: r.Text,
 		Thread:  r.Thread,
-		Profile: r.Profile,
 		Recent:  r.Recent,
 		Catalog: c.catalog(skills, tools),
 	})
@@ -69,13 +67,13 @@ func (c *Compiler) Compile(ctx context.Context, r Request) (Harness, Prompt) {
 		h.Notes = append(h.Notes, fallbackNote(err))
 		return h, verbatim(r.Text)
 	}
-	picked := choice{skills: plan.Skills, groups: plan.ToolGroups, tier: plan.Model, size: Size(plan.Size), brief: plan.Brief}
+	picked := choice{skills: plan.Skills, groups: plan.ToolGroups, tier: plan.Model, size: Size(plan.Size)}
 	return c.assemble(r, tools, skills, picked, SourcePlanner), rewritten(plan.Prompt, r.Text)
 }
 
-// FollowUp rewrites a message in a running session; on any planner error the person's words go through unchanged.
+// FollowUp rewrites a message in a running session; on any planner error, or when the message stands on its own, the person's words go through unchanged.
 func (c *Compiler) FollowUp(ctx context.Context, r Request, lastExchange string) Prompt {
-	text, _, err := c.planner.Rewrite(ctx, planner.RewriteInput{Request: r.Text, LastExchange: lastExchange, Profile: r.Profile})
+	text, _, err := c.planner.Rewrite(ctx, planner.RewriteInput{Request: r.Text, LastExchange: lastExchange})
 	if err != nil {
 		return verbatim(r.Text)
 	}
@@ -92,7 +90,7 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, 
 	h := Harness{
 		Instructions: r.Instructions,
 		Context:      contextSection(r),
-		Brief:        briefSection(ch.brief),
+		Brief:        briefSection(r.Profile),
 		Tools:        toolNames(c.offered(tools, ch.groups)),
 		Model:        c.model(ch.tier),
 		Size:         Light,
@@ -163,7 +161,7 @@ func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
 	names := map[string][]string{}
 	var order []string
 	for _, t := range tools {
-		if slices.Contains(alwaysOffered, t.Integration) {
+		if !c.narrow || slices.Contains(alwaysOffered, t.Integration) {
 			continue
 		}
 		if _, ok := names[t.Integration]; !ok {
@@ -176,7 +174,7 @@ func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
 	}
 	tiers := []struct{ id, model, desc string }{
 		{tierFast, c.models.Fast, "a greeting or one quick lookup"},
-		{tierGeneral, c.models.General, "a task with a few steps: a summary, an explanation, a draft, a report from one source"},
+		{tierGeneral, c.models.General, "a task with a few steps, such as a summary, a draft or a report from one source"},
 		{tierCode, c.models.Code, "reading, reviewing or changing source code, pull requests, builds or tests"},
 		{tierHeavy, c.models.Heavy, "an open-ended investigation that correlates several systems"},
 	}

@@ -56,7 +56,7 @@ function paintRecent(sum) {
     evs.map(e => `<tr>
       ${timeCellHtml(e.at)}
       <td>${who(e)}</td>
-      <td>${labelChip(e.agent)}</td>
+      <td>${labelChip(e.label)}</td>
       <td>${sourceTagHtml(e.source)}</td>
       <td class="n">${tok(e.total_tokens)}</td>
       <td class="n cost">${money4(e.cost_usd)}</td>
@@ -108,10 +108,9 @@ function fleetRows(d) {
     rows.push(fleetRow('/ui/mcp', 'Connectors', sub, `${enabled} / ${list.length}`, failing ? 'bad' : !list.length ? 'off' : tools ? '' : 'warn'));
   }
   if (d.skills) {
-    const stored = d.skills.filter(s => s.kind !== 'builtin');
-    const waiting = stored.filter(s => (s.legacy_agents || []).length && !(s.audience || []).length).length;
-    const sub = [plural(d.skills.length - stored.length, 'built-in', 'built-in'), plural(stored.length, 'stored', 'stored'), waiting ? `${waiting} without an audience` : ''].filter(Boolean).join(' · ');
-    rows.push(fleetRow('/ui/skills', 'Skills', sub, fmtInt(d.skills.length), waiting ? 'warn' : d.skills.length ? '' : 'off'));
+    const stored = d.skills.filter(s => s.kind !== 'builtin').length;
+    const sub = `${plural(d.skills.length - stored, 'built-in', 'built-in')} · ${plural(stored, 'stored', 'stored')}`;
+    rows.push(fleetRow('/ui/skills', 'Skills', sub, fmtInt(d.skills.length), d.skills.length ? '' : 'off'));
   }
   if (d.workflows) {
     const total = d.workflows.length;

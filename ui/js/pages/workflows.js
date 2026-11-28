@@ -209,6 +209,13 @@ function paintDetail() {
   });
 }
 
+async function movedHtml(id) {
+  const list = await api.settle(api.get('/api/workflows'));
+  const found = (list.data || []).filter(w => w.id === id);
+  const url = found.length === 1 ? itemPath('workflow', found[0].label, id) : '';
+  return url ? `<div class="empty tall error-note"><strong>This workflow is under the label ${escapeHtml(found[0].label)} now.</strong><span><a href="${url}">Open it there</a></span></div>` : '';
+}
+
 async function loadDetail(ctx, quiet) {
   const { label, id } = ctx.params;
   clearTimeout(view.timer);
@@ -216,8 +223,10 @@ async function loadDetail(ctx, quiet) {
   if (!ctx.alive()) return;
   if (item.error) {
     if (!(quiet && view.item)) {
+      const moved = item.error.status === 404 ? await movedHtml(id) : '';
+      if (!ctx.alive()) return;
       ctx.root.innerHTML = `<div class="page-head"><div><div class="crumbs"><a href="/ui/workflows">Workflows</a></div><h1 class="page-title">Workflow</h1></div></div>`
-        + errorHtml(item.error, item.error.status === 404 ? 'There is no such workflow.' : 'The workflow could not be read.');
+        + (moved || errorHtml(item.error, item.error.status === 404 ? 'There is no such workflow.' : 'The workflow could not be read.'));
       return;
     }
   } else {
@@ -259,6 +268,7 @@ async function editForm() {
     subtitle: w.name || w.id,
     saveLabel: 'Save changes',
     html: formField('Name', `<input class="form-input" id="wfd-name" maxlength="120" value="${escapeHtml(w.name || '')}">`)
+      + formField('Label', `<input class="form-input" id="wfd-label" maxlength="63" value="${escapeHtml(w.label || '')}" autocapitalize="off" spellcheck="false">`, 'Lowercase letters, digits and hyphens. A new label moves the workflow to a new address with its run history and schedule; with Runs as empty, it then runs as the new label.')
       + formField('Description', `<input class="form-input" id="wfd-desc" value="${escapeHtml(w.description || '')}">`)
       + '<div class="form-grid2">'
       + formField('Trigger', `<select class="form-input" id="wfd-trigger">${TRIGGERS.map(t => `<option value="${t}"${(trig.type || 'schedule') === t ? ' selected' : ''}>${t}</option>`).join('')}</select>`)
@@ -274,6 +284,7 @@ async function editForm() {
     onSave: async () => {
       const body = {
         name: formValue('wfd-name'),
+        label: formValue('wfd-label'),
         description: byId('wfd-desc').value,
         enabled: byId('wfd-enabled').checked,
         trigger: { type: formValue('wfd-trigger'), ref: formValue('wfd-ref') },
@@ -283,6 +294,7 @@ async function editForm() {
       const cron = formValue('wfd-cron');
       if (cron) body.cron = cron;
       if (!body.name) throw new Error('Name is required.');
+      if (!body.label) throw new Error('Label is required.');
       const active = document.querySelector('.wfd-mode.active');
       if (active && active.dataset.value === 'tasks') {
         syncTasks();
@@ -296,8 +308,14 @@ async function editForm() {
         body.tasks = [];
         if (!body.prompt.trim()) throw new Error('Prompt is required in monoflow mode.');
       }
-      view.item = await api.patch(itemApi('workflow', w.label, w.id), body);
-      if (ctx.alive()) paintDetail();
+      const saved = await api.patch(itemApi('workflow', w.label, w.id), body);
+      if (!ctx.alive()) return;
+      if (saved.label !== w.label) {
+        ctx.go(itemPath('workflow', saved.label, saved.id) || '/ui/workflows');
+        return;
+      }
+      view.item = saved;
+      paintDetail();
     },
   });
 }

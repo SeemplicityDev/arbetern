@@ -44,7 +44,7 @@ const (
 type Event struct {
 	At time.Time `json:"at"`
 	// Label is the label of the workflow or dashboard that ran, else the kind of session.
-	Label              string        `json:"agent"`
+	Label              string        `json:"label"`
 	Source             origin.Source `json:"source"`
 	UserID             string        `json:"user_id,omitempty"`
 	WorkflowID         string        `json:"workflow_id,omitempty"`
@@ -87,7 +87,7 @@ func (c *Counts) add(e Event) {
 
 // wfCounts is a per-workflow tally carrying display metadata.
 type wfCounts struct {
-	Label  string `json:"agent"`
+	Label  string `json:"label"`
 	Name   string `json:"name"`
 	Counts        // embedded; flattened in JSON
 }
@@ -97,7 +97,7 @@ type monthData struct {
 	Month     string               `json:"month"`
 	Totals    Counts               `json:"totals"`
 	Days      map[string]*Counts   `json:"days"`
-	Labels    map[string]*Counts   `json:"agents"`
+	Labels    map[string]*Counts   `json:"labels"`
 	Models    map[string]*Counts   `json:"models"`
 	Sources   map[string]*Counts   `json:"sources"`
 	Users     map[string]*Counts   `json:"users"`
@@ -436,7 +436,7 @@ func (s *Store) StartRefresh(ctx context.Context, interval time.Duration) {
 type Row struct {
 	Key    string `json:"key"`
 	Name   string `json:"name,omitempty"`
-	Label  string `json:"agent,omitempty"`
+	Label  string `json:"label,omitempty"`
 	Counts Counts `json:"counts"`
 }
 
@@ -445,7 +445,7 @@ type Summary struct {
 	Days       int         `json:"days"`
 	Since      string      `json:"since"`
 	Totals     Counts      `json:"totals"`
-	ByLabel    []Row       `json:"by_agent"`
+	ByLabel    []Row       `json:"by_label"`
 	ByModel    []Row       `json:"by_model"`
 	BySource   []Row       `json:"by_source"`
 	ByUser     []Row       `json:"by_user"`

@@ -24,7 +24,7 @@ type AutomatedPR struct {
 	URL    string `json:"url"`
 	Draft  bool   `json:"draft"`
 	// Label is the label a workflow pull request's marker carries, where it carries one.
-	Label     string        `json:"agent,omitempty"`
+	Label     string        `json:"label,omitempty"`
 	Source    origin.Source `json:"source,omitempty"`
 	Origin    *Origin       `json:"origin,omitempty"`
 	Comments  int           `json:"comments"`

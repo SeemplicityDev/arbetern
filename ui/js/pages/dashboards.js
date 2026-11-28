@@ -265,6 +265,13 @@ function pollMs(d) {
   return d.kind === 'prompt' && !isTemplate(d) && !(d.markdown && d.markdown.trim()) && !d.last_error ? 5000 : 15000;
 }
 
+async function movedHtml(id) {
+  const list = await api.settle(api.get('/api/dashboards'));
+  const found = (list.data || []).filter(d => d.id === id);
+  const url = found.length === 1 ? itemPath('dashboard', found[0].label, id) : '';
+  return url ? `<div class="empty tall error-note"><strong>This dashboard is under the label ${escapeHtml(found[0].label)} now.</strong><span><a href="${url}">Open it there</a></span></div>` : '';
+}
+
 async function loadDetail(ctx, quiet) {
   const { label, id } = ctx.params;
   clearTimeout(view.timer);
@@ -272,8 +279,10 @@ async function loadDetail(ctx, quiet) {
   if (!ctx.alive()) return;
   if (item.error) {
     if (!(quiet && view.item)) {
+      const moved = item.error.status === 404 ? await movedHtml(id) : '';
+      if (!ctx.alive()) return;
       ctx.root.innerHTML = `<div class="page-head"><div><div class="crumbs"><a href="/ui/dashboards">Dashboards</a></div><h1 class="page-title">Dashboard</h1></div></div>`
-        + errorHtml(item.error, item.error.status === 404 ? 'There is no such dashboard.' : 'The dashboard could not be read.');
+        + (moved || errorHtml(item.error, item.error.status === 404 ? 'There is no such dashboard.' : 'The dashboard could not be read.'));
       return;
     }
   } else {
@@ -287,18 +296,47 @@ async function loadDetail(ctx, quiet) {
 async function editForm() {
   const d = view.item;
   const ctx = view.ctx;
-  const skills = await api.settle(api.cached('/api/skills', 10000));
+  const isInstance = !!d.template_id;
+  const ownRun = d.kind === 'prompt' && !isInstance;
+  const [skills, tmpl] = await Promise.all([
+    ownRun ? api.settle(api.cached('/api/skills', 10000)) : null,
+    isInstance ? api.settle(api.get(itemApi('dashboard', d.label, d.template_id))) : null,
+  ]);
   if (!ctx.alive()) return;
+  if (tmpl && !tmpl.error) {
+    openForm({
+      title: 'Edit dashboard',
+      subtitle: d.name || d.id,
+      readOnly: true,
+      html: `<div class="form-hint">This report is rendered from the template <strong>${escapeHtml(tmpl.data.name || d.template_id)}</strong> and takes its label, service and skills from it: a new label on the template moves this report with it.</div>`,
+    });
+    return;
+  }
   openForm({
     title: 'Edit dashboard',
     subtitle: d.name || d.id,
     saveLabel: 'Save changes',
-    html: formField('Runs as', `<input class="form-input" id="dd-run-as" value="${escapeHtml(d.run_as || '')}" placeholder="${escapeHtml(d.label || '')}" autocapitalize="off" spellcheck="false">`, 'The service principal its refreshes act as; it must exist under <code>services</code> in the access policy. Empty runs it as its label.')
-      + formField('Pinned skills', skillPickerHtml('dd-skills', skills.data, d.skills || []), 'Given to every render on top of what the planner picks.')
+    html: formField('Label', `<input class="form-input" id="dd-label" maxlength="63" value="${escapeHtml(d.label || '')}" autocapitalize="off" spellcheck="false">`, `Lowercase letters, digits and hyphens. A new label moves the dashboard${ownRun ? ', and every report rendered from it,' : ''} to a new address with its data.`)
+      + (ownRun
+        ? formField('Runs as', `<input class="form-input" id="dd-run-as" value="${escapeHtml(d.run_as || '')}" placeholder="${escapeHtml(d.label || '')}" autocapitalize="off" spellcheck="false">`, 'The service principal its refreshes act as; it must exist under <code>services</code> in the access policy. Empty runs it as its label.')
+          + formField('Pinned skills', skillPickerHtml('dd-skills', skills.data, d.skills || []), 'Given to every render on top of what the planner picks.')
+        : '')
       + '<div class="form-hint">Sources, prompt and interval are changed by asking the assistant, or in the GitOps repository.</div>',
     onSave: async () => {
-      view.item = await api.patch(itemApi('dashboard', d.label, d.id), { run_as: formValue('dd-run-as'), skills: pickedSkills('dd-skills') });
-      if (ctx.alive()) paintDetail();
+      const body = { label: formValue('dd-label') };
+      if (!body.label) throw new Error('Label is required.');
+      if (ownRun) {
+        body.run_as = formValue('dd-run-as');
+        body.skills = pickedSkills('dd-skills');
+      }
+      const saved = await api.patch(itemApi('dashboard', d.label, d.id), body);
+      if (!ctx.alive()) return;
+      if (saved.label !== d.label) {
+        ctx.go(itemPath('dashboard', saved.label, saved.id) || '/ui/dashboards');
+        return;
+      }
+      view.item = saved;
+      paintDetail();
     },
   });
 }

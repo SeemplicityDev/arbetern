@@ -53,30 +53,12 @@ type Skill struct {
 	Instructions string   `json:"instructions"`
 	Audience     []string `json:"audience,omitempty"`
 	Integrations []string `json:"integrations,omitempty"`
-	// LegacyAgents is what a document written before audiences still carries; nothing sets it.
-	LegacyAgents []string `json:"legacy_agents,omitempty"`
 	Enabled      bool     `json:"enabled"`
 	Kind         string   `json:"kind"`
 	Source       string   `json:"source,omitempty"`
 	CreatedBy    string   `json:"created_by,omitempty"`
 	CreatedAt    string   `json:"created_at,omitempty"`
 	UpdatedAt    string   `json:"updated_at,omitempty"`
-}
-
-// UnmarshalJSON also reads the list from its former name, agents.
-func (s *Skill) UnmarshalJSON(raw []byte) error {
-	type plain Skill
-	doc := struct {
-		*plain
-		Agents []string `json:"agents"`
-	}{plain: (*plain)(s)}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return err
-	}
-	if len(s.LegacyAgents) == 0 {
-		s.LegacyAgents = doc.Agents
-	}
-	return nil
 }
 
 // Patch carries the fields a PATCH request may change; nil means unchanged.
@@ -208,7 +190,7 @@ func (r *Registry) Get(id string) (*Skill, bool) {
 	return s, true
 }
 
-// Create validates and stores a new skill; the ID, kind, timestamps and legacy fields of in are ignored.
+// Create validates and stores a new skill; the ID, kind and timestamps of in are ignored.
 func (r *Registry) Create(ctx context.Context, in Skill) (*Skill, error) {
 	s := Skill{
 		Name:         strings.TrimSpace(in.Name),
@@ -302,7 +284,7 @@ func (r *Registry) ProjectInstructions(ids []string) []string {
 	}
 	var open []*Skill
 	r.docs.Range(func(_ string, s *Skill) {
-		if s.Enabled && len(s.LegacyAgents) == 0 && len(s.Audience) == 0 && !slices.Contains(ids, s.ID) {
+		if s.Enabled && len(s.Audience) == 0 && !slices.Contains(ids, s.ID) {
 			open = append(open, s)
 		}
 	})
@@ -455,8 +437,7 @@ func Builtin() []Entry {
 func (r *Registry) Catalog() []Entry {
 	var stored []Entry
 	r.docs.Range(func(_ string, s *Skill) {
-		// A skill written for named agents has no audience yet; listing it would open it to everyone.
-		if !s.Enabled || (len(s.LegacyAgents) > 0 && len(s.Audience) == 0) {
+		if !s.Enabled {
 			return
 		}
 		stored = append(stored, Entry{
