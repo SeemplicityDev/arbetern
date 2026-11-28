@@ -1,0 +1,330 @@
+// Package entry turns a Slack mention or a console request into a session and relays what the session answers.
+package entry
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	slacklib "github.com/slack-go/slack"
+
+	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/harness"
+	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/safego"
+	"github.com/justmike1/arbetern/sessions"
+)
+
+// Slack is what the entry needs from the Slack API.
+type Slack interface {
+	PostMessageInThread(channelID, threadTS, text string) (string, error)
+	PostMessageBlocks(channelID, threadTS, text string, blocks []json.RawMessage) (string, error)
+	UpdateMessage(channelID, ts, text string) error
+	DeleteMessage(channelID, ts string) error
+	PostEphemeral(channelID, userID, text string) error
+	FetchThreadReplies(channelID, threadTS string, limit int) ([]slacklib.Message, error)
+	AddReaction(channelID, ts, name string) error
+}
+
+// Access is the part of the access engine the entry asks.
+type Access interface {
+	Principal(ctx context.Context, slackID string) (access.Principal, error)
+	MayUse(ctx context.Context, p access.Principal) access.Decision
+	Grant(ctx context.Context, p access.Principal) access.Grant
+	Authorize(ctx context.Context, p access.Principal, r access.Request) access.Decision
+}
+
+// Compiler builds harnesses; *harness.Compiler is one.
+type Compiler interface {
+	Compile(ctx context.Context, r harness.Request) (harness.Harness, harness.Prompt)
+	FollowUp(ctx context.Context, r harness.Request, lastExchange string) harness.Prompt
+	Static(r harness.Request) (harness.Harness, harness.Prompt)
+}
+
+// Catalog lists what this deployment can offer a session.
+type Catalog interface {
+	Tools() []harness.Tool
+	Skills() []harness.Skill
+	Instructions(dest origin.Source) string
+}
+
+// Memory is what arbetern remembers about a person between sessions.
+type Memory interface {
+	Recall(ctx context.Context, userID, question string) (profile string, recent []string)
+	Profile(ctx context.Context, userID string) string
+	Remember(ctx context.Context, userID, channelID, question, answer string)
+}
+
+// Options wires an Entry.
+type Options struct {
+	BotUserID   string
+	Slack       Slack
+	Sessions    *sessions.Controller
+	Access      Access
+	Compiler    Compiler
+	Catalog     Catalog
+	Memory      Memory
+	Person      func(ctx context.Context, slackID string) harness.Person
+	CompileWait time.Duration
+	RewriteWait time.Duration
+}
+
+// Entry opens sessions for people and feeds their follow-ups to the session of the thread.
+type Entry struct {
+	o Options
+
+	mu       sync.Mutex
+	progress map[string]progressState
+}
+
+// New returns an entry and registers its hooks for thread and console sessions.
+func New(o Options) *Entry {
+	if o.CompileWait <= 0 {
+		o.CompileWait = 60 * time.Second
+	}
+	if o.RewriteWait <= 0 {
+		o.RewriteWait = 4 * time.Second
+	}
+	e := &Entry{o: o, progress: map[string]progressState{}}
+	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Git: e.gitScope})
+	// A console session's confirmations are shown by the console itself, which lists what is pending.
+	o.Sessions.Register(sessions.KindConsole, sessions.Hooks{Event: e.rememberTurn, Git: e.gitScope, Ask: func(context.Context, *sessions.Session, sessions.Confirmation) {}})
+	return e
+}
+
+func logf(format string, a ...any) { log.Printf("[entry] "+format, a...) }
+
+// Ask is one request from a person: where it came from, who asked, and their words.
+type Ask struct {
+	Kind      sessions.Kind
+	Source    origin.Source
+	Key       string
+	PromptKey string
+	Speaker   access.Principal
+	Text      string
+	Channel   string
+	ThreadTS  string
+	MessageTS string
+	Title     string
+}
+
+// Outcome says what happened to a request.
+type Outcome struct {
+	Session *sessions.Session
+	Opened  bool
+	Queued  bool
+	Busy    bool
+}
+
+var errDenied = errors.New("not allowed")
+
+// Submit routes a request to the session that holds its key, or opens one. It returns once the request is stored.
+func (e *Entry) Submit(ctx context.Context, a Ask) (Outcome, error) {
+	if d := e.o.Access.MayUse(ctx, a.Speaker); !d.Allow {
+		return Outcome{}, fmt.Errorf("%w: %s", errDenied, d.Reason)
+	}
+	grant := e.o.Access.Grant(ctx, a.Speaker)
+	s, err := e.o.Sessions.Find(ctx, a.Key)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if s != nil && s.Opener.ID != a.Speaker.ID && !grant.Covers(s.Used) {
+		a.Key += "#" + a.Speaker.ID
+		if s, err = e.o.Sessions.Find(ctx, a.Key); err != nil {
+			return Outcome{}, err
+		}
+	}
+	if s != nil {
+		out, err := e.followUp(ctx, s, a, grant)
+		if !errors.Is(err, sessions.ErrClosed) {
+			return out, err
+		}
+	}
+	return e.open(ctx, a, grant)
+}
+
+func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.Request {
+	r := harness.Request{
+		Dest: a.Source, Grant: grant, Subjects: subjects(a.Speaker), Text: a.Text, Now: time.Now(),
+		Person:       harness.Person{ID: a.Speaker.ID, Name: a.Speaker.Name, Email: a.Speaker.Email},
+		Instructions: e.o.Catalog.Instructions(a.Source), Tools: e.o.Catalog.Tools(), Skills: e.o.Catalog.Skills(),
+	}
+	if e.o.Person != nil && a.Speaker.Kind == access.Person {
+		if p := e.o.Person(ctx, a.Speaker.ID); p.ID != "" {
+			r.Person = p
+		}
+	}
+	return r
+}
+
+func subjects(p access.Principal) []string {
+	out := []string{"user:" + p.ID}
+	if p.Email != "" {
+		email := strings.ToLower(p.Email)
+		out = append(out, "email:"+email)
+		if _, domain, ok := strings.Cut(email, "@"); ok {
+			out = append(out, "domain:"+domain)
+		}
+	}
+	for _, g := range p.Groups {
+		out = append(out, "group:"+g)
+	}
+	if !p.External {
+		out = append(out, "*")
+	}
+	return out
+}
+
+// SessionHarness turns a compiled harness into the form a session carries.
+func SessionHarness(h harness.Harness) sessions.Harness {
+	out := sessions.Harness{
+		Instructions: h.Instructions, Context: h.Context, Brief: h.Brief, Tools: h.Tools,
+		Model: h.Model, Size: sessions.Size(h.Size), Source: h.Source, Notes: h.Notes,
+	}
+	for _, s := range h.Skills {
+		out.Skills = append(out.Skills, sessions.Skill{ID: s.ID, Name: s.Name, Description: s.Description, Body: s.Body})
+	}
+	return out
+}
+
+func (e *Entry) open(ctx context.Context, a Ask, grant access.Grant) (Outcome, error) {
+	req := e.request(ctx, a, grant)
+	h, _ := e.o.Compiler.Static(req)
+	first := SessionHarness(h)
+	prompt := sessions.Prompt{Key: a.PromptKey, Text: a.Text, Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS}
+	s, created, err := e.o.Sessions.Open(ctx, sessions.Spec{
+		Kind: a.Kind, Key: a.Key, Source: a.Source, Opener: a.Speaker, Ceiling: grant,
+		Channel: a.Channel, ThreadTS: a.ThreadTS, Title: a.Title,
+		Harness: &first, First: &prompt, HarnessWait: e.o.CompileWait,
+	})
+	if err != nil {
+		return Outcome{}, err
+	}
+	if !created {
+		return e.followUp(ctx, s, a, grant)
+	}
+	safego.Go("entry: compile harness", func() { e.compile(context.WithoutCancel(ctx), s, a, req) })
+	return Outcome{Session: s, Opened: true, Queued: true}, nil
+}
+
+// compile runs beside the pod start; whatever happens it releases the pod before the wait runs out.
+func (e *Entry) compile(ctx context.Context, s *sessions.Session, a Ask, req harness.Request) {
+	ctx, cancel := context.WithTimeout(ctx, e.o.CompileWait)
+	defer cancel()
+	if a.Channel != "" && a.ThreadTS != "" && a.ThreadTS != a.MessageTS {
+		req.Thread = e.threadSoFar(a.Channel, a.ThreadTS, a.MessageTS)
+	}
+	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
+		req.Profile, req.Recent = e.o.Memory.Recall(ctx, a.Speaker.ID, a.Text)
+	}
+	h, p := e.o.Compiler.Compile(ctx, req)
+	text := p.Text
+	if req.Thread != "" {
+		text += "\n\n" + threadHeading + "\n" + req.Thread
+	}
+	if err := e.o.Sessions.SetHarness(context.WithoutCancel(ctx), s.ID, SessionHarness(h), a.PromptKey, text); err != nil {
+		logf("session %s: attach harness: %v", s.ID, err)
+	}
+}
+
+func (e *Entry) followUp(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) (Outcome, error) {
+	prompt := sessions.Prompt{
+		Key: a.PromptKey, Text: a.Text, Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS,
+		NotBefore: time.Now().Add(e.o.RewriteWait),
+	}
+	queued, err := e.o.Sessions.Deliver(ctx, s.ID, prompt)
+	if err != nil || !queued {
+		return Outcome{Session: s}, err
+	}
+	busy := s.Turn != nil || len(s.Pending) > 0
+	safego.Go("entry: rewrite follow-up", func() { e.rewrite(context.WithoutCancel(ctx), s, a, grant) })
+	return Outcome{Session: s, Queued: true, Busy: busy}, nil
+}
+
+func (e *Entry) rewrite(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) {
+	ctx, cancel := context.WithTimeout(ctx, e.o.RewriteWait)
+	defer cancel()
+	req := e.request(ctx, a, grant)
+	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
+		req.Profile = e.o.Memory.Profile(ctx, a.Speaker.ID)
+	}
+	p := e.o.Compiler.FollowUp(ctx, req, e.lastExchange(ctx, s))
+	if err := e.o.Sessions.Rewrite(context.WithoutCancel(ctx), s.ID, a.PromptKey, p.Text); err != nil {
+		logf("session %s: release follow-up: %v", s.ID, err)
+	}
+}
+
+func (e *Entry) lastExchange(ctx context.Context, s *sessions.Session) string {
+	events, err := e.o.Sessions.Events(ctx, s.ID, max(0, s.Events-200))
+	if err != nil {
+		return ""
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Type == sessions.EventTurnEnded && events[i].Text != "" {
+			return clip(events[i].Text, 1500)
+		}
+	}
+	return ""
+}
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+func (e *Entry) allowed(ctx context.Context, s *sessions.Session, r access.Request) bool {
+	if !s.Ceiling.Allows(r.Integration, r.Action) {
+		return false
+	}
+	speaker := s.Speaker()
+	if !e.o.Access.Authorize(ctx, speaker, r).Allow {
+		return false
+	}
+	return speaker.ID == s.Opener.ID || e.o.Access.Authorize(ctx, s.Opener, r).Allow
+}
+
+func (e *Entry) gitScope(ctx context.Context, s *sessions.Session) sessions.GitScope {
+	req := func(a access.Action, owner, repo string) access.Request {
+		return access.Request{Integration: "github", Action: a, Resource: map[string]string{access.ResourceRepo: owner + "/" + repo}}
+	}
+	return sessions.GitScope{
+		Read: func(owner, repo string) bool { return e.allowed(ctx, s, req(access.Read, owner, repo)) },
+		Push: func(owner, repo, branch string, created bool) error {
+			if !e.allowed(ctx, s, req(access.Write, owner, repo)) {
+				return errors.New("you may not write to this repository")
+			}
+			if created {
+				return nil
+			}
+			own, err := e.o.Sessions.OwnsBranch(ctx, s.Conversation(), owner, repo, branch)
+			switch {
+			case err != nil:
+				logf("session %s: checking who created %s in %s/%s: %v", s.ID, branch, owner, repo, err)
+				return fmt.Errorf("whether %s was created in this conversation could not be checked; push again shortly", branch)
+			case !own:
+				return fmt.Errorf("%s was not created in this conversation, so this session may not push to it: push your commits to a new branch of your own and open a pull request into %s with open_pull_request", branch, branch)
+			}
+			return nil
+		},
+		Created: func(ctx context.Context, owner, repo, branch string) error {
+			return e.o.Sessions.RecordBranch(ctx, s.Conversation(), owner, repo, branch)
+		},
+	}
+}
+
+func (e *Entry) rememberTurn(ctx context.Context, s *sessions.Session, ev sessions.Event) {
+	if ev.Type != sessions.EventTurnEnded || ev.Outcome != sessions.OutcomeSucceeded || e.o.Memory == nil || s.Turn == nil {
+		return
+	}
+	if sp := s.Turn.Speaker; sp.Kind == access.Person && strings.TrimSpace(ev.Text) != "" {
+		e.o.Memory.Remember(ctx, sp.ID, s.Channel, s.Turn.Original, ev.Text)
+	}
+}

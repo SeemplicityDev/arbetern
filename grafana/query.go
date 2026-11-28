@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/sqlguard"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -244,6 +245,10 @@ func (c *Client) buildQuery(ctx context.Context, sc *scope, p *Panel, t Target, 
 	if missing := sc.missingNames(); len(missing) > 0 {
 		return nil, label, fmt.Errorf("variable(s) %s have no saved selection: Grafana computes their options when the dashboard loads. Pass explicit values in variables, e.g. {%q: \"<value>\"}", strings.Join(missing, ", "), missing[0])
 	}
+	// The saved SQL is trusted, the caller's variable values are not: check what the two make together.
+	if err := guardPanelSQL(sc.kind, q); err != nil {
+		return nil, label, err
+	}
 	q["datasource"] = map[string]any{"uid": uid, "type": typ}
 	q["intervalMs"] = interval.Milliseconds()
 	q["maxDataPoints"] = points
@@ -251,6 +256,26 @@ func (c *Client) buildQuery(ctx context.Context, sc *scope, p *Panel, t Target, 
 		q["hide"] = true
 	}
 	return q, label, nil
+}
+
+func guardPanelSQL(kind string, q map[string]any) error {
+	for _, key := range []string{"rawSql", "rawSQL"} {
+		sql := str(q, key)
+		if strings.TrimSpace(sql) == "" {
+			continue
+		}
+		var err error
+		switch kind {
+		case "clickhouse":
+			q[key], err = checkReadOnly(sql)
+		case "sql":
+			err = sqlguard.ValidateSQL(sql)
+		}
+		if err != nil {
+			return fmt.Errorf("refused: with its variables filled in, this panel's SQL is not a single read-only statement: %w", err)
+		}
+	}
+	return nil
 }
 
 var dsVarRe = regexp.MustCompile(`\$\{(\w+)(?::[^}]*)?\}|\[\[(\w+)\]\]|\$(\w+)`)

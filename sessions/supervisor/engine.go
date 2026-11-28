@@ -1,0 +1,431 @@
+package supervisor
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	engineUser      = "opencode"
+	streamConnected = "supervisor.stream.connected"
+	maxEventLine    = 32 << 20
+)
+
+type process interface {
+	Done() <-chan struct{}
+	Err() error
+	Stop(grace time.Duration)
+}
+
+type launchFunc func(cfg Config, env []string) (base, password string, proc process, err error)
+
+type osProcess struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+	err  error
+	once sync.Once
+}
+
+func (p *osProcess) Done() <-chan struct{} { return p.done }
+
+func (p *osProcess) Err() error {
+	select {
+	case <-p.done:
+		return p.err
+	default:
+		return nil
+	}
+}
+
+func (p *osProcess) Stop(grace time.Duration) {
+	p.once.Do(func() {
+		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
+		select {
+		case <-p.done:
+		case <-time.After(grace):
+		}
+		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+		<-p.done
+	})
+}
+
+func launchEngine(cfg Config, env []string) (string, string, process, error) {
+	port := cfg.Port
+	if port == 0 {
+		var err error
+		if port, err = freePort(); err != nil {
+			return "", "", nil, fmt.Errorf("pick a port: %w", err)
+		}
+	}
+	secret := make([]byte, 24)
+	if _, err := rand.Read(secret); err != nil {
+		return "", "", nil, err
+	}
+	password := hex.EncodeToString(secret)
+	args := append(slices.Clone(cfg.Engine[1:]), "serve", "--hostname", "127.0.0.1", "--port", strconv.Itoa(port))
+	cmd := exec.Command(cfg.Engine[0], args...)
+	cmd.Env = append(slices.Clone(env), "OPENCODE_SERVER_PASSWORD="+password)
+	cmd.Dir = cfg.Workspace
+	// Its own process group, so the shells the engine starts are stopped with it.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out := &lineWriter{logf: cfg.Logf, prefix: "engine: "}
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Start(); err != nil {
+		return "", "", nil, fmt.Errorf("start the engine: %w", err)
+	}
+	p := &osProcess{cmd: cmd, done: make(chan struct{})}
+	go func() {
+		p.err = cmd.Wait()
+		close(p.done)
+	}()
+	return "http://127.0.0.1:" + strconv.Itoa(port), password, p, nil
+}
+
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+type lineWriter struct {
+	logf   func(string, ...any)
+	prefix string
+	mu     sync.Mutex
+	buf    []byte
+}
+
+func (w *lineWriter) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf = append(w.buf, b...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		if line := strings.TrimSpace(string(w.buf[:i])); line != "" {
+			w.logf("%s%s", w.prefix, clip(line, 2000))
+		}
+		w.buf = w.buf[i+1:]
+	}
+	if len(w.buf) > 64<<10 {
+		w.buf = w.buf[:0]
+	}
+	return len(b), nil
+}
+
+func engineEnv(cfg Config, token string) ([]string, error) {
+	dirs := map[string]string{
+		"XDG_CONFIG_HOME": filepath.Join(cfg.Home, ".config"),
+		"XDG_DATA_HOME":   filepath.Join(cfg.Home, ".local", "share"),
+		"XDG_STATE_HOME":  filepath.Join(cfg.Home, ".local", "state"),
+		"XDG_CACHE_HOME":  filepath.Join(cfg.Home, ".cache"),
+		"TMPDIR":          filepath.Join(cfg.Home, "tmp"),
+	}
+	env := baseEnv(cfg.Home)
+	for _, name := range slices.Sorted(maps.Keys(dirs)) {
+		if err := os.MkdirAll(dirs[name], 0o700); err != nil {
+			return nil, err
+		}
+		env = append(env, name+"="+dirs[name])
+	}
+	env = append(env,
+		"NO_COLOR=1",
+		"TERM=dumb",
+		"OPENCODE_DISABLE_MODELS_FETCH=1",
+		"OPENCODE_DISABLE_AUTOUPDATE=1",
+		"OPENCODE_DISABLE_PROJECT_CONFIG=1",
+		"OPENCODE_DISABLE_CLAUDE_CODE=1",
+		"ANTHROPIC_API_KEY="+token,
+		tokenEnv+"="+token,
+	)
+	return append(env, gitEnv(cfg, token)...), nil
+}
+
+func baseEnv(home string) []string {
+	path := os.Getenv("PATH")
+	if path == "" {
+		path = "/usr/local/bin:/usr/bin:/bin"
+	}
+	return []string{"PATH=" + path, "HOME=" + home}
+}
+
+type engineEvent struct {
+	Type string    `json:"type"`
+	Data eventData `json:"data"`
+}
+
+type eventData struct {
+	SessionID string          `json:"sessionID"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Message   string          `json:"assistantMessageID"`
+	Delta     string          `json:"delta"`
+	Text      string          `json:"text"`
+	Finish    string          `json:"finish"`
+	Attempt   int             `json:"attempt"`
+	Action    string          `json:"action"`
+	Resources []string        `json:"resources"`
+	Error     json.RawMessage `json:"error"`
+}
+
+func (d eventData) errorText() string {
+	var o struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(d.Error, &o) == nil && (o.Message != "" || o.Type != "") {
+		if o.Message == "" {
+			return o.Type
+		}
+		return o.Message
+	}
+	var s string
+	_ = json.Unmarshal(d.Error, &s)
+	return s
+}
+
+type engineMessage struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Finish  string `json:"finish"`
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Error json.RawMessage `json:"error"`
+}
+
+func (m engineMessage) text() string {
+	var parts []string
+	for _, c := range m.Content {
+		if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
+			parts = append(parts, c.Text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+type engineAPI struct {
+	base     string
+	password string
+	http     *http.Client
+}
+
+func newEngineAPI(base, password string) *engineAPI {
+	return &engineAPI{base: base, password: password, http: &http.Client{Transport: directTransport()}}
+}
+
+func (a *engineAPI) call(ctx context.Context, method, path string, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.base+path, body)
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(engineUser, a.password)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("engine %s %s: HTTP %d: %s", method, path, resp.StatusCode, clip(string(raw), 300))
+	}
+	if out == nil || len(raw) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func (a *engineAPI) waitReady(ctx context.Context, proc process, limit time.Duration) error {
+	deadline := time.Now().Add(limit)
+	for {
+		err := a.call(ctx, http.MethodGet, "/api/info", nil, nil)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-proc.Done():
+			return fmt.Errorf("the engine exited before it was ready: %v", proc.Err())
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the engine was not ready after %s: %w", limit, err)
+		}
+	}
+}
+
+func (a *engineAPI) createSession(ctx context.Context, model string) (string, error) {
+	in := map[string]any{"metadata": map[string]any{"origin": "arbetern"}}
+	if model != "" {
+		in["model"] = map[string]string{"id": model, "providerID": "anthropic"}
+	}
+	var out struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := a.call(ctx, http.MethodPost, "/api/session", in, &out); err != nil {
+		return "", err
+	}
+	if out.Data.ID == "" {
+		return "", errors.New("the engine returned no session id")
+	}
+	return out.Data.ID, nil
+}
+
+func (a *engineAPI) prompt(ctx context.Context, session, id, text string) error {
+	return a.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(session)+"/prompt", map[string]string{"id": id, "text": text}, nil)
+}
+
+func (a *engineAPI) interrupt(ctx context.Context, session string) error {
+	return a.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(session)+"/interrupt", nil, nil)
+}
+
+func (a *engineAPI) active(ctx context.Context, session string) (bool, error) {
+	var out struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := a.call(ctx, http.MethodGet, "/api/session/active", nil, &out); err != nil {
+		return false, err
+	}
+	_, ok := out.Data[session]
+	return ok, nil
+}
+
+func (a *engineAPI) recent(ctx context.Context, session string) ([]engineMessage, error) {
+	var out struct {
+		Data []engineMessage `json:"data"`
+	}
+	err := a.call(ctx, http.MethodGet, "/api/session/"+url.PathEscape(session)+"/message?order=desc&limit=100", nil, &out)
+	return out.Data, err
+}
+
+func (a *engineAPI) pendingPermissions(ctx context.Context, session string) ([]eventData, error) {
+	var out struct {
+		Data []eventData `json:"data"`
+	}
+	err := a.call(ctx, http.MethodGet, "/api/session/"+url.PathEscape(session)+"/permission", nil, &out)
+	return out.Data, err
+}
+
+func (a *engineAPI) reject(ctx context.Context, session, request, message string) error {
+	path := "/api/session/" + url.PathEscape(session) + "/permission/" + url.PathEscape(request) + "/reply"
+	return a.call(ctx, http.MethodPost, path, map[string]string{"decision": "reject", "message": message}, nil)
+}
+
+func (a *engineAPI) stream(ctx context.Context, out chan<- engineEvent, logf func(string, ...any)) {
+	for ctx.Err() == nil {
+		err := a.readStream(ctx, out)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			logf("the engine's event stream broke: %v", err)
+		}
+		sleep(ctx, 300*time.Millisecond)
+	}
+}
+
+func (a *engineAPI) readStream(ctx context.Context, out chan<- engineEvent) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base+"/api/event", nil)
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(engineUser, a.password)
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	send := func(e engineEvent) bool {
+		select {
+		case out <- e:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	if !send(engineEvent{Type: streamConnected}) {
+		return nil
+	}
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), maxEventLine)
+	var data []byte
+	for sc.Scan() {
+		line := sc.Bytes()
+		switch {
+		case len(line) == 0:
+			if len(data) == 0 {
+				continue
+			}
+			var e engineEvent
+			if json.Unmarshal(data, &e) == nil && e.Type != "" && !send(e) {
+				return nil
+			}
+			data = data[:0]
+		case bytes.HasPrefix(line, []byte("data:")):
+			if len(data) > 0 {
+				data = append(data, '\n')
+			}
+			data = append(data, bytes.TrimPrefix(line[5:], []byte(" "))...)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return io.ErrUnexpectedEOF
+}
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "…"
+}

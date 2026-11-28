@@ -1,0 +1,103 @@
+nameOverride: ""
+fullnameOverride: ""
+
+# One model server holds the weights and every slot; the schema refuses any other count.
+replicas: 1
+
+image:
+  repository: ghcr.io/ggml-org/llama.cpp
+  # server-v1.1.0. llama-server renames flags between releases, so move the digest
+  # only together with a check of the args below against that image's --help.
+  digest: sha256:ce3817b50dae557848c3a5b7df6264f25b08792c9fc39d35b4e67e1d19b15b20
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+model:
+  # Docker Hub <namespace>/<name> and the digest of its GGUF weights layer
+  # (Qwen3.5 4B Q4_K_M, 2.74 GB). Fetched and checked at start.
+  repository: ai/qwen3.5
+  digest: sha256:00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4
+  alias: planner
+  cacheSize: 4Gi
+
+port: 9931
+# Tokens across all slots: each of the `parallel` slots gets contextSize / parallel.
+contextSize: 65536
+parallel: 2
+# Keep equal to resources.limits.cpu; threads beyond the CPU limit only add throttling.
+threads: 8
+extraArgs: []
+env: {}
+
+resources:
+  requests:
+    cpu: "8"
+    memory: 16Gi
+  limits:
+    cpu: "8"
+    memory: 16Gi
+
+# /health answers 503 until the weights are fetched and loaded.
+startupProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 10
+  failureThreshold: 60
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 5
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 20
+  timeoutSeconds: 5
+  failureThreshold: 6
+
+# Who may call the planner. A pod must match podSelector in a namespace matching
+# namespaceSelector; both empty would admit every pod in the cluster and is refused.
+clients:
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: arbetern
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: arbetern
+
+egress:
+  # NetworkPolicy peers that serve cluster DNS.
+  dns:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  # TCP 443 destinations for the weights fetch; the registry redirects to a CDN, so a narrow list breaks it.
+  httpsCIDRs:
+    - 0.0.0.0/0
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+terminationGracePeriodSeconds: 30
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+podLabels: {}

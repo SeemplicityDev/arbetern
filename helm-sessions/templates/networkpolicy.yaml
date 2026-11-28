@@ -1,0 +1,53 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arbetern-sessions-default-deny
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arbetern-sessions-egress
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- toYaml .Values.egress.dns | nindent 8 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.orchestrator.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.orchestrator.podSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.orchestrator.gatewayPort }}
+    {{- /* An egress rule with an empty "to" allows every destination, so the CIDR rule renders only for a non-empty list. */}}
+    {{- with .Values.egress.extraCIDRs }}
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}

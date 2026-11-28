@@ -21,7 +21,7 @@ package google
 //   - With pinned folder IDs configured, the guard IS an extra boundary: the
 //     connector refuses anything outside those folders even when the service
 //     account was separately granted access to it. Use pins when the account's
-//     shares are broader than what this agent should touch.
+//     shares are broader than what arbetern should touch.
 //
 // When exactly one root is shared, tools resolve it implicitly — the model never
 // has to name a folder. When several are shared, drive_list_folders enumerates

@@ -25,12 +25,13 @@ func (h *GeneralHandler) dashboardTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        "create_dashboard",
-				Description: "Create a recurring data dashboard owned by the current agent. The dashboard periodically fetches data from the allow-listed integration sources and persists each run for the console page of the dashboard. Use this when the user asks to 'create a dashboard', 'build me a view', or 'sync X every N minutes'. Compose one DataSource per distinct data feed the user is asking about — e.g. a Salesforce SOQL query per object, a Jira JQL search per board, a Chorus filter per engagement slice. Each source MUST be from this allow-list: " + supported + ". Give each source a short human label via its 'name' so the dashboard UI can title its section. sync_interval accepts Go duration strings like '5m', '30s', '1h'. Returns the dashboard id, short_name, and view URL which you MUST include in your reply to the user.",
+				Description: "Create a recurring data dashboard under a label. The dashboard periodically fetches data from the allow-listed integration sources and persists each run for the console page of the dashboard. Use this when the user asks to 'create a dashboard', 'build me a view', or 'sync X every N minutes'. Compose one DataSource per distinct data feed the user is asking about — e.g. a Salesforce SOQL query per object, a Jira JQL search per board, a Chorus filter per engagement slice. Each source MUST be from this allow-list: " + supported + ". Give each source a short human label via its 'name' so the dashboard UI can title its section. sync_interval accepts Go duration strings like '5m', '30s', '1h'. Returns the dashboard id, short_name, and view URL which you MUST include in your reply to the user.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
+						"label":{"type":"string","description":"Free-form grouping the dashboard is filed under (lowercase letters, digits and hyphens)."},
 						"name":{"type":"string","description":"Human title of the dashboard (e.g. 'Acme customer 360')."},
-						"short_name":{"type":"string","description":"Short slug shown on the agent card (lowercase, hyphenated, <=24 chars). E.g. 'acme-360'."},
+						"short_name":{"type":"string","description":"Short slug shown on the dashboard card (lowercase, hyphenated, <=24 chars). E.g. 'acme-360'."},
 						"description":{"type":"string","description":"One-sentence summary of what the dashboard shows."},
 						"sync_interval":{"type":"string","description":"Go duration between refreshes. Minimum 30s, maximum 24h, default 5m. Examples: '5m', '15m', '1h'."},
 						"sources":{
@@ -51,7 +52,7 @@ func (h *GeneralHandler) dashboardTools() []llm.Tool {
 							"minItems":1
 						}
 					},
-					"required":["name","short_name","sources"]
+					"required":["label","name","short_name","sources"]
 				}`),
 			},
 		},
@@ -59,16 +60,16 @@ func (h *GeneralHandler) dashboardTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        "find_dashboard",
-				Description: "Find this agent's dashboards by meaning: describe what the dashboard shows (for example 'open Jira bugs per team') and get the closest matches with their ids. Prefer it over list_dashboards when the user refers to a dashboard by content rather than by exact name or id.",
-				Parameters:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"What the dashboard shows, in a few words."}},"required":["query"]}`),
+				Description: "Find dashboards by meaning: describe what the dashboard shows (for example 'open Jira bugs per team') and get the closest matches with their labels and ids. Searches every label unless 'label' narrows it. Prefer it over list_dashboards when the user refers to a dashboard by content rather than by exact name or id.",
+				Parameters:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"What the dashboard shows, in a few words."},"label":{"type":"string","description":"Only search dashboards grouped under this label."}},"required":["query"]}`),
 			},
 		},
 		{
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        "list_dashboards",
-				Description: "List the dashboards currently owned by this agent, returning their ids, names, short names, sync intervals, and last-sync timestamps. Use this when the user asks 'what dashboards do you have', 'show me my dashboards', or before calling delete_dashboard to find the correct id.",
-				Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
+				Description: "List the dashboards, returning their labels, ids, names, short names, sync intervals, and last-sync timestamps. Covers every label unless 'label' narrows it. Use this when the user asks 'what dashboards do you have', 'show me my dashboards', or before calling delete_dashboard to find the correct id.",
+				Parameters:  json.RawMessage(`{"type":"object","properties":{"label":{"type":"string","description":"Only list dashboards grouped under this label."}}}`),
 			},
 		},
 		{
@@ -79,7 +80,8 @@ func (h *GeneralHandler) dashboardTools() []llm.Tool {
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"id":{"type":"string","description":"Dashboard id (the 16-hex segment from the view URL)."}
+						"id":{"type":"string","description":"Dashboard id (the 16-hex segment from the view URL)."},
+						"label":{"type":"string","description":"Label the dashboard is grouped under. Only needed when two labels hold the same id."}
 					},
 					"required":["id"]
 				}`),
@@ -99,6 +101,7 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 	case "find_dashboard":
 		var args struct {
 			Query string `json:"query"`
+			Label string `json:"label"`
 		}
 		if msg := unmarshalArgs(argsJSON, &args); msg != "" {
 			return msg, true
@@ -106,19 +109,20 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 		if strings.TrimSpace(args.Query) == "" {
 			return "Error: 'query' is required.", true
 		}
-		hits := h.findDashboards(ctx, args.Query)
+		hits := h.findDashboards(ctx, args.Label, args.Query)
 		if len(hits) == 0 {
-			return "No dashboard of this agent matches that description. Use list_dashboards to see them all.", true
+			return "No dashboard matches that description. Use list_dashboards to see them all.", true
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "Closest dashboards for %q:\n", args.Query)
 		for _, d := range hits {
-			fmt.Fprintf(&b, "- %s — %s (short=%s, every %s)\n  %s\n  %s\n", d.ID, d.Name, d.ShortName, d.SyncInterval, d.Description, h.appURL+d.ViewURL())
+			fmt.Fprintf(&b, "- %s — %s (label=%s, short=%s, every %s)\n  %s\n  %s\n", d.ID, d.Name, d.Label, d.ShortName, d.SyncInterval, d.Description, h.appURL+d.ViewURL())
 		}
 		return b.String(), true
 
 	case "create_dashboard":
 		var args struct {
+			Label        string                  `json:"label"`
 			Name         string                  `json:"name"`
 			ShortName    string                  `json:"short_name"`
 			Description  string                  `json:"description"`
@@ -128,8 +132,8 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 		if msg := unmarshalArgs(argsJSON, &args); msg != "" {
 			return msg, true
 		}
-		if args.Name == "" || len(args.Sources) == 0 {
-			return "Error: 'name' and at least one source are required.", true
+		if args.Label == "" || args.Name == "" || len(args.Sources) == 0 {
+			return "Error: 'label', 'name' and at least one source are required.", true
 		}
 		for _, s := range args.Sources {
 			// ValidateSource covers both unknown types and missing required args.
@@ -143,33 +147,42 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 		} else if _, err := time.ParseDuration(interval); err != nil {
 			return fmt.Sprintf("Error: invalid sync_interval %q: %v", interval, err), true
 		}
-		d, err := h.dashboards.Create(ctx, h.agentID, userID, args.Name, args.ShortName, args.Description, interval, args.Sources)
+		d, err := h.dashboards.Create(ctx, args.Label, userID, args.Name, args.ShortName, args.Description, interval, args.Sources)
 		if err != nil {
 			return fmt.Sprintf("Error creating dashboard: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] created dashboard agent=%s id=%s", userID, channelID, h.agentID, d.ID)
+		log.Printf("[user=%s channel=%s] created dashboard label=%s id=%s", userID, channelID, d.Label, d.ID)
 		url := h.appURL + d.ViewURL()
-		return fmt.Sprintf("Created dashboard %q (id=%s, short=%s, sync=%s). View: %s", d.Name, d.ID, d.ShortName, d.SyncInterval, url), true
+		return fmt.Sprintf("Created dashboard %q (label=%s, id=%s, short=%s, sync=%s). View: %s", d.Name, d.Label, d.ID, d.ShortName, d.SyncInterval, url), true
 
 	case "list_dashboards":
-		list := h.dashboards.List(h.agentID)
+		var args struct {
+			Label string `json:"label"`
+		}
+		if strings.TrimSpace(argsJSON) != "" {
+			if msg := unmarshalArgs(argsJSON, &args); msg != "" {
+				return msg, true
+			}
+		}
+		list := h.dashboards.List(args.Label)
 		if len(list) == 0 {
-			return "No dashboards are currently registered for this agent.", true
+			return "No dashboards are currently registered" + underLabel(args.Label) + ".", true
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "Dashboards for %s (%d):\n", h.agentID, len(list))
+		fmt.Fprintf(&b, "Dashboards%s (%d):\n", underLabel(args.Label), len(list))
 		for _, d := range list {
 			lastSync := d.LastSync
 			if lastSync == "" {
 				lastSync = "pending"
 			}
-			fmt.Fprintf(&b, "- %s — %s (short=%s, every %s, last sync %s)\n  %s\n", d.ID, d.Name, d.ShortName, d.SyncInterval, lastSync, h.appURL+d.ViewURL())
+			fmt.Fprintf(&b, "- %s — %s (label=%s, short=%s, every %s, last sync %s)\n  %s\n", d.ID, d.Name, d.Label, d.ShortName, d.SyncInterval, lastSync, h.appURL+d.ViewURL())
 		}
 		return b.String(), true
 
 	case "delete_dashboard":
 		var args struct {
-			ID string `json:"id"`
+			ID    string `json:"id"`
+			Label string `json:"label"`
 		}
 		if msg := unmarshalArgs(argsJSON, &args); msg != "" {
 			return msg, true
@@ -177,11 +190,15 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 		if args.ID == "" {
 			return "Error: 'id' is required.", true
 		}
-		if err := h.dashboards.Delete(h.agentID, args.ID); err != nil {
+		d, err := h.dashboards.Locate(args.Label, args.ID)
+		if err != nil {
 			return fmt.Sprintf("Error deleting dashboard: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] deleted dashboard agent=%s id=%s", userID, channelID, h.agentID, args.ID)
-		return fmt.Sprintf("Deleted dashboard %s.", args.ID), true
+		if err := h.dashboards.Delete(d.Label, d.ID); err != nil {
+			return fmt.Sprintf("Error deleting dashboard: %v", err), true
+		}
+		log.Printf("[user=%s channel=%s] deleted dashboard label=%s id=%s", userID, channelID, d.Label, d.ID)
+		return fmt.Sprintf("Deleted dashboard %s/%s.", d.Label, d.ID), true
 	}
 	return "", false
 }
@@ -193,16 +210,16 @@ func unmarshalArgs(argsJSON string, out any) string {
 	return ""
 }
 
-// findDashboards ranks this agent's dashboards against query, semantically
-// when the catalog index is available and by substring otherwise.
-func (h *GeneralHandler) findDashboards(ctx context.Context, query string) []*dashboards.Dashboard {
+// findDashboards ranks dashboards against query, semantically when the catalog
+// index is available and by substring otherwise. An empty label searches all.
+func (h *GeneralHandler) findDashboards(ctx context.Context, label, query string) []*dashboards.Dashboard {
 	const limit = 5
 	if h.catalog != nil && h.catalog.Enabled() {
-		hits, err := h.catalog.Search(ctx, catalog.KindDashboard, h.agentID, query, limit)
+		hits, err := h.catalog.Search(ctx, catalog.KindDashboard, label, query, limit)
 		if err == nil {
 			out := make([]*dashboards.Dashboard, 0, len(hits))
 			for _, hit := range hits {
-				if d, ok := h.dashboards.Get(h.agentID, hit.ID); ok {
+				if d, ok := h.dashboards.Get(hit.Label, hit.ID); ok {
 					out = append(out, d)
 				}
 			}
@@ -211,7 +228,7 @@ func (h *GeneralHandler) findDashboards(ctx context.Context, query string) []*da
 		log.Printf("[catalog] dashboard search failed, falling back to text match: %v", err)
 	}
 	var out []*dashboards.Dashboard
-	for _, d := range h.dashboards.List(h.agentID) {
+	for _, d := range h.dashboards.List(label) {
 		if textMatches(query, d.Name, d.ShortName, d.Description, d.Prompt) {
 			out = append(out, d)
 		}

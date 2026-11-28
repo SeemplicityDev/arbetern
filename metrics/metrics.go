@@ -1,9 +1,9 @@
-// Package metrics records how the platform performs: how long an agent turn
-// takes, how much of that is the model and how much is tools, how many rounds
-// and tool calls a turn needs, how often a turn ends without an answer, and how
+// Package metrics records how the platform performs: how long a turn takes,
+// how much of that is the model and how much is tools, how many rounds and
+// tool calls a turn needs, how often a turn ends without an answer, and how
 // the model provider responds under load.
 //
-// Every sample is deliberately abstract. A sample is keyed by agent, entry
+// Every sample is deliberately abstract. A sample is keyed by label, entry
 // path, model, backend and tool name only — never by the person, channel or
 // organisation behind the turn — so the series can be retained and monitored
 // indefinitely without carrying anyone's identity. Who asked for what is
@@ -49,24 +49,20 @@ const (
 // the requester did not get an answer.
 const (
 	OutcomeCompleted = "completed"
-	OutcomeEmpty     = "empty"
 	OutcomeMaxRounds = "max_rounds"
-	OutcomeTruncated = "truncated"
-	OutcomeNoChoices = "no_choices"
-	OutcomeBlocked   = "blocked_ack"
 	OutcomeError     = "error"
 )
 
-// Turn is one finished agent turn.
+// Turn is one finished turn of a session.
 type Turn struct {
-	At      time.Time     `json:"at"`
-	Agent   string        `json:"agent"`
+	At time.Time `json:"at"`
+	// Label is the label of the workflow or dashboard that ran, else the kind of session.
+	Label   string        `json:"agent"`
 	Source  origin.Source `json:"source"`
 	Model   string        `json:"model"`
 	Outcome string        `json:"outcome"`
-	// DurationMS is the wall clock of the whole turn; FirstResponseMS is how
-	// long the first model round took, which is what a waiting requester feels
-	// before anything at all happens.
+	// DurationMS runs from the prompt's arrival to the turn's end, FirstResponseMS from the turn's start to its first
+	// text or tool call; ToolMS is the time at least one tool was running.
 	DurationMS      int64 `json:"duration_ms"`
 	FirstResponseMS int64 `json:"first_response_ms,omitempty"`
 	ModelMS         int64 `json:"model_ms,omitempty"`
@@ -77,7 +73,7 @@ type Turn struct {
 	Failed          bool  `json:"failed,omitempty"`
 }
 
-// Call is one provider round-trip, retries included.
+// Call is one round-trip to the model provider.
 type Call struct {
 	At          time.Time `json:"at"`
 	Model       string    `json:"model"`
@@ -91,7 +87,6 @@ type Call struct {
 // ToolRun is one tool invocation inside a turn.
 type ToolRun struct {
 	At        time.Time `json:"at"`
-	Agent     string    `json:"agent"`
 	Name      string    `json:"name"`
 	LatencyMS int64     `json:"latency_ms"`
 	Failed    bool      `json:"failed,omitempty"`
@@ -185,7 +180,7 @@ type monthData struct {
 	Month   string               `json:"month"`
 	Totals  TurnStat             `json:"totals"`
 	Days    map[string]*TurnStat `json:"days"`
-	Agents  map[string]*TurnStat `json:"agents"`
+	Labels  map[string]*TurnStat `json:"agents"`
 	Sources map[string]*TurnStat `json:"sources"`
 	Models  map[string]*TurnStat `json:"models"`
 	Calls   map[string]*CallStat `json:"calls"`
@@ -202,8 +197,8 @@ func (m *monthData) ensureMaps() {
 	if m.Days == nil {
 		m.Days = map[string]*TurnStat{}
 	}
-	if m.Agents == nil {
-		m.Agents = map[string]*TurnStat{}
+	if m.Labels == nil {
+		m.Labels = map[string]*TurnStat{}
 	}
 	if m.Sources == nil {
 		m.Sources = map[string]*TurnStat{}
@@ -222,7 +217,7 @@ func (m *monthData) ensureMaps() {
 func (m *monthData) addTurn(e Turn) {
 	m.Totals.add(e)
 	turnBucket(m.Days, dayKey(e.At)).add(e)
-	turnBucket(m.Agents, e.Agent).add(e)
+	turnBucket(m.Labels, e.Label).add(e)
 	turnBucket(m.Sources, string(e.Source)).add(e)
 	turnBucket(m.Models, e.Model).add(e)
 }
@@ -349,7 +344,7 @@ func (s *Store) bufferFor(mk string) (*monthData, *pending) {
 }
 
 // RecordTurn tallies one finished turn. Never returns an error: recording must
-// never break an agent turn.
+// never break a turn.
 func (s *Store) RecordTurn(e Turn) {
 	if s == nil || e.DurationMS < 0 {
 		return

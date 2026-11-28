@@ -1,56 +1,82 @@
-// Package skills manages instruction blocks appended to agent system prompts.
-// Built-in skills mirror the prompt files shipped with each agent and are
-// read-only; custom skills are created from the management UI, stored under
-// Prefix in the state bucket, and injected into the prompts of the agents
-// they target.
+// Package skills manages the on-demand instruction blocks a session may load.
+// Built-in skills ship with the binary and are read-only; stored skills are
+// created from the console, kept under Prefix in the state bucket, and offered
+// to the audience they name.
 package skills
 
 import (
+	"bytes"
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"path"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
+	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
-// Prefix is the object prefix custom skills are stored under.
+//go:embed builtin/*/SKILL.md
+var builtinFiles embed.FS
+
+const builtinDir = "builtin"
+
+// Prefix is the object prefix stored skills are kept under.
 const Prefix = "skills/"
 
 const (
 	KindBuiltin = "builtin"
 	KindCustom  = "custom"
-	ScopeGlobal = "global"
-	ScopeAgent  = "agent"
 
 	maxNameLen         = 80
 	maxDescriptionLen  = 240
 	maxInstructionsLen = 16 << 10
 )
 
-// Skill is one instruction block. Agents is the allowlist of agent IDs it
-// applies to; empty means every agent.
+// Skill is one instruction block. Audience lists the access-policy subjects it is offered to; empty means everyone.
 type Skill struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Description  string   `json:"description,omitempty"`
 	Instructions string   `json:"instructions"`
-	Agents       []string `json:"agents"`
+	Audience     []string `json:"audience,omitempty"`
+	Integrations []string `json:"integrations,omitempty"`
+	// LegacyAgents is what a document written before audiences still carries; nothing sets it.
+	LegacyAgents []string `json:"legacy_agents,omitempty"`
 	Enabled      bool     `json:"enabled"`
 	Kind         string   `json:"kind"`
-	Scope        string   `json:"scope"`
 	Source       string   `json:"source,omitempty"`
 	CreatedBy    string   `json:"created_by,omitempty"`
 	CreatedAt    string   `json:"created_at,omitempty"`
 	UpdatedAt    string   `json:"updated_at,omitempty"`
+}
+
+// UnmarshalJSON also reads the list from its former name, agents.
+func (s *Skill) UnmarshalJSON(raw []byte) error {
+	type plain Skill
+	doc := struct {
+		*plain
+		Agents []string `json:"agents"`
+	}{plain: (*plain)(s)}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	if len(s.LegacyAgents) == 0 {
+		s.LegacyAgents = doc.Agents
+	}
+	return nil
 }
 
 // Patch carries the fields a PATCH request may change; nil means unchanged.
@@ -58,53 +84,62 @@ type Patch struct {
 	Name         *string   `json:"name"`
 	Description  *string   `json:"description"`
 	Instructions *string   `json:"instructions"`
-	Agents       *[]string `json:"agents"`
+	Audience     *[]string `json:"audience"`
+	Integrations *[]string `json:"integrations"`
 	Enabled      *bool     `json:"enabled"`
+}
+
+// Entry is one skill as the harness planner and compiler see it.
+type Entry struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Integrations []string `json:"integrations,omitempty"`
+	Audience     []string `json:"audience,omitempty"`
+	Builtin      bool     `json:"builtin"`
+	Body         string   `json:"body"`
 }
 
 var (
 	ErrNotFound  = errors.New("skill not found")
-	ErrReadOnly  = errors.New("built-in skills are defined in the agent prompt files and cannot be changed here")
-	ErrForbidden = errors.New("changing skills for this agent is restricted to its allowed teams")
+	ErrReadOnly  = errors.New("built-in skills ship with the application and cannot be changed here")
+	ErrForbidden = errors.New("changing skills is restricted to the role that manages them")
 )
 
-// Registry serves custom skills from the state bucket plus the read-only
-// built-in ones derived from prompt files.
+// Registry serves the built-in skills and the stored ones from the state bucket.
 type Registry struct {
 	docs *store.Documents[Skill]
 
-	mu          sync.RWMutex
-	builtin     func() []Skill
-	knownAgents map[string]bool
-	authorize   func(req *http.Request, agents []string) bool
+	mu        sync.RWMutex
+	authorize func(*http.Request) bool
 }
 
-// SetAuthorizer installs the check a request must pass to add, change or
-// delete a skill scoped to agents; an empty scope means every agent. Reads
-// stay open to every UI user.
-func (r *Registry) SetAuthorizer(fn func(req *http.Request, agents []string) bool) {
+// SetAuthorizer installs the check a request must pass to add, change or delete a skill; reads stay open to every console user.
+func (r *Registry) SetAuthorizer(fn func(*http.Request) bool) {
 	r.mu.Lock()
 	r.authorize = fn
 	r.mu.Unlock()
 }
 
-func (r *Registry) authorized(req *http.Request, agents []string) bool {
+func (r *Registry) authorized(req *http.Request) bool {
 	r.mu.RLock()
 	fn := r.authorize
 	r.mu.RUnlock()
-	return fn == nil || fn(req, agents)
+	return fn == nil || fn(req)
 }
 
-// New loads the custom skills stored under Prefix.
+// New loads the skills stored under Prefix.
 func New(ctx context.Context, b *store.Backend) (*Registry, error) {
 	r := &Registry{
 		docs: store.NewDocuments(b, Prefix, store.FlatKeyRe, func(s *Skill) error {
-			if s.ID == "" || !store.IDRe.MatchString(s.ID) {
+			switch {
+			case s.ID == "" || !store.IDRe.MatchString(s.ID):
 				return errors.New("missing or invalid id")
+			case isBuiltin(s.ID):
+				return errors.New("id belongs to a built-in skill")
 			}
 			return nil
 		}),
-		knownAgents: map[string]bool{},
 	}
 	if err := r.docs.Load(ctx); err != nil {
 		return nil, fmt.Errorf("load skills: %w", err)
@@ -117,78 +152,77 @@ func (r *Registry) StartRefresh(ctx context.Context, interval time.Duration) {
 	r.docs.StartRefresh(ctx, interval, nil)
 }
 
-// Count is the number of custom skills.
+// Count is the number of stored skills.
 func (r *Registry) Count() int { return r.docs.Len() }
 
 func docKey(id string) string { return id + ".json" }
 
-func normalize(s *Skill) {
-	s.Kind = KindCustom
-	if s.Scope == "" {
-		s.Scope = scopeFor(s.Agents)
-	}
+func isBuiltin(id string) bool {
+	return slices.ContainsFunc(builtinEntries(), func(e Entry) bool { return e.ID == id })
 }
 
-// SetBuiltin installs the provider of read-only skills derived from prompts.
-func (r *Registry) SetBuiltin(fn func() []Skill) {
-	r.mu.Lock()
-	r.builtin = fn
-	r.mu.Unlock()
+func builtinSkills() []Skill {
+	entries := builtinEntries()
+	out := make([]Skill, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, Skill{
+			ID: e.ID, Name: e.Name, Description: e.Description, Instructions: e.Body,
+			Integrations: slices.Clone(e.Integrations), Enabled: true, Kind: KindBuiltin,
+			Source: "skills/" + builtinDir + "/" + e.ID + "/SKILL.md",
+		})
+	}
+	return out
 }
 
-// SetKnownAgents restricts the agent IDs a skill may target.
-func (r *Registry) SetKnownAgents(ids []string) {
-	r.mu.Lock()
-	r.knownAgents = make(map[string]bool, len(ids))
-	for _, id := range ids {
-		r.knownAgents[id] = true
-	}
-	r.mu.Unlock()
-}
-
-// List returns built-in skills (global first, then per agent) followed by
-// custom skills sorted by name.
-func (r *Registry) List() []Skill {
-	r.mu.RLock()
-	builtin := r.builtin
-	r.mu.RUnlock()
-	out := make([]Skill, 0, r.docs.Len())
-	if builtin != nil {
-		out = append(out, builtin()...)
-	}
-	custom := make([]Skill, 0, r.docs.Len())
-	r.docs.Range(func(_ string, s *Skill) {
-		normalize(s)
-		custom = append(custom, *s)
+func byName(list []*Skill) {
+	sort.Slice(list, func(i, j int) bool {
+		if a, b := strings.ToLower(list[i].Name), strings.ToLower(list[j].Name); a != b {
+			return a < b
+		}
+		return list[i].ID < list[j].ID
 	})
-	sort.Slice(custom, func(i, j int) bool { return strings.ToLower(custom[i].Name) < strings.ToLower(custom[j].Name) })
-	return append(out, custom...)
 }
 
-// Get returns a custom skill by ID.
+// List returns the built-in skills sorted by id, then the stored ones sorted by name.
+func (r *Registry) List() []Skill {
+	out := builtinSkills()
+	var stored []*Skill
+	r.docs.Range(func(_ string, s *Skill) {
+		s.Kind = KindCustom
+		stored = append(stored, s)
+	})
+	byName(stored)
+	for _, s := range stored {
+		out = append(out, *s)
+	}
+	return out
+}
+
+// Get returns a stored skill by ID.
 func (r *Registry) Get(id string) (*Skill, bool) {
 	s, ok := r.docs.Get(docKey(id))
 	if !ok {
 		return nil, false
 	}
-	normalize(s)
+	s.Kind = KindCustom
 	return s, true
 }
 
-// Create validates and stores a new custom skill.
+// Create validates and stores a new skill; the ID, kind, timestamps and legacy fields of in are ignored.
 func (r *Registry) Create(ctx context.Context, in Skill) (*Skill, error) {
 	s := Skill{
 		Name:         strings.TrimSpace(in.Name),
 		Description:  strings.TrimSpace(in.Description),
 		Instructions: strings.TrimSpace(in.Instructions),
-		Agents:       normalizeAgents(in.Agents),
+		Audience:     normalizeSubjects(in.Audience),
+		Integrations: normalizeSet(in.Integrations),
 		Enabled:      in.Enabled,
 		Kind:         KindCustom,
 		Source:       "ui",
 		CreatedBy:    strings.TrimSpace(in.CreatedBy),
 		CreatedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := r.validate(&s); err != nil {
+	if err := validate(&s); err != nil {
 		return nil, err
 	}
 	id, err := store.NewID()
@@ -196,7 +230,6 @@ func (r *Registry) Create(ctx context.Context, in Skill) (*Skill, error) {
 		return nil, err
 	}
 	s.ID = id
-	s.Scope = scopeFor(s.Agents)
 	if err := r.docs.Create(ctx, docKey(id), &s); err != nil {
 		return nil, err
 	}
@@ -204,13 +237,13 @@ func (r *Registry) Create(ctx context.Context, in Skill) (*Skill, error) {
 	return &cp, nil
 }
 
-// Update applies a partial change to a custom skill.
+// Update applies a partial change to a stored skill.
 func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Skill, error) {
-	if strings.HasPrefix(id, "builtin-") {
+	if isBuiltin(id) {
 		return nil, ErrReadOnly
 	}
 	s, err := r.docs.Update(ctx, docKey(id), func(s *Skill) error {
-		normalize(s)
+		s.Kind = KindCustom
 		if p.Name != nil {
 			s.Name = strings.TrimSpace(*p.Name)
 		}
@@ -220,16 +253,18 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Skill, erro
 		if p.Instructions != nil {
 			s.Instructions = strings.TrimSpace(*p.Instructions)
 		}
-		if p.Agents != nil {
-			s.Agents = normalizeAgents(*p.Agents)
+		if p.Audience != nil {
+			s.Audience = normalizeSubjects(*p.Audience)
+		}
+		if p.Integrations != nil {
+			s.Integrations = normalizeSet(*p.Integrations)
 		}
 		if p.Enabled != nil {
 			s.Enabled = *p.Enabled
 		}
-		if err := r.validate(s); err != nil {
+		if err := validate(s); err != nil {
 			return err
 		}
-		s.Scope = scopeFor(s.Agents)
 		s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		return nil
 	})
@@ -239,9 +274,9 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Skill, erro
 	return s, err
 }
 
-// Delete removes a custom skill.
+// Delete removes a stored skill.
 func (r *Registry) Delete(ctx context.Context, id string) error {
-	if strings.HasPrefix(id, "builtin-") {
+	if isBuiltin(id) {
 		return ErrReadOnly
 	}
 	if _, ok := r.docs.Get(docKey(id)); !ok {
@@ -253,85 +288,32 @@ func (r *Registry) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// Instructions returns the prompt blocks of every enabled custom skill that
-// applies to agentID, in name order.
-func (r *Registry) Instructions(agentID string) []string {
-	var list []*Skill
-	r.docs.Range(func(_ string, s *Skill) {
-		if s.Enabled && appliesTo(s, agentID) {
-			list = append(list, s)
-		}
-	})
-	sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
-	out := make([]string, 0, len(list))
-	for _, s := range list {
-		out = append(out, fmt.Sprintf("Skill — %s:\n%s", s.Name, s.Instructions))
-	}
-	return out
+func block(s *Skill) string {
+	return fmt.Sprintf("Skill — %s:\n%s", s.Name, s.Instructions)
 }
 
-// InstructionsFor returns the prompt blocks of the enabled skills with these ids, in the order given.
-func (r *Registry) InstructionsFor(ids []string) []string {
+// ProjectInstructions returns the blocks of the enabled stored skills a project names, then those of every enabled stored skill open to everyone.
+func (r *Registry) ProjectInstructions(ids []string) []string {
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if s, ok := r.Get(id); ok && s.Enabled {
-			out = append(out, fmt.Sprintf("Skill — %s:\n%s", s.Name, s.Instructions))
+		if s, ok := r.docs.Get(docKey(id)); ok && s.Enabled {
+			out = append(out, block(s))
 		}
 	}
-	return out
-}
-
-// ProjectInstructions returns the blocks of the skills a project names, then those of every enabled skill that applies to all agents, as every agent gets them.
-func (r *Registry) ProjectInstructions(ids []string) []string {
-	out := r.InstructionsFor(ids)
-	var global []*Skill
+	var open []*Skill
 	r.docs.Range(func(_ string, s *Skill) {
-		if s.Enabled && len(s.Agents) == 0 && !slices.Contains(ids, s.ID) {
-			global = append(global, s)
+		if s.Enabled && len(s.LegacyAgents) == 0 && len(s.Audience) == 0 && !slices.Contains(ids, s.ID) {
+			open = append(open, s)
 		}
 	})
-	sort.Slice(global, func(i, j int) bool { return strings.ToLower(global[i].Name) < strings.ToLower(global[j].Name) })
-	for _, s := range global {
-		out = append(out, fmt.Sprintf("Skill — %s:\n%s", s.Name, s.Instructions))
+	byName(open)
+	for _, s := range open {
+		out = append(out, block(s))
 	}
 	return out
 }
 
-func appliesTo(s *Skill, agentID string) bool {
-	if len(s.Agents) == 0 {
-		return true
-	}
-	for _, a := range s.Agents {
-		if a == agentID {
-			return true
-		}
-	}
-	return false
-}
-
-func scopeFor(agents []string) string {
-	if len(agents) == 0 {
-		return ScopeGlobal
-	}
-	return ScopeAgent
-}
-
-func normalizeAgents(in []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(in))
-	for _, a := range in {
-		a = strings.TrimSpace(a)
-		if a == "" || seen[a] {
-			continue
-		}
-		seen[a] = true
-		out = append(out, a)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func (r *Registry) validate(s *Skill) error {
+func validate(s *Skill) error {
 	switch {
 	case s.Name == "":
 		return errors.New("name is required")
@@ -344,16 +326,155 @@ func (r *Registry) validate(s *Skill) error {
 	case len(s.Instructions) > maxInstructionsLen:
 		return fmt.Errorf("instructions must be at most %d characters", maxInstructionsLen)
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.knownAgents) > 0 {
-		for _, a := range s.Agents {
-			if !r.knownAgents[a] {
-				return fmt.Errorf("unknown agent %q", a)
-			}
+	return checkTargets(s.Audience, s.Integrations)
+}
+
+func normalizeSet(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizeSubjects(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		kind, value, ok := strings.Cut(strings.TrimSpace(v), ":")
+		// A session matches an audience by exact string against lower-cased addresses, so a mixed-case one would never match.
+		if ok && (kind == "email" || kind == "domain") {
+			v = kind + ":" + asciiLower(value)
+		}
+		out = append(out, v)
+	}
+	return normalizeSet(out)
+}
+
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
+}
+
+func checkTargets(audience, integrations []string) error {
+	// The access package exports its subject and integration grammar only through Validate.
+	for _, a := range audience {
+		if access.Validate(access.Policy{Use: []string{a}}) != nil {
+			return fmt.Errorf("audience: %q is not a subject (use *, group:<id>, user:<id>, email:<address> or domain:<domain>)", a)
+		}
+	}
+	for _, i := range integrations {
+		if access.Validate(access.Policy{Integrations: map[string]access.Rule{i: {}}}) != nil {
+			return fmt.Errorf("integrations: %q is not an integration id", i)
 		}
 	}
 	return nil
+}
+
+type frontMatter struct {
+	Name         string   `yaml:"name"`
+	Description  string   `yaml:"description"`
+	Integrations []string `yaml:"integrations"`
+}
+
+var builtinEntries = sync.OnceValue(func() []Entry {
+	paths, err := fs.Glob(builtinFiles, builtinDir+"/*/SKILL.md")
+	if err != nil {
+		panic(fmt.Sprintf("skills: list built-in skills: %v", err))
+	}
+	out := make([]Entry, 0, len(paths))
+	for _, p := range paths {
+		raw, err := builtinFiles.ReadFile(p)
+		if err != nil {
+			panic(fmt.Sprintf("skills: read %s: %v", p, err))
+		}
+		e, err := parseBuiltin(path.Base(path.Dir(p)), raw)
+		if err != nil {
+			panic(fmt.Sprintf("skills: %s: %v", p, err))
+		}
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+})
+
+func parseBuiltin(id string, raw []byte) (Entry, error) {
+	rest, found := bytes.CutPrefix(bytes.TrimSpace(raw), []byte("---\n"))
+	head, body, closed := bytes.Cut(rest, []byte("\n---\n"))
+	if !found || !closed {
+		return Entry{}, errors.New("missing front matter")
+	}
+	var fm frontMatter
+	dec := yaml.NewDecoder(bytes.NewReader(head))
+	dec.KnownFields(true)
+	if err := dec.Decode(&fm); err != nil {
+		return Entry{}, fmt.Errorf("front matter: %w", err)
+	}
+	e := Entry{
+		ID:           id,
+		Name:         Humanize(id),
+		Description:  strings.TrimSpace(fm.Description),
+		Integrations: normalizeSet(fm.Integrations),
+		Builtin:      true,
+		Body:         strings.TrimSpace(string(body)),
+	}
+	switch {
+	case !store.IDRe.MatchString(id):
+		return Entry{}, errors.New("directory name is not a skill id")
+	case fm.Name != id:
+		return Entry{}, fmt.Errorf("name %q must equal the directory name", fm.Name)
+	case e.Description == "":
+		return Entry{}, errors.New("description is required")
+	case len(e.Description) > maxDescriptionLen:
+		return Entry{}, fmt.Errorf("description must be at most %d characters", maxDescriptionLen)
+	case e.Body == "":
+		return Entry{}, errors.New("empty body")
+	}
+	if err := checkTargets(nil, e.Integrations); err != nil {
+		return Entry{}, err
+	}
+	return e, nil
+}
+
+// Builtin returns the skills shipped with the binary, sorted by id.
+func Builtin() []Entry {
+	return slices.Clone(builtinEntries())
+}
+
+// Catalog returns the built-in skills followed by every enabled stored skill.
+func (r *Registry) Catalog() []Entry {
+	var stored []Entry
+	r.docs.Range(func(_ string, s *Skill) {
+		// A skill written for named agents has no audience yet; listing it would open it to everyone.
+		if !s.Enabled || (len(s.LegacyAgents) > 0 && len(s.Audience) == 0) {
+			return
+		}
+		stored = append(stored, Entry{
+			ID:           s.ID,
+			Name:         s.Name,
+			Description:  s.Description,
+			Integrations: slices.Clone(s.Integrations),
+			Audience:     slices.Clone(s.Audience),
+			Body:         s.Instructions,
+		})
+	})
+	sort.Slice(stored, func(i, j int) bool {
+		if a, b := strings.ToLower(stored[i].Name), strings.ToLower(stored[j].Name); a != b {
+			return a < b
+		}
+		return stored[i].ID < stored[j].ID
+	})
+	return append(Builtin(), stored...)
 }
 
 // Humanize turns a prompt key like "slack_formatting" into "Slack formatting".
@@ -366,30 +487,13 @@ func Humanize(key string) string {
 	return strings.Join(words, " ")
 }
 
-// FirstLine returns the first non-empty line of text, trimmed to max runes.
-func FirstLine(text string, max int) string {
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-•*# "))
-		if line == "" {
-			continue
-		}
-		if r := []rune(line); len(r) > max {
-			return string(r[:max-1]) + "…"
-		}
-		return line
-	}
-	return ""
-}
-
-// RegisterRoutes mounts the skills API:
+// RegisterRoutes mounts the skills API; every verb but GET goes through the authorizer, and userFor may be nil.
 //
-//	GET    /api/skills          → list (built-in + custom)
-//	POST   /api/skills          → create a custom skill
-//	GET    /api/skills/{id}     → one custom skill
+//	GET    /api/skills          → list (built-in, then stored)
+//	POST   /api/skills          → create a stored skill
+//	GET    /api/skills/{id}     → one skill
 //	PATCH  /api/skills/{id}     → partial update
 //	DELETE /api/skills/{id}     → delete
-//
-// userFor resolves the requesting user for created_by; may be nil.
 func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Request) string) {
 	apiMux.HandleFunc("/api/skills", func(w http.ResponseWriter, req *http.Request) {
 		if err := httpx.CheckSameOrigin(req); err != nil {
@@ -400,19 +504,30 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 		case http.MethodGet:
 			httpx.WriteJSON(w, http.StatusOK, r.List())
 		case http.MethodPost:
-			var in Skill
+			if !r.authorized(req) {
+				http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
+				return
+			}
+			var in struct {
+				Name         string   `json:"name"`
+				Description  string   `json:"description"`
+				Instructions string   `json:"instructions"`
+				Audience     []string `json:"audience"`
+				Integrations []string `json:"integrations"`
+				Enabled      bool     `json:"enabled"`
+			}
 			if err := decodeBody(req, &in); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if !r.authorized(req, normalizeAgents(in.Agents)) {
-				http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
-				return
+			draft := Skill{
+				Name: in.Name, Description: in.Description, Instructions: in.Instructions,
+				Audience: in.Audience, Integrations: in.Integrations, Enabled: in.Enabled,
 			}
 			if userFor != nil {
-				in.CreatedBy = userFor(req)
+				draft.CreatedBy = userFor(req)
 			}
-			s, err := r.Create(req.Context(), in)
+			s, err := r.Create(req.Context(), draft)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -428,8 +543,16 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 			return
 		}
 		id := req.PathValue("id")
+		if req.Method != http.MethodGet && !r.authorized(req) {
+			http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
+			return
+		}
 		switch req.Method {
 		case http.MethodGet:
+			if i := slices.IndexFunc(builtinEntries(), func(e Entry) bool { return e.ID == id }); i >= 0 {
+				httpx.WriteJSON(w, http.StatusOK, builtinSkills()[i])
+				return
+			}
 			s, ok := r.Get(id)
 			if !ok {
 				http.Error(w, ErrNotFound.Error(), http.StatusNotFound)
@@ -442,12 +565,6 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if cur, ok := r.Get(id); ok {
-				if !r.authorized(req, cur.Agents) || (p.Agents != nil && !r.authorized(req, normalizeAgents(*p.Agents))) {
-					http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
-					return
-				}
-			}
 			s, err := r.Update(req.Context(), id, p)
 			if err != nil {
 				http.Error(w, err.Error(), statusFor(err))
@@ -455,10 +572,6 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 			}
 			httpx.WriteJSON(w, http.StatusOK, s)
 		case http.MethodDelete:
-			if cur, ok := r.Get(id); ok && !r.authorized(req, cur.Agents) {
-				http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
-				return
-			}
 			if err := r.Delete(req.Context(), id); err != nil {
 				http.Error(w, err.Error(), statusFor(err))
 				return
@@ -474,7 +587,7 @@ func statusFor(err error) int {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, ErrReadOnly), errors.Is(err, ErrForbidden):
+	case errors.Is(err, ErrReadOnly):
 		return http.StatusForbidden
 	default:
 		return http.StatusBadRequest

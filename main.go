@@ -18,12 +18,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/atlassian"
 	"github.com/justmike1/arbetern/aws"
 	"github.com/justmike1/arbetern/azure"
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/catalog"
-	"github.com/justmike1/arbetern/chat"
 	"github.com/justmike1/arbetern/chorus"
 	"github.com/justmike1/arbetern/clickhouse"
 	"github.com/justmike1/arbetern/commands"
@@ -37,10 +37,9 @@ import (
 	"github.com/justmike1/arbetern/github"
 	"github.com/justmike1/arbetern/google"
 	"github.com/justmike1/arbetern/grafana"
+	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/journal"
-	"github.com/justmike1/arbetern/internal/origin"
-	"github.com/justmike1/arbetern/internal/progress"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -51,9 +50,10 @@ import (
 	"github.com/justmike1/arbetern/mcp"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/nvd"
+	"github.com/justmike1/arbetern/planner"
 	"github.com/justmike1/arbetern/projects"
-	"github.com/justmike1/arbetern/prompts"
 	"github.com/justmike1/arbetern/salesforce"
+	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
 	"github.com/justmike1/arbetern/slack"
 	"github.com/justmike1/arbetern/workflows"
@@ -66,10 +66,9 @@ var uiFS embed.FS
 // uiPages are the client-routed pages served from the SPA shell at /ui/<page>.
 var uiPages = map[string]bool{
 	"overview":     true,
+	"sessions":     true,
 	"integrations": true,
 	"mcp":          true,
-	"agents":       true,
-	"chats":        true,
 	"skills":       true,
 	"workflows":    true,
 	"dashboards":   true,
@@ -80,6 +79,7 @@ var uiPages = map[string]bool{
 	"billing":      true,
 	"performance":  true,
 	"context":      true,
+	"access":       true,
 }
 
 // ── Integration permission types & cache ────────────────────────────────────
@@ -109,7 +109,7 @@ type integrationTool struct {
 }
 
 // integrationView is the /api/integrations shape: the cached integration with
-// its tool names joined to the descriptions the agents' tool loops advertise.
+// its tool names joined to the descriptions sessions are offered.
 type integrationView struct {
 	integration
 	Tools []integrationTool `json:"tools,omitempty"`
@@ -123,15 +123,11 @@ var (
 	toolDescriptions   map[string]string
 )
 
-// setToolDescriptions collects every tool description the agents can offer.
-// Tools of integrations no agent has configured stay undescribed.
-func setToolDescriptions(routers map[string]*commands.Router) {
+func setToolDescriptions(box *commands.Toolbox) {
 	m := make(map[string]string)
-	for _, r := range routers {
-		for _, t := range r.ToolDefinitions() {
-			if _, seen := m[t.Function.Name]; !seen && t.Function.Description != "" {
-				m[t.Function.Name] = t.Function.Description
-			}
+	for _, t := range box.Catalog() {
+		if t.Description != "" {
+			m[t.Name] = t.Description
 		}
 	}
 	toolDescriptionsMu.Lock()
@@ -173,10 +169,6 @@ func integrationToolNames(id string) []string {
 	return commands.ToolsForIntegration(id)
 }
 
-// agentsCacheTTL is how long the discovered agents list is served from memory:
-// discovery walks the agents/ directory and parses several YAML files per agent.
-const agentsCacheTTL = 5 * time.Minute
-
 // changelogCacheTTL is how long the commit list behind the Changelog page is
 // served from memory.
 const changelogCacheTTL = 5 * time.Minute
@@ -184,22 +176,6 @@ const changelogCacheTTL = 5 * time.Minute
 const pullsCacheTTL = time.Minute
 
 const ticketsCacheTTL = time.Minute
-
-// agentFromTitle recovers the agent from a conventional "<agent>: subject" PR title.
-func agentFromTitle(title string, knownAgents map[string]bool) string {
-	prefix, _, ok := strings.Cut(title, ":")
-	if !ok {
-		return ""
-	}
-	prefix = strings.TrimSpace(prefix)
-	if i := strings.LastIndex(prefix, "/"); i >= 0 {
-		prefix = prefix[i+1:]
-	}
-	if knownAgents[prefix] {
-		return prefix
-	}
-	return ""
-}
 
 // errGitOpsDisabled is returned by the gitops sync HTTP handler when no
 // syncer is configured for that kind (e.g. WORKFLOWS_GITOPS_REPO unset).
@@ -209,6 +185,7 @@ const (
 	// stateRefreshInterval is how often each replica reconciles its caches
 	// with the state bucket.
 	stateRefreshInterval = 30 * time.Second
+	sessionReapInterval  = 30 * time.Second
 	// schedulerLeaseTTL bounds how long a crashed leader blocks scheduling.
 	schedulerLeaseTTL = 30 * time.Second
 	// vectorIndexRetry is how often a vector index that failed to open at boot
@@ -329,244 +306,8 @@ func registerGitOpsRoutes(apiMux *http.ServeMux, kindPlural string, authorize fu
 	})
 }
 
-// routerKeys returns the agent IDs from the routers map (for logging).
-func routerKeys(m map[string]*commands.Router) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	return keys
-}
-
-// containsNonBotMentions returns true when text contains Slack user mentions
-// (<@U…>) for users other than botUserID — indicating human-to-human
-// conversation that the bot should ignore.
-func containsNonBotMentions(text, botUserID string) bool {
-	for {
-		start := strings.Index(text, "<@")
-		if start == -1 {
-			return false
-		}
-		text = text[start+2:]
-		end := strings.IndexByte(text, '>')
-		if end == -1 {
-			return false
-		}
-		uid := text[:end]
-		// Handle <@U123|display_name> format.
-		if pipe := strings.IndexByte(uid, '|'); pipe >= 0 {
-			uid = uid[:pipe]
-		}
-		if uid != botUserID {
-			return true
-		}
-		text = text[end+1:]
-	}
-}
-
-// ── RBAC — Slack user group membership check with caching ───────────────────
-
-type groupCacheEntry struct {
-	members map[string]bool
-	fetched time.Time
-	// failedAt marks the last refresh that errored. The check runs on every
-	// slash command and every gated UI request, so without it a Slack outage
-	// means one timed-out lookup per request rather than one per cooldown.
-	failedAt time.Time
-}
-
-// rbacFailCooldown is how long a failed membership refresh is remembered. It
-// only shortens the wait: the answer while it holds is the same denial the
-// failed lookup would have produced.
-const rbacFailCooldown = 15 * time.Second
-
-type groupMemberCache struct {
-	mu      sync.RWMutex
-	entries map[string]*groupCacheEntry
-	ttl     time.Duration
-}
-
-func newGroupMemberCache(ttl time.Duration) *groupMemberCache {
-	return &groupMemberCache{
-		entries: make(map[string]*groupCacheEntry),
-		ttl:     ttl,
-	}
-}
-
-// isMember checks if a user belongs to any of the given Slack user groups.
-// Results are cached per group for the configured TTL to avoid API spam.
-func (c *groupMemberCache) isMember(slackClient *slack.Client, userID string, groupIDs []string) bool {
-	for _, gid := range groupIDs {
-		if c.checkGroup(slackClient, userID, gid) {
-			return true
-		}
-	}
-	return false
-}
-
-func (c *groupMemberCache) checkGroup(slackClient *slack.Client, userID, groupID string) bool {
-	c.mu.RLock()
-	entry, ok := c.entries[groupID]
-	if ok && time.Since(entry.fetched) < c.ttl {
-		c.mu.RUnlock()
-		return entry.members[userID]
-	}
-	recentlyFailed := ok && time.Since(entry.failedAt) < rbacFailCooldown
-	c.mu.RUnlock()
-	if recentlyFailed {
-		return false // fail closed, without waiting on Slack again
-	}
-
-	// Fetch fresh membership from Slack API.
-	members, err := slackClient.GetUserGroupMembers(groupID)
-	if err != nil {
-		log.Printf("[rbac] failed to fetch members for group %s: %v", groupID, err)
-		c.mu.Lock()
-		if cur := c.entries[groupID]; cur != nil {
-			cur.failedAt = time.Now()
-		} else {
-			c.entries[groupID] = &groupCacheEntry{failedAt: time.Now()}
-		}
-		c.mu.Unlock()
-		return false // fail closed — deny on error
-	}
-
-	memberSet := make(map[string]bool, len(members))
-	for _, m := range members {
-		memberSet[m] = true
-	}
-
-	c.mu.Lock()
-	c.entries[groupID] = &groupCacheEntry{members: memberSet, fetched: time.Now()}
-	c.mu.Unlock()
-
-	log.Printf("[rbac] refreshed group %s: %d members", groupID, len(members))
-	return memberSet[userID]
-}
-
-// checkAgentRBAC returns true if the user is allowed to access the agent.
-// If the agent has no allowed_teams restriction (empty list), everyone is allowed.
-func checkAgentRBAC(cache *groupMemberCache, slackClient *slack.Client, agentID, userID string, allowedTeams []string) bool {
-	if len(allowedTeams) == 0 {
-		return true // no restriction
-	}
-	allowed := cache.isMember(slackClient, userID, allowedTeams)
-	if !allowed {
-		log.Printf("[rbac] DENIED user=%s agent=%s (allowed_teams=%v)", userID, agentID, allowedTeams)
-	}
-	return allowed
-}
-
-const rbacDenyMessage = ":lock: Access denied — you are not a member of an authorized team for this agent. Contact your administrator if you need access."
-
-// clientEmail extracts the authenticated user's email from the headers an
-// upstream OAuth proxy (oauth2-proxy) injects after a successful login.
-//
-// The headers are only believed when TRUSTED_PROXY_CIDRS is configured and the
-// connection came from one of those peers. Without that, anything that can
-// reach the pod could name itself an admin, so an untrusted peer is treated as
-// unauthenticated. Returns "" for an unauthenticated or untrusted request.
-func clientEmail(r *http.Request) string {
-	if !identityHeadersTrusted(r) {
-		return ""
-	}
-	v := strings.TrimSpace(r.Header.Get("X-Auth-Request-Email"))
-	if v == "" {
-		v = strings.TrimSpace(r.Header.Get("X-Forwarded-Email"))
-	}
-	return strings.ToLower(v)
-}
-
-// identityHeadersOpen mirrors the legacy behaviour of believing identity
-// headers from any peer. It is only enabled when no trusted-proxy list is
-// configured, and startup logs a warning whenever that combination is paired
-// with an allow-list that the headers can unlock.
-var identityHeadersOpen bool
-
-func identityHeadersTrusted(r *http.Request) bool {
-	return identityHeadersOpen || fromTrustedProxy(r)
-}
-
-// redactEmail masks the local part of an email address so RBAC logs keep the
-// domain (the useful part for allow-list debugging) without recording the full
-// address in clear text (CWE-312). Returns "<none>" for an empty value and
-// "***" for anything not shaped like an address. The "redact" name is also
-// recognised by CodeQL's clear-text-logging query as a sanitizer barrier, so
-// routing a request-derived email through it before logging clears the alert.
-func redactEmail(email string) string {
-	email = strings.TrimSpace(email)
-	if email == "" {
-		return "<none>"
-	}
-	at := strings.LastIndex(email, "@")
-	if at <= 0 || at == len(email)-1 {
-		return "***"
-	}
-	return email[:1] + "***@" + email[at+1:]
-}
-
-// emailAllowed reports whether email matches the allow-list. Entries are
-// matched case-insensitively and may be either an exact address
-// ("alice@acme.com") or a domain ("acme.com" or "@acme.com") which matches any
-// address in that domain.
-func emailAllowed(email string, allow []string) bool {
-	email = strings.ToLower(strings.TrimSpace(email))
-	if email == "" {
-		return false
-	}
-	domain := ""
-	if at := strings.LastIndex(email, "@"); at != -1 {
-		domain = email[at+1:]
-	}
-	for _, a := range allow {
-		a = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "@")))
-		if a == "" {
-			continue
-		}
-		if a == email || a == domain {
-			return true
-		}
-	}
-	return false
-}
-
-// lookupCacheMax bounds the Slack lookup caches: their keys arrive in request
-// headers and events, which are not a closed set.
+// lookupCacheMax bounds the Slack lookup caches: their keys arrive in events, which are not a closed set.
 const lookupCacheMax = 4096
-
-// emailUserIDCache memoises Slack users.lookupByEmail, misses and failures
-// included: the chat-UI authorizer asks on every request and has to stay inside
-// Slack's rate limits. Resolving an email needs the users:read.email scope.
-type emailUserIDCache struct {
-	ids *ttlcache.Keyed[string, string]
-}
-
-func newEmailUserIDCache(slackClient *slack.Client, ttl time.Duration) *emailUserIDCache {
-	if slackClient == nil {
-		return &emailUserIDCache{}
-	}
-	return &emailUserIDCache{ids: ttlcache.NewKeyed(ttl, lookupCacheMax, func(_ context.Context, email string) (string, error) {
-		user, err := slackClient.GetUserByEmail(email)
-		if err != nil {
-			log.Printf("[rbac] slack lookup by email %q failed: %v", redactEmail(email), err)
-			return "", nil
-		}
-		if user == nil {
-			return "", nil
-		}
-		return user.ID, nil
-	})}
-}
-
-func (c *emailUserIDCache) resolve(email string) string {
-	email = strings.ToLower(strings.TrimSpace(email))
-	if email == "" || c.ids == nil {
-		return ""
-	}
-	// Not the request's context: an abandoned wait would read as a denial.
-	id, _ := c.ids.Get(context.Background(), email)
-	return id
-}
 
 type userNameCache struct {
 	mu       sync.Mutex
@@ -614,35 +355,6 @@ func (c *userNameCache) resolve(slackClient *slack.Client, id string) string {
 	return ""
 }
 
-type slackIdentity struct {
-	ID          string `json:"id"`
-	Handle      string `json:"handle,omitempty"`
-	RealName    string `json:"real_name,omitempty"`
-	DisplayName string `json:"display_name,omitempty"`
-	Title       string `json:"title,omitempty"`
-	Timezone    string `json:"timezone,omitempty"`
-	Avatar      string `json:"avatar,omitempty"`
-}
-
-type atlassianIdentity struct {
-	AccountID   string `json:"account_id"`
-	DisplayName string `json:"display_name,omitempty"`
-	Email       string `json:"email,omitempty"`
-	Avatar      string `json:"avatar,omitempty"`
-	Site        string `json:"site,omitempty"`
-}
-
-// identity is what /api/me returns: the signed-in user's Slack profile, always
-// attempted, and their Atlassian account when that integration is connected.
-type identity struct {
-	Anonymous          bool               `json:"anonymous"`
-	Email              string             `json:"email,omitempty"`
-	Slack              *slackIdentity     `json:"slack,omitempty"`
-	Atlassian          *atlassianIdentity `json:"atlassian,omitempty"`
-	AtlassianConnected bool               `json:"atlassian_connected"`
-	ResolvedAt         time.Time          `json:"resolved_at"`
-}
-
 // slackPerson is one users.info answer, kept whole because the profile pass
 // wants both halves of it: who the person is and which other key they are
 // recorded under.
@@ -653,30 +365,18 @@ type slackPerson struct {
 
 const profileLookupTTL = 24 * time.Hour
 
-// billingAgentPlatform attributes spend that belongs to the platform itself
-// rather than to any agent's work — currently only the written profiles.
-const billingAgentPlatform = "platform"
-
-// profileEnricher gives the user-context store what it cannot derive from the
-// turns it holds: the link between a person's Slack ID and the email key the
-// console records them under, who that person is, what the channel IDs are
-// called, and the model call that writes their profile.
-//
-// Only the Slack direction of the identity link resolves — a member ID gives
-// the email, and the email gives the console's key — because the stored email
-// key is a one-way hash.
+// The email key is a one-way hash, so a Slack ID links to it and never the reverse.
 type profileEnricher struct {
 	slack    *slack.Client
-	models   *llm.Client
-	billing  *billing.Store
+	planner  *planner.Client
 	people   *ttlcache.Keyed[string, slackPerson]
 	channels *ttlcache.Keyed[string, channelLabel]
 	// scopeWarned keeps the missing-scope notice to one line per process.
 	scopeWarned atomic.Bool
 }
 
-func newProfileEnricher(slackClient *slack.Client, models *llm.Client, bill *billing.Store) *profileEnricher {
-	p := &profileEnricher{slack: slackClient, models: models, billing: bill}
+func newProfileEnricher(slackClient *slack.Client, plannerClient *planner.Client) *profileEnricher {
+	p := &profileEnricher{slack: slackClient, planner: plannerClient}
 	p.people = ttlcache.NewKeyed(profileLookupTTL, lookupCacheMax, p.fetchPerson)
 	p.channels = ttlcache.NewKeyed(profileLookupTTL, lookupCacheMax, p.fetchChannel)
 	return p
@@ -777,126 +477,16 @@ func (p *profileEnricher) channelNameReason(id string, err error) string {
 	}
 }
 
-func (p *profileEnricher) Summarize(ctx context.Context, system, user string) (string, error) {
-	if p.models == nil {
-		return "", nil
+func (p *profileEnricher) Summarize(ctx context.Context, current string, turns []commands.UserContextTurn) (string, error) {
+	in := planner.ProfileInput{Current: current, Turns: make([]planner.Turn, len(turns))}
+	for i, t := range turns {
+		in.Turns[i] = planner.Turn{At: t.At, Question: t.Question, Answer: t.Answer}
 	}
-	out, usage, err := p.models.Complete(ctx, system, user)
-	if err != nil {
-		return "", err
+	prose, _, err := p.planner.Profile(ctx, in)
+	if errors.Is(err, planner.ErrDisabled) {
+		return "", commands.ErrNoSummarizer
 	}
-	if p.billing != nil && usage != nil {
-		p.billing.Record(billing.Event{
-			Agent:              billingAgentPlatform,
-			Source:             origin.Profile,
-			Model:              p.models.Model(),
-			PromptTokens:       usage.PromptTokens,
-			CachedPromptTokens: usage.CachedPromptTokens,
-			CompletionTokens:   usage.CompletionTokens,
-			TotalTokens:        usage.TotalTokens,
-		})
-	}
-	return out, nil
-}
-
-type identityCache struct {
-	jira    *atlassian.Client
-	byEmail *ttlcache.Keyed[string, identity]
-}
-
-func newIdentityCache(ttl time.Duration, slackClient *slack.Client, jira *atlassian.Client, site string) *identityCache {
-	c := &identityCache{jira: jira}
-	c.byEmail = ttlcache.NewKeyed(ttl, lookupCacheMax, func(_ context.Context, email string) (identity, error) {
-		return resolveIdentity(email, slackClient, jira, site), nil
-	})
-	return c
-}
-
-func (c *identityCache) lookup(email string) identity {
-	if email == "" {
-		return identity{Anonymous: true, AtlassianConnected: c.jira != nil && c.jira.Ready()}
-	}
-	id, _ := c.byEmail.Get(context.Background(), email)
-	return id
-}
-
-func resolveIdentity(email string, slackClient *slack.Client, jira *atlassian.Client, site string) identity {
-	jiraReady := jira != nil && jira.Ready()
-	id := identity{Email: email, AtlassianConnected: jiraReady, ResolvedAt: time.Now()}
-	if slackClient != nil {
-		if u, err := slackClient.GetUserByEmail(email); err != nil {
-			log.Printf("[identity] slack lookup for %s failed: %v", redactEmail(email), err)
-		} else if u != nil {
-			id.Slack = &slackIdentity{
-				ID:          u.ID,
-				Handle:      u.Name,
-				RealName:    text.FirstNonBlank(u.RealName, u.Profile.RealName),
-				DisplayName: u.Profile.DisplayName,
-				Title:       u.Profile.Title,
-				Timezone:    text.FirstNonBlank(u.TZLabel, u.TZ),
-				Avatar:      text.FirstNonBlank(u.Profile.Image72, u.Profile.Image48),
-			}
-		}
-	}
-	if jiraReady {
-		if users, err := jira.SearchUsersGeneral(email); err != nil {
-			log.Printf("[identity] atlassian lookup for %s failed: %v", redactEmail(email), err)
-		} else if len(users) > 0 {
-			u := users[0]
-			for _, cand := range users {
-				if strings.EqualFold(cand.EmailAddress, email) {
-					u = cand
-					break
-				}
-			}
-			id.Atlassian = &atlassianIdentity{AccountID: u.AccountID, DisplayName: u.DisplayName, Email: u.EmailAddress, Avatar: u.AvatarURLs["48x48"], Site: site}
-		}
-	}
-	return id
-}
-
-// checkChatRBAC authorizes a chat-UI request for an agent using two layers,
-// in priority order:
-//
-//  1. allowed_emails — the email the OAuth proxy verified matches an exact
-//     address or a domain in the list (the primary layer).
-//  2. allowed_teams — as a fallback, that email is resolved to a Slack user
-//     who is then checked for membership in the agent's authorized Slack
-//     teams, reusing the RBAC the Slack bot already enforces.
-//
-// Access is granted if either layer matches and denied only when neither does.
-// When both lists are empty the agent's chat is unrestricted. Team resolution
-// fails closed: if the email can't be mapped to a Slack user (e.g. missing the
-// users:read.email scope) the fallback simply doesn't grant access.
-func checkChatRBAC(r *http.Request, scope string, allowedEmails, allowedTeams []string, slackClient *slack.Client, emailCache *emailUserIDCache, groupCache *groupMemberCache) bool {
-	if uiRBACAllowed(r, allowedEmails, allowedTeams, slackClient, emailCache, groupCache) {
-		return true
-	}
-	log.Printf("[rbac] DENIED email=%q scope=%s (allowed_emails=%v allowed_teams=%v)", redactEmail(clientEmail(r)), scope, allowedEmails, allowedTeams)
-	return false
-}
-
-// uiRBACAllowed is the check behind checkChatRBAC without the denial log, for
-// callers that only describe what the viewer may do.
-func uiRBACAllowed(r *http.Request, allowedEmails, allowedTeams []string, slackClient *slack.Client, emailCache *emailUserIDCache, groupCache *groupMemberCache) bool {
-	if len(allowedEmails) == 0 && len(allowedTeams) == 0 {
-		return true // no restriction
-	}
-
-	email := clientEmail(r)
-
-	// Layer 1: email / domain allow-list (highest priority).
-	if len(allowedEmails) > 0 && emailAllowed(email, allowedEmails) {
-		return true
-	}
-
-	// Layer 2: fall back to Slack team membership resolved from the email.
-	if len(allowedTeams) > 0 && email != "" {
-		if userID := emailCache.resolve(email); userID != "" && groupCache.isMember(slackClient, userID, allowedTeams) {
-			return true
-		}
-	}
-	return false
+	return prose, err
 }
 
 // Changelog source repository for the /api/changes endpoint.
@@ -905,139 +495,6 @@ const (
 	changelogRepo  = "arbetern"
 )
 
-// buildHelpMessage generates the /arbetern help response from discovered agents.
-// Each agent gets a one-line entry extracted from the second line of its intro prompt.
-func buildHelpMessage(agents []prompts.AgentConfig) string {
-	var b strings.Builder
-	b.WriteString("*arbetern* — AI Agent Platform\n\n")
-	b.WriteString("*Available agents*\n")
-	for _, agent := range agents {
-		intro := agent.Prompts["intro"]
-		desc := extractIntroLine(intro)
-		fmt.Fprintf(&b, "• `/%s` — %s\n", agent.ID, desc)
-	}
-	b.WriteString("\n*Cross-agent commands*\n")
-	b.WriteString("• `/<agent> introduce yourself` — full introduction from any agent\n")
-	b.WriteString("• `/arbetern list dashboards` — every active dashboard, grouped by agent\n")
-	b.WriteString("• `/arbetern list workflows` — every scheduled/triggered workflow, grouped by agent\n")
-
-	b.WriteString("\n*Create a dashboard* (auto-refreshing read-only view)\n")
-	b.WriteString("• `/pulse create dashboard \"Acme 360\" short-name acme-360 that syncs every 10m with jira_search, salesforce_query, chorus_list_conversations`\n")
-	b.WriteString("• `/ovad create a dashboard of datadog monitors in US alerting for env:prod refreshing every 5m`\n")
-
-	b.WriteString("\n*Create a workflow* (scheduled action — can write / PR / post)\n")
-	b.WriteString("• `/ovad create a workflow that every 5m polls jira open bugs in ENG with label arbetern, fixes them in github (PR assigned to claude), and posts to slack channel C0123456789`\n")
-	b.WriteString("• `/pulse create a workflow every 30m to check datadog monitors alerting for service:payments and DM me the list`\n")
-	b.WriteString("• Multi-step (subflows): `/seihin create a workflow every 1h with tasks: 1) list my in-progress tickets, 2) rewrite each description, 3) post a summary to #product-updates`\n")
-	b.WriteString("• Event-triggered: `/agent-q create a workflow that runs on_failure of ovad/<workflow-id> and opens a Jira bug with the error`\n")
-	return b.String()
-}
-
-// buildDashboardsMessage renders every active dashboard grouped by agent, with
-// clickable links to the HTML view. Used by /arbetern list dashboards.
-func buildDashboardsMessage(reg *dashboards.Registry, agents []prompts.AgentConfig, appURL string) string {
-	var b strings.Builder
-	b.WriteString("*arbetern dashboards*\n\n")
-	all := reg.List("")
-	if len(all) == 0 {
-		b.WriteString("_No dashboards are currently registered._\n\n")
-		b.WriteString("Ask any agent to build one — e.g.\n")
-		b.WriteString("• `/pulse create dashboard \"Acme 360\" short-name acme-360 that syncs every 10m with jira_search, salesforce_query, chorus_list_conversations`\n")
-		b.WriteString("• `/ovad create a dashboard of datadog monitors alerting for env:prod refreshing every 5m`")
-		return b.String()
-	}
-
-	// Group by agent, preserving the agent-list order.
-	byAgent := make(map[string][]*dashboards.Dashboard, len(agents))
-	for _, d := range all {
-		byAgent[d.Agent] = append(byAgent[d.Agent], d)
-	}
-
-	total := 0
-	for _, agent := range agents {
-		list := byAgent[agent.ID]
-		if len(list) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "*/%s* (%d)\n", agent.ID, len(list))
-		for _, d := range list {
-			label := d.ShortName
-			if label == "" {
-				label = d.Name
-			}
-			url := appURL + d.ViewURL()
-			lastSync := d.LastSync
-			if lastSync == "" {
-				lastSync = "pending"
-			}
-			fmt.Fprintf(&b, "• <%s|%s> — %s (every %s, last sync %s)\n", url, label, d.Name, d.SyncInterval, lastSync)
-			total++
-		}
-		b.WriteString("\n")
-	}
-	fmt.Fprintf(&b, "_%d dashboard%s total._", total, plural(total))
-	return b.String()
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
-}
-
-// buildWorkflowsMessage renders every active workflow grouped by agent, with
-// clickable links to the HTML view. Used by /arbetern list workflows.
-func buildWorkflowsMessage(reg *workflows.Registry, agents []prompts.AgentConfig, appURL string) string {
-	var b strings.Builder
-	b.WriteString("*arbetern workflows*\n\n")
-	all := reg.List("")
-	if len(all) == 0 {
-		b.WriteString("_No workflows are currently registered._\n\n")
-		b.WriteString("Ask any agent to create one — e.g.\n")
-		b.WriteString("• `/ovad create a workflow every 5m: poll jira open bugs in ENG with label arbetern, fix them in github (PR assigned to claude), post to slack C0123456789`\n")
-		b.WriteString("• Multi-step: `/seihin create a workflow every 1h with tasks: 1) list my in-progress tickets 2) rewrite each description 3) post a summary to #product-updates`\n")
-		b.WriteString("• Event-triggered: `/agent-q create a workflow that runs on_failure of ovad/<id> and opens a Jira bug with the error`")
-		return b.String()
-	}
-
-	byAgent := make(map[string][]*workflows.Workflow, len(agents))
-	for _, w := range all {
-		byAgent[w.Agent] = append(byAgent[w.Agent], w)
-	}
-
-	total := 0
-	for _, agent := range agents {
-		list := byAgent[agent.ID]
-		if len(list) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "*/%s* (%d)\n", agent.ID, len(list))
-		for _, w := range list {
-			label := w.ShortName
-			if label == "" {
-				label = w.Name
-			}
-			url := appURL + w.ViewURL()
-			lastRun := w.LastRun
-			if lastRun == "" {
-				lastRun = "pending"
-			}
-			status := "ok"
-			if w.LastError != "" {
-				status = "error"
-			}
-			fmt.Fprintf(&b, "• <%s|%s> — %s (%s, cron %s, last run %s, %s)\n", url, label, w.Name, w.Pattern(), w.Cron, lastRun, status)
-			total++
-		}
-		b.WriteString("\n")
-	}
-	fmt.Fprintf(&b, "_%d workflow%s total._", total, plural(total))
-	return b.String()
-}
-
-// openVectorIndex connects the S3 Vectors index that turns the per-user
-// context into a semantic memory.
 func openVectorIndex(ctx context.Context, cfg *config.Config) (*vectors.Index, error) {
 	embedder, err := buildEmbedder(ctx, cfg)
 	if err != nil {
@@ -1070,13 +527,13 @@ func retryVectorIndex(cfg *config.Config, apply func(*vectors.Index)) {
 	})
 }
 
-// buildEmbedder picks the embeddings backend from the model name: Amazon
-// Titan models go through Bedrock, anything else through the Azure OpenAI or
-// GitHub Models embeddings endpoint the deployment already authenticates to.
 func buildEmbedder(ctx context.Context, cfg *config.Config) (*llm.Embedder, error) {
 	model := cfg.EmbeddingModel
 	if model == "" {
 		model = "amazon.titan-embed-text-v2:0"
+	}
+	if !strings.HasPrefix(strings.ToLower(model), "amazon.") {
+		return nil, fmt.Errorf("no embeddings backend for model %q: only Amazon Titan models on Bedrock are supported", model)
 	}
 	dims := cfg.EmbeddingDimensions
 	if dims == 0 {
@@ -1085,75 +542,16 @@ func buildEmbedder(ctx context.Context, cfg *config.Config) (*llm.Embedder, erro
 	if dims == 0 {
 		return nil, fmt.Errorf("EMBEDDING_DIMENSIONS is required for model %q", model)
 	}
-	switch {
-	case strings.HasPrefix(strings.ToLower(model), "amazon."):
-		region := cfg.BedrockRegion
-		if region == "" {
-			region = cfg.AWSRegion
-		}
-		if region == "" {
-			region, _ = vectors.RegionOf(cfg.VectorsIndexARN)
-		}
-		return llm.NewBedrockEmbedder(ctx, region, model, cfg.BedrockAPIKey, dims)
-	case cfg.UseAzure():
-		return llm.NewAzureEmbedder(cfg.AzureEndpoint, cfg.AzureAPIKey, model, dims), nil
-	case cfg.GitHubToken != "":
-		return llm.NewGitHubEmbedder(cfg.GitHubToken, model, dims), nil
+	region := cfg.BedrockRegion
+	if region == "" {
+		region = cfg.AWSRegion
 	}
-	return nil, fmt.Errorf("no embeddings backend available for model %q", model)
-}
-
-// workflowExecutor implements workflows.Executor by dispatching to the
-// owning agent's Router.RunWorkflow (headless LLM tool loop).
-type workflowExecutor struct {
-	routers map[string]*commands.Router
-}
-
-func (e *workflowExecutor) Run(ctx context.Context, w *workflows.Workflow, prompt string) (string, error) {
-	r, ok := e.routers[w.Agent]
-	if !ok {
-		return "", fmt.Errorf("no router for agent %q", w.Agent)
+	if region == "" {
+		region, _ = vectors.RegionOf(cfg.VectorsIndexARN)
 	}
-	name := w.ShortName
-	if name == "" {
-		name = w.Name
-	}
-	return r.RunWorkflow(ctx, w.CreatedBy, w.ID, name, w.Model, prompt)
+	return llm.NewBedrockEmbedder(ctx, region, model, cfg.BedrockAPIKey, dims)
 }
 
-// dashboardPromptRenderer implements dashboards.PromptRenderer by dispatching
-// to the owning agent's Router.RunDashboardPrompt (headless LLM tool loop).
-type dashboardPromptRenderer struct {
-	routers map[string]*commands.Router
-}
-
-func (e *dashboardPromptRenderer) RenderPrompt(ctx context.Context, agent, dashboardID, dashboardName, prompt string) (string, error) {
-	r, ok := e.routers[agent]
-	if !ok {
-		return "", fmt.Errorf("no router for agent %q", agent)
-	}
-	return r.RunDashboardPrompt(ctx, "", dashboardID, dashboardName, prompt)
-}
-
-// extractIntroLine returns the second non-empty line from an intro prompt,
-// which is typically a one-sentence description of what the agent does.
-func extractIntroLine(intro string) string {
-	lines := strings.Split(intro, "\n")
-	count := 0
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		count++
-		if count == 2 {
-			return line
-		}
-	}
-	return "no description available"
-}
-
-// githubAppPermissions lists the GitHub App permissions arbetern uses, checked against what the installation grants.
 func githubAppPermissions(ctx context.Context, client *github.Client) []permission {
 	need := []struct {
 		name, level, desc string
@@ -1239,48 +637,41 @@ func refreshIntegrations(
 	googleClient *google.Client,
 	document360Client *document360.Client,
 	grafanaClient *grafana.Client,
-	modelsClient *llm.Client,
-	codeModelsClient *llm.Client,
 ) {
 	// --- Slack ---
+	slackEvents := map[string]bool{"app_mention": true, "message.channels": true, "message.groups": true, "message.im": true, "message.mpim": true}
 	slackPerms := []permission{
+		{Scope: "app_mentions:read", Description: "Receive the messages that mention the bot", Required: true},
 		{Scope: "chat:write", Description: "Post messages and thread replies in channels", Required: true},
+		{Scope: "reactions:write", Description: "Mark a message as seen, waiting or stopped", Required: true},
 		{Scope: "channels:history", Description: "Read message history in public channels", Required: true},
 		{Scope: "groups:history", Description: "Read message history in private channels", Required: true},
 		{Scope: "im:history", Description: "Read message history in DMs", Required: true},
 		{Scope: "mpim:history", Description: "Read message history in group DMs", Required: true},
-		{Scope: "channels:read", Description: "Read public channel metadata — names the channels in a person's context profile", Required: false},
-		{Scope: "groups:read", Description: "Read private channel metadata — same, for private channels the bot is in", Required: false},
-		{Scope: "users:read", Description: "Read user profile information (name, email)", Required: true},
-		{Scope: "users:read.email", Description: "Resolve a user's email to their Slack ID for chat-UI team RBAC", Required: true},
-		{Scope: "usergroups:read", Description: "Read user group membership for RBAC enforcement", Required: true},
-		{Scope: "commands", Description: "Register and receive slash commands", Required: true},
-		// Event subscriptions (required for Socket Mode thread follow-ups).
-		{Scope: "message.channels", Description: "Event: receive messages in public channels (Socket Mode)", Required: true},
-		{Scope: "message.groups", Description: "Event: receive messages in private channels (Socket Mode)", Required: true},
+		{Scope: "channels:read", Description: "Read public channel names and membership, which channel-scoped access rules are checked against", Required: true},
+		{Scope: "groups:read", Description: "The same for the private channels the bot is in", Required: true},
+		{Scope: "users:read", Description: "Read user profile information (name, title, timezone)", Required: true},
+		{Scope: "users:read.email", Description: "Match a console sign-in to its Slack member", Required: true},
+		{Scope: "usergroups:read", Description: "Read user group membership, which the access policy's group rules are checked against", Required: true},
+		{Scope: "app_mention", Description: "Event: a message mentions the bot", Required: true},
+		{Scope: "message.channels", Description: "Event: replies in the public-channel threads the bot answers in", Required: true},
+		{Scope: "message.groups", Description: "Event: the same for private channels", Required: true},
+		{Scope: "message.im", Description: "Event: direct messages to the bot", Required: true},
+		{Scope: "message.mpim", Description: "Event: group direct messages the bot is in", Required: false},
 	}
 	if cfg.SlackBotToken != "" {
 		if scopes, err := slackClient.GetBotScopes(); err == nil && scopes != nil {
 			known := make(map[string]bool, len(slackPerms))
 			for i := range slackPerms {
-				// Event subscriptions (message.channels, message.groups) are not
-				// OAuth scopes — they can't be verified via the token. Leave
-				// Granted as nil (unknown) for those entries.
-				if strings.HasPrefix(slackPerms[i].Scope, "message.") {
-					known[slackPerms[i].Scope] = true
-					continue
-				}
-				slackPerms[i].Granted = new(hasScope(scopes, slackPerms[i].Scope))
 				known[slackPerms[i].Scope] = true
+				// Event subscriptions are not OAuth scopes, so the token cannot confirm them.
+				if !slackEvents[slackPerms[i].Scope] {
+					slackPerms[i].Granted = new(hasScope(scopes, slackPerms[i].Scope))
+				}
 			}
-			// Append extra scopes the token has that arbetern doesn't need.
 			for _, s := range scopes {
 				if !known[s] {
-					slackPerms = append(slackPerms, permission{
-						Scope:   s,
-						Granted: new(true),
-						Extra:   true,
-					})
+					slackPerms = append(slackPerms, permission{Scope: s, Granted: new(true), Extra: true})
 				}
 			}
 		}
@@ -1576,123 +967,65 @@ func refreshIntegrations(
 		})
 	}
 
-	if cfg.UseAnthropic() {
-		anthropicConnected := modelsClient != nil
-		active := map[string]string{}
-		if anthropicConnected {
-			active["General model"] = modelsClient.Model()
-			if cfg.CodeModelExplicit && codeModelsClient != nil {
-				active["Code model"] = codeModelsClient.Model()
-			}
-			addTierModels(active, cfg, modelsClient)
+	{
+		connected := cfg.AnthropicAPIKey != ""
+		rc := cfg.Runtime
+		active := map[string]string{"Fast model": rc.ModelFast, "General model": rc.ModelGeneral, "Code model": rc.ModelCode, "Heavy model": rc.ModelHeavy}
+		if rc.PlannerURL != "" {
+			active["Planner (self-hosted)"] = rc.PlannerModel
 		}
 		result = append(result, integration{
 			ID:         "anthropic",
 			Name:       "Anthropic",
-			Configured: anthropicConnected,
+			Configured: connected,
 			AuthMode:   "API key",
 			Permissions: []permission{
-				{Scope: "messages", Description: "Create messages with the configured Claude models (POST /v1/messages)", Required: true, Granted: new(anthropicConnected)},
+				{Scope: "messages", Description: "Create messages with the configured Claude models (POST /v1/messages)", Required: true, Granted: new(connected)},
 			},
 			ActiveModels: active,
 		})
 	}
 
-	// --- AWS (Bedrock LLM + Cost Explorer + Athena) ---
-	// One cloud-provider entry covering every AWS service, mirroring the Azure
-	// entry (Azure OpenAI + Cost Management). Bedrock is the LLM backend;
-	// Cost Explorer and Athena are tool sources. Each can be configured
-	// independently.
 	{
 		awsConnected := awsClient != nil
-		bedrockConnected := cfg.UseBedrock() && modelsClient != nil
-
-		awsPerms := []permission{}
-		if bedrockConnected {
-			awsPerms = append(awsPerms, permission{
-				Scope: "bedrock:InvokeModel", Description: "Invoke the configured Claude model / inference profile via the Bedrock runtime", Required: true, Granted: new(true),
-			})
+		awsPerms := []permission{
+			{Scope: "ce:GetCostAndUsage", Description: "Query daily / monthly cost and usage aggregates with optional group-by (SERVICE, LINKED_ACCOUNT, …)", Required: true, Granted: new(awsConnected)},
+			{Scope: "ce:GetCostForecast", Description: "Forecast upcoming cost (tomorrow through +30 days by default)", Required: true, Granted: new(awsConnected)},
+			{Scope: "ce:GetDimensionValues", Description: "Enumerate valid dimension values (service names, accounts, usage types) for filtering", Required: false, Granted: new(awsConnected)},
+			{Scope: "athena:StartQueryExecution", Description: "Run read-only SQL in a workgroup the role is allowed to use (Cost and Usage Report queries)", Required: false, Granted: new(awsConnected)},
+			{Scope: "athena:GetQueryExecution / GetQueryResults", Description: "Poll a running query and fetch its rows", Required: false, Granted: new(awsConnected)},
+			{Scope: "athena:StopQueryExecution", Description: "Cancel a query that exceeds the 3-minute cap so a runaway scan stops accruing cost", Required: false, Granted: new(awsConnected)},
+			{Scope: "athena:ListWorkGroups / ListDataCatalogs", Description: "Discover which workgroups and data catalogs this role may query", Required: false, Granted: new(awsConnected)},
+			{Scope: "athena:ListDatabases / ListTableMetadata / GetTableMetadata", Description: "Browse the Glue catalog: databases, tables, columns and partition keys", Required: false, Granted: new(awsConnected)},
+			{Scope: "glue:GetDatabase* / GetTable* / GetPartition*", Description: "Read the Glue catalog entries backing the queried tables", Required: false, Granted: new(awsConnected)},
+			{Scope: "s3:GetObject / ListBucket (query source data)", Description: "Read the objects Athena scans, e.g. the Cost and Usage Report", Required: false, Granted: new(awsConnected)},
+			{Scope: "s3:PutObject (query results)", Description: "Write query results under the workgroup's result prefix", Required: false, Granted: new(awsConnected)},
 		}
-		awsPerms = append(awsPerms,
-			permission{Scope: "ce:GetCostAndUsage", Description: "Query daily / monthly cost and usage aggregates with optional group-by (SERVICE, LINKED_ACCOUNT, …)", Required: true, Granted: new(awsConnected)},
-			permission{Scope: "ce:GetCostForecast", Description: "Forecast upcoming cost (tomorrow through +30 days by default)", Required: true, Granted: new(awsConnected)},
-			permission{Scope: "ce:GetDimensionValues", Description: "Enumerate valid dimension values (service names, accounts, usage types) for filtering", Required: false, Granted: new(awsConnected)},
-			permission{Scope: "athena:StartQueryExecution", Description: "Run read-only SQL in a workgroup the role is allowed to use (Cost and Usage Report queries)", Required: false, Granted: new(awsConnected)},
-			permission{Scope: "athena:GetQueryExecution / GetQueryResults", Description: "Poll a running query and fetch its rows", Required: false, Granted: new(awsConnected)},
-			permission{Scope: "athena:StopQueryExecution", Description: "Cancel a query that exceeds the 3-minute cap so a runaway scan stops accruing cost", Required: false, Granted: new(awsConnected)},
-			permission{Scope: "athena:ListWorkGroups / ListDataCatalogs", Description: "Discover which workgroups and data catalogs this role may query", Required: false, Granted: new(awsConnected)},
-			permission{Scope: "athena:ListDatabases / ListTableMetadata / GetTableMetadata", Description: "Browse the Glue catalog: databases, tables, columns and partition keys", Required: false, Granted: new(awsConnected)},
-			permission{Scope: "glue:GetDatabase* / GetTable* / GetPartition*", Description: "Read the Glue catalog entries backing the queried tables", Required: false, Granted: new(awsConnected)},
-			permission{Scope: "s3:GetObject / ListBucket (query source data)", Description: "Read the objects Athena scans, e.g. the Cost and Usage Report", Required: false, Granted: new(awsConnected)},
-			permission{Scope: "s3:PutObject (query results)", Description: "Write query results under the workgroup's result prefix", Required: false, Granted: new(awsConnected)},
-		)
-
 		active := map[string]string{}
-		if bedrockConnected {
-			active["Bedrock region"] = cfg.BedrockRegion
-			active["General model"] = modelsClient.Model()
-			if cfg.CodeModelExplicit && codeModelsClient != nil {
-				active["Code model"] = codeModelsClient.Model()
-			}
-			addTierModels(active, cfg, modelsClient)
-		}
 		if awsConnected {
 			active["Signing region"] = awsClient.Region()
 		}
-
-		authModes := []string{}
-		if bedrockConnected {
-			if cfg.BedrockAPIKey != "" {
-				authModes = append(authModes, "API key (Bedrock)")
-			} else {
-				authModes = append(authModes, "SigV4 (AWS credential chain)")
-			}
-		}
+		authMode := ""
 		if cfg.AWSConfigured() {
-			authModes = append(authModes, "SDK default credential chain (Cost Explorer / S3 / Athena)")
+			authMode = "SDK default credential chain (Cost Explorer / S3 / Athena)"
 		}
-
+		if cfg.VectorsIndexARN != "" {
+			awsPerms = append(awsPerms, permission{Scope: "bedrock:InvokeModel", Description: "Embed text for search by meaning over memory, workflows and dashboards", Required: false})
+			active["Embedding model"] = cfg.EmbeddingModel
+		}
 		result = append(result, integration{
 			ID:           "aws",
 			Name:         "AWS",
-			Configured:   awsConnected || bedrockConnected,
-			AuthMode:     strings.Join(authModes, " + "),
+			Configured:   awsConnected,
+			AuthMode:     authMode,
 			Permissions:  awsPerms,
 			ActiveModels: active,
 		})
 	}
 
-	// --- Azure (OpenAI + Cost Management) ---
 	{
-		openaiConnected := cfg.UseAzure() && modelsClient != nil
 		costConnected := azureClient != nil
-		azurePerms := []permission{}
 		activeScope := map[string]string{}
-
-		// OpenAI deployments
-		if openaiConnected {
-			azurePerms = append(azurePerms, permission{
-				Scope: "Cognitive Services OpenAI User", Description: "Azure RBAC role for chat completions inference", Required: true, Granted: new(true),
-			})
-
-			generalModel := modelsClient.Model()
-			codeModel := ""
-			if codeModelsClient != nil {
-				codeModel = codeModelsClient.Model()
-			}
-			activeScope["General model"] = generalModel
-			if cfg.CodeModelExplicit {
-				activeScope["Code model"] = codeModel
-			}
-			addTierModels(activeScope, cfg, modelsClient)
-		}
-
-		// Cost Management
-		azurePerms = append(azurePerms,
-			permission{Scope: "Microsoft.CostManagement/query/action", Description: "Query daily / monthly cost aggregates with optional group-by (ServiceName, ResourceGroupName, ResourceLocation, …)", Required: true, Granted: new(costConnected)},
-			permission{Scope: "Microsoft.CostManagement/forecast/action", Description: "Forecast upcoming cost (today through +30 days by default)", Required: true, Granted: new(costConnected)},
-			permission{Scope: "Microsoft.CostManagement/dimensions/read", Description: "Enumerate dimension values (service names, resource groups, regions) for filtering", Required: false, Granted: new(costConnected)},
-		)
 		if costConnected {
 			if ba := azureClient.BillingAccountID(); ba != "" {
 				activeScope["Billing Account"] = ba
@@ -1701,22 +1034,20 @@ func refreshIntegrations(
 			}
 			activeScope["Tenant"] = azureClient.TenantID()
 		}
-
-		authModes := []string{}
-		if openaiConnected {
-			authModes = append(authModes, "API Key (OpenAI)")
-		}
+		authMode := ""
 		if cfg.AzureCostConfigured() {
-			authModes = append(authModes, "Service principal (Cost Management)")
+			authMode = "Service principal (Cost Management)"
 		}
-		authMode := strings.Join(authModes, " + ")
-
 		result = append(result, integration{
-			ID:           "azure",
-			Name:         "Azure",
-			Configured:   openaiConnected || costConnected,
-			AuthMode:     authMode,
-			Permissions:  azurePerms,
+			ID:         "azure",
+			Name:       "Azure",
+			Configured: costConnected,
+			AuthMode:   authMode,
+			Permissions: []permission{
+				{Scope: "Microsoft.CostManagement/query/action", Description: "Query daily / monthly cost aggregates with optional group-by (ServiceName, ResourceGroupName, ResourceLocation, …)", Required: true, Granted: new(costConnected)},
+				{Scope: "Microsoft.CostManagement/forecast/action", Description: "Forecast upcoming cost (today through +30 days by default)", Required: true, Granted: new(costConnected)},
+				{Scope: "Microsoft.CostManagement/dimensions/read", Description: "Enumerate dimension values (service names, resource groups, regions) for filtering", Required: false, Granted: new(costConnected)},
+			},
 			ActiveModels: activeScope,
 		})
 	}
@@ -1926,10 +1257,8 @@ func startIntegrationsRefresher(
 	googleClient *google.Client,
 	document360Client *document360.Client,
 	grafanaClient *grafana.Client,
-	modelsClient *llm.Client,
-	codeModelsClient *llm.Client,
 ) {
-	refreshIntegrations(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient, modelsClient, codeModelsClient)
+	refreshIntegrations(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient)
 
 	safego.Go("integrations: refresh loop", func() {
 		ticker := time.NewTicker(1 * time.Hour)
@@ -1937,65 +1266,18 @@ func startIntegrationsRefresher(
 		for range ticker.C {
 			// Guarded per tick so one bad refresh cannot end the loop.
 			safego.Run("integrations: refresh", func() {
-				refreshIntegrations(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient, modelsClient, codeModelsClient)
+				refreshIntegrations(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient)
 			})
 		}
 	})
 }
 
-func addTierModels(active map[string]string, cfg *config.Config, general *llm.Client) {
-	if cfg.ModelRouterURL == "" {
-		return
+func openState(ctx context.Context, target string) (*store.Backend, error) {
+	if target == config.MemoryBackend {
+		log.Printf("WARNING: S3_BACKEND_ARN=%s keeps all state in this process: for local runs only, everything is lost on exit", config.MemoryBackend)
+		return store.NewMemory(), nil
 	}
-	if cfg.LightModel != "" {
-		active["Light model"] = general.WithModel(cfg.LightModel).Model()
-	}
-	if cfg.HeavyModel != "" {
-		active["Heavy model"] = general.WithModel(cfg.HeavyModel).Model()
-	}
-}
-
-func buildModelTiers(cfg *config.Config, general *llm.Client) commands.ModelTiers {
-	tierClient := func(env, model string) *llm.Client {
-		if model == "" {
-			return nil
-		}
-		c := general.WithModel(model)
-		if c.Model() != general.Model() && c.Model() != general.WithModel(cfg.CodeModel).Model() {
-			if err := c.ValidateModel(context.Background()); err != nil {
-				log.Fatalf("%s validation failed: %v", env, err)
-			}
-			log.Printf("%s validated: %s", env, c.Model())
-		}
-		return c
-	}
-	tiers := commands.ModelTiers{
-		Light:    tierClient("LIGHT_MODEL", cfg.LightModel),
-		Heavy:    tierClient("HEAVY_MODEL", cfg.HeavyModel),
-		SkipAcks: cfg.ModelRouterSkipAcks,
-	}
-	if cfg.ModelRouterURL == "" {
-		if tiers.Light != nil || tiers.Heavy != nil {
-			log.Printf("Warning: LIGHT_MODEL / HEAVY_MODEL are set but MODEL_ROUTER_URL is not, so no turn will start on them")
-		}
-		return tiers
-	}
-	router := llm.NewModelRouter(llm.RouterAPI(cfg.ModelRouterAPI), cfg.ModelRouterURL, cfg.ModelRouterModel, cfg.ModelRouterAPIKey, cfg.ModelRouterTimeout)
-	tiers.Router = router
-	safego.Go("model router: warm", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-		router.Warm(ctx, cfg.ModelRouterSlots)
-	})
-	orGeneral := func(c *llm.Client) string {
-		if c == nil {
-			return "general model"
-		}
-		return c.Model()
-	}
-	log.Printf("Model router enabled via %s (%s, %s; timeout %s; light: %s, heavy: %s; thread acknowledgements skipped: %t)",
-		cfg.ModelRouterURL, cfg.ModelRouterAPI, router.Model(), router.Timeout(), orGeneral(tiers.Light), orGeneral(tiers.Heavy), tiers.SkipAcks)
-	return tiers
+	return store.Open(ctx, target)
 }
 
 func main() {
@@ -2004,7 +1286,7 @@ func main() {
 		log.Fatalf("configuration error: %v", err)
 	}
 
-	slackClient := slack.NewClient(cfg.SlackBotToken)
+	slackClient := slack.NewClient(cfg.SlackBotToken, cfg.Runtime.SlackAPIURL)
 
 	var ghClient *github.Client
 	switch {
@@ -2018,75 +1300,7 @@ func main() {
 		ghClient = github.NewClient(cfg.GitHubToken)
 	}
 
-	var modelsClient *llm.Client
-	var codeModelsClient *llm.Client
-	switch {
-	case cfg.UseAnthropic():
-		modelsClient = llm.NewAnthropicClient(cfg.AnthropicAPIKey, cfg.GeneralModel)
-		log.Printf("Using Anthropic API backend (general: %s)", modelsClient.Model())
-		codeModelsClient = modelsClient.WithModel(cfg.CodeModel)
-		if cfg.CodeModelExplicit {
-			log.Printf("Code model (Anthropic): %s", codeModelsClient.Model())
-		}
-	case cfg.UseBedrock():
-		modelsClient, err = llm.NewBedrockClient(context.Background(), cfg.BedrockRegion, cfg.GeneralModel, cfg.BedrockAPIKey)
-		if err != nil {
-			log.Fatalf("Bedrock backend init failed: %v", err)
-		}
-		bedrockAuth := "SigV4 (AWS credential chain)"
-		if cfg.BedrockAPIKey != "" {
-			bedrockAuth = "API key"
-		}
-		log.Printf("Using AWS Bedrock backend: region %s, auth %s (general: %s)", cfg.BedrockRegion, bedrockAuth, modelsClient.Model())
-		// The code client reuses the same credentials, signer, and connection
-		// pool via WithModel — no second AWS config load or credential probe.
-		codeModelsClient = modelsClient.WithModel(cfg.CodeModel)
-		if cfg.CodeModelExplicit {
-			log.Printf("Code model (Bedrock): %s", codeModelsClient.Model())
-		}
-	case cfg.UseAzure():
-		modelsClient = llm.NewAzureClient(cfg.AzureEndpoint, cfg.AzureAPIKey, cfg.GeneralModel)
-		log.Printf("Using Azure OpenAI backend: %s (general: %s)", cfg.AzureEndpoint, modelsClient.Model())
-		codeModelsClient = llm.NewAzureClient(cfg.AzureEndpoint, cfg.AzureAPIKey, cfg.CodeModel)
-		if cfg.CodeModelExplicit {
-			log.Printf("Code model (Azure): %s", codeModelsClient.Model())
-		}
-	default:
-		modelsClient = llm.NewClient(cfg.GitHubToken, cfg.GeneralModel)
-		log.Printf("Using GitHub Models backend (general: %s)", cfg.GeneralModel)
-		codeModelsClient = llm.NewClient(cfg.GitHubToken, cfg.CodeModel)
-		if cfg.CodeModelExplicit {
-			log.Printf("Code model (GitHub): %s", cfg.CodeModel)
-		}
-	}
-	if cfg.HeadroomURL != "" {
-		modelsClient.SetCompressionURL(cfg.HeadroomURL)
-		codeModelsClient.SetCompressionURL(cfg.HeadroomURL)
-		modelsClient.SetCompressionExemptTools(commands.CompressionExemptTools)
-		codeModelsClient.SetCompressionExemptTools(commands.CompressionExemptTools)
-		if cfg.HeadroomTimeout > 0 {
-			modelsClient.SetCompressionTimeout(cfg.HeadroomTimeout)
-			codeModelsClient.SetCompressionTimeout(cfg.HeadroomTimeout)
-			log.Printf("Headroom compression enabled via %s (applies to all backends, timeout %s)", cfg.HeadroomURL, cfg.HeadroomTimeout)
-		} else {
-			log.Printf("Headroom compression enabled via %s (applies to all backends)", cfg.HeadroomURL)
-		}
-	}
-
 	var jiraClient *atlassian.Client
-
-	// Validate configured models are accessible before proceeding.
-	if err := modelsClient.ValidateModel(context.Background()); err != nil {
-		log.Fatalf("GENERAL_MODEL validation failed: %v", err)
-	}
-	log.Printf("GENERAL_MODEL validated: %s", modelsClient.Model())
-	if codeModelsClient.Model() != modelsClient.Model() {
-		if err := codeModelsClient.ValidateModel(context.Background()); err != nil {
-			log.Fatalf("CODE_MODEL validation failed: %v", err)
-		}
-		log.Printf("CODE_MODEL validated: %s", codeModelsClient.Model())
-	}
-	modelTiers := buildModelTiers(cfg, modelsClient)
 
 	if cfg.AtlassianConfigured() {
 		if cfg.AtlassianUseOAuth() {
@@ -2102,7 +1316,7 @@ func main() {
 		}
 	}
 
-	// NVD CVE API client — enables CVE lookup for the security researcher agent.
+	// The NVD API works without a key, at a lower rate limit.
 	var nvdClient *nvd.Client
 	if cfg.NVDAPIKey != "" {
 		nvdClient = nvd.NewClient(cfg.NVDAPIKey)
@@ -2112,7 +1326,6 @@ func main() {
 		log.Printf("NVD integration enabled (no API key — rate-limited)")
 	}
 
-	// Salesforce client — enables SOQL queries for the CS agent (Pulse).
 	// If the initial OAuth handshake fails the service continues and the client
 	// retries in the background every 5 seconds until it connects.
 	var sfClient *salesforce.Client
@@ -2125,7 +1338,6 @@ func main() {
 		}
 	}
 
-	// Chorus (ZoomInfo) client — enables call intelligence and deal momentum for Pulse.
 	var chorusClient *chorus.Client
 	if cfg.ChorusConfigured() {
 		chorusClient = chorus.NewClient(cfg.ChorusAPIToken, cfg.ChorusBaseURL)
@@ -2285,89 +1497,38 @@ func main() {
 		}
 	}
 
-	// Discover agents and register per-agent webhook routes (/<agent>/webhook).
-	agents, err := prompts.DiscoverAgents("")
-	if err != nil {
-		log.Fatalf("failed to discover agents: %v", err)
-	}
-	if len(agents) == 0 {
-		log.Fatal("no agents found in agents/ directory")
-	}
+	startIntegrationsRefresher(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient)
 
-	// Start background integration permission refresher (runs once now, then every hour).
-	startIntegrationsRefresher(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient, modelsClient, codeModelsClient)
-
-	// State backend: every registry below reads and writes the S3 bucket and
-	// keeps only a cache in memory, so any replica can serve any request and a
-	// restart loses nothing.
+	// Every registry below reads and writes the state bucket and keeps only a
+	// cache in memory, so any replica can serve any request and a restart loses nothing.
 	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancelBoot()
-	backend, err := store.Open(bootCtx, cfg.StateBackendARN)
+	backend, err := openState(bootCtx, cfg.StateBackendARN)
 	if err != nil {
 		log.Fatalf("state backend: %v", err)
 	}
 	log.Printf("State backend: %s (region %s, instance %s)", backend, backend.Region(), store.InstanceID())
+	if awsClient != nil {
+		awsClient.Protect(backend.Bucket())
+	}
 
-	// Deferred work: anything a requester should not wait for is handed to the
-	// queue, which keeps its tasks in the same bucket and claims them with
-	// conditional writes. Every replica runs a worker — the claim is the lock,
-	// so no leader is involved and the backlog spreads across the fleet.
+	// Every replica runs a queue worker: a task is claimed with a conditional write, so no leader is involved.
 	tasks := queue.New(backend)
 
-	// In-flight record: work is written to the bucket while it runs and
-	// removed when it ends, so a restart can tell what never finished from
-	// what simply is not running. Kinds register their own recovery below.
+	// Work is recorded while it runs, so a restart can tell what never finished from what is simply not running.
 	inflight := journal.New(backend)
 
-	// Thread sessions live in the bucket so a reply in a thread may be
-	// answered by any replica.
-	sessions := commands.NewSessionStore(backend, cfg.ThreadSessionTTL)
-	sessions.SetSlack(slackClient)
-	sessions.UseJournal(inflight)
-	log.Printf("Thread sessions: %ssessions/ (TTL %s)", backend, cfg.ThreadSessionTTL)
 	var vectorIndex *vectors.Index
 	var vectorErr error
 	if cfg.VectorsIndexARN != "" {
 		vectorIndex, vectorErr = openVectorIndex(bootCtx, cfg)
 	}
 
-	// Per-user context store. Populated after every Slack request (DMs,
-	// channels, and in-thread follow-ups all flow through the same
-	// handlers) and read back into the system prompt on every subsequent
-	// request so the agent can recognise recurring user topics. With a
-	// vector index attached, the turns shown are the ones relevant to the
-	// current question rather than simply the latest.
 	userContextStore := commands.NewUserContextStore(backend, vectorIndex)
-	sharedAgents := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		if agent.SharedMemory {
-			sharedAgents = append(sharedAgents, agent.ID)
-		}
-	}
-	userContextStore.SetSharedAgents(sharedAgents)
 	userContextStore.UseQueue(tasks)
-	log.Printf("User-context store: %suser-context/ (TTL=%s, semantic=%t, shared agents=%d)", backend, commands.UserContextTTL, userContextStore.Semantic(), len(sharedAgents))
+	log.Printf("User-context store: %suser-context/ (TTL=%s, semantic=%t)", backend, commands.UserContextTTL, userContextStore.Semantic())
 
-	// RBAC: build agentID → allowedTeams map and group membership cache.
-	agentRBAC := make(map[string][]string, len(agents))
-	for _, agent := range agents {
-		agentRBAC[agent.ID] = agent.AllowedTeams
-		if len(agent.AllowedTeams) > 0 {
-			log.Printf("RBAC: agent %q restricted to teams %v", agent.ID, agent.AllowedTeams)
-		}
-	}
-	rbacCache := newGroupMemberCache(5 * time.Minute)
-	// Cache for resolving OAuth-proxy emails → Slack user IDs, used by the
-	// chat-UI authorizer to fall back to allowed_teams membership.
-	emailUserCache := newEmailUserIDCache(slackClient, 5*time.Minute)
-
-	// Map of agentID → Router so the events handler can dispatch thread replies.
-	routers := make(map[string]*commands.Router, len(agents))
-
-	// Dashboards registry: background sync of LLM-created data dashboards.
-	// Boot only loads state; the sync tickers start once this replica holds
-	// the scheduling lease (see the election below), and never fire an
-	// immediate sync — that would hammer every upstream on startup.
+	// Boot only loads state: sync tickers and workflow schedules start once this replica holds the scheduling lease.
 	dashExec := dashboards.NewExecutor(dashboards.Clients{
 		Jira:    jiraClient,
 		SF:      sfClient,
@@ -2381,8 +1542,6 @@ func main() {
 	}
 	defer dashRegistry.StopAll()
 
-	// Workflows registry: scheduled LLM tool-loop runs. The executor is wired
-	// below once the routers map is populated.
 	wfRegistry := workflows.New(backend, nil)
 	wfRegistry.UseQueue(tasks)
 	wfRegistry.UseJournal(inflight)
@@ -2391,31 +1550,9 @@ func main() {
 	}
 	defer wfRegistry.StopAll()
 
-	// Catalog: workflows and dashboards searchable by meaning through the
-	// same vector index as the user context.
-	// The state bucket holds transcripts, sessions and connector settings, so
-	// its view is closed unless an allow-list admits the user.
-	canViewBackend := func(r *http.Request) bool {
-		if len(cfg.BackendViewTeams) == 0 && len(cfg.BackendViewEmails) == 0 {
-			return false
-		}
-		return uiRBACAllowed(r, cfg.BackendViewEmails, cfg.BackendViewTeams, slackClient, emailUserCache, rbacCache)
-	}
-	backendUI := newBackendView(backend, canViewBackend)
-	backendUI.setIndex(vectorIndex)
 	catalogIndex := catalog.New(backend, wfRegistry, dashRegistry)
 	catalogIndex.SetIndex(vectorIndex)
-	if vectorErr != nil {
-		log.Printf("Vector index disabled, retrying every %s: %v", vectorIndexRetry, vectorErr)
-		retryVectorIndex(cfg, func(index *vectors.Index) {
-			userContextStore.SetIndex(index)
-			catalogIndex.SetIndex(index)
-			backendUI.setIndex(index)
-		})
-	}
 
-	// Usage & Billing store: aggregates LLM token cost of every Slack,
-	// workflow, and chat turn and merges it into the bucket periodically.
 	billingStore, err := billing.New(bootCtx, backend)
 	if err != nil {
 		log.Fatalf("failed to init billing store: %v", err)
@@ -2423,17 +1560,11 @@ func main() {
 	log.Printf("Usage & billing store: %sbilling/ (%d month(s))", backend, billingStore.Months())
 	billingStop := make(chan struct{})
 	billingDone := billingStore.StartFlusher(billingStop)
-	// Profiles are aggregated in the background and described by the model, so
-	// the store needs Slack, an LLM client and the ledger that prices the call.
-	userContextStore.SetEnricher(newProfileEnricher(slackClient, modelsClient, billingStore))
 	userNames := newUserNameCache(24 * time.Hour)
 	billingStore.SetUserNameResolver(func(id string) string { return userNames.resolve(slackClient, id) })
 	billing.StartPriceSync(billingStop)
 
-	// Performance series: how long turns, model calls and tool calls take, and
-	// how often they fail. Kept apart from the usage ledger on purpose — it
-	// records no requester, channel or workflow owner, only the agent, entry
-	// path, model and tool.
+	// Kept apart from the usage ledger on purpose: it records no requester, channel or owner.
 	perfStore, err := metrics.New(bootCtx, backend)
 	if err != nil {
 		log.Fatalf("failed to init metrics store: %v", err)
@@ -2443,332 +1574,120 @@ func main() {
 	perfDone := perfStore.StartFlusher(perfStop)
 	perfStore.SetQueueStats(func() any { return tasks.Stats() })
 	perfStore.SetDependencies(func() any { return llm.Dependencies() })
-	llm.SetObserver(llm.ObserverFunc(func(c llm.CallStats) {
-		perfStore.RecordCall(metrics.Call{
-			Model:       c.Model,
-			Backend:     c.Backend,
-			LatencyMS:   c.Latency.Milliseconds(),
-			Attempts:    c.Attempts,
-			RateLimited: c.RateLimited,
-			Failed:      c.Failed,
-		})
-	}))
 
-	agentIDs := make([]string, 0, len(agents))
-	for _, a := range agents {
-		agentIDs = append(agentIDs, a.ID)
-	}
 	skillRegistry, err := skills.New(bootCtx, backend)
 	if err != nil {
 		log.Fatalf("failed to load skills: %v", err)
 	}
-	skillRegistry.SetKnownAgents(agentIDs)
-	skillRegistry.SetBuiltin(func() []skills.Skill { return builtinSkills(agents) })
 	log.Printf("Skills store: %sskills/ (%d custom skill(s))", backend, skillRegistry.Count())
 	mcpRegistry, err := mcp.New(bootCtx, backend)
 	if err != nil {
 		log.Fatalf("failed to load MCP connectors: %v", err)
 	}
-	mcpRegistry.SetKnownAgents(agentIDs)
 	log.Printf("MCP connectors store: %smcp/ (%d connector(s))", backend, mcpRegistry.Count())
-	// Who may add, change, test or delete connectors. Reads stay open; the
-	// identity endpoint tells the UI whether to offer the actions at all.
-	canManageMCP := func(r *http.Request) bool {
-		return uiRBACAllowed(r, cfg.MCPAdminEmails, cfg.MCPAdminTeams, slackClient, emailUserCache, rbacCache)
-	}
 	mcp.SetAllowedEnv(cfg.MCPAllowedEnv)
 	if len(cfg.MCPAllowedEnv) > 0 {
 		log.Printf("MCP connectors may expand MCP_* and %v", cfg.MCPAllowedEnv)
 	}
-	if len(cfg.MCPAdminTeams) > 0 || len(cfg.MCPAdminEmails) > 0 {
-		mcpRegistry.SetAuthorizer(func(r *http.Request) bool {
-			return checkChatRBAC(r, "mcp-connectors", cfg.MCPAdminEmails, cfg.MCPAdminTeams, slackClient, emailUserCache, rbacCache)
+
+	clients := commands.Clients{
+		Slack: slackClient, GitHub: ghClient, Jira: jiraClient, NVD: nvdClient, Salesforce: sfClient, Chorus: chorusClient,
+		Datadog: datadogClients, AWS: awsClient, Azure: azureClient, Databricks: databricksClient, ClickHouse: clickhouseClient,
+		Freshworks: freshworksClient, Google: googleClient, Document360: document360Client, Grafana: grafanaClient,
+	}
+	tools := commands.NewRouter(clients, cfg.AppURL)
+	tools.ContextProvider().StartGC(context.Background(), tools.ContextProvider().TTL())
+	tools.SetRegistries(dashRegistry, wfRegistry)
+	tools.SetMCP(mcpRegistry)
+	tools.SetCatalog(catalogIndex)
+	tools.SetPerf(perfStore)
+	setToolDescriptions(tools.Toolbox())
+
+	rt, err := newRuntime(bootCtx, runtimeDeps{
+		cfg: cfg, backend: backend, slack: slackClient, github: ghClient, tools: tools, skills: skillRegistry,
+		memory: personMemory{store: userContextStore}, usage: billingStore.Record, turns: perfStore.RecordTurn, calls: perfStore.RecordCall,
+	})
+	if err != nil {
+		log.Fatalf("runtime: %v", err)
+	}
+	userContextStore.SetEnricher(newProfileEnricher(slackClient, rt.planner))
+	wfRegistry.SetExecutor(workflowRuns{rt})
+	dashRegistry.SetPromptRenderer(dashboardRuns{rt})
+	wfRegistry.SetServiceCheck(rt.checkService)
+	dashRegistry.SetServiceCheck(rt.checkService)
+
+	automationAdmin := rt.requireRole(access.RoleAutomationAdmin)
+	skillRegistry.SetAuthorizer(automationAdmin)
+	mcpRegistry.SetAuthorizer(rt.requireRole(access.RoleConnectorAdmin))
+
+	// The state bucket holds transcripts and connector settings, so its view takes a role.
+	backendUI := newBackendView(backend, rt.hasRole(access.RoleStateViewer))
+	backendUI.setIndex(vectorIndex)
+	if vectorErr != nil {
+		log.Printf("Vector index disabled, retrying every %s: %v", vectorIndexRetry, vectorErr)
+		retryVectorIndex(cfg, func(index *vectors.Index) {
+			userContextStore.SetIndex(index)
+			catalogIndex.SetIndex(index)
+			backendUI.setIndex(index)
 		})
-		log.Printf("RBAC: MCP connector changes restricted to emails %v / teams %v", cfg.MCPAdminEmails, cfg.MCPAdminTeams)
-	}
-
-	for _, agent := range agents {
-		ap, err := prompts.LoadAgent(agent.ID)
-		if err != nil {
-			log.Fatalf("failed to load prompts for agent %s: %v", agent.ID, err)
-		}
-		ap.SetSkillProvider(skillRegistry)
-
-		agentID := agent.ID // capture for closure
-
-		// Per-agent credential overrides: when the Helm chart mounts an
-		// arbetern-<agent>-secrets Secret at $AGENT_CREDENTIALS_DIR/<agent>/,
-		// rebuild only the integration clients whose credentials actually
-		// differ from the global config. Everything else falls through to
-		// the shared client (no extra connections, no extra goroutines).
-		agentCfg := cfg.ForAgent(agentID)
-		agentClients := buildAgentScopedClients(cfg, agentCfg, agentID, agentIntegrationClients{
-			jira:        jiraClient,
-			sf:          sfClient,
-			chorus:      chorusClient,
-			datadog:     datadogClients,
-			aws:         awsClient,
-			azure:       azureClient,
-			nvd:         nvdClient,
-			databricks:  databricksClient,
-			clickhouse:  clickhouseClient,
-			freshworks:  freshworksClient,
-			google:      googleClient,
-			document360: document360Client,
-			grafana:     grafanaClient,
-		})
-		router := commands.NewRouter(slackClient, ghClient, modelsClient, codeModelsClient, agentClients.jira, agentClients.nvd, agentClients.sf, agentClients.chorus, agentClients.datadog, agentClients.aws, agentClients.azure, agentClients.databricks, agentClients.clickhouse, agentClients.freshworks, agentClients.google, agentClients.document360, agentClients.grafana, dashRegistry, wfRegistry, ap, agent.ID, cfg.AppURL, sessions, cfg.MaxToolRounds, userContextStore, billingStore)
-		router.SetMCP(mcpRegistry)
-		router.SetCatalog(catalogIndex)
-		router.SetPerf(perfStore)
-		router.SetJournal(inflight)
-		router.SetModelTiers(modelTiers)
-		routers[agent.ID] = router
-
-		// Sweeps the per-router channel-history cache so inactive channels
-		// do not accumulate.
-		router.ContextProvider().StartGC(context.Background(), router.ContextProvider().TTL())
-
-		// Wrap router.Handle with RBAC check.
-		rbacHandler := func(channelID, userID, text, responseURL string) {
-			if !checkAgentRBAC(rbacCache, slackClient, agentID, userID, agentRBAC[agentID]) {
-				_ = slack.RespondToURL(responseURL, rbacDenyMessage, true)
-				return
-			}
-			router.Handle(channelID, userID, text, responseURL)
-		}
-		handler := slack.NewHandler(cfg.SlackSigningSecret, rbacHandler)
-
-		webhookPath := fmt.Sprintf("/%s/webhook", agent.ID)
-		http.Handle(webhookPath, handler)
-		log.Printf("Registered agent %q at %s", agent.ID, webhookPath)
-	}
-
-	setToolDescriptions(routers)
-
-	// Centralized per-agent chat (UI-driven). Disabled per agent by default;
-	// enabled via `chat_enabled: true` in the agent's config.yaml. Every
-	// conversation is scoped to the identity that opened it, so a viewer only
-	// ever sees their own. The responder replays recent history and runs the
-	// agent's full tool loop (RunChat) so the chat can use the same
-	// integrations as a Slack command.
-	sessions.SetRouterResolver(func(agentID string) *commands.Router { return routers[agentID] })
-
-	chatRegistry := chat.New(backend, func(ctx context.Context, agentID, owner string, history []chat.Message, userMessage string, tracker *progress.Tracker) (string, error) {
-		router := routers[agentID]
-		if router == nil {
-			return "", fmt.Errorf("no router configured for agent %q", agentID)
-		}
-		msgs := make([]llm.ChatMessage, 0, len(history))
-		for _, m := range history {
-			role := m.Role
-			if role != "user" && role != "assistant" {
-				role = "user"
-			}
-			msgs = append(msgs, llm.NewChatMessage(role, m.Content))
-		}
-		// RunChat gives the UI chat the same tool access (GitHub, Jira,
-		// Datadog, Databricks, …) and multi-round agentic loop as a Slack
-		// command — replacing the old single-shot, tool-less completion that
-		// could only role-play "running the query" without executing anything.
-		// owner is the OAuth-proxy-verified email (when present) used to
-		// attribute a created Jira ticket's reporter to the requester, and is
-		// resolved to the sender's Slack member ID — the same lookup the chat
-		// authorizer already made for this request, so it is served from cache
-		// — so the turn is attributed to the person in usage reporting instead
-		// of to one shared web-chat bucket.
-		return router.RunChat(ctx, owner, emailUserCache.resolve(owner), msgs, userMessage, tracker)
-	})
-	chatRegistry.UseJournal(inflight)
-	if err := chatRegistry.Load(bootCtx); err != nil {
-		log.Fatalf("failed to load chat transcripts: %v", err)
-	}
-	log.Printf("Chat store: %schat/ (%d conversation(s))", backend, chatRegistry.Count())
-	for _, agent := range agents {
-		chatRegistry.SetEnabled(agent.ID, agent.ChatEnabled)
-		if agent.ChatEnabled {
-			log.Printf("Chat enabled for agent %q", agent.ID)
-		}
-	}
-
-	log.Printf("Chat retention: conversations inactive for >%s are auto-deleted", cfg.ChatRetention)
-
-	// Per-agent UI/chat RBAC. allowed_emails (OAuth-proxy-verified email) is the
-	// primary layer; allowed_teams (Slack user-group membership, resolved from
-	// the email) is the fallback. Empty for both = no restriction. Used by the
-	// chat API authorizer below and the /ui/<agent>/chat deep-link route.
-	agentEmailRBAC := make(map[string][]string, len(agents))
-	for _, agent := range agents {
-		agentEmailRBAC[agent.ID] = agent.AllowedEmails
-		if len(agent.AllowedEmails) > 0 {
-			log.Printf("RBAC: agent %q chat restricted to emails %v", agent.ID, agent.AllowedEmails)
-		}
-		if len(agentRBAC[agent.ID]) > 0 {
-			log.Printf("RBAC: agent %q chat falls back to Slack teams %v", agent.ID, agentRBAC[agent.ID])
-		}
-	}
-	chatRegistry.SetAuthorizer(func(req *http.Request, agentID string) bool {
-		return checkChatRBAC(req, agentID, agentEmailRBAC[agentID], agentRBAC[agentID], slackClient, emailUserCache, rbacCache)
-	})
-	// Skills follow the same allow-lists: a skill may only be added, changed
-	// or deleted by someone allowed to use every agent it targets.
-	canManageSkillsFor := func(r *http.Request, agentID string) bool {
-		return uiRBACAllowed(r, agentEmailRBAC[agentID], agentRBAC[agentID], slackClient, emailUserCache, rbacCache)
-	}
-	skillAgentsFor := func(r *http.Request) []string {
-		out := make([]string, 0, len(agentIDs))
-		for _, id := range agentIDs {
-			if canManageSkillsFor(r, id) {
-				out = append(out, id)
-			}
-		}
-		return out
-	}
-	skillRegistry.SetAuthorizer(func(r *http.Request, scope []string) bool {
-		targets := scope
-		if len(targets) == 0 {
-			targets = agentIDs
-		}
-		for _, id := range targets {
-			if !canManageSkillsFor(r, id) {
-				log.Printf("[rbac] DENIED email=%q scope=skills/%s (allowed_emails=%v allowed_teams=%v)", redactEmail(clientEmail(r)), id, agentEmailRBAC[id], agentRBAC[id])
-				return false
-			}
-		}
-		return true
-	})
-
-	// Editing or running a workflow or dashboard drives the owning agent's
-	// tools, so it takes the same permission as using that agent.
-	canManageAgent := func(r *http.Request, agentID string) bool {
-		if canManageSkillsFor(r, agentID) {
-			return true
-		}
-		log.Printf("[rbac] DENIED email=%q scope=agent/%s (allowed_emails=%v allowed_teams=%v)",
-			redactEmail(clientEmail(r)), agentID, agentEmailRBAC[agentID], agentRBAC[agentID])
-		return false
-	}
-	// A GitOps reconcile touches every agent's descriptors, so it takes
-	// permission on all of them.
-	canManageAllAgents := func(r *http.Request) bool {
-		for _, id := range agentIDs {
-			if !canManageSkillsFor(r, id) {
-				return false
-			}
-		}
-		return true
-	}
-	// Projects open pull requests unattended, so unlike MCP an empty admin list admits nobody.
-	canManageProjects := func(r *http.Request) bool {
-		if len(cfg.ProjectsAdminTeams) == 0 && len(cfg.ProjectsAdminEmails) == 0 {
-			return false
-		}
-		return uiRBACAllowed(r, cfg.ProjectsAdminEmails, cfg.ProjectsAdminTeams, slackClient, emailUserCache, rbacCache)
-	}
-	authorizeProject := func(r *http.Request) bool {
-		if !canManageProjects(r) {
-			log.Printf("[rbac] DENIED email=%q scope=projects (admin_emails=%v admin_teams=%v)",
-				redactEmail(clientEmail(r)), cfg.ProjectsAdminEmails, cfg.ProjectsAdminTeams)
-			return false
-		}
-		return true
-	}
-
-	// Attribute chat messages to the OAuth-proxy-verified sender. When a proxy is
-	// in front, clientEmail returns the authenticated email; with no proxy (local
-	// dev) it returns "" and the UI shows "Anonymous".
-	chatRegistry.SetUserResolver(clientEmail)
-
-	knownAgents := make(map[string]bool, len(agents))
-	for _, a := range agents {
-		knownAgents[a.ID] = true
 	}
 
 	var projRegistry *projects.Registry
 	if cfg.ProjectsEnabled {
-		// Sessions reach every configured integration read-only, with arbetern's own credentials, through the gateway.
-		projectsRouter := commands.NewRouter(slackClient, ghClient, modelsClient, codeModelsClient, jiraClient, nvdClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient, nil, nil, nil, "projects", cfg.AppURL, nil, 0, nil, nil)
 		projRegistry = projects.New(projects.Deps{
 			Backend: backend,
 			GitHub:  ghClient,
 			Datadog: datadogClients,
 			Skills:  skillRegistry.ProjectInstructions,
 			SkillKnown: func(id string) bool {
-				_, ok := skillRegistry.Get(id)
-				return ok
+				return slices.ContainsFunc(skillRegistry.Catalog(), func(e skills.Entry) bool { return e.ID == id })
 			},
 			Slack:      slackClient,
-			Usage:      billingStore.Record,
-			Tools:      projectsRouter.SessionToolkit(),
 			Connectors: mcpRegistry,
 			Tickets:    projects.JiraTickets(jiraClient),
-			Cluster:    projectsCluster(cfg),
+			Sessions:   rt.ctrl,
+			Launcher:   projectLauncher{rt},
 		})
+		rt.ctrl.Register(sessions.KindProject, projRegistry.SessionHooks())
 		projRegistry.UseQueue(tasks)
 		if err := projRegistry.Load(bootCtx); err != nil {
 			log.Fatalf("projects: %v", err)
 		}
 		defer projRegistry.StopAll()
 		uiPages["projects"] = true
-		log.Printf("Projects: %s%s (%d project(s), gateway :%s, sessions in %s)", backend, projects.Prefix, projRegistry.Count(), cfg.ProjectsGatewayPort, cfg.ProjectsNamespace)
-		if len(cfg.ProjectsAdminTeams) == 0 && len(cfg.ProjectsAdminEmails) == 0 {
-			log.Printf("WARNING: PROJECTS_ADMIN_TEAMS and PROJECTS_ADMIN_EMAILS are empty, so nobody may create, change, run or delete projects")
-		} else {
-			log.Printf("RBAC: project changes restricted to emails %v / teams %v", cfg.ProjectsAdminEmails, cfg.ProjectsAdminTeams)
-		}
+		log.Printf("Projects: %s%s (%d project(s), sessions run as %q unless a project names another service principal)", backend, projects.Prefix, projRegistry.Count(), projects.DefaultRunAs)
 	}
 
-	usageCtx, cancelUsage := context.WithCancel(context.Background())
-	usageDone := make(chan struct{})
-	if projRegistry != nil {
-		safego.Go("projects: usage meter", func() {
-			defer close(usageDone)
-			projRegistry.RunUsageMeter(usageCtx)
-		})
-	} else {
-		close(usageDone)
-	}
-
-	// Deep-link route for the full-screen chat: /ui/<agent>/chat. Serves the
-	// SPA shell (the front-end router opens the agent's chat from the path).
-	// Access is enforced by the chat API authorizer, not here: unauthorized
-	// users still load the shell but get a friendly "no access" message from
-	// the front-end instead of a raw 403 page. Only the agent's chat data is
-	// gated, and the same shell is already public at /ui/.
-	// More specific than the "/ui/" static handler, so it takes precedence.
+	// The shell is public; what it shows comes from the API, which is where access is decided.
 	uiContent, _ := fs.Sub(uiFS, "ui")
-	uiStatic := http.StripPrefix("/ui/", http.FileServer(http.FS(uiContent)))
+	uiStatic := http.StripPrefix("/ui/", newConsoleAssets(uiContent))
 	if indexHTML, err := uiFS.ReadFile("ui/index.html"); err == nil {
 		serveShell := func(w http.ResponseWriter) {
+			consoleHeaders(w)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = w.Write(indexHTML)
 		}
-		// One handler for every two-segment page: the mux would refuse "/ui/project/{id}" next to "/ui/{agent}/chat" as ambiguous.
+		// One handler for every two-segment page: the mux would refuse two wildcard patterns of the same shape as ambiguous.
 		http.HandleFunc("/ui/{first}/{second}", func(w http.ResponseWriter, r *http.Request) {
 			first, second := r.PathValue("first"), r.PathValue("second")
 			switch {
-			case first == "project" && projRegistry != nil && store.IDRe.MatchString(second):
-				serveShell(w)
-			case second == "chat" && chatRegistry.IsEnabled(first):
+			case first == "project" && projRegistry != nil && store.IDRe.MatchString(second),
+				first == "session" && sessions.ValidID(second):
 				serveShell(w)
 			default:
 				uiStatic.ServeHTTP(w, r)
 			}
 		})
-		// Detail pages of one workflow, dashboard or project: the shell renders
-		// them from /api/<kind>s/<agent>/<id>, which answers 404 for unknown ids.
 		detailPage := func(w http.ResponseWriter, r *http.Request) {
-			if !knownAgents[r.PathValue("agent")] || !store.IDRe.MatchString(r.PathValue("id")) {
+			if !store.IDRe.MatchString(r.PathValue("label")) || !store.IDRe.MatchString(r.PathValue("id")) {
 				http.NotFound(w, r)
 				return
 			}
 			serveShell(w)
 		}
-		http.HandleFunc("/ui/{agent}/workflow/{id}", detailPage)
-		http.HandleFunc("/ui/{agent}/dashboard/{id}", detailPage)
-		// Client-routed pages of the management UI share the SPA shell; any
-		// other single-segment path under /ui/ is a static asset.
+		http.HandleFunc("/ui/{label}/workflow/{id}", detailPage)
+		http.HandleFunc("/ui/{label}/dashboard/{id}", detailPage)
 		http.HandleFunc("/ui/{page}", func(w http.ResponseWriter, r *http.Request) {
 			if uiPages[r.PathValue("page")] {
 				serveShell(w)
@@ -2778,127 +1697,15 @@ func main() {
 		})
 	}
 
-	// /arbetern help command — lists all available agents with a one-line description.
-	helpMessage := buildHelpMessage(agents)
-	arbeternHandler := func(channelID, userID, text, responseURL string) {
-		trimmed := strings.TrimSpace(text)
-		switch {
-		case strings.EqualFold(trimmed, "list dashboards"), strings.EqualFold(trimmed, "dashboards"), strings.EqualFold(trimmed, "list-dashboards"):
-			log.Printf("[arbetern] user=%s channel=%s listed dashboards", userID, channelID)
-			_ = slack.RespondToURL(responseURL, buildDashboardsMessage(dashRegistry, agents, cfg.AppURL), false)
-		case strings.EqualFold(trimmed, "list workflows"), strings.EqualFold(trimmed, "workflows"), strings.EqualFold(trimmed, "list-workflows"):
-			log.Printf("[arbetern] user=%s channel=%s listed workflows", userID, channelID)
-			_ = slack.RespondToURL(responseURL, buildWorkflowsMessage(wfRegistry, agents, cfg.AppURL), false)
-		default:
-			log.Printf("[arbetern] user=%s channel=%s requested help", userID, channelID)
-			_ = slack.RespondToURL(responseURL, helpMessage, false)
-		}
-	}
-	http.Handle("/arbetern/webhook", slack.NewHandler(cfg.SlackSigningSecret, arbeternHandler))
-	log.Printf("Registered /arbetern help command at /arbetern/webhook")
-
-	// Socket Mode — connects outbound to Slack for thread reply events.
-	// Requires SLACK_APP_TOKEN (xapp-...) with connections:write scope.
-	if cfg.SlackAppToken != "" {
-		botUserID, err := slackClient.GetBotUserID()
-		if err != nil {
-			log.Printf("Warning: could not get bot user ID (thread sessions may echo): %v", err)
-		} else {
-			log.Printf("Bot user ID: %s", botUserID)
-		}
-
-		socketListener := slack.NewSocketListener(cfg.SlackAppToken, cfg.SlackBotToken, botUserID,
-			// Thread reply handler.
-			func(channelID, threadTS, userID, text string) {
-				sess := sessions.Lookup(channelID, threadTS)
-				if sess == nil {
-					return // not a tracked thread
-				}
-
-				// Skip if the session is already processing a message.
-				// This prevents casual thread chatter from triggering a
-				// second concurrent response while the bot is still working.
-				if !sess.TryStartProcessing() {
-					log.Printf("[session] thread reply ignored (busy): channel=%s thread=%s user=%s",
-						channelID, threadTS, userID)
-					return
-				}
-				defer sess.DoneProcessing()
-
-				// Skip messages that @-mention non-bot users — they are
-				// human-to-human conversation, not directed at the bot.
-				if containsNonBotMentions(text, botUserID) {
-					log.Printf("[session] thread reply ignored (human conversation): channel=%s thread=%s user=%s",
-						channelID, threadTS, userID)
-					return
-				}
-
-				// A thread reply drives the same tools as the command that
-				// opened the thread, so it takes the same team membership.
-				// Without this, any workspace member could steer a restricted
-				// agent by replying in someone else's thread.
-				if !checkAgentRBAC(rbacCache, slackClient, sess.AgentID, userID, agentRBAC[sess.AgentID]) {
-					log.Printf("[session] thread reply denied by RBAC: channel=%s thread=%s user=%s agent=%s",
-						channelID, threadTS, userID, sess.AgentID)
-					return
-				}
-
-				log.Printf("[session] thread reply channel=%s thread=%s user=%s text=%q",
-					channelID, threadTS, userID, text)
-				sess.Router.HandleThreadReply(channelID, threadTS, userID, text)
-			},
-			// Slash command handler — routes /<agent> commands to the correct router.
-			func(command, channelID, userID, text, responseURL string) {
-				// command is e.g. "/seihin" — strip the leading slash to get the agent ID.
-				agentID := strings.TrimPrefix(command, "/")
-
-				// /arbetern — project help, not an agent.
-				if agentID == "arbetern" {
-					arbeternHandler(channelID, userID, text, responseURL)
-					return
-				}
-
-				router, ok := routers[agentID]
-				if !ok {
-					log.Printf("[socket-mode] unknown agent for command %q (known: %v)", command, routerKeys(routers))
-					return
-				}
-
-				// RBAC check.
-				if !checkAgentRBAC(rbacCache, slackClient, agentID, userID, agentRBAC[agentID]) {
-					_ = slack.RespondToURL(responseURL, rbacDenyMessage, true)
-					return
-				}
-
-				router.Handle(channelID, userID, text, responseURL)
-			},
-		)
-		safego.Go("slack: socket listener", socketListener.Start)
-		log.Printf("Socket Mode enabled — listening for thread replies")
-	} else {
-		log.Printf("Warning: SLACK_APP_TOKEN not set — thread session follow-ups disabled")
-	}
-
 	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	// Agent management UI (embedded static files) — behind IP whitelist if configured.
 	trusted := parseCIDRs(cfg.TrustedProxyCIDRs)
 	setTrustedProxies(trusted)
-	identityHeadersOpen = len(trusted) == 0
-	if identityHeadersOpen {
-		guarded := len(cfg.MCPAdminTeams) > 0 || len(cfg.MCPAdminEmails) > 0 ||
-			len(cfg.BackendViewTeams) > 0 || len(cfg.BackendViewEmails) > 0 ||
-			(cfg.ProjectsEnabled && (len(cfg.ProjectsAdminTeams) > 0 || len(cfg.ProjectsAdminEmails) > 0))
-		for _, a := range agents {
-			guarded = guarded || len(a.AllowedEmails) > 0 || len(a.AllowedTeams) > 0
-		}
-		if guarded {
-			log.Printf("WARNING: TRUSTED_PROXY_CIDRS is not set, so X-Auth-Request-Email is believed from any peer. " +
-				"Anything able to reach this pod can claim any identity and pass every allow-list. " +
-				"Set TRUSTED_PROXY_CIDRS to the address range your auth proxy connects from.")
-		}
+	if len(trusted) == 0 {
+		log.Printf("WARNING: TRUSTED_PROXY_CIDRS is not set, so no console request carries an identity and the console API answers 401. " +
+			"Set it to the address range your auth proxy connects from.")
 		if strings.TrimSpace(cfg.UIAllowedCIDRs) != "" {
 			log.Printf("WARNING: TRUSTED_PROXY_CIDRS is not set, so the UI_ALLOWED_CIDRS gate reads the first " +
 				"X-Forwarded-For entry, which a client can set. Set TRUSTED_PROXY_CIDRS to your load balancer's " +
@@ -2913,7 +1720,6 @@ func main() {
 		log.Printf("UI IP whitelist enabled: %s", cfg.UIAllowedCIDRs)
 	}
 	http.Handle("/ui/", uiStatic)
-	// Favicon — exempt from the IP whitelist so it loads from anywhere.
 	http.HandleFunc("/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
 		b, err := uiFS.ReadFile("ui/favicon.svg")
 		if err != nil {
@@ -2932,64 +1738,26 @@ func main() {
 		http.NotFound(w, r)
 	})
 
-	// API: list agents with their prompts (read-only, discovered from agents/
-	// directory). The result is cached in memory with a short TTL and shared by
-	// all viewers, so repeated landing-page loads re-render from the cache
-	// instead of re-walking the agents/ directory on every request.
 	apiMux := http.NewServeMux()
-	agentList := ttlcache.New(agentsCacheTTL, func(context.Context) ([]prompts.AgentConfig, error) {
-		return prompts.DiscoverAgents("")
-	})
-	agentList.Set(agents)
-	apiMux.HandleFunc("/api/agents", func(w http.ResponseWriter, r *http.Request) {
-		agents, err := agentList.Get(r.Context())
-		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to discover agents: %v", err), http.StatusInternalServerError)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, agents)
-	})
+	rt.registerAPI(apiMux)
 
-	identities := newIdentityCache(10*time.Minute, slackClient, jiraClient, cfg.AtlassianURL)
-	apiMux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, struct {
-			identity
-			MCPAdmin     bool     `json:"mcp_admin"`
-			BackendAdmin bool     `json:"backend_admin"`
-			ProjectAdmin bool     `json:"project_admin"`
-			SkillAgents  []string `json:"skill_agents"`
-		}{identities.lookup(clientEmail(r)), canManageMCP(r), canViewBackend(r), cfg.ProjectsEnabled && canManageProjects(r), skillAgentsFor(r)})
-	})
-
-	// API: the signed-in person's own stored context, aggregated across every
-	// agent. This is not the backend view under a different name: it reads only
-	// the documents keyed to the identities this request authenticated as, so
-	// it needs no allow-list to show someone their own memory.
-	apiMux.HandleFunc("/api/me/context", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
+	// Reads only the documents keyed to the identities this request authenticated as, so it takes no role.
+	apiMux.HandleFunc("GET /api/me/context", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		me := identities.lookup(clientEmail(r))
-		if me.Anonymous {
+		p, ok := rt.principalOf(r)
+		if !ok {
 			httpx.WriteJSON(w, http.StatusOK, map[string]bool{"anonymous": true})
 			return
 		}
-		ids := []string{me.Email}
-		if me.Slack != nil {
-			ids = append(ids, me.Slack.ID)
-		}
-		profile, err := userContextStore.Profile(r.Context(), ids)
+		profile, err := userContextStore.Profile(r.Context(), []string{p.Email, p.ID})
 		if err != nil {
-			log.Printf("[user-context] profile for %s failed: %v", redactEmail(me.Email), err)
+			log.Printf("[user-context] profile for %s failed: %v", redactEmail(p.Email), err)
 			http.Error(w, "failed to read your stored context", http.StatusBadGateway)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, profile)
 	})
 
-	// API: UI settings.
 	apiMux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {
 		headerTitle := os.Getenv("UI_HEADER")
 		if headerTitle == "" {
@@ -2998,7 +1766,6 @@ func main() {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"header": headerTitle, "projects": cfg.ProjectsEnabled})
 	})
 
-	// API: integrations — serves cached integration permissions (refreshed hourly).
 	apiMux.HandleFunc("/api/integrations", func(w http.ResponseWriter, r *http.Request) {
 		integrationsMu.RLock()
 		data := integrationsCache
@@ -3006,19 +1773,6 @@ func main() {
 		httpx.WriteJSON(w, http.StatusOK, describeIntegrations(data))
 	})
 
-	// API: thread session stats (observability).
-	apiMux.HandleFunc("/api/sessions", func(w http.ResponseWriter, r *http.Request) {
-		active, opened, expired, explicit := sessions.Stats(r.Context())
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"active":        active,
-			"total_opened":  opened,
-			"total_expired": expired,
-			"total_closed":  explicit,
-			"session_ttl":   cfg.ThreadSessionTTL.String(),
-		})
-	})
-
-	// API: latest changes (commits from the arbetern repo).
 	changelog := ttlcache.New(changelogCacheTTL, func(ctx context.Context) ([]github.CommitSummary, error) {
 		commits, err := ghClient.ListCommits(ctx, changelogOwner, changelogRepo, "", "", "", time.Time{}, time.Time{}, 20)
 		if err != nil {
@@ -3044,7 +1798,7 @@ func main() {
 		httpx.WriteJSON(w, http.StatusOK, commits)
 	})
 
-	// API: open pull requests the agents authored, found by the body marker.
+	// Open pull requests arbetern authored, found by the body marker.
 	originNames := map[github.OriginKind]func(pr github.AutomatedPR) (string, bool){
 		github.OriginUser: func(pr github.AutomatedPR) (string, bool) {
 			if pr.Origin.Name != "" {
@@ -3053,7 +1807,14 @@ func main() {
 			name := userNames.resolve(slackClient, pr.Origin.ID)
 			return name, name != ""
 		},
-		github.OriginWorkflow: func(pr github.AutomatedPR) (string, bool) { return wfRegistry.Name(pr.Agent, pr.Origin.ID) },
+		github.OriginWorkflow: func(pr github.AutomatedPR) (string, bool) { return wfRegistry.Name(pr.Label, pr.Origin.ID) },
+		github.OriginDashboard: func(pr github.AutomatedPR) (string, bool) {
+			d, ok := dashRegistry.Get(pr.Label, pr.Origin.ID)
+			if !ok {
+				return "", false
+			}
+			return d.Name, true
+		},
 		github.OriginProject: func(pr github.AutomatedPR) (string, bool) {
 			if projRegistry == nil {
 				return "", false
@@ -3067,9 +1828,6 @@ func main() {
 			return nil, err
 		}
 		for i := range prs {
-			if prs[i].Agent == "" {
-				prs[i].Agent = agentFromTitle(prs[i].Title, knownAgents)
-			}
 			o := prs[i].Origin
 			if o == nil || o.ID == "" {
 				continue
@@ -3093,7 +1851,7 @@ func main() {
 		httpx.WriteJSON(w, http.StatusOK, prs)
 	})
 
-	// API: unresolved Jira issues assigned to or reported by the integration's own account.
+	// Unresolved Jira issues assigned to or reported by the integration's own account.
 	tickets := ttlcache.New(ticketsCacheTTL, func(context.Context) ([]atlassian.OwnIssue, error) {
 		return jiraClient.OwnIssues(200)
 	})
@@ -3125,10 +1883,6 @@ func main() {
 
 	backendUI.mount(apiMux)
 
-	// Fill the caches the console reads on load that are not already warm:
-	// the commit list and open pull requests (GitHub calls) and the usage
-	// summary, whose first pass starts resolving Slack display names for the
-	// user leaderboards.
 	if ghClient != nil {
 		safego.Go("warm: changelog", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -3148,33 +1902,32 @@ func main() {
 	safego.Go("warm: usage summary", func() { _ = billingStore.Summarize(30) })
 	safego.Go("warm: performance summary", func() { _ = perfStore.Summarize(30) })
 
-	http.Handle("/api/", apiMux)
+	http.Handle("/api/", rt.consoleGate(apiMux))
 
-	dashRegistry.RegisterRoutes(apiMux, canManageAgent)
-	wfRegistry.RegisterRoutes(apiMux, canManageAgent)
-	chatRegistry.RegisterRoutes(apiMux, knownAgents)
+	dashRegistry.RegisterRoutes(apiMux, rt.startGate(func(label, id string) (string, bool) {
+		d, ok := dashRegistry.Get(label, id)
+		if !ok {
+			return "", false
+		}
+		return d.ServiceName(), true
+	}))
+	wfRegistry.RegisterRoutes(apiMux, rt.startGate(func(label, id string) (string, bool) {
+		w, ok := wfRegistry.Get(label, id)
+		if !ok {
+			return "", false
+		}
+		return w.ServiceName(), true
+	}))
 	billingStore.RegisterRoutes(apiMux)
 	perfStore.RegisterRoutes(apiMux)
 	skillRegistry.RegisterRoutes(apiMux, clientEmail)
 	mcpRegistry.RegisterRoutes(apiMux, clientEmail)
 	if projRegistry != nil {
-		projRegistry.RegisterRoutes(apiMux, authorizeProject, clientEmail)
+		projRegistry.RegisterRoutes(apiMux, rt.requireRole(access.RoleProjectAdmin), clientEmail)
 	} else {
 		projects.RegisterDisabledRoutes(apiMux)
 	}
 
-	// Wire the workflow executor now that routers are built. Tick goroutines
-	// start when this replica acquires the scheduling lease below.
-	wfRegistry.SetExecutor(&workflowExecutor{routers: routers})
-
-	// Wire the dashboard prompt renderer now that routers are built. Prompt
-	// dashboards (and their per-input instances) render through the owning
-	// agent's LLM tool-loop; their sync tickers were started at boot but
-	// no-op until this is set.
-	dashRegistry.SetPromptRenderer(&dashboardPromptRenderer{routers: routers})
-
-	// Optional GitOps sync: reconcile remote workflow descriptors into the
-	// registry when WORKFLOWS_GITOPS_REPO is set. See docs/WORKFLOWS_GITOPS.md.
 	var wfSyncer *gitopssync.Syncer
 	if cfg.WorkflowsGitOpsRepo != "" {
 		if ghClient == nil {
@@ -3196,7 +1949,7 @@ func main() {
 			}
 		}
 	}
-	registerGitOpsRoutes(apiMux, "workflows", canManageAllAgents, sharedGitOpsStatus(backend, "workflows", func() any {
+	registerGitOpsRoutes(apiMux, "workflows", automationAdmin, sharedGitOpsStatus(backend, "workflows", func() any {
 		if wfSyncer == nil {
 			return nil
 		}
@@ -3208,7 +1961,6 @@ func main() {
 		return wfSyncer.SyncNow(ctx)
 	})
 
-	// Optional GitOps sync for dashboards (mirrors the workflows poller).
 	var dashSyncer *dashgitops.Syncer
 	if cfg.DashboardsGitOpsRepo != "" {
 		if ghClient == nil {
@@ -3230,7 +1982,7 @@ func main() {
 			}
 		}
 	}
-	registerGitOpsRoutes(apiMux, "dashboards", canManageAllAgents, sharedGitOpsStatus(backend, "dashboards", func() any {
+	registerGitOpsRoutes(apiMux, "dashboards", automationAdmin, sharedGitOpsStatus(backend, "dashboards", func() any {
 		if dashSyncer == nil {
 			return nil
 		}
@@ -3242,8 +1994,7 @@ func main() {
 		return dashSyncer.SyncNow(ctx)
 	})
 
-	// Search by meaning over the catalogued descriptors; exact paths, so they
-	// win over the crud prefix handlers.
+	// Exact paths, so they win over the crud prefix handlers.
 	for _, kind := range []string{catalog.KindWorkflow, catalog.KindDashboard} {
 		apiMux.HandleFunc("/api/"+kind+"s/_search", func(w http.ResponseWriter, r *http.Request) {
 			q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -3251,7 +2002,7 @@ func main() {
 				http.Error(w, "q is required", http.StatusBadRequest)
 				return
 			}
-			hits, err := catalogIndex.Search(r.Context(), kind, r.URL.Query().Get("agent"), q, catalog.MaxResults)
+			hits, err := catalogIndex.Search(r.Context(), kind, crud.LabelParam(r.URL.Query()), q, catalog.MaxResults)
 			switch {
 			case errors.Is(err, catalog.ErrDisabled):
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
@@ -3265,19 +2016,19 @@ func main() {
 		})
 	}
 
-	// Deferred work runs on every replica, not only the scheduling leader: a
-	// task is claimed with a conditional write, so the backlog is shared out
-	// rather than piled onto one pod.
-	queueCtx, cancelQueue := context.WithCancel(context.Background())
-	defer cancelQueue()
-	tasks.Start(queueCtx)
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	rt.start(runCtx)
+	safego.Go("slack: listener", rt.listener.Start)
+	log.Printf("Listening for mentions, thread replies and direct messages over Socket Mode")
+
+	tasks.Start(runCtx)
 	log.Printf("Deferred work: %squeue/ (topics %v)", backend, tasks.Topics())
 	log.Printf("In-flight journal: %s%s (kinds %v)", backend, journal.Prefix, inflight.Kinds())
 
-	// Every replica keeps its caches in step with the bucket so UI reads and
-	// tool calls see what other replicas wrote.
+	// Every replica keeps its caches in step with the bucket so console reads and tool calls see what other replicas wrote.
 	refreshers := []func(context.Context, time.Duration){
-		wfRegistry.StartRefresh, dashRegistry.StartRefresh, chatRegistry.StartRefresh,
+		wfRegistry.StartRefresh, dashRegistry.StartRefresh,
 		skillRegistry.StartRefresh, mcpRegistry.StartRefresh,
 		billingStore.StartRefresh, perfStore.StartRefresh,
 	}
@@ -3288,10 +2039,7 @@ func main() {
 		start(context.Background(), stateRefreshInterval)
 	}
 
-	// Scheduling lease: one replica at a time runs workflow tickers, dashboard
-	// syncs, GitOps reconciles and retention sweeps. Every replica serves
-	// Slack, chat and the UI; its writes land in the bucket and the leader
-	// picks them up on its next refresh.
+	// One replica at a time runs schedules, syncs, reconciles and sweeps; every replica serves Slack, sessions and the console.
 	leaderCtx, cancelLeader := context.WithCancel(context.Background())
 	leaderDone := make(chan struct{})
 	safego.Go("scheduling lease", func() {
@@ -3311,9 +2059,8 @@ func main() {
 				dashSyncer.Start(held)
 			}
 			inflight.StartRecovery(held, recoverySweepInterval)
-			chatRegistry.StartRetention(held, cfg.ChatRetention, time.Hour)
 			userContextStore.StartGC(held, time.Hour)
-			sessions.StartSweeper(held, time.Minute)
+			rt.ctrl.StartReaper(held, sessionReapInterval)
 			catalogIndex.StartSync(held, catalogSyncInterval)
 			<-held.Done()
 			wfRegistry.StopAll()
@@ -3327,18 +2074,10 @@ func main() {
 
 	log.Printf("arbetern server starting on :%s", cfg.Port)
 
-	// Global IP gate: when UI_ALLOWED_CIDRS is set, block every path except
-	// the two that must stay reachable from outside the allow-list — Slack's
-	// slash-command webhooks (one per agent) and the Kubernetes health
-	// probe. A new endpoint added in the future is locked down
-	// automatically unless explicitly exempted here.
-	exemptPaths := []string{"/healthz"}
-	for _, a := range agents {
-		exemptPaths = append(exemptPaths, "/"+a.ID+"/webhook")
-	}
-	gatedHandler := globalIPGate(uiCIDRs, exemptPaths, http.DefaultServeMux)
+	// A new endpoint is locked down by UI_ALLOWED_CIDRS unless it is exempted here.
+	gatedHandler := globalIPGate(uiCIDRs, []string{"/healthz"}, http.DefaultServeMux)
 	if len(uiCIDRs) > 0 {
-		log.Printf("Global IP gate enabled — only Slack webhooks and /healthz bypass the allow-list")
+		log.Printf("Global IP gate enabled — only /healthz bypasses the allow-list")
 	}
 
 	srv := &http.Server{
@@ -3350,21 +2089,23 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 	}
 
-	// The runner gateway trusts session tokens only: its own listener, never DefaultServeMux or globalIPGate.
-	var gatewaySrv *http.Server
-	if projRegistry != nil {
-		gatewaySrv = &http.Server{
-			Addr:              ":" + cfg.ProjectsGatewayPort,
-			Handler:           projects.NewGateway(projRegistry),
+	// The session gateway trusts session tokens only: its own listener, never DefaultServeMux or the IP gate.
+	// It has no write timeout because model answers stream for minutes; each route bounds itself.
+	sessionsAddr := ":" + cfg.Runtime.SessionsGatewayPort
+	if cfg.Runtime.SessionsRunner == config.RunnerLocal {
+		sessionsAddr = "127.0.0.1" + sessionsAddr
+	}
+	servers := map[string]*http.Server{
+		"session gateway": {
+			Addr:              sessionsAddr,
+			Handler:           rt.gateway,
 			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       15 * time.Second,
-			WriteTimeout:      60 * time.Second,
-			IdleTimeout:       60 * time.Second,
+			ReadTimeout:       2 * time.Minute,
+			IdleTimeout:       120 * time.Second,
 			MaxHeaderBytes:    16 << 10,
-		}
+		},
 	}
 
-	// Graceful shutdown on SIGTERM/SIGINT (Kubernetes pod termination).
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, syscall.SIGTERM, syscall.SIGINT)
 
@@ -3373,10 +2114,11 @@ func main() {
 			log.Fatalf("server failed: %v", err)
 		}
 	}()
-	if gatewaySrv != nil {
-		safego.Go("projects: gateway", func() {
-			if err := gatewaySrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Fatalf("projects gateway failed: %v", err)
+	for name, s := range servers {
+		safego.Go(name, func() {
+			log.Printf("%s listening on %s", name, s.Addr)
+			if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Fatalf("%s failed: %v", name, err)
 			}
 		})
 	}
@@ -3386,41 +2128,34 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	gatewayStopped := make(chan struct{})
-	if gatewaySrv != nil {
-		safego.Go("projects: gateway shutdown", func() {
-			defer close(gatewayStopped)
-			if err := gatewaySrv.Shutdown(ctx); err != nil {
-				log.Printf("[projects] gateway shutdown: %v", err)
+	rt.drain()
+	var stopping sync.WaitGroup
+	for name, s := range servers {
+		stopping.Go(func() {
+			if err := s.Shutdown(ctx); err != nil {
+				log.Printf("%s shutdown: %v", name, err)
 			}
 		})
-	} else {
-		close(gatewayStopped)
 	}
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Fatalf("graceful shutdown failed: %v", err)
 	}
-	<-gatewayStopped
-	// Hand the scheduling lease over right away rather than letting it expire,
-	// then merge the last buffered usage into the bucket.
+	stopping.Wait()
+	// Hand the scheduling lease over right away rather than letting it expire.
 	cancelLeader()
-	cancelQueue()
+	cancelRun()
 	select {
 	case <-leaderDone:
 	case <-time.After(10 * time.Second):
 	}
-	// Give the tasks already running a chance to land. Whatever does not is
-	// recorded in the journal and picked up after the restart.
+	// Whatever does not land in time is recorded in the journal and picked up after the restart.
 	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 20*time.Second)
 	tasks.Drain(drainCtx)
 	cancelDrain()
-	cancelUsage()
-	select {
-	case <-usageDone:
-	case <-time.After(5 * time.Second):
-	}
-	// Both final flushes start as soon as their stop channel closes, so they
-	// share one deadline rather than queueing two.
+	stopCtx, cancelStop := context.WithTimeout(context.Background(), 15*time.Second)
+	rt.stop(stopCtx)
+	cancelStop()
+	// Both final flushes start as soon as their stop channel closes, so they share one deadline.
 	close(billingStop)
 	close(perfStop)
 	flushed := time.After(30 * time.Second)

@@ -13,13 +13,13 @@ import (
 	"sync"
 )
 
-// AgentRe and IDRe constrain the segments accepted in object keys and URL routes.
+// LabelRe and IDRe constrain the segments accepted in object keys and URL routes.
 var (
-	AgentRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	LabelRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	IDRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 )
 
-// MaxSegment is the longest agent or id accepted by AgentRe and IDRe.
+// MaxSegment is the longest label or id accepted by LabelRe and IDRe.
 const MaxSegment = 63
 
 // NewID returns a 16-character hex identifier.
@@ -48,14 +48,14 @@ func Slugify(s, fallback string) string {
 	return s
 }
 
-// Key returns the document key of a descriptor scoped to an agent.
-func Key(agent, id string) string { return agent + "/" + id + ".json" }
+// Key returns the document key of a descriptor grouped under a label.
+func Key(label, id string) string { return label + "/" + id + ".json" }
 
-// AgentKeyRe matches the keys Key produces; FlatKeyRe matches <id>.json.
+// LabelKeyRe matches the keys Key produces; FlatKeyRe matches <id>.json.
 // Objects under a prefix whose keys match neither are not descriptors and
 // are never loaded.
 var (
-	AgentKeyRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}\.json$`)
+	LabelKeyRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}\.json$`)
 	FlatKeyRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}\.json$`)
 )
 

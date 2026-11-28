@@ -3,56 +3,61 @@
 A **project** gives arbetern a standing goal on one GitHub repository, or on
 the repositories of one GitHub organization that its patterns match
 ([Organization-scoped projects](#organization-scoped-projects)), and pursues
-it indefinitely with Claude Code sessions that arbetern runs as
-sandboxed Jobs in its own cluster. Its signal comes from Datadog in one of two
-forms, the error log groups a log query finds, optionally narrowed by a regular
-expression, or the metric series that cross a threshold
+it indefinitely through unattended sessions. Its signal comes from Datadog in
+one of two forms, the error log groups a log query finds, optionally narrowed
+by a regular expression, or the metric series that cross a threshold
 ([Metric signals](#metric-signals)), or from GitHub: the open Dependabot alerts
 of its repositories, one group per vulnerable package
-([Dependabot signals](#dependabot-signals)). Each group or series gets one session,
-which clones the repository the problem lives in, fixes it, runs what it can
-offline and pushes a `claude/…` branch; arbetern opens the pull request with its own token
-and then follows both the pull request and the problem to measure how well the
-fixes land. With [follow-through](#following-the-pull-request) on, arbetern
-keeps working the pull request: follow-up sessions resume the same Claude Code
-session to answer failing checks and review comments, every comment gets a
-reply saying what changed and why, and the pull request is marked ready once
-nothing is left.
+([Dependabot signals](#dependabot-signals)). Each group or series gets one
+session, which clones the repository the problem lives in, fixes it, runs what
+it can offline and pushes an `arbetern/…` branch; arbetern opens the pull
+request with its own GitHub identity and then follows both the pull request and
+the problem to measure how well the fixes land. With
+[follow-through](#following-the-pull-request) on, arbetern keeps working the
+pull request: follow-up sessions answer failing checks and review comments,
+every comment gets a reply saying what changed and why, and the pull request is
+marked ready once nothing is left.
 
-A project belongs to no agent. It is defined by its goal, its signal, the
-skills it is given and the repository or repositories it works on, and its
-sessions inherit
-arbetern's context: the console skills the project names and those that apply
-to every agent, the project's memory, every integration arbetern is connected
-to, read-only apart from moving a Jira issue to another status, with arbetern's
-own credentials, and the MCP connectors the project names. The session pod
-itself holds no credential at all.
+A project is defined by its goal, its signal, the skills it is given and the
+repository or repositories it works on.
 
-Projects are off by default. `projects.enabled` turns on the console API, the
-tick loop, the session gateway and every session resource in the chart.
+Projects are off by default. `projects.enabled` in the server chart
+(`PROJECTS_ENABLED=true`) turns on the console page, the API and the tick loop.
+It needs GitHub access, because projects open pull requests.
 
-## How it works
+## How it runs
 
+A project runs as sessions of a **service principal**, never as a person.
+
+- The principal is the project's `run_as`. When that is empty it is `projects`.
+- The access policy must declare it under `services`, with the integrations
+  the project's sessions may read and write. Saving a project whose `run_as`
+  is not declared is refused. See
+  [ACCESS.md](ACCESS.md#service-principals-and-run_as).
+- Each task, and each follow-up round, is one session of kind `project` in a
+  `code` pod. It is subject to everything in [SESSIONS.md](SESSIONS.md): the
+  pod holds no credential, reaches only the session gateway, and every tool
+  call is checked against the principal's grant. A service principal is never
+  asked to confirm a write.
+- The session's lifetime is the project's `session_timeout_minutes`, its step
+  limit per prompt is `session.max_turns`, and it ends after 10 minutes idle.
+- The model is `session.model`, or the code tier (`MODEL_CODE`) when that is
+  empty.
+
+A minimal service rule for a project that fixes errors found in Datadog and
+files Jira tickets:
+
+```json
+"services": {
+  "projects": {
+    "read":  ["github", "datadog", "atlassian"],
+    "write": ["github", "atlassian"],
+    "owner": "platform team"
+  }
+}
 ```
-                ┌──────────────────── arbetern (release namespace) ────────────────────┐
- console ──────►│ /api/projects      oauth2-proxy, same origin, project admins          │
-                │ tick per project, every interval, on the scheduling leader            │
-                │   Datadog or Dependabot ◄── scan the signal                           │
-                │   GitHub  ◄── follow open PRs, read checks and reviews, open PRs      │
-                │   create one Job + one token Secret per session ──────────────┐       │
-                │ :8081 gateway (session tokens only)                           │       │
-                │   /mcp         work order, report, integration tools          │       │
-                │   /anthropic   model proxy: adds the API key, meters usage ───┼─► api.anthropic.com
-                │   /git         git proxy: adds the GitHub token, claude/ only ┼─► github.com
-                │   /v1/session  admission, transcript store (S3), end report   │       │
-                └───────────────────────────────────────────────────────────────┼───────┘
-                                                                                ▼
-                ┌─ session Job (arbetern's namespace by default) ───────────────────────┐
-                │ clone through /git ─► Claude Code -p ─► commit, push claude/… branch  │
-                │ get_task, integration tools, report_outcome through /mcp              │
-                │ transcript ─► PUT /v1/session/transcript ─► S3                        │
-                └───────────────────────────────────────────────────────────────────────┘
-```
+
+What happens on each tick:
 
 1. The replica holding the scheduling lease ticks every enabled project on its
    `interval`. **Run now** queues an extra tick that any replica may take.
@@ -60,30 +65,24 @@ tick loop, the session gateway and every session resource in the chart.
    signal, and updates the candidates and the verdicts on merged fixes. With
    follow-through on, it decides which open pull requests need a follow-up
    round and which are ready.
-3. While the limits allow, it records a `dispatching` task, writes a session
-   binding to the state bucket, and creates a Job plus a single-use token
-   Secret. The task becomes `running`.
-4. The Job's entrypoint checks in with the gateway, clones the repository
-   through the git proxy, and starts Claude Code headless with the gateway as
-   its Anthropic endpoint and its only MCP server.
-5. Claude calls `get_task`, works the work order, commits and pushes its
-   `claude/…` branch through the git proxy, and calls `report_outcome`.
-   arbetern verifies the branch and opens the pull request.
-6. The entrypoint uploads the session transcript to the state bucket and
-   reports how the session ended.
-7. Later ticks follow the pull request (checks, review comments, merged or
+3. While the limits allow, it records a `dispatching` task and opens a session.
+   The task becomes `running`.
+4. The session calls `get_task`, works the work order, commits and pushes its
+   `arbetern/…` branch through the gateway's git proxy, and calls
+   `report_outcome`. arbetern verifies the branch and opens the pull request.
+5. Later ticks follow the pull request (checks, review comments, merged or
    closed, time to merge, size) and the problem (did it come back after the
-   merge?) to compute the [statistics](#statistics). A follow-up round resumes
-   the stored transcript, so the session that answers a review keeps the
-   context of the session that wrote the fix.
+   merge?) to compute the [statistics](#statistics).
 
 ## Prerequisites
 
-### Anthropic
+### Sessions
 
-An Anthropic API key (`ANTHROPIC_API_KEY`). Sessions call the model through
-arbetern's gateway, which adds the key; usage is metered per project on the
-Usage & Billing page under the source `project`.
+The session runtime of the deployment: the `helm-sessions` release, the session
+image and the server chart's `sessions` block. See [SESSIONS.md](SESSIONS.md).
+A build or test that needs a toolchain needs it in the session image
+(`EXTRA_APT_PACKAGES`), and one that downloads dependencies needs a mirror
+opened with `egress.extraCIDRs` of `helm-sessions`.
 
 ### GitHub
 
@@ -97,15 +96,14 @@ Usage & Billing page under the source `project`.
   read (a classic token needs the `security_events` scope). An
   organization-scoped project also lists the organization's repositories, and
   reaches only those the App is installed on or the token can see. Project
-  pull requests are authored by that identity (with an App, its bot account
-  such as `arbetern[bot]`, which also authors the sessions' commits) and carry
-  the arbetern body marker, so they also appear on the console's
-  **Pull requests** page with source `project`.
+  pull requests are authored by that identity and carry the arbetern body
+  marker, so they also appear on the console's **Pull requests** page with
+  source `project`.
 - Protect the base branch, keep the **Workflows** permission off the App or
   token, and treat the CI runs that session pushes start as untrusted
   (see [Security](#security)).
 - Branch and title rules in CI apply to project pull requests too: their
-  branches start with `claude/` unless the project's
+  branches start with `arbetern/` unless the project's
   [conventions](#repository-conventions-and-tickets) name them, and their
   author is arbetern's GitHub identity.
 
@@ -118,138 +116,15 @@ project without the connection is refused.
 
 ### Datadog
 
-The global `dd-api-key-us` / `dd-app-key-us` or EU pair, for each site a
-project's signal names. A project with a Dependabot signal needs none. The keys
-stay in arbetern; sessions query Datadog only through the gateway's tools.
+The `dd-api-key-us` / `dd-app-key-us` or EU pair, for each site a project's
+signal names. A project with a Dependabot signal needs none. The keys stay in
+arbetern; sessions query Datadog only through the gateway's tools.
 
-### Kubernetes
+### Who may manage projects
 
-- A CNI that enforces NetworkPolicy (on EKS, see
-  [Cluster hardening](#cluster-hardening-outside-the-chart)).
-- Kubernetes 1.30 or later for the admission policy
-  (`admissionregistration.k8s.io/v1` ValidatingAdmissionPolicy). Sessions
-  share arbetern's namespace by default, which needs it: the render fails
-  without it. On older clusters give the sessions their own namespace
-  (`sessions.namespace.name`); the policy is then left out and everything else
-  still works. `helm template` needs `--api-versions
-  admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` to see it.
-- Room for the sessions: each Job requests 2 CPU and 4 GiB by default (limits
-  4 CPU and 4 GiB) plus up to 24 GiB of ephemeral storage. A dedicated node
-  group, selected with `nodeSelector` and `tolerations`, keeps sessions off
-  arbetern's nodes.
-- A registry for the session image.
-
-## Session image
-
-Sessions run one image, built from `runner/Dockerfile` with the repository root
-as the build context and pushed, by default, to the arbetern image's own
-repository under the tag `runner`. BuildKit is required.
-
-```bash
-docker buildx build -f runner/Dockerfile \
-  --build-arg CLAUDE_CODE_VERSION=<x.y.z> \
-  --build-arg EXTRA_APT_PACKAGES="python3 python3-venv" \
-  --platform linux/amd64,linux/arm64 \
-  -t <registry>/arbetern:runner --push .
-```
-
-For one architecture, `docker build -f runner/Dockerfile --build-arg
-CLAUDE_CODE_VERSION=<x.y.z> -t <registry>/arbetern:runner .` followed by
-`docker push` does the same.
-
-| Build argument | Required | Description |
-|---|---|---|
-| `CLAUDE_CODE_VERSION` | yes | Claude Code release baked into the image. The build fails without it. Transcripts are resumed by the same version, so a new version means a new image and, for pull requests already open, a resume that may start the conversation over |
-| `EXTRA_APT_PACKAGES` | no | Debian packages for the repositories' toolchains, split on whitespace. Sessions have no internet access, so linters, test runners and dependencies must be in the image (or a derived image), or be reachable through `egress.extraCIDRs` |
-
-The build downloads the Claude Code release manifest and its signature from
-`downloads.claude.ai`, requires the signature to come from the pinned release
-key (fingerprint `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`), checks that the
-manifest names the requested version, and verifies the binary's SHA-256 against
-it.
-
-What the image contains:
-
-- `/usr/local/bin/claude`, run headless by the entrypoint.
-- `/opt/arbetern/`, root-owned and read-only: `bin/session`, the entrypoint,
-  and `claude-hooks/stop`.
-- `git`, `curl`, `jq`, `bubblewrap` and `socat`, user and group `runner`
-  (10001) with home `/home/runner`, and `safe.directory=*` in the system git
-  config.
-
-The entrypoint sets the git identity from `projects.sessions.git`.
-
-## Configuration
-
-### Helm values
-
-Every key lives under `projects`. Nothing renders unless `projects.enabled` is
-true.
-
-| Value | Default | Description |
-|---|---|---|
-| `enabled` | `false` | Turns on projects in arbetern and renders every session resource |
-| `adminTeams` / `adminEmails` | `[]` | Who may create, change, run or delete projects: Slack user group IDs, and email addresses or whole domains (`example.com` or `@example.com`). Every console user can see the projects, their tasks and session transcripts. **Both empty means nobody can change one** |
-| `gateway.port` | `8081` | Session-facing listener, exposed by the ClusterIP Service `<fullname>-projects-gateway` with port equal to target port. Must differ from `containerPort`, `env.PORT`, `headroom.port` with Headroom enabled and `modelRouter.port` with the model router enabled |
-| `networkPolicy.enabled` | `true` | Renders the NetworkPolicies described under [Security](#security) |
-| `sessions.namespace.name` | the release namespace | Where sessions run. Sharing arbetern's namespace needs the admission policy; name another namespace to give the sessions their own, see [Isolation of the sessions](#isolation-of-the-sessions) |
-| `sessions.namespace.create` | `true` | Create that separate namespace with Pod Security `restricted` enforced. When false, create and label it yourself. Ignored for the release namespace |
-| `sessions.image.repository` | `image.repository` | Where the image built from `runner/Dockerfile` lives; by default the arbetern image's own repository |
-| `sessions.image.tag` | `runner` | The admission policy accepts any tag or digest of that repository, so a versioned tag such as `runner-2.1.280` works too |
-| `sessions.image.pullPolicy` | `Always` | The `runner` tag is reused for every build, so pods always pull it |
-| `sessions.imagePullSecrets` | `[]` | Pull secrets for session pods. They must exist in the session namespace |
-| `sessions.model` | `sonnet` | Model for projects that name none: a label (`sonnet`, `opus`, `haiku`, `fable`) or an Anthropic model ID (`claude-…`). Anything else fails the render and arbetern's startup |
-| `sessions.permissionMode` | `bypassPermissions` | Claude Code permission mode in the session: `bypassPermissions`, `acceptEdits`, `dontAsk`, `auto` or `manual`. `bypassPermissions` is what the sandbox is for; the others make Claude refuse anything it would otherwise ask about, since nobody can answer |
-| `sessions.bashSandbox` | `false` | Claude Code's own Bash sandbox (bubblewrap) inside the pod, on top of the pod's isolation. Needs user namespaces on the nodes; sessions fail when it cannot start. Sandboxed commands reach the gateway host and `sandboxAllowedDomains` only |
-| `sessions.sandboxAllowedDomains` | `[]` | Hosts the Bash sandbox lets commands reach besides the gateway, such as a package mirror also listed in `egress.extraCIDRs` |
-| `sessions.git.name` / `email` | `""` / `""` | The commit identity. Empty: the GitHub App's bot account with its no-reply email, so GitHub links the commits to the App; with a token, `arbetern` / `arbetern@users.noreply.github.com` |
-| `sessions.job.ttlSecondsAfterFinished` | `600` | Finished Jobs, and the token Secrets they own, are deleted after this long |
-| `sessions.job.terminationGracePeriodSeconds` | `120` | Room for the transcript upload and the end report |
-| `sessions.resources` | requests 2 CPU / 4Gi / 4Gi ephemeral; limits 4 CPU / 4Gi / 24Gi ephemeral | Per session |
-| `sessions.workspaceSizeLimit` | `20Gi` | `emptyDir` for the checkout. `/home/runner` and `/tmp` get 2 GiB each |
-| `sessions.runtimeClassName` | `""` | For example a gVisor RuntimeClass for a stronger boundary around sessions |
-| `sessions.nodeSelector` / `tolerations` / `affinity` | empty | Place the session pods on dedicated nodes |
-| `sessions.egress.extraCIDRs` | `[]` | TCP 443 destinations beyond the gateway, such as a package mirror. Sessions reach the model and GitHub only through the gateway, so none is needed for that |
-| `sessions.egress.extraRules` | `[]` | Raw NetworkPolicy egress rules added to the session policy, e.g. an egress proxy on port 3128, or UDP and TCP 53 to the node-local DNS address on clusters running NodeLocal DNSCache (the built-in DNS rule reaches only `kube-system` pods labelled `k8s-app: kube-dns`) |
-| `sessions.admissionPolicy.enabled` | `true` | Rendered only when the cluster serves ValidatingAdmissionPolicy v1 |
-| `sessions.env` | `{}` | Extra environment for session pods. Session code can read it, so never put secrets here |
-
-Pipelines that render with `helm template` and no cluster access (GitOps tools
-among them) must pass
-`--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy`, or
-the admission policy is silently left out.
-
-### Environment variables
-
-The chart sets these on the arbetern container from the values above.
-
-| Variable | Default | Description |
-|---|---|---|
-| `PROJECTS_ENABLED` | `false` | `true` turns on the projects registry, the console API and the gateway listener. It needs `ANTHROPIC_API_KEY` and GitHub access: `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`, or `GITHUB_TOKEN` |
-| `PROJECTS_GATEWAY_PORT` | `8081` | Port of the session gateway. Must differ from `PORT` |
-| `PROJECTS_GATEWAY_URL` | — | Required when enabled. The gateway as session pods reach it, `http://<service>.<namespace>.svc.cluster.local:<port>` |
-| `PROJECTS_NAMESPACE` | — | Required when enabled. Where session Jobs run |
-| `PROJECTS_JOB_TEMPLATE` | — | Required when enabled. File holding the session Job template as JSON; the chart mounts it at `/etc/arbetern/projects/job.json` |
-| `PROJECTS_MODEL` | — | Model for projects that name none: a label (`sonnet`, `opus`, `haiku`, `fable`) or a `claude-…` model ID; anything else stops arbetern at startup |
-| `PROJECTS_ADMIN_TEAMS` / `PROJECTS_ADMIN_EMAILS` | — | Comma-separated Slack user group IDs, and emails or domains matched like `MCP_ADMIN_EMAILS`. Both empty means nobody may change projects; reads of the projects pages stay open to console users |
-
-Without the feature, `/api/projects` answers 503 `{"error":"projects are not
-enabled"}` and the console hides the page.
-
-### Example
-
-```yaml
-projects:
-  enabled: true
-  adminTeams: ["S0123456789"]
-  adminEmails: ["ops@example.com"]
-  sessions:
-    model: sonnet
-    nodeSelector:
-      workload: claude-sessions
-    tolerations:
-      - { key: dedicated, operator: Equal, value: claude-sessions, effect: NoSchedule }
-```
+The `project_admin` role of the access policy. Only its holders can create,
+change, run, pause or delete a project or edit its memory. Everyone who may use
+the console can read projects.
 
 ## Creating a project
 
@@ -262,8 +137,8 @@ deployment has projects enabled, and **New project** only to project admins.
 | `description` | no | Up to 240 characters |
 | `goal` | yes | The standing goal, up to 4000 characters. It leads every work order |
 | `instructions` | no | Repository-specific rules for the sessions, up to 8000 characters |
-| `skills` | no | Up to 20 ids of console skills whose instructions go into every work order, in that order, followed by every enabled skill that applies to all agents, as arbetern's agents get them. Unknown ids are refused; a skill that is disabled later stays on the project and contributes nothing until it is enabled again |
-| `connectors` | no | Up to 10 ids of the console's MCP connectors whose tools the sessions may call, with the credentials stored on the connector. Only a connector open to every agent (no agent allowlist) can be named, and sessions stop getting one that is limited later. Unknown ids are refused. arbetern cannot tell which MCP tools only read, so name only connectors whose tools read |
+| `skills` | no | Up to 20 ids of console skills whose instructions go into every work order, in that order, followed by every enabled stored skill that has no audience. Unknown ids are refused; a skill that is disabled later stays on the project and contributes nothing until it is enabled again |
+| `connectors` | no | Up to 10 ids of the console's MCP connectors whose tools the sessions may call, with the credentials stored on the connector. Unknown ids are refused. The project's service principal must also be granted the connector (`mcp:<id>`) in the access policy, or its tools are not offered. A tool the connector's server does not mark read-only is a write: it runs only when the principal has `write` on the connector, and nobody is asked to confirm |
 | `repo.owner` | yes | The GitHub user or organization, such as `acme` |
 | `repo.name` | one of the two | The repository, such as `repo` |
 | `repo.include` | one of the two | Without `repo.name`: up to 20 repository name patterns (`path.Match` globs such as `api-*`, matched case-insensitively against the owner's repositories that are not archived and that arbetern's token can push to). Each work order's session picks the matching repository the problem lives in. See [Organization-scoped projects](#organization-scoped-projects) |
@@ -276,8 +151,8 @@ deployment has projects enabled, and **New project** only to project admins.
 | `signal.group_pattern` | no | Log signals: RE2 regular expression, up to 500 characters, over each event's message. Every event it matches is grouped by the text of its capture groups (or of the whole match when it has none), whatever its service or site, instead of by the fingerprint. See [How errors are grouped](#how-errors-are-grouped) |
 | `signal.lookback` | no | Log signals: how far back the first scan reaches, `24h` by default, from `1h` to `168h` |
 | `signal.kept_query`, `window`, `threshold`, `share_threshold`, `fill`, `evidence` | metric signals | See [Metric signals](#metric-signals) |
-| `session.model` | no | A model label (`sonnet`, `opus`, `haiku`, `fable`) or a `claude-…` model ID for this project's sessions; empty uses `PROJECTS_MODEL`. An older release resolves to its family's current model. Claude Code's own `haiku`, `sonnet` and `opus` aliases, such as the haiku it uses for background work, are set to arbetern's current models |
-| `session.max_turns` | no | Claude Code turns per session, 10–500, default 200 |
+| `session.model` | no | A model label (`sonnet`, `opus`, `haiku`, `fable`) or a `claude-…` model ID for this project's sessions; empty uses the code tier (`MODEL_CODE`) |
+| `session.max_turns` | no | Model steps one prompt of a session may take, 10–500, default 200 |
 | `review` | no | Follow-through, see [Following the pull request](#following-the-pull-request). Off by default |
 | `notify.slack_channel` | no | Slack channel id (`C…` or `G…`) for [notifications](#notifications). Empty sends nothing |
 | `conventions` | no | The repository's rules for pull requests: a ticket per pull request, the branch and title layout, the title pattern and who writes the description. See [Repository conventions and tickets](#repository-conventions-and-tickets) |
@@ -294,17 +169,17 @@ be set to zero.
 | `max_sessions_per_day` | 6 | 1–48 | Sessions started per UTC day, follow-up rounds included. Once it is reached only follow-up rounds start, so rounds can use up the day's budget for new work |
 | `max_attempts` | 2 | 1–5 | Sessions per error group. A fix whose error recurs gets a fresh budget |
 | `cooldown_hours` | 72 | 1–720 | Wait after a closed pull request or a no-fix report before the group is tried again. A failed session waits one hour |
-| `session_timeout_minutes` | 240 | 30–600 | A running session with no report is failed this long plus 30 minutes after dispatch, and its Job is deleted. The Job's own deadline is this plus 10 minutes |
+| `session_timeout_minutes` | 240 | 30–600 | The session's maximum lifetime. A running session with no report is failed this long plus 30 minutes after dispatch |
 | `recurrence_grace_hours` | 24 | 0–168 | Deploy lag after a merge: the error seen in this period doesn't count as recurring. Must be shorter than the window |
 | `recurrence_window_hours` | 168 | 24–720 | A merged fix whose error stays quiet this long counts as resolved |
-| `task_retention_days` | 14 | 1–365 | A finished task (merged, closed, no fix or failed) leaves the ledger, and its transcript is deleted, this many days after it finished. A merged fix stays until its recurrence verdict is in and, with a ticket, until the ticket is Done or 14 days have passed. The statistics keep counting it |
+| `task_retention_days` | 14 | 1–365 | A finished task (merged, closed, no fix or failed) leaves the ledger this many days after it finished. A merged fix stays until its recurrence verdict is in and, with a ticket, until the ticket is Done or 14 days have passed. The statistics keep counting it |
 
 The project page (`/ui/project/<id>`) shows the statistics, a 30-day chart of
 opened and merged pull requests, the configuration, the tasks with their
 follow-up rounds and pull request links (finished tasks folded into one line
 that opens them), the backlog, and the project memory.
-Everyone can open the stored **Transcript** of any session that uploaded one,
-with credentials and personal data masked.
+Each task links to its sessions, the first run and every follow-up round, on
+the console's Sessions page.
 Admins also get **Run now**, **Pause** / **Resume**, **Edit**, **Delete**, and
 can add or delete memory notes. The page polls every 10 seconds while sessions are active
 and every 30 seconds otherwise. Banners explain an automatic pause and the last
@@ -313,15 +188,14 @@ tick's error.
 - **Pause** stops the ticks. Sessions already running still report, but their
   pull requests are followed only once the project is resumed.
 - **Resume** also clears an automatic pause and its failure count.
-- **Delete** stops the project, deletes its running Jobs, and removes its
-  descriptor, ledger, memory, transcripts and the session bindings of
-  unfinished tasks. Pull requests already opened stay on GitHub.
+- **Delete** stops the project, closes its running sessions, and removes its
+  descriptor, ledger and memory. Pull requests already opened stay on GitHub.
 
 ### Console API
 
 The page uses these routes; any client with a console session can call them.
-Writes need the same-origin check to pass and the admin list above; reads,
-transcripts included, are open to every console session. Bodies are JSON of at most 64 KiB, and unknown fields are rejected.
+Writes need the same-origin check to pass and the `project_admin` role; reads
+are open to everyone who may use the console. Bodies are JSON of at most 64 KiB, and unknown fields are rejected.
 
 | Method and path | Behaviour |
 |---|---|
@@ -333,7 +207,6 @@ transcripts included, are open to every console session. Bodies are JSON of at m
 | `POST /api/projects/<id>/run` | Queue a tick. 202 `{"accepted":true}`, or 409 when the project is paused |
 | `POST /api/projects/<id>/memory` | Add an admin note, `{"text":"…"}` of 1–500 characters. 201 with the note |
 | `DELETE /api/projects/<id>/memory/<note-id>` | Delete a note. 204 |
-| `GET /api/projects/<id>/transcripts/<task-id>` | The task's stored Claude Code transcript as JSON lines, with credentials, emails, IP addresses and long numbers masked in every string. Two are read at a time; another waits up to 30 seconds, then gets 503 |
 
 Errors come back as `{"error":"…"}`.
 
@@ -498,7 +371,7 @@ order lists up to 15 comments, every failing check with its annotations and the
 end of its GitHub Actions job log, and the conflict, ahead of the original
 problem.
 
-Every round starts from a branch that contains its base. Right before the Job
+Every round starts from a branch that contains its base. Right before the round's session
 starts, arbetern compares the pull request branch with its base and, when the
 base has commits the branch lacks, asks GitHub to merge them in. GitHub's own
 merge commit keeps reviews' approvals, which a session's merge commit would
@@ -509,8 +382,8 @@ from a refused push with a merge pull, never a rebase. With
 `review.merge_method: rebase`, arbetern leaves the branch as it is and the
 session pulls with rebase.
 
-A round's Job resumes the task's stored Claude Code transcript, so Claude
-starts with everything the earlier sessions saw and did. It checks out the pull
+A round runs as a new session, and its work order carries what the earlier
+sessions did. It starts on the pull
 request branch, pushes its commits to it, and calls `report_outcome`:
 
 | Status | Meaning |
@@ -562,8 +435,8 @@ run against it: an hour after the blocker at the earliest, then after twice as
 long each time, up to once a day, and never with `review.merge_method: rebase`.
 
 A round whose session ends without a report, or that never starts, is failed,
-and the pull request waits 30 minutes before another one. A Job that could not
-be created does not use up a round.
+and the pull request waits 30 minutes before another one. A session that could not
+be started does not use up a round.
 
 ### Ready, done or out of rounds
 
@@ -721,8 +594,8 @@ editing such a project fails when no repository matches.
   session to find the one that owns the code behind the problem (the GitHub
   read tools reach all of them), clone it through the gateway into the working
   directory with the command the work order gives, create its branch from that
-  repository's default branch, and read the repository's own CLAUDE.md files,
-  which Claude Code did not load at start. A task of a
+  repository's default branch, and read the repository's own agent instructions
+  (`AGENTS.md` or its equivalent), which nothing loaded at start. A task of a
   [Dependabot signal](#dependabot-signals) skips this: it is bound to the
   repository of its alerts when it is dispatched.
 - **One repository per work order.** The git proxy serves any matching
@@ -744,11 +617,6 @@ editing such a project fails when no repository matches.
 - **One conventions block** (branch, title, ticket, description) applies in
   every repository; say in `instructions` how repositories differ, such as a
   repository with its own pull request template.
-- **Deployment.** The session image must be built from the same arbetern
-  version: an older image requires a repository at start and fails these
-  sessions. Enable an organization-scoped project only once every replica runs
-  this version, because an older replica that rewrites the descriptor drops
-  `repo.include`.
 
 ## Repository conventions and tickets
 
@@ -760,7 +628,7 @@ Every key is optional.
 | Field | Meaning |
 |---|---|
 | `ticket` | File an issue in the deployment's Jira with every pull request, see below |
-| `branch` | The branch the pull request is opened from, from the placeholders `{ticket}`, `{title}`, `{task}` and `{project}`, such as `{ticket}/{title}`. It must contain `{ticket}` or `{task}`. Empty opens the pull request from the session's own `claude/` branch |
+| `branch` | The branch the pull request is opened from, from the placeholders `{ticket}`, `{title}`, `{task}` and `{project}`, such as `{ticket}/{title}`. It must contain `{ticket}` or `{task}`. Empty opens the pull request from the session's own `arbetern/` branch |
 | `title` | The pull request title from `{title}` (the session's title) and `{ticket}`, such as `{title} \| {ticket}` |
 | `title_pattern` | RE2 the session's title must match, such as a conventional-commit pattern `^(feat\|fix\|chore)(\([^()]+\))?!?: \S.*$`. `report_outcome` refuses any other title and says why |
 | `description` | `session` posts the session's `summary`, up to 12,000 characters, as the whole pull request description, for repositories with a pull request template. `report_outcome` refuses a summary or round `description` that still holds an angle-bracket placeholder copied from the repository's template, such as `<why this file first>`, and names them. Sections the template reserves for a person are filled too: the session is the pull request's only author. Empty lays the description out from the summary and testing |
@@ -848,74 +716,11 @@ Text from sessions is escaped, so it cannot mention people or the channel.
 
 ## Sessions and work orders
 
-### The session Job
-
-arbetern renders the Job from the template the chart mounts at
-`/etc/arbetern/projects/job.json` (the ConfigMap `<fullname>-session-job`),
-names it `claude-runner-<session>`, labels it with the project and task ids,
-sets its deadline to `session_timeout_minutes` plus 10 minutes, and adds the
-work order's environment: the work order reference, the repository and base
-branch, the branch to work on, whether to create it or check it out, the Claude
-Code session id and whether to resume it, the model and the turn limit. A
-separate Secret of the same name, owned by the Job and immutable, holds the
-session's token; the pod mounts it at `/run/work-order/token`.
-
-The ConfigMap `<fullname>-session-host-config` gives every session its
-`settings.json` (denies `WebSearch` and `WebFetch`, registers the Stop hook,
-turns on the Bash sandbox with `bashSandbox`) and a `CLAUDE.md` with the rules
-of an unattended session, which the entrypoint copies into the runner's home.
-
-The entrypoint, `/opt/arbetern/bin/session`:
-
-1. checks in with `GET /v1/session` and stops when the gateway does not admit
-   the session;
-2. points git at the gateway for the repository owner
-   (`url.<gateway>/git/<owner>/.insteadOf https://github.com/<owner>/` plus the
-   session token as a header), sets the commit identity, and clones the base
-   branch (new work) or the pull request branch (a follow-up round) with a
-   blobless clone; an organization-scoped first session starts in an empty
-   working directory instead and clones the repository it chooses itself;
-3. writes an MCP configuration naming the gateway's `/mcp` as the `arbetern`
-   server, and for a round downloads the stored transcript (a download that
-   keeps failing fails the round rather than starting the conversation over);
-4. runs `claude -p` with `ANTHROPIC_BASE_URL` set to the gateway's `/anthropic`
-   and the session token as its credential, `--strict-mcp-config`,
-   `--allowedTools 'mcp__arbetern__*'`, the configured permission mode,
-   `--max-turns`, `--model`, the host settings, and `--session-id <uuid>` for a
-   new session; a round first places the stored transcript where Claude Code
-   keeps transcripts (`~/.claude/projects/<slug of the workspace>/<uuid>.jsonl`)
-   and passes `--resume <uuid>`, so the session appends to it in place;
-5. uploads the transcript with `PUT /v1/session/transcript` and reports the
-   exit reason, the branch it is on and the turn count with
-   `POST /v1/session/ended`. A Job that reaches its deadline or is deleted
-   stops Claude Code with the pod's SIGTERM and still does both within
-   `terminationGracePeriodSeconds`, with the exit reason `stopped`.
-
-The **Stop hook** asks the gateway whether the work order has been reported.
-If not, it sends Claude back with "Commit and push your work to the branch
-your work order names, then call report_outcome on the arbetern MCP server
-before stopping." It never fails the turn.
-
-### The gateway
-
-A separate listener on `projects.gateway.port`, reached from session pods
-through `http://<fullname>-projects-gateway.<release namespace>.svc.cluster.local:<port>`.
-Every request must carry the session's own token, as `Authorization: Bearer …`
-or as `X-Api-Key`; requests carrying `Origin`, `Sec-Fetch-Site` or `Cookie` are
-refused. The one exception is Claude Code's credential-less `HEAD` probe of its
-API base URL (`/anthropic`, `/anthropic/` or `/anthropic/api/hello`), answered
-with an empty 204. JSON bodies are limited to 64 KiB and ordinary requests to 45 seconds;
-model streams, git transfers and transcripts may take up to 30 minutes.
-
-| Route | Called by | Behaviour |
-|---|---|---|
-| `GET /v1/session` | Entrypoint, Stop hook | 200 `{"project":"<id>","task":"…","round":N,"status":"…","reported":false}` (`round` is 0 for a first session) while the work order runs; 403 once it has reported or ended, so a pod that arrives late never starts and the Stop hook lets a reported session stop. A session's first request also completes its dispatch when the pod arrives before the tick has recorded the session |
-| `POST /v1/session/ended` | Entrypoint | Records the exit reason (`completed`, `max_turns`, `error` or `stopped`) and the turns, for a task or round that has already reported too. A running work order with no report becomes failed, and a first session's task then keeps the branch the session was on, when it is the session's own or derived from it, as where its work was left. 204, and the session's token stops working, for model and git requests within 15 seconds |
-| `PUT /v1/session/transcript` | Entrypoint | Stores the session's transcript, up to 64 MiB, at `project-state/<id>/transcripts/<task>.jsonl` with the session's own token masked, and records it on the task. 204; 503 when either step failed, which the entrypoint retries |
-| `GET /v1/session/transcript` | Entrypoint | Returns the stored transcript for a round to resume |
-| `POST /mcp` | Claude Code | MCP over Streamable HTTP, stateless, JSON responses only |
-| `POST /anthropic/v1/messages`, `…/count_tokens`, `GET /anthropic/v1/models` | Claude Code | Proxied to the Anthropic API with arbetern's key in place of the session token. Usage from every response, streamed or not, is metered to the project. Closed once the work order has finished for ten minutes |
-| `GET /git/<owner>/<repo>/info/refs`, `POST …/git-upload-pack`, `POST …/git-receive-pack` | git | Smart HTTP proxied to GitHub with arbetern's token, for the project's repository only, or for an [organization-scoped project](#organization-scoped-projects) any matching repository for reads and the one repository the task is bound to for pushes. A push may only create or move the session's own branch, the `claude/` branch of a first session or the pull request's branch in a round, and names starting with it and a dash; never delete, never tags, never that repository's base branch |
+Each task and each follow-up round runs as one session (see
+[How it runs](#how-it-runs)). The project page links every task to its
+sessions on the console's **Sessions** page, where the harness, the transcript
+and the tools each session called can be read. Besides the integration tools
+its principal may reach, a project session has three tools of its own.
 
 ### MCP tools
 
@@ -924,9 +729,9 @@ model streams, git transfers and transcripts may take up to 30 minutes.
 | `get_task` | none | Returns the work order |
 | `report_outcome` | `status`: `fixed`, `not_reproducible`, `cannot_fix` or `already_fixed` (a follow-up round takes `fixed`, `answered` or `cannot_fix`); `summary` (required, up to 4000, or 12,000 when the conventions make it the whole description); `title` (up to 120) and `branch`, both required for `fixed` in a first session, `branch` for `fixed` in a round, where a `title` renames the pull request (laid out by the conventions and checked against their pattern, and only while the title is still the one arbetern set); `repository`, required for `fixed` in an organization-scoped first session (the repository the branch was pushed to); `testing` (up to 2000); `question` (up to 1000, a decision for reviewers, with `fixed`); `headline` (up to 300, one line for the channel); `ticket` (`summary` up to 250, `description` up to 4000, and the `fields` the conventions let the session set), required for `fixed` when the project files tickets; in a round, `replies` (`id` and `body` up to 2000, one per comment), `rerun_checks`, `question_resolved` (the round settled the open question itself; not with `question` or `cannot_fix`), and `description` (up to 12,000, the whole corrected pull request description, only with `description: session`) | For `fixed`, arbetern checks the title against the conventions' pattern, checks that the branch is the one the work order named or a name derived from it (the same rule the git proxy enforces), is not the base branch, exists on GitHub and has commits ahead of the base, files the ticket, places the convention branch, then reuses an open pull request from that branch or opens one, as a draft with `review.draft` or a `question`. A problem comes back as a tool error the session can act on, such as a branch that is not pushed yet. A `fixed` report is checked at most 10 times per work order; after that the session must report another status. Any other status records the outcome and starts the group's cooldown. In a round, see [Rounds](#rounds). Calling it again returns what was recorded |
 | `record_learning` | `note`, 1–500 characters | Saves a durable fact into project memory for later sessions, at most five per work order. The note is redacted first |
-| arbetern's integration tools | as on the Integrations page | The read-only tools of every integration the deployment is connected to: Datadog logs, aggregates, metrics, monitors and dashboards; GitHub files, search, commits, pull requests and workflow runs (`get_workflow_run` with `job` and `contains` returns the matching lines of one job's log, also for a job that passed, so a round can quote what CI did); Jira and Confluence reads; and the rest. arbetern runs them with its own credentials and returns the text. The one write is `transition_jira_issue`, which moves a Jira issue to another status: its arguments only name an issue, a status or transition and a resolution that Jira already has, so no text a session read can leave through it. Nothing else that writes, posts or uploads is offered, and neither are the raw S3 object reads nor `http_get`: a session fetches nothing from outside but through the gateway |
-| `pypi_release` | `package`; optional `version`, `requires_python` (the lockfile's), `upload_time` (default true) | Reads public release metadata from pypi.org. Without a version, it lists the newest releases with their dates and Requires-Python. With one, it returns the release's Requires-Python and Requires-Dist and its sdist and wheels as uv.lock lines: url, sha256 hash, size and upload time, sorted as uv sorts them. It keeps only the wheels for the Python versions `requires_python` admits, the same ones uv keeps. A session can then update a `uv.lock` entry without network access and without typing a hash. The host is fixed and names and versions are validated; answers are cached for ten minutes. Sessions only: no chat agent is offered it |
-| The project's MCP connectors | as the connector lists them | The tools of the enabled connectors the project names in `connectors` that are open to every agent, named `mcp_<connector>_<tool>` as arbetern's agents see them. arbetern calls them with the connector's stored credentials and logs each call |
+| arbetern's integration tools | as on the Integrations page | The tools of the integrations the project's service principal may reach: reads for the ids in its `read` list, writes for those in its `write` list. See [ACCESS.md](ACCESS.md#service-principals-and-run_as) |
+| `pypi_release` | `package`; optional `version`, `requires_python` (the lockfile's), `upload_time` (default true) | Reads public release metadata from pypi.org. Without a version, it lists the newest releases with their dates and Requires-Python. With one, it returns the release's Requires-Python and Requires-Dist and its sdist and wheels as uv.lock lines: url, sha256 hash, size and upload time, sorted as uv sorts them. It keeps only the wheels for the Python versions `requires_python` admits, the same ones uv keeps. A session can then update a `uv.lock` entry without network access and without typing a hash. The host is fixed and names and versions are validated; answers are cached for ten minutes. It is an integration tool like the others: the service principal needs `pypi` in its `read` list |
+| The project's MCP connectors | as the connector lists them | The tools of the enabled connectors the project names in `connectors` that its service principal may reach, named `mcp_<connector>_<tool>`. arbetern calls them with the connector's stored credentials and logs each call |
 
 The pull request is titled with the session's title. Its body holds a
 **Decision needed** callout when the session asked a `question`, the summary,
@@ -956,7 +761,7 @@ dropped first.
    **Vulnerable dependency** with its advisories, framed as data, and its
    [alerts](#dependabot-signals).
 4. **Rules**: work only on this problem, keep the change minimal and in the
-   repository's style, follow the repository's own `CLAUDE.md` and contributing
+   repository's style, follow the repository's own agent instructions and contributing
    rules, run the linters and tests that work offline, commit and push the
    branch the work order names and call `report_outcome` once, report
    `cannot_fix`, `not_reproducible` or `already_fixed` instead of changing code
@@ -972,7 +777,7 @@ dropped first.
 8. **Recent outcomes**: the last ten finished tasks the ledger still keeps (see
    `task_retention_days`).
 9. **Skills**: the enabled console skills the project names, then every
-   enabled skill that applies to all agents, up to 16,000 characters.
+   enabled stored skill that has no audience, up to 16,000 characters.
 
 A follow-up round gets its own work order: the round's header (pull request,
 branch, head commit, round N of M and why), the goal and instructions, what the
@@ -987,22 +792,6 @@ repository's owners, members and collaborators (other commenters and bots are
 skipped). When the memory is full, the oldest note that is not an
 admin note makes room; admins cannot add more than 60 notes of their own.
 
-### Transcripts
-
-Every session's Claude Code transcript is stored in the state bucket when the
-session ends, and the project page offers it to everyone as **Transcript**: the
-messages, the tools Claude called and what they returned. A follow-up round
-downloads it and resumes it, which is how a round that answers a review keeps
-the context of the session that wrote the fix. A round that starts from a
-transcript a different Claude Code version wrote may start the conversation
-over; the work order carries what the round needs either way. A transcript is
-deleted with its task once the task leaves the ledger (`task_retention_days`).
-
-The project page masks credentials, emails, IP addresses and long numbers in
-every string of the transcript, as arbetern's redaction does elsewhere. The
-stored copy keeps what the session saw, so a round resumes with all of it; only
-the session's own token is masked there too, in case the session printed it.
-
 ## Ticks and tasks
 
 A tick runs on the replica holding the scheduling lease, first after a random
@@ -1011,13 +800,11 @@ delay of up to a minute and then every `interval`. It takes the lease
 and it is bounded to five minutes.
 
 1. **Reconcile.** A `dispatching` task with no session after 15 minutes fails
-   with "dispatch outcome unknown". A `running` task whose pod reported its end
-   without a report, or whose Job finished or disappeared without one, fails
+   with "dispatch outcome unknown". A `running` task whose session ended
+   without a report fails
    with "session ended without a report"; one with no report at all after
    `session_timeout_minutes` plus 30 minutes fails with "session timed out".
-   The Jobs of failed sessions are deleted at once, and the bindings of
-   finished work orders are removed once the pod has reported its end or ten
-   minutes have passed.
+   The sessions of failed tasks are closed at once.
 2. **Pull requests.** Up to 20 open pull requests are read from GitHub. A merge
    records the time to merge and the lines changed; a close without merge starts
    the group's cooldown and, when people left feedback, adds the review note. A
@@ -1046,13 +833,13 @@ and it is bounded to five minutes.
    open pull requests plus active sessions stay under `max_open_prs`, active
    sessions under `max_active_sessions` and today's sessions under
    `max_sessions_per_day`, the most frequent eligible group, or the
-   highest-ranked series, gets a task and a Job, after its
+   highest-ranked series, gets a task and a session, after its
    [evidence](#evidence) is read. A group is eligible when it has no unfinished
    task, has attempts left, is out of cooldown, and is not a merged fix still
    waiting for its verdict.
 6. **Statistics** are recomputed and stored on the project.
 
-A Job that cannot be created fails the task and counts as a failed dispatch;
+A session that cannot be started fails the task and counts as a failed dispatch;
 three in a row pause the project with "auto-disabled after 3 consecutive failed
 dispatches. Last error: …". A successful dispatch resets the count. Datadog or
 GitHub errors skip that tick's dispatching of new work and set the last error
@@ -1060,13 +847,13 @@ without counting, and so does a deployment without GitHub. A tick cut short by
 a shutdown or a lost lease keeps the previous last error and counts no failure.
 
 ```
- dispatching ─ Job created ─► running ─ report fixed, PR opened ─► pr_open ─┬─► merged ─┬─► resolved
+ dispatching ─ session up ──► running ─ report fixed, PR opened ─► pr_open ─┬─► merged ─┬─► resolved
       │                         │                                           │           └─► recurred
       │                         │                                           └─► closed
       │                         ├─ report another status ──────────────► no_fix
       │                         ├─ session ended without a report ─────► failed
       │                         └─ no report within the timeout + 30m ─► failed
-      ├─ Job refused ──────────────────────────────────────────────────► failed
+      ├─ not started ──────────────────────────────────────────────────► failed
       └─ no session recorded after 15 minutes ─────────────────────────► failed
 ```
 
@@ -1109,10 +896,10 @@ while none of those groups has a task open.
 
 | Statistic | Definition |
 |---|---|
-| Sessions | Jobs that started a session, follow-up rounds included |
+| Sessions | Sessions that were started, follow-up rounds included |
 | Follow-up rounds | Sessions that worked an open pull request |
 | Active sessions | Tasks and rounds dispatching or running now |
-| Failed sessions | Sessions that ended failed: the Job was refused, the dispatch was lost, the session timed out or ended without a report |
+| Failed sessions | Sessions that ended failed: the session could not be started, the dispatch was lost, the session timed out or ended without a report |
 | No fix | Sessions that reported `not_reproducible`, `cannot_fix` or `already_fixed` |
 | PRs opened / open / merged / closed | Pull requests opened by the project, open now, merged, and closed without merging |
 | Ready | Open pull requests whose checks pass and whose comments all have an answer |
@@ -1136,114 +923,17 @@ quiet.
 A session runs code from a repository and reads production logs and pull
 request comments, so it is treated as hostile: it gets no credential, no
 network beyond the gateway, and a locked-down pod, and arbetern checks every
-request it makes.
+request it makes. [SESSIONS.md](SESSIONS.md) describes that fence; this section
+covers what is specific to projects.
 
-### Who can start work
-
-- **Fail-closed admin list.** Only project admins can create, change, run,
-  pause or delete a project. With `adminTeams` and `adminEmails` both empty
-  nobody can. Every console user can read the projects, transcripts included,
-  so a transcript shows them whatever its session read: code, Datadog samples,
-  ticket text and the output of every integration tool it called, with
-  credentials and personal data masked. The check keys on the email your SSO
-  proxy verified, so run oauth2-proxy and set `TRUSTED_PROXY_CIDRS` (see
-  [Authentication](../README.md#authentication-sso)).
-- **Only arbetern starts sessions.** A Job exists only because a tick created
-  it, together with the session's binding in the state bucket.
-
-### Admitting a session
-
-1. **Token.** arbetern issues each session a random token and stores only its
-   SHA-256 in the binding (`project-sessions/<session>.json`). The gateway
-   accepts nothing else: a token that does not hash to the binding is refused,
-   and a session sees only its own task. Tokens never appear in logs.
-2. **Binding.** The binding names the project, task and round. A finished
-   work order accepts no further changes, ten minutes after it finished the
-   model and git proxies close too, and the next tick deletes the binding once
-   the pod has reported its end or those ten minutes have passed. A first
-   session's work order finishes when it reports; the pull request it opened
-   is followed by arbetern, and its follow-up rounds get sessions of their own.
-3. **Admission policy.** Two ValidatingAdmissionPolicies bind what arbetern's
-   service account may create in the session namespace, even if it were
-   compromised. Jobs must be named `claude-runner-…`, use the session
-   ServiceAccount without a token, run only images from the configured
-   repository, use no host namespaces, init or ephemeral containers, set
-   `allowPrivilegeEscalation: false` and not be privileged, read no Secret
-   through `env` or `envFrom`, and mount nothing but `emptyDir` volumes, the
-   host-config ConfigMap and the Secret named after the Job. Secrets must be
-   named `claude-runner-…`, be of type `Opaque` and be owned by the Job of the
-   same name.
-
-The gateway is a separate listener with its own routes. It is never behind the
-UI IP allow-list, never reads identity headers or console cookies, and, apart
-from the credential-less `HEAD` probe, refuses anything that looks like a
-browser request.
-
-### Isolation of the sessions
-
-- **Shared namespace, or their own.** By default sessions share arbetern's
-  namespace. arbetern's permission to create Jobs and Secrets then sits next to
-  its own Secret, so the chart renders that only together with the admission
-  policy, and the default-deny policy selects only the session pods. The chart
-  does not label a shared namespace for Pod Security, because arbetern's own
-  pods do not meet `restricted`; the session pods meet it either way. For the
-  stricter setup, name a separate namespace in `sessions.namespace.name`: the
-  chart creates it with Pod Security `restricted` enforced, and its
-  default-deny policy covers every pod in it.
-- **Hardened pods.** Session pods run as non-root user 10001 with a read-only
-  root filesystem, no privilege escalation, all capabilities dropped,
-  `RuntimeDefault` seccomp, no service links and no ServiceAccount token, and
-  each session has its own Job with no restarts and a deadline. A gVisor or
-  Kata RuntimeClass (`sessions.runtimeClassName`) puts a kernel boundary around
-  them as well; `bashSandbox` adds Claude Code's own bubblewrap sandbox inside.
-- **No credentials in session pods.** No API key, no GitHub token, no Datadog
-  or AWS keys, and nothing from arbetern's Secret. A pod receives only its
-  single-use session token, in an immutable Secret owned by the Job and deleted
-  with it. The session ServiceAccount has no token and no permissions.
-- **Least privilege for arbetern.** A Role in the session namespace that can
-  create, get, list and delete Jobs and create Secrets, nothing else.
-- **NetworkPolicies.** Session pods get no ingress and no egress by default (in
-  a separate session namespace, no pod in it does). They may reach DNS (the
-  `kube-dns` pods; add NodeLocal DNSCache through `egress.extraRules`), the
-  gateway port on arbetern's pods, and TCP 443 on `extraCIDRs`. In the release
-  namespace, arbetern's pods accept the HTTP port from anywhere as before and
-  the gateway port only from session pods; every other port on them, Headroom's
-  included, is closed to other pods. Session pods therefore cannot reach the
-  console port, whose identity headers they could otherwise forge.
-- **Read-only tooling.** The entrypoint, the hook and the host configuration
-  are root-owned and read-only, because session code runs with the same user
-  ID.
-
-### What sessions see and send
-
-- **Redaction.** Before error samples, stack tails, kinds, patterns, frames,
-  review notes and session notes are stored or shown to a session, tokens, keys,
-  JWTs, `password=` style pairs, URL credentials, email addresses, IPv4 addresses
-  and long numbers are replaced. Samples are also cut to 1000 characters of
-  message and the last 4096 of the stack.
-- **Untrusted-data framing.** Log samples and CI output are labelled as data and
-  fenced so they cannot close their block; notes are labelled as hints; review
-  comments are fenced and framed as requests to weigh, scoped to the pull
-  request. Only comments from people with write access and from bots reach a
-  session. Text the session writes into the pull request, replies and round
-  summaries included, has HTML comments stripped, so it cannot forge the
-  arbetern marker, and its `@mentions` are defused, in the Jira issue's text
-  too.
-- **Tools.** Sessions get the gateway's MCP server and nothing else from
-  outside: `WebSearch` and `WebFetch` are denied, `--strict-mcp-config` ignores
-  any MCP server a repository might configure, and the integration tools
-  offered are the read-only ones, `pypi_release` and `transition_jira_issue`,
-  plus the tools of the MCP connectors the project names, which an admin picks
-  as read-only. Claude Code's non-essential traffic, telemetry and auto-updates
-  are off.
-- **What leaves the cluster.** Model calls go to the Anthropic API through the
-  gateway, and git traffic to GitHub through the gateway. A `pypi_release` call
-  sends only a validated package name and version to pypi.org. The work order (goal,
-  instructions, redacted samples, notes, skills) and whatever the session reads
-  with the tools go to the model. The arguments a session passes to a project's
-  MCP connector go to that connector's server, sent by arbetern with the
-  connector's credentials. Keep internal secrets out of goals, instructions and
-  skills.
+- **Who can start work.** Only holders of the `project_admin` role can create,
+  change, run, pause or delete a project. Only a tick starts sessions.
+- **What a session reaches.** Exactly what the access policy grants the
+  project's service principal, and of the MCP connectors only the ones the
+  project names. Keep that service's lists as short as the project needs: no
+  person confirms its writes.
+- **One task per session.** A session sees only its own work order, and its
+  git access ends when its work order is finished.
 
 ### GitHub
 
@@ -1257,7 +947,7 @@ browser request.
   organization-scoped project: the matching repositories for reads, and pushes
   to the one repository the task's first push bound it to), and reads the ref
   updates of every push before forwarding it: a session may create or move
-  only the `claude/` branch its work order named (in a follow-up round, the
+  only the `arbetern/` branch its work order named (in a follow-up round, the
   pull request's branch) and names starting with that branch and a dash.
   Nothing can be deleted, no tag can be pushed, and neither the base branch
   nor another task's branch can be touched, whatever the session runs in its
@@ -1281,8 +971,7 @@ browser request.
 - **Branch rules.** Protect the base branch against direct pushes. Where
   nothing else uses the project's branch names, a ruleset on them and on tags
   that only arbetern's GitHub identity bypasses keeps everything else from creating,
-  moving or deleting them; Claude Code on the web pushes `claude/` branches
-  too, so a ruleset on all of `claude/**` would block it.
+  moving or deleting them.
 - **CI on session branches.** A push the proxy forwards still starts the
   repository's `push` and `pull_request` workflows, which run code the session
   wrote on GitHub's runners, outside the pod and the proxy. Treat those runs as
@@ -1292,133 +981,42 @@ browser request.
   (classic tokens: the `workflow` scope) off arbetern's GitHub App or token, so
   GitHub refuses any session push that adds or changes a workflow.
 
-### Cluster hardening outside the chart
-
-- **IMDS.** Require IMDSv2 with a hop limit of 1 on the session nodes, for
-  example with `aws ec2 modify-instance-metadata-options --http-tokens required
-  --http-put-response-hop-limit 1`, so a pod cannot borrow the node's role. Node
-  groups created by eksctl or the EKS CloudFormation templates may default to a
-  hop limit of 2. Never add `169.254.169.254` or the Pod Identity agent address
-  (`169.254.170.23`) to `extraCIDRs`.
-- **EKS network policies.** The Amazon VPC CNI enforces NetworkPolicy only with
-  its network policy agent turned on (`enableNetworkPolicy: "true"` in the
-  add-on configuration); `aws-node` pods then run two containers. New pods start
-  with allow-all until their policies apply; `NETWORK_POLICY_ENFORCING_MODE=strict`
-  closes that window but then requires a policy for every endpoint in the
-  cluster, CoreDNS included. Policies are not enforced on Fargate or Windows
-  nodes, so run sessions on EC2 Linux nodes.
-- **Dedicated nodes and runtime.** Schedule sessions on their own node group
-  with a minimal instance role, and consider a sandboxed runtime such as gVisor
-  through `runtimeClassName`. The default EKS AMIs do not include gVisor; it
-  needs a node group whose launch template installs `runsc` and registers the
-  runtime with containerd, plus a RuntimeClass with a matching `nodeSelector`.
-
 ## Operations
 
-### After the first install
-
-1. The admission policies type-check without warnings:
-   ```bash
-   kubectl get validatingadmissionpolicy \
-     <session namespace>-session-jobs <session namespace>-session-secrets \
-     -o jsonpath='{range .items[*]}{.metadata.name}: {.status.typeChecking}{"\n"}{end}'
-   ```
-2. Create a project and press **Run now**. arbetern logs a `[projects] tick …`
-   line and `dispatched task … (session arb_…)`, and a `claude-runner-…` Job
-   appears in the session namespace.
-3. The session calls `get_task`, finishes with `report_outcome`, and the task
-   moves to `pr_open` or `no_fix`; the project page offers its transcript.
-
-### Metrics and health
-
-- Per-project numbers are the [statistics](#statistics) on the project page and
-  in `GET /api/projects`. Queued **Run now** ticks show on the Performance page
-  under the `project-tick` topic, and session model usage on the Usage &
-  Billing page under the source `project`.
-- Worth alerting on: Jobs stuck in `Pending`, projects with `disabled_reason`
-  set, and `failed_sessions` growing faster than `sessions`.
-
-### Logs
-
-- At startup arbetern logs `Projects: s3://<bucket>/<prefix>projects/ (N
-  project(s), gateway :8081, sessions in <namespace>)`, and a `WARNING` when
-  both admin lists are empty.
-- It writes one `[projects] tick <id> (<trigger>): N events in M groups,
-  K dispatched in …` line per tick, with the error appended when there is one,
-  plus lines for each dispatch, opened, merged or closed pull request,
-  `AUTO-DISABLED` pauses, every session end (`session ended (exit …, N turns,
-  status …)`), each token the gateway rejects, and each push the git proxy
-  refuses. A console change refused by the admin list logs `[rbac] DENIED …
-  scope=projects`.
-- `kubectl -n <session namespace> logs job/claude-runner-<…>` shows the
-  entrypoint's `session:` messages and the tail of Claude Code's result.
-  Finished Jobs are deleted after `ttlSecondsAfterFinished`. To match Jobs to
-  tasks:
-  ```bash
-  kubectl -n <session namespace> get jobs -l app.kubernetes.io/component=session \
-    -o custom-columns='JOB:.metadata.name,TASK:.metadata.labels.arbetern\.io/task,PROJECT:.metadata.labels.arbetern\.io/project,STARTED:.status.startTime'
-  ```
-
-### Troubleshooting
-
-| Symptom | Cause and fix |
-|---|---|
-| **New project** is missing, or saving answers 403 | The viewer is not in `adminTeams` / `adminEmails`. Refusals by the admin list are logged as `[rbac] DENIED … scope=projects` |
-| arbetern exits at startup with `PROJECTS_ENABLED needs …` | The chart sets `PROJECTS_NAMESPACE`, `PROJECTS_JOB_TEMPLATE` and `PROJECTS_GATEWAY_URL`; outside the chart set them yourself, and set `ANTHROPIC_API_KEY` and GitHub access (`GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`, or `GITHUB_TOKEN`) |
-| arbetern exits with `session Jobs need arbetern's service account token` | The pod runs without a mounted ServiceAccount token (`serviceAccount.automount: false`); sessions need it to create Jobs |
-| Last error `this deployment has no Datadog credentials for site <site>` | Give the deployment Datadog keys for that site |
-| Last error `scanning Datadog US: …`, `scanning Datadog EU: …`, `querying Datadog US metrics: …` or `syncing pull requests: …` | An outage or permission problem upstream. The tick skipped dispatching new work; the next one retries, and no failure is counted. A log signal on two sites still moves the site that answered on; a metric signal waits for both |
-| Last error `starting the session Job: create job …: 403 …` | The admission policy or RBAC refused the Job; the message names the rule. Check that the session image repository matches `sessions.image.repository` and that the Role exists in the session namespace |
-| Project **auto-paused** after three failed dispatches | Jobs could not be created three times in a row. Fix the cause, then **Resume** |
-| Job log `session: this session was not dispatched by an arbetern project (HTTP 403)` | No binding: the task had already finished, or the Job outlived its project |
-| Job log `session: the gateway did not admit this session (HTTP 000)` | The pod cannot reach the gateway: check the session egress policy, the gateway Service and port, and that the cluster domain is `cluster.local` |
-| Job log `session: the repository could not be cloned` | The git proxy refused: arbetern's token lacks access to the repository, or the project names the wrong repository |
-| A session's push answered `this work order already pushed to <owner>/<repo>` | An organization-scoped work order pushes to one repository: the first push bound it. The session should report that repository, or report `cannot_fix` |
-| A session's clone answered `<owner>/<repo> is not one of the repositories this project may change` | The repository does not match `repo.include`, is archived, or arbetern's token cannot push to it |
-| Last error `no session is dispatched: repo.include matches none of the repositories arbetern can see` | The patterns match nothing the token lists; fix `repo.include` or the token's repository access |
-| arbetern logs `refused a push: this session may push only <branch>…` | The session pushed to a branch that is not its own; the work order names the branch to use. The whole push is refused, including any of its own refs in it; its own branch pushed on its own goes through |
-| A session is told `Could not file the ticket in Jira` | Jira refused the issue for a reason that names no field, or was unreachable. The session retries; check the Atlassian connection and that its account may create issues in the conventions' project |
-| A session is told `This deployment has no Jira connection` | The project's conventions file tickets, and the Atlassian integration was removed after the project was saved. Configure it again, or remove `conventions.ticket` |
-| Job log `session: the stored transcript could not be downloaded` | A follow-up round could not fetch the transcript it resumes after several attempts; the round fails and, after the 30-minute wait that follows a failed round, a later tick starts another one |
-| Task failed with `session ended without a report (the Job finished)` | The pod exited, or its Job disappeared, without reaching `/v1/session/ended`: the gateway was unreachable from the pod for five minutes, or the pod was killed before it could report. The Job's log, while it lasts, says which |
-| Task failed with `dispatch outcome unknown` | The Job was created but no session was recorded within 15 minutes, for example because arbetern restarted mid-dispatch. A pod that did start is refused by the gateway |
-| Task failed with `session ended without a report (exit: completed)` | Claude Code finished without calling `report_outcome`; the Stop hook was not enough. The transcript on the project page shows what happened |
-| Task failed with `session ended without a report (exit: max_turns)` | The session hit `session.max_turns`; raise it, or narrow the goal |
-| Task failed with `session timed out` | No report within `session_timeout_minutes` plus 30 minutes; the Job was deleted |
-| Job stuck `Pending` or `ContainerCreating` | Image pull (the pull secret must be in the session namespace), node capacity, or the token Secret; `kubectl -n <session namespace> describe job claude-runner-<…>` says which |
-| Sessions cannot resolve names on a cluster with NodeLocal DNSCache | The DNS rule reaches only the `kube-dns` pods. Add UDP and TCP 53 to the node-local address through `sessions.egress.extraRules` |
-| A round ends `cannot_fix` because a branch rule refuses updates to the pull request's branch | A branch rule or ruleset refuses updates to the project's branches, `claude/**` or the names the conventions' `branch` produces, by the token's account. Sessions push with the same token, so add that account to the rule's bypass list |
-| A pull request never gets the ready note | A check still fails after a round called it unrelated and re-ran it once, a question or blocker waits for a person (the task shows *needs a person*), checks a round could not fix still fail (*blocked*), or the rounds ran out. The task's follow-through details on the project page say which |
-| A metric task's work order says no log matched | The evidence attributes do not match the series' tags: a wrong attribute, or log values with capitals or several spaces in a row |
-
-### Upgrading Claude Code
-
-Build the image with the new `CLAUDE_CODE_VERSION` and push it as
-`<image.repository>:runner` again. New sessions pull it, since the pull policy
-is `Always`; running sessions keep theirs. To pin a version instead, push it
-under its own tag such as `runner-2.1.280` and set `projects.sessions.image.tag`.
-A round that resumes a transcript written by another version may have to start
-its conversation over.
+- **After enabling projects** the server logs `Projects: <bucket>/projects/ (N
+  project(s), sessions run as "projects" unless a project names another service
+  principal)`. Create a project and press **Run now**: a session of kind
+  `project` appears on the console's Sessions page and a Job named
+  `arbetern-session-…` in the sessions namespace. The task moves to `pr_open`
+  or `no_fix` when the session reports.
+- **Numbers.** Per-project numbers are the [statistics](#statistics) on the
+  project page and in `GET /api/projects`. Session model usage is on the Usage
+  page under the source `project`.
+- **Worth alerting on:** projects with `disabled_reason` set, and
+  `failed_sessions` growing faster than `sessions`.
+- **A task fails with `no service principal "<name>" in the access policy`:**
+  declare the service under `services`, or set `run_as` to one that exists.
+- **A session never starts:** see
+  [SESSIONS.md](SESSIONS.md#when-a-session-does-not-start). A session that
+  ends for an infrastructure reason (`interrupted:…`) is recorded as such on
+  the task.
+- **A tool the work needs is missing from the session:** the service principal
+  lacks that integration, or the connector is not named in `connectors`.
 
 ## Limitations
 
-- **Billing.** Session inference goes to the Anthropic API with arbetern's key
-  and is metered on arbetern's Usage & Billing page; it cannot go through
-  Amazon Bedrock or an LLM gateway.
-- **Scope.** Datadog logs or metrics, one GitHub repository per project, or
-  one owner's matching repositories with one repository per work order; a
-  change that spans repositories is out of scope.
-  Sessions start from the base branch; follow-up rounds check out the pull
+- **Scope.** Datadog logs or metrics, or Dependabot alerts; one GitHub
+  repository per project, or one owner's matching repositories with one
+  repository per work order. A change that spans repositories is out of scope.
+  Sessions start from the base branch; follow-up rounds start on the pull
   request branch.
 - **Offline sessions.** A session reaches nothing but the gateway, so a build
-  or test that downloads dependencies at run time fails unless the image holds
-  them or `extraCIDRs` opens a mirror.
+  or test that downloads dependencies at run time fails unless the session
+  image holds them or `egress.extraCIDRs` of `helm-sessions` opens a mirror.
 - **Grouping is heuristic.** A message whose variable part is plain words, such
   as a user name, produces one group per value. Set `error.fingerprint` on such
   logs, set `signal.group_pattern`, or narrow the query.
 - **Shared GitHub budget.** Following pull requests (up to 20 per tick, and a
   few more calls for the feedback on each closed one), opening them and the git
-  proxy all use arbetern's single token. A secondary rate limit pauses every
-  agent's GitHub tools until it lifts.
-- **In-cluster only.** The gateway URL is built for the `cluster.local` domain,
-  and sessions must run in the same cluster as arbetern.
+  proxy all use arbetern's single GitHub identity. A secondary rate limit
+  pauses every session's GitHub tools until it lifts.

@@ -1,6 +1,10 @@
 # Atlassian Integration (Jira + Confluence)
 
-Arbetern integrates with the Atlassian Cloud platform — creating Jira tickets from Slack conversations, searching and reading Confluence pages, and more.
+arbetern reads and writes Jira issues and reads and creates Confluence pages through one Atlassian Cloud credential.
+
+## Access
+
+The integration id is `atlassian`. A person reaches the read tools when the access policy lists them under `integrations.atlassian.read`, and the tools that create or change issues and pages when it lists them under `integrations.atlassian.write`; a service principal needs `atlassian` in its own `read` or `write` list. See [ACCESS.md](ACCESS.md).
 
 ## Required Credentials
 
@@ -10,7 +14,7 @@ Arbetern supports two authentication methods:
 
 | Environment Variable | Description |
 |---|---|
-| `ATLASSIAN_URL` | Your Atlassian instance URL (e.g. `https://yourorg.atlassian.net`) |
+| `ATLASSIAN_URL` | Your Atlassian instance URL (e.g. `https://acme.atlassian.net`) |
 | `ATLASSIAN_EMAIL` | The email address of the Atlassian account used for authentication |
 | `ATLASSIAN_API_TOKEN` | An Atlassian API token (not your account password) |
 | `JIRA_PROJECT` | *(optional)* Default Jira project key (e.g. `ENG`). If omitted, the bot will ask which project to use. |
@@ -19,7 +23,7 @@ Arbetern supports two authentication methods:
 
 | Environment Variable | Description |
 |---|---|
-| `ATLASSIAN_URL` | Your Atlassian instance URL (e.g. `https://yourorg.atlassian.net`) |
+| `ATLASSIAN_URL` | Your Atlassian instance URL (e.g. `https://acme.atlassian.net`) |
 | `ATLASSIAN_CLIENT_ID` | OAuth 2.0 client ID from your Atlassian Developer Console app |
 | `ATLASSIAN_CLIENT_SECRET` | OAuth 2.0 client secret |
 | `JIRA_PROJECT` | *(optional)* Default Jira project key (e.g. `ENG`) |
@@ -32,7 +36,7 @@ Arbetern supports two authentication methods:
 
 #### 1. Get Your Atlassian Instance URL
 
-This is the base URL you use to access Jira, e.g. `https://yourorg.atlassian.net`.
+This is the base URL you use to access Jira, e.g. `https://acme.atlassian.net`.
 
 #### 2. Create a Jira API Token
 
@@ -90,6 +94,8 @@ In the app settings, go to **Permissions** and configure scopes for both Jira an
 | `read:confluence-content.all` | Search and read Confluence pages |
 | `read:confluence-space.summary` | List Confluence spaces |
 
+`create_confluence_page` writes, so it also needs a Confluence write scope (`write:confluence-content`). Not verified against a live site: if page creation answers 403, check the scope first.
+
 #### 3. Get Client Credentials
 
 Go to **Settings** in your app and copy:
@@ -111,8 +117,8 @@ The app must be authorized for your Atlassian site:
 
 ```yaml
 secretValues:
-  atlassian-url: "https://yourorg.atlassian.net"
-  atlassian-email: "bot@yourorg.com"
+  atlassian-url: "https://acme.atlassian.net"
+  atlassian-email: "bot@example.com"
   atlassian-api-token: "ATATT3x..."
   jira-project: "ENG"
 ```
@@ -121,7 +127,7 @@ secretValues:
 
 ```yaml
 secretValues:
-  atlassian-url: "https://yourorg.atlassian.net"
+  atlassian-url: "https://acme.atlassian.net"
   atlassian-client-id: "your-oauth-client-id"
   atlassian-client-secret: "your-oauth-client-secret"
   jira-project: "ENG"
@@ -132,18 +138,17 @@ Or create the secret manually:
 ```bash
 # Basic Auth
 kubectl create secret generic arbetern-secrets \
-  --from-literal=atlassian-url=https://yourorg.atlassian.net \
-  --from-literal=atlassian-email=bot@yourorg.com \
+  --from-literal=atlassian-url=https://acme.atlassian.net \
+  --from-literal=atlassian-email=bot@example.com \
   --from-literal=atlassian-api-token=ATATT3x... \
   --from-literal=jira-project=ENG
 
 # OAuth 2.0
 kubectl create secret generic arbetern-secrets \
-  --from-literal=atlassian-url=https://yourorg.atlassian.net \
+  --from-literal=atlassian-url=https://acme.atlassian.net \
   --from-literal=atlassian-client-id=your-client-id \
   --from-literal=atlassian-client-secret=your-client-secret \
   --from-literal=jira-project=ENG
-```
 ```
 
 ## Required Jira Permissions
@@ -152,7 +157,7 @@ Classic API tokens inherit **all** permissions of the account, so using a person
 
 ### Setting Up a Service Account
 
-1. **Create a new Atlassian account** for the bot (e.g. `arbetern-bot@yourorg.com`).
+1. **Create a new Atlassian account** for the bot (e.g. `arbetern-bot@example.com`).
    - Use a shared mailbox or group alias so it's not tied to one person.
    - Do **not** add this account to any admin groups (`jira-administrators`, `site-admins`, etc.).
 
@@ -180,35 +185,32 @@ Classic API tokens inherit **all** permissions of the account, so using a person
 
 ## Reporter attribution
 
-When Arbetern creates a Jira ticket it sets the **Reporter** to the human who actually
-requested it, so every ticket is traceable back to a real person rather than the bot
-service account. The requester is resolved to a Jira account ID and passed as
-`reporter.accountId` on issue creation. How the requester is identified depends on the
-surface:
+When arbetern creates a Jira ticket it sets the **Reporter** to the person the request
+runs for, so a ticket is traceable to a person and not to the service account. The
+requester is resolved to a Jira account ID and passed as `reporter.accountId` on issue
+creation.
 
-| Surface | Reporter resolved from | Result |
+| Request comes from | Reporter resolved from | Result |
 |---|---|---|
-| **Slack** (slash command, DM) | Slack user → email (`users.info`) → Jira account | Reporter = the Slack user who ran the command |
-| **Web chat UI** (with SSO) | OAuth-proxy-verified email (`X-Auth-Request-Email`) → Jira account | Reporter = the signed-in chat user |
-| **Scheduled workflow / automation** | — (no human requester) | Reporter defaults to the service account (Arbetern) |
+| **Slack** (a mention, a thread reply, a direct message) | The Slack user the request runs for → their email (`users.info`) → Jira account | Reporter = the person who asked |
+| **Console** | The Slack member the sign-in resolved to → their email (`users.info`) → Jira account, as for Slack | Reporter = the signed-in person |
+| **Workflow, dashboard or project** (a service principal) | No person | Reporter defaults to the service account |
 
 Notes:
 
-- The web-chat path requires the [oauth2-proxy SSO](../README.md#authentication-sso) in
-  front of the app so the verified email is available; without a proxy (local dev) the
-  reporter falls back to the service account.
-- Resolution is **email-first** (the reliable key); the Slack path falls back to a
-  confident display-name match. If the requester cannot be matched to a Jira account, the
-  ticket is still created with the service account as reporter.
+- Resolution is by email first, then a confident match on the person's Slack
+  real name, for a console request as for a Slack one. If the requester cannot
+  be matched to a Jira account, the ticket is still created with the service
+  account as reporter.
 - Setting Reporter on create requires the service account to hold the **Modify Reporter**
   project permission (separate from Create Issues). Without it, Jira rejects the reporter
-  field — Arbetern then retries and creates the ticket with the default (service-account)
-  reporter, logging that the permission is missing.
+  field; arbetern then retries and creates the ticket with the default (service-account)
+  reporter, and logs that the permission is missing.
 
 
 ## Usage
 
-Once configured, the bot exposes the following Jira tools to the LLM:
+Once configured, sessions are offered these tools, each only to a person the policy allows:
 
 | Tool | Description |
 |---|---|
@@ -220,18 +222,25 @@ Once configured, the bot exposes the following Jira tools to the LLM:
 | **transition_jira_issue** | Move an issue to another status through one of the workflow transitions open to it, by target status or transition name, optionally setting a resolution. When none fits, the error lists the transitions available from the current status |
 | **assign_jira_active_sprint** | Move an issue into the project's active sprint |
 | **assign_jira_next_sprint** | Move an issue into the project's next sprint: the first future sprint on the board running the active sprint, or the first future sprint when none is active |
-
+| **assign_jira_team** | Set the Team field of an issue |
+| **add_jira_comment**, **list_jira_comments** | Comment on an issue and read its comments |
+| **link_jira_issues** | Link two issues |
+| **resolve_jira_user**, **resolve_jira_team** | Find a Jira account id or a team id by name |
+| **get_jira_label_author** | Read from the issue history who added or removed a label |
+| **get_jira_dashboard**, **get_jira_filter** | Read a Jira dashboard or a saved filter |
 | **search_confluence_pages** | Search for Confluence pages by keyword |
 | **get_confluence_page** | Fetch the full content of a Confluence page by ID |
 | **list_confluence_spaces** | List available Confluence spaces |
+| **create_confluence_page** | Create a Confluence page |
 
-Example Slack commands:
+Writes are `create_jira_ticket`, `update_jira_issue`, `transition_jira_issue`, the three `assign_jira_*` tools, `add_jira_comment`, `link_jira_issues` and `create_confluence_page`. Everything else is a read.
+
+Example requests:
 
 ```
-/ovad create a Jira ticket from the test plan above
-/ovad open a bug in project QA for the login timeout issue
-/seihin go over my jira tickets in progress and edit and redefine the description and its details
-/seihin review ticket ENG-123 and improve its description
+@Arbetern create a Jira ticket from the test plan above
+@Arbetern open a bug in project QA for the login timeout issue
+@Arbetern review ticket ENG-123 and improve its description
 ```
 
 ### Editing fields

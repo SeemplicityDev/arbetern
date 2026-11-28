@@ -88,8 +88,8 @@ type CreateIssueInput struct {
 	// ReporterID is the Jira account ID of the human who originated the
 	// request (optional). When set, the created issue records Reporter =
 	// that person for auditability/compliance instead of the service account
-	// that authenticates against the API. Leave empty for headless/automation
-	// runs so Jira defaults the reporter to the bot/service account.
+	// that authenticates against the API. Leave empty for unattended runs so
+	// Jira defaults the reporter to the bot/service account.
 	ReporterID string
 	// Fields is an escape hatch for arbitrary Jira create-issue fields
 	// (e.g. "priority": {"name":"High"}, "components": [{"name":"API"}],

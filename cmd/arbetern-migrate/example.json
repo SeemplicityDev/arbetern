@@ -1,0 +1,35 @@
+{
+  "agents": [
+    {
+      "id": "alpha",
+      "allowed_teams": ["S0123456789"],
+      "allowed_emails": ["example.com"],
+      "shared_memory": false
+    },
+    {
+      "id": "beta",
+      "allowed_teams": [],
+      "allowed_emails": [],
+      "shared_memory": true
+    }
+  ],
+  "restricted_integrations": {
+    "datadog": ["alpha"],
+    "salesforce": ["beta"]
+  },
+  "open_integrations": ["github", "slack", "atlassian"],
+  "unattended_integrations": ["web"],
+  "project_admins": {
+    "teams": ["S0123456789"],
+    "emails": ["admin@example.com"]
+  },
+  "connector_admins": {
+    "teams": [],
+    "emails": ["admin@example.com"]
+  },
+  "state_viewers": {
+    "teams": [],
+    "emails": ["example.com"]
+  },
+  "confirm": ["create_pull_request", "post_slack_message"]
+}

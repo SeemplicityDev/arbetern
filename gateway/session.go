@@ -1,0 +1,297 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/redact"
+	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/metrics"
+	"github.com/justmike1/arbetern/sessions"
+)
+
+const (
+	checkInRetrySeconds = 2
+	maxEvents           = 256
+	maxEventText        = 64 << 10
+	maxEventField       = 256
+	maxEventSeq         = 999_999_999_999
+	maxSessionEvents    = 500_000
+	maxPromptKey        = 256
+	maxEndDetail        = 200
+	maxTurnRounds       = 100_000
+)
+
+var (
+	eventTypes = map[string]bool{
+		sessions.EventTurnStarted: true, sessions.EventText: true, sessions.EventToolCalled: true,
+		sessions.EventToolDone: true, sessions.EventNote: true, sessions.EventTurnEnded: true,
+	}
+	outcomes = map[string]bool{
+		sessions.OutcomeSucceeded: true, sessions.OutcomeFailed: true, sessions.OutcomeInterrupted: true, sessions.OutcomeMaxSteps: true,
+	}
+	endReasons = map[string]bool{
+		sessions.ReasonCompleted: true, sessions.ReasonStopped: true, sessions.ReasonError: true, sessions.ReasonTerminated: true,
+	}
+)
+
+func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
+	c := callerFrom(req)
+	var in sessions.CheckInRequest
+	if !decode(w, req, &in) {
+		return
+	}
+	s, ready, err := g.c.CheckIn(req.Context(), c.s.ID)
+	switch {
+	case errors.Is(err, sessions.ErrClosed), errors.Is(err, sessions.ErrNotFound):
+		writeError(w, http.StatusGone, "the session is closed")
+		return
+	case err != nil:
+		log.Printf("[gateway] check-in of %s: %v", c.s.ID, err)
+		writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	out := sessions.CheckInResponse{Session: s.ID, Kind: s.Kind}
+	if !ready || s.Harness == nil {
+		out.RetryAfter = checkInRetrySeconds
+		writeJSON(w, out)
+		return
+	}
+	cfg := g.c.Config()
+	out.Ready = true
+	out.Harness = s.Harness
+	out.Shell = s.Harness.Size == sessions.SizeCode
+	out.MaxSteps = cfg.MaxSteps
+	if s.MaxSteps > 0 {
+		out.MaxSteps = s.MaxSteps
+	}
+	out.PollSeconds = int(cfg.PollWait / time.Second)
+	if repos := g.c.Hooks(s.Kind).Repos; repos != nil {
+		out.Repos = repos(req.Context(), s)
+	}
+	if g.o.GitAuthor != nil {
+		name, email, err := g.o.GitAuthor(req.Context())
+		if err != nil {
+			log.Printf("[gateway] the commit identity is unknown, so %s commits as its pod is set up: %v", s.ID, err)
+		}
+		out.GitName, out.GitEmail = clean(name, maxEventField), clean(email, maxEventField)
+	}
+	log.Printf("[gateway] %s session %s checked in (supervisor %q, engine %q)", s.Kind, s.ID, clean(in.Supervisor, 64), clean(in.Engine, 64))
+	writeJSON(w, out)
+}
+
+func writeJSON(w http.ResponseWriter, v any) { httpx.WriteJSON(w, http.StatusOK, v) }
+
+func (g *gateway) handlePoll(w http.ResponseWriter, req *http.Request) {
+	c := callerFrom(req)
+	var in sessions.PollRequest
+	if !decode(w, req, &in) {
+		return
+	}
+	if len(in.Ack) > maxPromptKey {
+		writeError(w, http.StatusBadRequest, "invalid ack")
+		return
+	}
+	res, err := g.c.Poll(req.Context(), c.s.ID, in.Ack, in.Busy)
+	switch {
+	case errors.Is(err, sessions.ErrNotFound):
+		writeError(w, http.StatusGone, "the session is closed")
+		return
+	case err != nil && req.Context().Err() != nil:
+		writeJSON(w, sessions.PollResponse{})
+		return
+	case err != nil:
+		log.Printf("[gateway] poll of %s: %v", c.s.ID, err)
+		writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	out := sessions.PollResponse{Control: res.Control}
+	if res.Prompt != nil {
+		out.Prompt = &sessions.WirePrompt{Key: res.Prompt.Key, Text: res.Prompt.Text}
+	}
+	writeJSON(w, out)
+}
+
+func (g *gateway) handleEvents(w http.ResponseWriter, req *http.Request) {
+	c := callerFrom(req)
+	var in sessions.EventsRequest
+	if !decode(w, req, &in) {
+		return
+	}
+	if len(in.Events) > maxEvents {
+		writeError(w, http.StatusRequestEntityTooLarge, "too many events in one request")
+		return
+	}
+	// Events arrive in order with no gaps, so a request can only repeat what is stored or continue right after it.
+	if len(in.Events) > 0 {
+		switch first, last := in.Events[0].Seq, in.Events[len(in.Events)-1].Seq; {
+		case first > c.s.Events+1:
+			writeError(w, http.StatusConflict, fmt.Sprintf("events must continue at sequence number %d", c.s.Events+1))
+			return
+		case last > maxSessionEvents:
+			writeError(w, http.StatusRequestEntityTooLarge, "this session has recorded as many events as one session may")
+			return
+		}
+	}
+	// What was asked in a turn is shown from this field, so only the gateway fills it: the person's own words for
+	// the turn in progress, nothing for any other key a pod may name.
+	for i := range in.Events {
+		if e := &in.Events[i]; e.Type == sessions.EventTurnStarted {
+			e.Text = ""
+			if t := c.s.Turn; t != nil && e.Turn == t.Key {
+				e.Text = t.Original
+			}
+		}
+	}
+	runs, ok := eventRuns(in.Events, time.Now().UTC())
+	if !ok {
+		writeError(w, http.StatusBadRequest, "events need consecutive sequence numbers")
+		return
+	}
+	for _, run := range runs {
+		if err := g.c.Record(req.Context(), c.s.ID, run); err != nil {
+			log.Printf("[gateway] events of %s: %v", c.s.ID, err)
+			writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
+	}
+	g.noteTurns(req.Context(), c.s, runs)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+var turnOutcomes = map[string]string{
+	sessions.OutcomeSucceeded: metrics.OutcomeCompleted,
+	sessions.OutcomeMaxSteps:  metrics.OutcomeMaxRounds,
+}
+
+// Repeated events and further ends of a turn are not counted; the figures come from the record re-read after an upload that ends the turn.
+func (g *gateway) noteTurns(ctx context.Context, s *sessions.Session, runs [][]sessions.Event) {
+	if g.o.Turns == nil || s.Turn == nil {
+		return
+	}
+	var cur *sessions.Session
+	for _, run := range runs {
+		for _, e := range run {
+			if e.Type != sessions.EventTurnEnded || e.Turn != s.Turn.Key || e.Seq <= s.Events {
+				continue
+			}
+			if cur == nil {
+				var err error
+				if cur, err = g.c.Get(ctx, s.ID); err != nil {
+					log.Printf("[gateway] the turn of %s that just ended is measured as it stood before: %v", s.ID, err)
+					cur = s
+				}
+			}
+			if cur.Turn == nil || cur.Turn.Key != e.Turn {
+				continue
+			}
+			if tally := cur.Turn.Tally; tally != nil && tally.Ended != 0 && tally.Ended != e.Seq {
+				continue
+			}
+			g.o.Turns(finishedTurn(cur, e))
+		}
+	}
+}
+
+func finishedTurn(s *sessions.Session, e sessions.Event) metrics.Turn {
+	outcome, ok := turnOutcomes[e.Outcome]
+	if !ok {
+		outcome = metrics.OutcomeError
+	}
+	st := s.TurnStats(time.Now())
+	t := metrics.Turn{
+		Label: firstRef(s.Ref, "label"), Source: s.Source, Outcome: outcome, Failed: outcome != metrics.OutcomeCompleted,
+		DurationMS: st.DurationMS, FirstResponseMS: st.FirstResponseMS, ModelMS: st.ModelMS, ToolMS: st.ToolMS,
+		ToolCalls: st.ToolCalls, OutputTokens: int(st.OutputTokens),
+	}
+	if e.Steps <= maxTurnRounds {
+		t.Rounds = e.Steps
+	}
+	if t.Label == "" {
+		t.Label = string(s.Kind)
+	}
+	if s.Harness != nil {
+		t.Model = s.Harness.Model
+	}
+	return t
+}
+
+func eventRuns(events []sessions.Event, now time.Time) ([][]sessions.Event, bool) {
+	var runs [][]sessions.Event
+	var run []sessions.Event
+	for i, e := range events {
+		if e.Seq <= 0 || e.Seq > maxEventSeq || (i > 0 && e.Seq != events[i-1].Seq+1) {
+			return nil, false
+		}
+		if !eventTypes[e.Type] {
+			if len(run) > 0 {
+				runs = append(runs, run)
+			}
+			run = nil
+			continue
+		}
+		run = append(run, sanitizeEvent(e, now))
+	}
+	if len(run) > 0 {
+		runs = append(runs, run)
+	}
+	return runs, true
+}
+
+func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
+	if e.At.IsZero() {
+		e.At = now
+	}
+	e.At = e.At.UTC()
+	e.Text = text.Truncate(strings.ToValidUTF8(e.Text, ""), maxEventText)
+	e.Turn = clean(e.Turn, maxEventField)
+	e.Tool = clean(e.Tool, maxEventField)
+	e.CallID = clean(e.CallID, maxEventField)
+	e.Steps = max(e.Steps, 0)
+	if !outcomes[e.Outcome] {
+		e.Outcome = ""
+		if e.Type == sessions.EventTurnEnded {
+			e.Outcome = sessions.OutcomeFailed
+		}
+	}
+	return e
+}
+
+func endReason(in sessions.EndedRequest) (reason, detail string) {
+	reason = strings.TrimSpace(in.Reason)
+	if endReasons[reason] {
+		return reason, clean(redact.Text(in.Detail), maxEndDetail)
+	}
+	detail = clean(redact.Text(in.Reason), maxEndDetail)
+	if detail == "" {
+		detail = clean(redact.Text(in.Detail), maxEndDetail)
+	}
+	return sessions.ReasonError, detail
+}
+
+func (g *gateway) handleEnded(w http.ResponseWriter, req *http.Request) {
+	c := callerFrom(req)
+	var in sessions.EndedRequest
+	if !decode(w, req, &in) {
+		return
+	}
+	reason, detail := endReason(in)
+	err := g.c.Finish(req.Context(), c.s.ID, reason, detail)
+	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
+		log.Printf("[gateway] ending %s: %v", c.s.ID, err)
+		writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	log.Printf("[gateway] %s session %s ended: %s", c.s.Kind, c.s.ID, reason)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func detached(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), d)
+}

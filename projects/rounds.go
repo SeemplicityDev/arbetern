@@ -83,6 +83,7 @@ type Round struct {
 	Learnings    int            `json:"learnings,omitempty"`
 	Reporting    string         `json:"reporting,omitempty"` // guard while the report is posted; stale after 2m
 	Bound        bool           `json:"bound,omitempty"`
+	Interrupted  bool           `json:"interrupted,omitempty"` // the session was lost to infrastructure, so the round does not count
 	ExitReason   string         `json:"exit_reason,omitempty"`
 	Error        string         `json:"error,omitempty"`
 	CreatedAt    string         `json:"created_at"`
@@ -197,7 +198,7 @@ func (r *ReviewState) active() *Round {
 func (r *ReviewState) used() int {
 	n := 0
 	for _, rd := range r.Rounds {
-		if rd.SessionID != "" {
+		if rd.SessionID != "" && !rd.Interrupted {
 			n++
 		}
 	}
@@ -352,9 +353,6 @@ func (l *Ledger) roundRunning(id string, n int, st *started, now time.Time) bool
 	}
 	rd.Status = StatusRunning
 	rd.SessionID = st.SessionID
-	if t.ClaudeSession != st.ClaudeSession {
-		t.ClaudeSession, t.Transcript, t.TranscriptSize = st.ClaudeSession, "", 0
-	}
 	rd.DispatchedAt = stamp(now)
 	rd.Bound = true
 	t.UpdatedAt = rd.DispatchedAt
@@ -460,6 +458,38 @@ func (l *Ledger) roundEnded(id string, n int, reason string, turns int, now time
 		changed = true
 	}
 	return changed
+}
+
+func (l *Ledger) roundInterrupted(id string, n int, reason, detail string, now time.Time) bool {
+	_, rv := l.review(id)
+	if rv == nil {
+		return false
+	}
+	rd := rv.round(n)
+	if rd == nil {
+		return false
+	}
+	changed := false
+	if rd.ExitReason == "" && reason != "" {
+		rd.ExitReason = reason
+		changed = true
+	}
+	if rd.Status != StatusRunning || rd.Outcome != nil || roundReportFresh(rd, now) {
+		return changed
+	}
+	return l.postponeRound(id, n, []Status{StatusRunning}, interruptedError(reason, detail), now)
+}
+
+func (l *Ledger) postponeRound(id string, n int, from []Status, reason string, now time.Time) bool {
+	if !l.failRound(id, n, from, reason, now) {
+		return false
+	}
+	_, rv := l.review(id)
+	rv.round(n).Interrupted = true
+	rv.NextRoundAfter = stamp(now.Add(interruptedRetry))
+	// failRound counted a failure, and this is none.
+	l.Totals.FailedSessions--
+	return true
 }
 
 func (l *Ledger) markReady(id string, now time.Time) bool {

@@ -2,7 +2,10 @@
 //
 // Each dashboard is a small JSON descriptor stored in the state bucket at
 //
-//	<Prefix><agent>/<dashboard-id>.json
+//	<Prefix><label>/<dashboard-id>.json
+//
+// The label is a free-form grouping chosen by the dashboard's owner and
+// carries no behaviour.
 //
 // It owns a list of "data sources" (pre-defined read-only integration queries)
 // and a sync interval. A goroutine per dashboard periodically re-executes the
@@ -11,7 +14,7 @@
 // directly.
 //
 // Dashboards can be created, listed, and deleted by LLM tools; they can also
-// be viewed in the management console at /ui/<agent>/dashboard/<id>.
+// be viewed in the management console at /ui/<label>/dashboard/<id>.
 //
 // Sync goroutines only run on the replica holding the scheduling lease; every
 // replica keeps its cache in step with the bucket, and each sync takes a
@@ -56,8 +59,8 @@ const (
 
 	// KindPrompt marks a prompt-driven dashboard. Instead of a fixed list of
 	// deterministic Sources, a prompt dashboard owns a natural-language Prompt
-	// that is run through the owning agent's LLM tool-loop — like a workflow —
-	// and renders the model's Markdown output.
+	// that a session of the dashboard's service principal answers — like a
+	// workflow — and renders the model's Markdown output.
 	//
 	// A prompt dashboard descriptor synced from GitOps is a TEMPLATE. When its
 	// Prompt contains {{VAR}} placeholders, the template is not rendered itself;
@@ -89,7 +92,7 @@ type SourceResult struct {
 // Dashboard is the stored descriptor.
 type Dashboard struct {
 	ID          string `json:"id"`
-	Agent       string `json:"agent"`
+	Label       string `json:"label"`
 	Name        string `json:"name"`
 	ShortName   string `json:"short_name"`
 	Description string `json:"description,omitempty"`
@@ -124,11 +127,34 @@ type Dashboard struct {
 	// SourceRef is an informational pointer to the upstream definition
 	// for non-ui sources (e.g. "<owner>/<repo>@<branch>:<path>").
 	SourceRef string `json:"source_ref,omitempty"`
+	// RunAs names the service principal a prompt dashboard renders as; empty means the label.
+	RunAs string `json:"run_as,omitempty"`
+	// Skills are the ids of the skills pinned into a prompt dashboard's render session.
+	Skills []string `json:"skills,omitempty"`
 }
+
+// UnmarshalJSON also reads the label from "agent", the field's former name.
+func (d *Dashboard) UnmarshalJSON(b []byte) error {
+	type plain Dashboard
+	aux := struct {
+		*plain
+		Agent string `json:"agent"`
+	}{plain: (*plain)(d)}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	if d.Label == "" {
+		d.Label = aux.Agent
+	}
+	return nil
+}
+
+// ServiceName is the service principal a prompt dashboard renders as: RunAs, else the label.
+func (d *Dashboard) ServiceName() string { return crud.EffectiveService(d.RunAs, d.Label) }
 
 // ViewURL returns the management-console page for this dashboard.
 func (d *Dashboard) ViewURL() string {
-	return crud.ViewPath("dashboard", d.Agent, d.ID)
+	return crud.ViewPath("dashboard", d.Label, d.ID)
 }
 
 // Summary returns a copy without the fetched data and rendered report, for lists.
@@ -157,13 +183,9 @@ type Executor interface {
 	Execute(ctx context.Context, src DataSource) (any, error)
 }
 
-// PromptRenderer runs a fully-substituted prompt through the owning agent's
-// LLM tool-loop and returns the Markdown report. It is implemented outside
-// this package (in main, over the router map) because rendering needs the
-// full agent tool-loop, and installed post-construction via SetPromptRenderer
-// (mirrors how the workflows registry receives its Executor).
+// PromptRenderer answers a prompt dashboard's substituted prompt as d's service with d's skills pinned and returns the Markdown report.
 type PromptRenderer interface {
-	RenderPrompt(ctx context.Context, agent, dashboardID, dashboardName, prompt string) (string, error)
+	RenderPrompt(ctx context.Context, d *Dashboard, prompt string) (string, error)
 }
 
 // runner owns the goroutine driving one dashboard's sync loop.
@@ -180,7 +202,9 @@ type Registry struct {
 	mu       sync.RWMutex
 	executor Executor
 	renderer PromptRenderer
-	runners  map[string]*runner // key: agent/id
+	// serviceCheck, when set, vets the service name of a prompt dashboard saved by a person.
+	serviceCheck func(name string) error
+	runners      map[string]*runner // key: label/id
 	// baseCtx is the long-lived registry context, set by StartAll. Runner
 	// goroutines derive their context from it rather than from the request
 	// that created the dashboard.
@@ -193,8 +217,8 @@ type Registry struct {
 // New creates a Registry over b. Call LoadAll before serving.
 func New(b *store.Backend, exec Executor) *Registry {
 	return &Registry{
-		docs: store.NewDocuments(b, Prefix, store.AgentKeyRe, func(d *Dashboard) error {
-			if d.ID == "" || d.Agent == "" || !idValidRe.MatchString(d.ID) || !agentValidRe.MatchString(d.Agent) {
+		docs: store.NewDocuments(b, Prefix, store.LabelKeyRe, func(d *Dashboard) error {
+			if d.ID == "" || d.Label == "" || !idValidRe.MatchString(d.ID) || !labelValidRe.MatchString(d.Label) {
 				return fmt.Errorf("invalid dashboard descriptor")
 			}
 			return nil
@@ -208,21 +232,37 @@ func New(b *store.Backend, exec Executor) *Registry {
 // Count is the number of stored dashboards.
 func (r *Registry) Count() int { return r.docs.Len() }
 
-// SetPromptRenderer installs the prompt renderer post-construction. It is
-// wired after the router map is built (which depends on the registry), so a
-// prompt dashboard loaded at boot only renders once this is set.
+// SetPromptRenderer installs the renderer prompt dashboards wait for.
 func (r *Registry) SetPromptRenderer(pr PromptRenderer) {
 	r.mu.Lock()
 	r.renderer = pr
 	r.mu.Unlock()
 }
 
-func key(agent, id string) string { return agent + "/" + id }
+// SetServiceCheck installs the check a prompt dashboard's service name must pass when a person saves it.
+func (r *Registry) SetServiceCheck(check func(name string) error) {
+	r.mu.Lock()
+	r.serviceCheck = check
+	r.mu.Unlock()
+}
+
+// CheckService reports why name cannot be used as a dashboard's service, or nil.
+func (r *Registry) CheckService(name string) error {
+	r.mu.RLock()
+	check := r.serviceCheck
+	r.mu.RUnlock()
+	if check == nil {
+		return nil
+	}
+	return check(name)
+}
+
+func key(label, id string) string { return label + "/" + id }
 
 // Re-exported so the http layer (in this same package) can keep the short
 // names. The actual rules live in internal/store.
 var (
-	agentValidRe = store.AgentRe
+	labelValidRe = store.LabelRe
 	idValidRe    = store.IDRe
 )
 
@@ -234,7 +274,7 @@ func (r *Registry) LoadAll(ctx context.Context) error {
 		return fmt.Errorf("load dashboards: %w", err)
 	}
 	r.docs.Range(func(_ string, d *Dashboard) {
-		log.Printf("[dashboards] loaded %s/%s (%q, every %s)", d.Agent, d.ID, d.Name, d.interval())
+		log.Printf("[dashboards] loaded %s/%s (%q, every %s)", d.Label, d.ID, d.Name, d.interval())
 	})
 	return nil
 }
@@ -254,7 +294,7 @@ func (r *Registry) applyChanges(changes []store.Change[Dashboard]) {
 		switch {
 		case c.New == nil:
 			if c.Old != nil {
-				r.stopRunner(c.Old.Agent, c.Old.ID)
+				r.stopRunner(c.Old.Label, c.Old.ID)
 			}
 		case !active:
 		case c.Old == nil:
@@ -288,9 +328,9 @@ func (r *Registry) StartAll(ctx context.Context) {
 
 // Create validates, persists, and starts a new dashboard.
 // It returns the stored dashboard (with generated ID and timestamps).
-func (r *Registry) Create(ctx context.Context, agent, createdBy string, name, shortName, description, syncInterval string, sources []DataSource) (*Dashboard, error) {
-	if !agentValidRe.MatchString(agent) {
-		return nil, fmt.Errorf("invalid agent id %q", agent)
+func (r *Registry) Create(ctx context.Context, label, createdBy string, name, shortName, description, syncInterval string, sources []DataSource) (*Dashboard, error) {
+	if !labelValidRe.MatchString(label) {
+		return nil, fmt.Errorf("invalid label %q", label)
 	}
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("dashboard name is required")
@@ -310,7 +350,7 @@ func (r *Registry) Create(ctx context.Context, agent, createdBy string, name, sh
 	}
 	d := &Dashboard{
 		ID:           id,
-		Agent:        agent,
+		Label:        label,
 		Name:         name,
 		ShortName:    shortName,
 		Description:  description,
@@ -319,25 +359,86 @@ func (r *Registry) Create(ctx context.Context, agent, createdBy string, name, sh
 		CreatedBy:    createdBy,
 		CreatedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := r.docs.Create(ctx, store.Key(agent, id), d); err != nil {
+	if err := r.docs.Create(ctx, store.Key(label, id), d); err != nil {
 		return nil, err
 	}
 	r.startRunner(d, startNow)
-	log.Printf("[dashboards] created %s/%s (%q, every %s)", agent, id, name, d.interval())
+	log.Printf("[dashboards] created %s/%s (%q, every %s)", label, id, name, d.interval())
 	return d, nil
 }
 
-// Get returns a copy of the stored dashboard by agent+id, or (nil,false) if missing.
-func (r *Registry) Get(agent, id string) (*Dashboard, bool) {
-	return r.docs.Get(store.Key(agent, id))
+// Get returns a copy of the stored dashboard by label+id, or (nil,false) if missing.
+func (r *Registry) Get(label, id string) (*Dashboard, bool) {
+	return r.docs.Get(store.Key(label, id))
 }
 
-// List returns all dashboards, optionally filtered by agent (empty = all),
+// Find returns every dashboard stored under id, one per label that holds it.
+func (r *Registry) Find(id string) []*Dashboard {
+	var out []*Dashboard
+	r.docs.Range(func(_ string, d *Dashboard) {
+		if d.ID == id {
+			out = append(out, d)
+		}
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
+	return out
+}
+
+// Locate returns the dashboard with the given id. label may be empty unless several labels hold the id.
+func (r *Registry) Locate(label, id string) (*Dashboard, error) {
+	if label != "" {
+		if d, ok := r.Get(label, id); ok {
+			return d, nil
+		}
+		return nil, fmt.Errorf("dashboard %s/%s not found", label, id)
+	}
+	return crud.One("dashboard", id, r.Find(id), func(d *Dashboard) string { return d.Label })
+}
+
+// UpdateOpts carries the editable fields of a prompt dashboard; nil leaves a field unchanged.
+type UpdateOpts struct {
+	RunAs  *string
+	Skills *[]string
+}
+
+// Update sets the service and the pinned skills of a prompt dashboard that is not a rendered instance.
+func (r *Registry) Update(ctx context.Context, label, id string, opts UpdateOpts) (*Dashboard, error) {
+	updated, err := r.docs.Update(ctx, store.Key(label, id), func(d *Dashboard) error {
+		if d.Kind != KindPrompt {
+			return fmt.Errorf("run_as and skills apply to prompt dashboards only")
+		}
+		if d.TemplateID != "" {
+			return fmt.Errorf("dashboard %s/%s is an instance of %s; set run_as and skills on the template", label, id, d.TemplateID)
+		}
+		runAs, skills := d.RunAs, d.Skills
+		if opts.RunAs != nil {
+			runAs = *opts.RunAs
+		}
+		if opts.Skills != nil {
+			skills = *opts.Skills
+		}
+		var err error
+		if d.RunAs, d.Skills, err = crud.NormalizeRun(runAs, skills); err != nil {
+			return err
+		}
+		return r.CheckService(d.ServiceName())
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("dashboard %s/%s not found", label, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("[dashboards] updated %s/%s (run_as=%q, %d skills)", label, id, updated.RunAs, len(updated.Skills))
+	return updated, nil
+}
+
+// List returns all dashboards, optionally filtered by label (empty = all),
 // sorted by creation time ascending.
-func (r *Registry) List(agent string) []*Dashboard {
+func (r *Registry) List(label string) []*Dashboard {
 	out := make([]*Dashboard, 0)
 	r.docs.Range(func(_ string, d *Dashboard) {
-		if agent != "" && d.Agent != agent {
+		if label != "" && d.Label != label {
 			return
 		}
 		out = append(out, d)
@@ -347,8 +448,8 @@ func (r *Registry) List(agent string) []*Dashboard {
 }
 
 // ListSummaries is List without fetched data and rendered reports.
-func (r *Registry) ListSummaries(agent string) []*Dashboard {
-	list := r.List(agent)
+func (r *Registry) ListSummaries(label string) []*Dashboard {
+	list := r.List(label)
 	for i, d := range list {
 		list[i] = d.Summary()
 	}
@@ -356,14 +457,14 @@ func (r *Registry) ListSummaries(agent string) []*Dashboard {
 }
 
 // Delete stops the sync goroutine and removes the stored descriptor.
-func (r *Registry) Delete(agent, id string) error {
-	k := store.Key(agent, id)
+func (r *Registry) Delete(label, id string) error {
+	k := store.Key(label, id)
 	if _, ok := r.docs.Get(k); !ok {
-		return fmt.Errorf("dashboard %s/%s not found", agent, id)
+		return fmt.Errorf("dashboard %s/%s not found", label, id)
 	}
 	r.mu.Lock()
-	run := r.runners[key(agent, id)]
-	delete(r.runners, key(agent, id))
+	run := r.runners[key(label, id)]
+	delete(r.runners, key(label, id))
 	r.mu.Unlock()
 
 	if run != nil {
@@ -377,7 +478,7 @@ func (r *Registry) Delete(agent, id string) error {
 	if err := r.docs.Delete(context.Background(), k); err != nil {
 		return fmt.Errorf("remove dashboard: %w", err)
 	}
-	log.Printf("[dashboards] deleted %s/%s", agent, id)
+	log.Printf("[dashboards] deleted %s/%s", label, id)
 	return nil
 }
 
@@ -394,11 +495,11 @@ func (r *Registry) StopAll() {
 	}
 }
 
-func (r *Registry) stopRunner(agent, id string) {
+func (r *Registry) stopRunner(label, id string) {
 	r.mu.Lock()
-	run, ok := r.runners[key(agent, id)]
+	run, ok := r.runners[key(label, id)]
 	if ok {
-		delete(r.runners, key(agent, id))
+		delete(r.runners, key(label, id))
 	}
 	r.mu.Unlock()
 	if ok {
@@ -411,7 +512,7 @@ func (r *Registry) stopRunner(agent, id string) {
 // (Data, LastSync, LastError, Account) is preserved across updates.
 type UpsertSpec struct {
 	ID           string
-	Agent        string
+	Label        string
 	Name         string
 	ShortName    string // slugified from Name when empty
 	Description  string
@@ -419,6 +520,8 @@ type UpsertSpec struct {
 	SyncInterval string
 	Sources      []DataSource
 	Prompt       string // required when Kind==KindPrompt
+	RunAs        string // prompt dashboards only
+	Skills       []string
 	CreatedBy    string // applied only on first create
 	Source       string
 	SourceRef    string
@@ -429,8 +532,14 @@ type UpsertSpec struct {
 // The sync runner is restarted only when the schedule or sources actually
 // change so a no-op tick does not bounce live syncs.
 func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dashboard, changed bool, err error) {
-	if !agentValidRe.MatchString(spec.Agent) {
-		return nil, false, fmt.Errorf("invalid agent id %q", spec.Agent)
+	if !labelValidRe.MatchString(spec.Label) {
+		return nil, false, fmt.Errorf("invalid label %q", spec.Label)
+	}
+	if spec.RunAs, spec.Skills, err = crud.NormalizeRun(spec.RunAs, spec.Skills); err != nil {
+		return nil, false, err
+	}
+	if spec.Kind != KindPrompt && (spec.RunAs != "" || len(spec.Skills) > 0) {
+		return nil, false, fmt.Errorf("run_as and skills apply to prompt dashboards only")
 	}
 	if !idValidRe.MatchString(spec.ID) {
 		return nil, false, fmt.Errorf("invalid dashboard id %q", spec.ID)
@@ -456,11 +565,11 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 		shortName = slugify(spec.Name)
 	}
 
-	k := store.Key(spec.Agent, spec.ID)
+	k := store.Key(spec.Label, spec.ID)
 	if _, exists := r.docs.Get(k); !exists {
 		nd := &Dashboard{
 			ID:           spec.ID,
-			Agent:        spec.Agent,
+			Label:        spec.Label,
 			Name:         spec.Name,
 			ShortName:    shortName,
 			Description:  spec.Description,
@@ -468,6 +577,8 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 			SyncInterval: interval,
 			Sources:      spec.Sources,
 			Prompt:       spec.Prompt,
+			RunAs:        spec.RunAs,
+			Skills:       spec.Skills,
 			CreatedBy:    spec.CreatedBy,
 			CreatedAt:    time.Now().UTC().Format(time.RFC3339),
 			Source:       spec.Source,
@@ -476,7 +587,7 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 		err := r.docs.Create(ctx, k, nd)
 		if err == nil {
 			r.startRunner(nd, startQuiet)
-			log.Printf("[dashboards] upsert created %s/%s (%q, source=%s)", spec.Agent, spec.ID, spec.Name, spec.Source)
+			log.Printf("[dashboards] upsert created %s/%s (%q, source=%s)", spec.Label, spec.ID, spec.Name, spec.Source)
 			return nd, true, nil
 		}
 		if !errors.Is(err, store.ErrConflict) {
@@ -498,6 +609,8 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 		d.SyncInterval = interval
 		d.Sources = append([]DataSource(nil), spec.Sources...)
 		d.Prompt = spec.Prompt
+		d.RunAs = spec.RunAs
+		d.Skills = spec.Skills
 		d.Source = spec.Source
 		d.SourceRef = spec.SourceRef
 		return nil
@@ -511,7 +624,7 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 	if orig.SyncInterval != updated.SyncInterval {
 		r.startRunner(updated, startQuiet)
 	}
-	log.Printf("[dashboards] upsert updated %s/%s (%q, source=%s)", spec.Agent, spec.ID, spec.Name, spec.Source)
+	log.Printf("[dashboards] upsert updated %s/%s (%q, source=%s)", spec.Label, spec.ID, spec.Name, spec.Source)
 	return updated, true, nil
 }
 
@@ -534,6 +647,8 @@ func upsertFingerprint(spec UpsertSpec, interval, shortName string) string {
 	type fp struct {
 		Name, ShortName, Description, Kind, SyncInterval, Source, SourceRef, Prompt string
 		Sources                                                                     []DataSource
+		RunAs                                                                       string
+		Skills                                                                      []string
 	}
 	body, _ := json.Marshal(fp{
 		Name:         spec.Name,
@@ -545,6 +660,8 @@ func upsertFingerprint(spec UpsertSpec, interval, shortName string) string {
 		SourceRef:    spec.SourceRef,
 		Prompt:       spec.Prompt,
 		Sources:      spec.Sources,
+		RunAs:        spec.RunAs,
+		Skills:       spec.Skills,
 	})
 	return string(body)
 }
@@ -552,7 +669,7 @@ func upsertFingerprint(spec UpsertSpec, interval, shortName string) string {
 func specFromDashboard(d *Dashboard) UpsertSpec {
 	return UpsertSpec{
 		ID:           d.ID,
-		Agent:        d.Agent,
+		Label:        d.Label,
 		Name:         d.Name,
 		ShortName:    d.ShortName,
 		Description:  d.Description,
@@ -560,6 +677,8 @@ func specFromDashboard(d *Dashboard) UpsertSpec {
 		SyncInterval: d.SyncInterval,
 		Sources:      d.Sources,
 		Prompt:       d.Prompt,
+		RunAs:        d.RunAs,
+		Skills:       d.Skills,
 		CreatedBy:    d.CreatedBy,
 		Source:       d.Source,
 		SourceRef:    d.SourceRef,
@@ -615,7 +734,7 @@ func (r *Registry) startRunner(d *Dashboard, mode startMode) {
 		r.mu.Unlock()
 		return
 	}
-	if old, ok := r.runners[key(d.Agent, d.ID)]; ok {
+	if old, ok := r.runners[key(d.Label, d.ID)]; ok {
 		old.cancel()
 	}
 	parent := r.baseCtx
@@ -624,22 +743,22 @@ func (r *Registry) startRunner(d *Dashboard, mode startMode) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	run := &runner{cancel: cancel, done: make(chan struct{})}
-	r.runners[key(d.Agent, d.ID)] = run
+	r.runners[key(d.Label, d.ID)] = run
 	r.mu.Unlock()
 
-	agent := d.Agent
+	label := d.Label
 	id := d.ID
 	interval := d.interval()
 
 	// Guarded per sync, not per goroutine: a panicking refresh must not end the
 	// ticker and leave this dashboard permanently stale.
 	sync := func() {
-		safego.Run("dashboards: sync "+agent+"/"+id, func() { r.syncOne(ctx, agent, id) })
+		safego.Run("dashboards: sync "+label+"/"+id, func() { r.syncOne(ctx, label, id) })
 	}
 
 	go func() {
 		defer close(run.done)
-		defer safego.Recover("dashboards: runner " + agent + "/" + id)
+		defer safego.Recover("dashboards: runner " + label + "/" + id)
 		switch mode {
 		case startNow:
 			sync()
@@ -651,11 +770,11 @@ func (r *Registry) startRunner(d *Dashboard, mode startMode) {
 			if !overdue(d, interval, time.Now().UTC()) {
 				break
 			}
-			log.Printf("[dashboards] %s/%s catching up (last_sync=%q, every %s)", agent, id, d.LastSync, interval)
+			log.Printf("[dashboards] %s/%s catching up (last_sync=%q, every %s)", label, id, d.LastSync, interval)
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(stagger(agent + "/" + id)):
+			case <-time.After(stagger(label + "/" + id)):
 			}
 			sync()
 		}
@@ -676,37 +795,37 @@ func (r *Registry) startRunner(d *Dashboard, mode startMode) {
 // syncOne re-executes all sources for a dashboard and stores the results
 // against the latest descriptor. A per-dashboard lease keeps two replicas
 // from refreshing the same dashboard at once.
-func (r *Registry) syncOne(ctx context.Context, agent, id string) {
-	d, ok := r.docs.Get(store.Key(agent, id))
+func (r *Registry) syncOne(ctx context.Context, label, id string) {
+	d, ok := r.docs.Get(store.Key(label, id))
 	if !ok {
 		return
 	}
-	lease := store.NewLease(r.b, "locks/dashboards/"+agent+"/"+id, store.InstanceID(), syncLeaseTTL)
+	lease := store.NewLease(r.b, "locks/dashboards/"+label+"/"+id, store.InstanceID(), syncLeaseTTL)
 	held, release, acquired, err := lease.Acquire(ctx)
 	switch {
 	case err != nil:
-		log.Printf("[dashboards] %s/%s sync lease unavailable, continuing without it: %v", agent, id, err)
+		log.Printf("[dashboards] %s/%s sync lease unavailable, continuing without it: %v", label, id, err)
 	case !acquired:
-		log.Printf("[dashboards] skip %s/%s: syncing on another replica", agent, id)
+		log.Printf("[dashboards] skip %s/%s: syncing on another replica", label, id)
 		return
 	default:
 		defer release()
 		ctx = held
 	}
 
-	// Prompt-driven dashboards render through the LLM tool-loop, not the
+	// Prompt-driven dashboards render through the prompt renderer, not the
 	// source executor.
 	if d.Kind == KindPrompt {
-		r.syncPrompt(ctx, agent, id, d)
+		r.syncPrompt(ctx, label, id, d)
 		return
 	}
 
 	data := make(map[string]SourceResult, len(d.Sources))
 	for i, src := range d.Sources {
 		start := time.Now()
-		label := src.Name
-		if label == "" {
-			label = fmt.Sprintf("%s_%d", src.Type, i)
+		title := src.Name
+		if title == "" {
+			title = fmt.Sprintf("%s_%d", src.Type, i)
 		}
 		content, err := r.executor.Execute(ctx, src)
 		res := SourceResult{
@@ -718,14 +837,14 @@ func (r *Registry) syncOne(ctx context.Context, agent, id string) {
 			res.Error = err.Error()
 			res.Content = nil
 		}
-		data[label] = res
+		data[title] = res
 		// Respect cancellation between sources.
 		if ctx.Err() != nil {
 			return
 		}
 	}
 	syncedAt := time.Now().UTC().Format(time.RFC3339)
-	r.record(agent, id, func(d *Dashboard) {
+	r.record(label, id, func(d *Dashboard) {
 		d.Data = data
 		d.LastSync = syncedAt
 		d.LastError = ""
@@ -734,15 +853,15 @@ func (r *Registry) syncOne(ctx context.Context, agent, id string) {
 
 // record applies fn to the latest stored descriptor. It uses its own context
 // so a sync whose context was cancelled after the work finished still lands.
-func (r *Registry) record(agent, id string, fn func(*Dashboard)) {
+func (r *Registry) record(label, id string, fn func(*Dashboard)) {
 	pctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
-	_, err := r.docs.Update(pctx, store.Key(agent, id), func(d *Dashboard) error {
+	_, err := r.docs.Update(pctx, store.Key(label, id), func(d *Dashboard) error {
 		fn(d)
 		return nil
 	})
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("[dashboards] persist %s/%s failed: %v", agent, id, err)
+		log.Printf("[dashboards] persist %s/%s failed: %v", label, id, err)
 	}
 }
 
@@ -835,14 +954,13 @@ func instanceID(templateID, slug string) string {
 // overwrites the same instance.
 func buildPromptInstance(tmpl *Dashboard, inputs map[string]string, createdBy string) *Dashboard {
 	now := time.Now().UTC().Format(time.RFC3339)
-	label := instanceLabel(inputs)
 	name := tmpl.Name
-	if label != "" {
-		name = tmpl.Name + " — " + label
+	if values := instanceLabel(inputs); values != "" {
+		name = tmpl.Name + " — " + values
 	}
 	inst := &Dashboard{
 		ID:           instanceID(tmpl.ID, InstanceSlug(inputs)),
-		Agent:        tmpl.Agent,
+		Label:        tmpl.Label,
 		Name:         name,
 		ShortName:    tmpl.ShortName,
 		Description:  tmpl.Description,
@@ -851,6 +969,8 @@ func buildPromptInstance(tmpl *Dashboard, inputs map[string]string, createdBy st
 		Prompt:       tmpl.Prompt, // snapshot; live template prompt preferred at render
 		TemplateID:   tmpl.ID,
 		Inputs:       inputs,
+		RunAs:        tmpl.RunAs,
+		Skills:       tmpl.Skills,
 		CreatedBy:    createdBy,
 		CreatedAt:    now,
 	}
@@ -885,16 +1005,19 @@ func instanceLabel(inputs map[string]string) string {
 //
 // interval overrides the instance's auto-refresh cadence when non-empty and a
 // valid Go duration; otherwise the template's sync_interval is inherited.
-func (r *Registry) RenderInstance(ctx context.Context, agent, templateID string, inputs map[string]string, interval string) (*Dashboard, error) {
-	tmpl, ok := r.Get(agent, templateID)
+func (r *Registry) RenderInstance(ctx context.Context, label, templateID string, inputs map[string]string, interval string) (*Dashboard, error) {
+	tmpl, ok := r.Get(label, templateID)
 	if !ok {
-		return nil, fmt.Errorf("prompt dashboard %s/%s not found", agent, templateID)
+		return nil, fmt.Errorf("prompt dashboard %s/%s not found", label, templateID)
 	}
 	if tmpl.Kind != KindPrompt {
-		return nil, fmt.Errorf("dashboard %s/%s is not a prompt dashboard", agent, templateID)
+		return nil, fmt.Errorf("dashboard %s/%s is not a prompt dashboard", label, templateID)
 	}
 	if tmpl.TemplateID != "" {
-		return nil, fmt.Errorf("dashboard %s/%s is already an instance, not a template", agent, templateID)
+		return nil, fmt.Errorf("dashboard %s/%s is already an instance, not a template", label, templateID)
+	}
+	if err := r.CheckService(tmpl.ServiceName()); err != nil {
+		return nil, err
 	}
 	required := PromptInputs(tmpl.Prompt)
 	for _, name := range required {
@@ -915,7 +1038,7 @@ func (r *Registry) RenderInstance(ctx context.Context, agent, templateID string,
 			inst.SyncInterval = s
 		}
 	}
-	k := store.Key(agent, inst.ID)
+	k := store.Key(label, inst.ID)
 	err := r.docs.Create(ctx, k, inst)
 	if errors.Is(err, store.ErrConflict) {
 		_, err = r.docs.Update(ctx, k, func(d *Dashboard) error {
@@ -927,22 +1050,21 @@ func (r *Registry) RenderInstance(ctx context.Context, agent, templateID string,
 		return nil, err
 	}
 	r.startRunner(inst, startNow)
-	log.Printf("[dashboards] render instance %s/%s of template %s", agent, inst.ID, templateID)
+	log.Printf("[dashboards] render instance %s/%s of template %s", label, inst.ID, templateID)
 	cp := *inst
 	return &cp, nil
 }
 
-// syncPrompt renders a prompt dashboard through the LLM tool-loop and persists
-// the Markdown. Templates that still have unresolved {{VAR}} placeholders are
-// skipped (they are rendered per-instance, not in place). Instances resolve
-// against the live template prompt when available, falling back to their own
-// snapshot.
-func (r *Registry) syncPrompt(ctx context.Context, agent, id string, d *Dashboard) {
+// Templates with unresolved {{VAR}} placeholders render only as instances; an instance follows its live template when there is one.
+func (r *Registry) syncPrompt(ctx context.Context, label, id string, d *Dashboard) {
 	isInstance := d.TemplateID != ""
 	prompt := d.Prompt
 	if isInstance {
-		if tmpl, ok := r.Get(agent, d.TemplateID); ok && strings.TrimSpace(tmpl.Prompt) != "" {
-			prompt = tmpl.Prompt
+		if tmpl, ok := r.Get(label, d.TemplateID); ok {
+			if strings.TrimSpace(tmpl.Prompt) != "" {
+				prompt = tmpl.Prompt
+			}
+			d.RunAs, d.Skills = tmpl.RunAs, tmpl.Skills
 		}
 		prompt = SubstitutePromptInputs(prompt, d.Inputs)
 	} else if len(PromptInputs(prompt)) > 0 {
@@ -957,9 +1079,9 @@ func (r *Registry) syncPrompt(ctx context.Context, agent, id string, d *Dashboar
 		return
 	}
 
-	md, err := renderer.RenderPrompt(ctx, agent, id, d.Name, prompt)
+	md, err := renderer.RenderPrompt(ctx, d, prompt)
 	syncedAt := time.Now().UTC().Format(time.RFC3339)
-	r.record(agent, id, func(d *Dashboard) {
+	r.record(label, id, func(d *Dashboard) {
 		d.LastSync = syncedAt
 		if err != nil {
 			d.LastError = err.Error()

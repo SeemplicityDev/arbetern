@@ -1,224 +1,168 @@
-# Slack Bot Setup Guide
+# The Slack app
 
-## Prerequisites
+arbetern is one Slack app with one bot user. People mention it; it answers in a thread. It connects to Slack over Socket Mode, so Slack needs no route to arbetern: there is no request URL, no signing secret and no slash command.
 
-- A Slack workspace where you have admin permissions
-- A public URL where the arbetern server will be deployed (e.g., `https://ai.example.com`). You will configure and deploy the server in Step 6 after obtaining the Slack credentials.
+## What the app needs
 
-## Step 1: Create a Slack App
-
-1. Go to https://api.slack.com/apps
-2. Click **Create New App** > **From scratch**
-3. Set the app name (e.g. `ovad` for the ovad agent)
-4. Select your workspace
-5. Click **Create App**
-
-## Step 2: Configure Bot Token Scopes
-
-1. In the left sidebar, go to **OAuth & Permissions**
-2. Scroll to **Scopes** > **Bot Token Scopes**
-3. Add the following scopes:
-
-| Scope | Purpose |
+| Piece | Setting |
 |---|---|
-| `commands` | Register and receive slash commands |
-| `channels:history` | Read messages from public channels |
-| `chat:write` | Post responses to channels |
-| `files:write` | Upload file snippets to channels (large search results, reports, code blocks) |
-| `users:read` | Resolve Slack user IDs to real names (used by agents like Seihin to look up the user's identity for Jira queries) |
-| `users:read.email` | Resolve a user's email to their Slack ID — required for the chat-UI `allowed_teams` fallback (maps the OAuth-proxy email to a Slack user) and for the signed-in user button in the web UI |
-| `usergroups:read` | Read Slack user group (subteam) membership for per-agent RBAC (`allowed_teams`) |
-| `channels:read` | *Optional.* Read public channel metadata (`conversations.info`). Only used to name the channels on the **Your context** profile page; without it those show as raw channel IDs and a single `missing_scope` line is logged at startup |
-| `groups:read` | *Optional.* The same for private channels the bot is in |
+| Socket Mode | On |
+| App-level token | Scope `connections:write`. This is `SLACK_APP_TOKEN` (`xapp-...`). |
+| Bot token | The scopes below. This is `SLACK_BOT_TOKEN` (`xoxb-...`). |
+| Event subscriptions | On, with the bot events below. No request URL. |
+| Interactivity | On, so button clicks arrive. No request URL. |
+| App Home | Messages tab on, and "Allow users to send messages" ticked, for direct messages. |
+| Slash commands | None. |
 
-> **RBAC scopes:** `usergroups:read` is required whenever any agent sets `allowed_teams`. `users:read.email` is additionally required if you rely on `allowed_teams` as the chat-UI access fallback — without it the email→Slack-user lookup fails with `missing_scope` and access is denied (fail-closed). After adding scopes, **reinstall the app** (Slack requires a reinstall when scopes change) and update `SLACK_BOT_TOKEN`.
+### Bot token scopes
 
-## Step 3: Create the Slash Command
+These are the scopes the console's **Integrations** page checks against the installed token. A missing one is shown there.
 
-1. In the left sidebar, go to **Slash Commands**
-2. Click **Create New Command**
-3. Fill in:
-   - **Command:** `/ovad` (or your agent's name, e.g. `/seihin`, `/agent-q`, `/goldsai`)
-   - **Request URL:** `https://<your-server>/<agent-name>/webhook` (e.g. `https://ai.example.com/ovad/webhook`)
-   - **Short Description:** `AI-powered assistant` (adjust per agent)
-   - **Usage Hint:** `[your agent-specific usage hint]`
-4. Click **Save**
+| Scope | Why |
+|---|---|
+| `app_mentions:read` | Receive the messages that mention the bot. |
+| `chat:write` | Post answers, progress and confirmation messages. |
+| `reactions:write` | Mark a message as seen, waiting or stopped. |
+| `channels:history` | Read replies and the thread so far in public channels. |
+| `groups:history` | The same in private channels. |
+| `im:history` | The same in direct messages. |
+| `mpim:history` | The same in group direct messages. |
+| `channels:read` | Read channel names and membership. A call that names a channel is allowed only for a member of that channel. |
+| `groups:read` | The same for the private channels the bot is in. |
+| `users:read` | Read a person's profile: name, title, time zone, whether they are a guest or a bot. |
+| `users:read.email` | Match a console sign-in to its Slack member, and `email:` and `domain:` subjects of the access policy. |
+| `usergroups:read` | Read user-group membership, which the `group:` subjects of the access policy are checked against. |
 
-> **Multi-agent setup:** Create a separate Slack app (or slash command) for each agent, each pointing to its own `/<agent>/webhook` path.
+One more scope is used but not checked by the Integrations page: `files:write`, for the tools that upload a snippet or a CSV file. Add it if sessions should be able to upload files.
 
-## Step 4: Install the App to Your Workspace
-
-1. In the left sidebar, go to **Install App**
-2. Click **Install to Workspace**
-3. Review the permissions and click **Allow**
-4. Copy the **Bot User OAuth Token** (starts with `xoxb-`)
-
-## Step 5: Get the Signing Secret
-
-1. In the left sidebar, go to **Basic Information**
-2. Under **App Credentials**, find **Signing Secret**
-3. Click **Show** and copy the value
-
-## Step 6: Configure Arbetern Environment Variables
-
-Set these environment variables on the server running arbetern:
-
-```
-SLACK_BOT_TOKEN=xoxb-your-bot-token
-SLACK_SIGNING_SECRET=your-signing-secret
-GITHUB_APP_ID=your-github-app-id
-GITHUB_APP_PRIVATE_KEY=your-github-app-private-key-pem   # or GITHUB_TOKEN=your-github-pat; see docs/GITHUB_APP.md
-GENERAL_MODEL=openai/gpt-4o
-PORT=8080
-# Optional: enable thread follow-ups via Socket Mode (see below)
-SLACK_APP_TOKEN=xapp-1-...
-THREAD_SESSION_TTL=7m
-```
-
-## Step 7: Invite the Bot to Channels
-
-In each Slack channel where you want to use an agent, run:
-
-```
-/invite @<bot-name>
-```
-
-The bot needs to be present in a channel to read its message history.
-
-## Usage
-
-Once configured, use the agent's slash command in any channel the bot has been invited to:
-
-```
-/ovad please debug the latest message in this channel
-```
-
-```
-/ovad please add env var KEY=NAME in main.tf in infra-live repository
-```
-
-## Troubleshooting
-
-**"dispatch_failed" error when using the command**
-- The server is unreachable from Slack. Verify the Request URL is correct and the server is running.
-
-**"not_in_channel" error in logs**
-- Run `/invite @<bot-name>` in the channel.
-
-**"invalid_auth" error in logs**
-- The `SLACK_BOT_TOKEN` is wrong or expired. Reinstall the app and copy the new token.
-
-**"channel_not_found" when reading history**
-- For private channels, the bot needs the `groups:history` scope. Add it under **OAuth & Permissions** and reinstall the app.
-
----
-
-## Socket Mode: Thread Follow-ups
-
-Socket Mode lets users reply directly in a thread instead of typing another `/command`. The bot keeps a session open for each thread (default: 7 minutes, refreshed on every reply).
-
-### Prerequisites
-
-- The steps above (Steps 1–7) are already completed
-- The arbetern server is deployed and working with slash commands
-
-### Step 1: Enable Socket Mode
-
-1. Go to https://api.slack.com/apps → select your app
-2. In the left sidebar, go to **Socket Mode**
-3. Toggle **Enable Socket Mode** to **On**
-
-### Step 2: Generate an App-Level Token
-
-1. In the same **Socket Mode** page (or **Basic Information** → **App-Level Tokens**)
-2. Click **Generate Token and Scopes**
-3. Give it a name (e.g. `arbetern-socket`)
-4. Add scope: **`connections:write`**
-5. Click **Generate**
-6. Copy the token (starts with `xapp-1-...`)
-
-### Step 3: Subscribe to Bot Events (REQUIRED)
-
-> **⚠️ This is the most commonly missed step.** Without event subscriptions, Socket Mode connects successfully but **no message events are delivered**. The logs will show `connected` but thread replies will be silently ignored by Slack.
-
-1. In the left sidebar, go to **Event Subscriptions**
-2. Toggle **Enable Events** to **On**
-3. Under **Subscribe to bot events**, add:
+### Bot events
 
 | Event | Why |
 |---|---|
-| `message.channels` | Receive messages posted in public channels the bot is in |
-| `message.groups` | Receive messages posted in private channels the bot is in |
+| `app_mention` | A message mentions the bot. |
+| `message.channels` | Replies in the public-channel threads the bot answers in, and deleted messages. |
+| `message.groups` | The same for private channels. |
+| `message.im` | Direct messages to the bot. |
+| `message.mpim` | Group direct messages the bot is in. Optional. |
 
-4. Click **Save Changes**
-5. **Reinstall the app** — go to **Install App** → **Reinstall to Workspace** (Slack requires reinstallation after adding event scopes)
+Event subscriptions are not token scopes, so the Integrations page lists them but cannot confirm them.
 
-> **Note:** No Request URL is needed when Socket Mode is enabled — the app connects outbound to Slack.
+## Create the app
 
-### Step 4: Configure the Environment Variable
+1. Go to https://api.slack.com/apps, choose **Create New App**, **From an app manifest**, and pick the workspace.
+2. Paste this manifest and adjust the name. It follows Slack's manifest format; if Slack rejects a field, set the pieces of the table above by hand.
 
-Add to your deployment:
+   ```yaml
+   display_information:
+     name: Arbetern
+   features:
+     bot_user:
+       display_name: Arbetern
+       always_online: true
+     app_home:
+       messages_tab_enabled: true
+       messages_tab_read_only_enabled: false
+   oauth_config:
+     scopes:
+       bot:
+         - app_mentions:read
+         - chat:write
+         - reactions:write
+         - channels:history
+         - groups:history
+         - im:history
+         - mpim:history
+         - channels:read
+         - groups:read
+         - users:read
+         - users:read.email
+         - usergroups:read
+         - files:write
+   settings:
+     event_subscriptions:
+       bot_events:
+         - app_mention
+         - message.channels
+         - message.groups
+         - message.im
+         - message.mpim
+     interactivity:
+       is_enabled: true
+     socket_mode_enabled: true
+   ```
 
-```
-SLACK_APP_TOKEN=xapp-1-your-app-level-token
-```
+3. Under **Basic Information → App-Level Tokens**, generate a token with the scope `connections:write`. Copy it: `SLACK_APP_TOKEN`.
+4. Under **Install App**, install to the workspace. Copy the **Bot User OAuth Token**: `SLACK_BOT_TOKEN`.
+5. Give both to arbetern: the keys `slack-app-token` and `slack-bot-token` of the chart's Secret, or the two environment variables for a local run.
+6. Invite the bot to the channels it should answer in: `/invite @Arbetern`.
 
-Optionally configure the session TTL (default: 7 minutes):
+After a change of scopes Slack asks you to reinstall the app. The bot token stays the same.
 
-```
-THREAD_SESSION_TTL=10m
-```
+When arbetern has connected, its log shows `[slack] listener connected`. Every replica holds one Socket Mode connection, and Slack delivers each event to one of them. Slack allows ten connections per app, so keep the replica count, plus the surge of a rolling update, below that.
 
-For Helm deployments, add the token to `secretValues` in your values file:
+## How it behaves
 
-```yaml
-secretValues:
-  slack-app-token: "xapp-1-..."
-```
+### Starting a request
 
-And optionally set the TTL in `env`:
+- **In a channel**, mention the bot: `@Arbetern why did the last deploy fail?`. The bot reacts with :eyes: and answers in a thread under your message.
+- **In a direct message**, just write. No mention is needed. Messages outside a thread share one session per conversation; a thread in the direct message has its own.
+- **In a group direct message**, mention the bot, as in a channel.
+- A mention with no text gets a short help message.
 
-```yaml
-env:
-  THREAD_SESSION_TTL: "7m"
-```
+A message that mentions the bot arrives twice from Slack, once as a mention and once as a message. arbetern handles it once.
 
-### Step 5: Verify
+### Threads
 
-1. Deploy the updated app
-2. Check logs for: `Socket Mode enabled — listening for thread replies`
-3. Run a slash command (e.g. `/ovad give me my todo tasks`)
-4. After the bot replies in a thread, type a follow-up **directly in that thread** (no slash command needed)
-5. The bot should respond within the thread
+A thread the bot answers in belongs to one session while that session is open.
 
-### How It Works
+- **A reply in that thread needs no mention.** It becomes the next request of the same session. If a request is still running the bot reacts with :hourglass_flowing_sand: and takes the new one when the current one ends.
+- **A reply that mentions other people and not the bot is left alone**, so people can talk to each other in the thread.
+- **A reply that is only thanks is left alone** ("thanks!", "ty, perfect"). It does not start work.
+- **After the session has ended** (idle for 30 minutes by default, or stopped by a limit) a plain reply is not picked up any more. Mention the bot in the thread to continue: a new session opens and is given the thread so far as context: its first message and its latest replies, up to 200 messages and 16,000 characters.
+- **Another person can join.** Their replies run with their own access, and never with more than the opener's. If their access does not cover what the session has already used, their message opens a session of their own in the same thread. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
+- **Deleting the first message of the thread** closes its session.
+- Edited messages are not read again. Messages from bots, guests and people from other workspaces are ignored.
 
-- When a slash command is executed, arbetern posts an audit message (creating a thread) and opens a **thread session**
-- The session stays active for `THREAD_SESSION_TTL` (default: 7 minutes), refreshed on every message; it is stored in the state bucket, so with several replicas any of them can answer the follow-up
-- Any user reply in that thread is automatically routed through the same agent — no `/command` prefix needed
-- A follow-up is answered with the thread so far: the request that opened it and every reply since, including the bot's own answers. A reply from anyone in the thread can say "the PR" or "fix the CI error" without a link
-- While the bot is working on a request the session cannot expire; the TTL restarts when the reply is posted
-- A request that runs longer than about a minute gets one `Still working` reply in the thread, edited in place with the elapsed time and tool activity and removed when the answer lands
-- With the [model router](MODEL_ROUTER.md#thread-acknowledgements) enabled, a reply that only thanks the bot ("thanks!", "perfect, ty") gets no answer and costs no model call; questions, approvals ("yes, thanks", "👍"), anything with a link, and a thank-you right after the bot asked a question are answered as usual
-- After the TTL expires with no activity, the session closes and new thread replies are ignored
+### While it works
 
-### Troubleshooting
+When a request has been running for 20 seconds, the bot posts one progress line in the thread, "Still working, 40s so far (last step: ...)", with a **Stop** button. It updates that line at most every 20 seconds and removes it when the request ends.
 
-**"SLACK_APP_TOKEN not set" warning in logs**
-- Socket Mode is disabled. Set the `SLACK_APP_TOKEN` environment variable.
+The answer is posted in the thread. A long answer is split into several messages.
 
-**Socket Mode connects but thread replies are ignored (no events)**
-- **Most common cause:** Bot event subscriptions are missing. Go to **Event Subscriptions** → **Subscribe to bot events** and add `message.channels` + `message.groups`, then **reinstall the app to your workspace**.
-- Check that Socket Mode is enabled: **Socket Mode** → toggle **On**.
+### Stopping
 
-**Thread replies are ignored (events arrive but no response)**
-- Check that the session hasn't expired (default 7 minutes of inactivity)
-- Check the logs for `[session] expired` — if seen, increase `THREAD_SESSION_TTL`
+Write `stop`, `cancel` or `abort` in the thread (a trailing `.` or `!` is fine), or press **Stop** on the progress line. The request in progress is interrupted, the bot reacts with :octagonal_sign: and posts "Stopped." with whatever it had. The session stays open, so the next reply continues it.
 
-**Debugging: enable verbose Socket Mode logging**
-- Set `SOCKET_MODE_DEBUG=1` to see raw wire-level protocol events from the Slack SDK
-- All received events are logged with their type — look for `[socket-mode] events-api:` and `[socket-mode] message:` entries
-- If you see `connected` but never see `events-api:` or `message:` entries, the event subscriptions are not configured
+Only the person who opened the session, or the person whose request is running, can stop it. Anyone else is told so in a message only they see. With nothing running the bot answers "Nothing is running here."
 
-**Bot responds to its own messages (loop)**
-- This shouldn't happen — the bot filters out its own user ID. Check logs for the `Bot user ID: ...` line at startup.
+### Confirmations
+
+Some writes wait for a person. The bot posts the call in the thread exactly as it will run, the tool and every argument, with **Approve** and **Deny** buttons, and mentions the person who must answer.
+
+- Only that person's click counts. Anyone else is told who can answer.
+- After the click the message is replaced by the verdict: approved by, denied by, or expired.
+- Without an answer the confirmation expires after 10 minutes and the call does not run.
+
+Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
+
+### When the bot says no
+
+| What you see | Meaning |
+|---|---|
+| A message only you can see: "You are not enabled to use this assistant; ask an access admin." | The access policy's `use` list does not include you. |
+| "I couldn't check who you are in Slack just now" | The profile lookup failed. Try again in a minute. |
+| "I can't start another session right now" | A limit on open sessions. See [SESSIONS.md](SESSIONS.md#limits). |
+| ":warning: I couldn't start a session for this." | The pod did not start. See [SESSIONS.md](SESSIONS.md#when-a-session-does-not-start). |
+| "I stopped here because this request reached its step limit. Reply to continue." | `SESSIONS_MAX_STEPS`. |
+| "This session reached its time limit." | `SESSIONS_MAX_LIFETIME`. Mention the bot in the thread to continue in a new session. |
+| ":warning: The session behind this thread ended unexpectedly." | The pod was lost or failed. Mention the bot in the thread to start a new session. |
+
+## Checking the setup
+
+- The console's **Integrations** page lists every scope above with whether the installed token has it.
+- `SOCKET_MODE_DEBUG=1` logs the Socket Mode connection at wire level.
+- No reaction on a mention: the bot is not in the channel, the `app_mention` event is not subscribed, or no replica is connected (look for `[slack] listener connected`).
+- Mentions work but thread replies do not: the `message.channels` or `message.groups` event, or the matching `*:history` scope, is missing.
+- Buttons do nothing: Interactivity is off.
+- `group:` subjects never match: `usergroups:read` is missing.
+- Nobody can sign in to the console although the proxy works: `users:read.email` is missing, so no address maps to a member.

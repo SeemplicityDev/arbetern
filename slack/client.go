@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,8 +22,9 @@ import (
 const maxErrorResponseBody = 1 << 20 // 1 MB
 
 type Client struct {
-	api   *slack.Client
-	token string
+	api    *slack.Client
+	token  string
+	apiURL string
 }
 
 var userIDRe = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
@@ -43,8 +45,18 @@ func DisplayName(u *slack.User) string {
 	return ""
 }
 
-func NewClient(botToken string) *Client {
-	return &Client{api: slack.New(botToken, slack.OptionHTTPClient(outboundClient)), token: botToken}
+// NewClient talks to Slack's own API unless apiURL names another endpoint.
+func NewClient(botToken, apiURL string) *Client {
+	apiURL = APIURL(apiURL)
+	return &Client{api: slack.New(botToken, slack.OptionHTTPClient(outboundClient), slack.OptionAPIURL(apiURL)), token: botToken, apiURL: apiURL}
+}
+
+// APIURL returns the endpoint the clients call, ending in a slash: Slack's own for an empty override.
+func APIURL(override string) string {
+	if override == "" {
+		return slack.APIURL
+	}
+	return strings.TrimRight(override, "/") + "/"
 }
 
 // outboundClient carries every Slack call, both the ones slack-go makes and the
@@ -127,6 +139,46 @@ func (c *Client) UpdateMessage(channelID, ts, text string) error {
 		return fmt.Errorf("failed to update message: %w", err)
 	}
 	return nil
+}
+
+// UpdateMessageBlocks replaces the text and the blocks of an existing message; no blocks clears them.
+func (c *Client) UpdateMessageBlocks(channelID, ts, text string, blocks []json.RawMessage) error {
+	set := make([]slack.Block, len(blocks))
+	for i, b := range blocks {
+		set[i] = rawBlock(b)
+	}
+	if _, _, _, err := c.api.UpdateMessage(channelID, ts, slack.MsgOptionText(text, false), slack.MsgOptionBlocks(set...)); err != nil {
+		return fmt.Errorf("failed to update message: %w", err)
+	}
+	return nil
+}
+
+// AddReaction adds an emoji reaction to a message; one that is already there is not an error.
+func (c *Client) AddReaction(channelID, ts, name string) error {
+	err := c.api.AddReaction(name, slack.ItemRef{Channel: channelID, Timestamp: ts})
+	var apiErr slack.SlackErrorResponse
+	if err != nil && (!errors.As(err, &apiErr) || apiErr.Err != "already_reacted") {
+		return fmt.Errorf("failed to add reaction: %w", err)
+	}
+	return nil
+}
+
+// IsChannelMember reports whether the user is a member of the conversation.
+func (c *Client) IsChannelMember(ctx context.Context, channelID, userID string) (bool, error) {
+	cursor := ""
+	for {
+		members, next, err := c.api.GetUsersInConversationContext(ctx, &slack.GetUsersInConversationParameters{ChannelID: channelID, Cursor: cursor, Limit: 1000})
+		if err != nil {
+			return false, fmt.Errorf("failed to list members of %s: %w", channelID, err)
+		}
+		if slices.Contains(members, userID) {
+			return true, nil
+		}
+		if next == "" {
+			return false, nil
+		}
+		cursor = next
+	}
 }
 
 // DeleteMessage removes a message the bot posted.
@@ -236,41 +288,56 @@ func describeAPIError(e slack.SlackErrorResponse) string {
 	return e.Err + ": " + strings.Join(details, "; ")
 }
 
-func (c *Client) FetchThreadReplies(channelID, threadTS string, limit int) ([]slack.Message, error) {
-	msgs, _, _, err := c.api.GetConversationReplies(&slack.GetConversationRepliesParameters{
-		ChannelID: channelID,
-		Timestamp: threadTS,
-		Limit:     limit,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch thread replies: %w", err)
-	}
-	return msgs, nil
-}
+const (
+	threadPage     = 200
+	maxThreadPages = 10
+)
 
-// MessageExists reports whether the message at ts is still in the channel. A
-// deleted parent (thread_not_found, or the tombstone left when a threaded
-// parent is removed) reports false with a nil error; other API failures return
-// the error so callers can decide whether to post anyway.
-func (c *Client) MessageExists(channelID, ts string) (bool, error) {
-	msgs, _, _, err := c.api.GetConversationReplies(&slack.GetConversationRepliesParameters{
-		ChannelID: channelID,
-		Timestamp: ts,
-		Limit:     1,
-		Inclusive: true,
-	})
-	if err != nil {
-		for _, code := range []string{"thread_not_found", "message_not_found", "channel_not_found"} {
-			if strings.Contains(err.Error(), code) {
-				return false, nil
-			}
+// FetchThreadReplies returns a thread's first message and its newest replies, at most limit messages, oldest first.
+func (c *Client) FetchThreadReplies(channelID, threadTS string, limit int) ([]slack.Message, error) {
+	if limit <= 0 {
+		limit = threadPage
+	}
+	var root *slack.Message
+	var tail []slack.Message
+	cursor := ""
+	for page := 0; page < maxThreadPages; page++ {
+		msgs, more, next, err := c.api.GetConversationReplies(&slack.GetConversationRepliesParameters{
+			ChannelID: channelID,
+			Timestamp: threadTS,
+			Limit:     threadPage,
+			Cursor:    cursor,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch thread replies: %w", err)
 		}
-		return false, fmt.Errorf("failed to check message: %w", err)
+		for _, m := range msgs {
+			if m.Timestamp == threadTS {
+				if root == nil {
+					root = &m
+				}
+				continue
+			}
+			tail = append(tail, m)
+		}
+		if len(tail) > limit {
+			tail = slices.Clone(tail[len(tail)-limit:])
+		}
+		if !more || next == "" {
+			break
+		}
+		cursor = next
 	}
-	if len(msgs) == 0 || msgs[0].SubType == "tombstone" {
-		return false, nil
+	keep := limit
+	var out []slack.Message
+	if root != nil {
+		out = append(out, *root)
+		keep--
 	}
-	return true, nil
+	if len(tail) > keep {
+		tail = tail[len(tail)-keep:]
+	}
+	return append(out, tail...), nil
 }
 
 func (c *Client) PostEphemeral(channelID, userID, text string) error {
@@ -390,13 +457,13 @@ func (c *Client) GetTeamURL() (string, error) {
 	return resp.URL, nil
 }
 
-// GetBotUserID returns the Slack user ID of the bot token.
-func (c *Client) GetBotUserID() (string, error) {
+// Identify returns the bot's own user id and the id of the workspace it is installed in.
+func (c *Client) Identify() (userID, teamID string, err error) {
 	resp, err := c.api.AuthTest()
 	if err != nil {
-		return "", fmt.Errorf("failed to call auth.test: %w", err)
+		return "", "", fmt.Errorf("failed to call auth.test: %w", err)
 	}
-	return resp.UserID, nil
+	return resp.UserID, resp.TeamID, nil
 }
 
 // GetUserGroupMembers returns the list of user IDs in a Slack user group (subteam).
@@ -413,7 +480,7 @@ func (c *Client) GetUserGroupMembers(groupID string) ([]string, error) {
 // x-oauth-scopes response header to determine the bot token's granted scopes.
 func (c *Client) GetBotScopes() ([]string, error) {
 	data := url.Values{"token": {c.token}}
-	resp, err := http.PostForm("https://slack.com/api/auth.test", data)
+	resp, err := outboundClient.PostForm(c.apiURL+"auth.test", data)
 	if err != nil {
 		return nil, fmt.Errorf("slack auth.test request failed: %w", err)
 	}
@@ -513,41 +580,5 @@ func (c *Client) uploadContentToURL(ctx context.Context, uploadURL, filename, co
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBody))
 		return fmt.Errorf("upload returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	return nil
-}
-
-type webhookPayload struct {
-	ResponseType string `json:"response_type"`
-	Text         string `json:"text"`
-}
-
-func RespondToURL(responseURL, text string, ephemeral bool) error {
-	respType := "in_channel"
-	if ephemeral {
-		respType = "ephemeral"
-	}
-
-	payload, err := json.Marshal(webhookPayload{
-		ResponseType: respType,
-		Text:         text,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to marshal response payload: %w", err)
-	}
-
-	resp, err := outboundClient.Post(responseURL, "application/json", bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("failed to post to response_url: %w", err)
-	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-	}()
-
-	if resp.StatusCode != http.StatusOK {
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBody))
-		return fmt.Errorf("response_url returned status %d: %s", resp.StatusCode, string(errBody))
-	}
-
 	return nil
 }

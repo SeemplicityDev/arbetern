@@ -1,60 +1,66 @@
-# Session image for arbetern projects: Claude Code plus the session entrypoint. Build from the repository root:
-#   docker build -f runner/Dockerfile --build-arg CLAUDE_CODE_VERSION=<version> .
+# Session image: opencode plus the arbetern-session supervisor. Build from the repository root:
+#   docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 .
 
-FROM --platform=$BUILDPLATFORM debian:trixie-slim AS claude
-ARG CLAUDE_CODE_VERSION
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS supervisor
+ARG TARGETOS
 ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w" -o /out/arbetern-session ./cmd/arbetern-session
+
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS opencode
+ARG TARGETARCH
+ARG OPENCODE_VERSION=2.4.2
+ARG OPENCODE_ARM64_URL=https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-${OPENCODE_VERSION}.tgz
+ARG OPENCODE_ARM64_INTEGRITY=sha512-OCK0FwedJUQyY2oafpnSau6Fmd9KkLvkq6f2h2Lh6DFiRSh6FIutbbBicQbgJVlzgWJxG9B33sjmE4TBuw/xYQ==
+ARG OPENCODE_AMD64_URL=https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-${OPENCODE_VERSION}.tgz
+ARG OPENCODE_AMD64_INTEGRITY=sha512-ixF2h06p99LEAreP0DRTqX2IgBLkKNbnRNNrBk0a40k48SVx3l0YxcJOHdoujiXWm97K4LjWXQ7fCS0nHw2lXA==
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates curl gnupg jq; \
+    apt-get install -y --no-install-recommends ca-certificates curl; \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /download
-# gpg accepts a signature by any imported key; VALIDSIG ends with the signer's primary fingerprint, which must be the pinned one.
+# The integrity strings are the npm registry's: "sha512-" plus the digest in base64, which sha512sum reads only as hex.
 RUN set -eu; \
-    version="${CLAUDE_CODE_VERSION:?set it with --build-arg CLAUDE_CODE_VERSION=<version>}"; \
     case "$TARGETARCH" in \
-        amd64) platform=linux-x64 ;; \
-        arm64) platform=linux-arm64 ;; \
+        arm64) url="$OPENCODE_ARM64_URL"; integrity="$OPENCODE_ARM64_INTEGRITY" ;; \
+        amd64) url="$OPENCODE_AMD64_URL"; integrity="$OPENCODE_AMD64_INTEGRITY" ;; \
         *) echo "unsupported TARGETARCH '$TARGETARCH'" >&2; exit 1 ;; \
     esac; \
-    fingerprint=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE; \
-    base="https://downloads.claude.ai/claude-code-releases/$version"; \
-    export GNUPGHOME=/download/gnupg; \
-    install -d -m 0700 "$GNUPGHOME"; \
-    curl -fsSL https://downloads.claude.ai/keys/claude-code.asc -o claude-code.asc; \
-    gpg --batch --quiet --import claude-code.asc; \
-    curl -fsSL "$base/manifest.json" -o manifest.json; \
-    curl -fsSL "$base/manifest.json.sig" -o manifest.json.sig; \
-    gpg --batch --status-fd 1 --verify manifest.json.sig manifest.json > verify.status; \
-    grep -Eq "^\[GNUPG:] VALIDSIG .* $fingerprint\$" verify.status \
-        || { echo "manifest.json is not signed by key $fingerprint" >&2; exit 1; }; \
-    jq -e --arg v "$version" '.version == $v' manifest.json > /dev/null \
-        || { echo "manifest.json is not for version $version" >&2; exit 1; }; \
-    checksum="$(jq -r --arg p "$platform" '.platforms[$p].checksum // empty' manifest.json)"; \
-    printf '%s\n' "$checksum" | grep -Eqx '[0-9a-f]{64}' \
-        || { echo "manifest.json has no checksum for $platform" >&2; exit 1; }; \
-    curl -fsSL "$base/$platform/claude" -o claude; \
-    printf '%s  claude\n' "$checksum" | sha256sum --check --strict -; \
-    install -m 0555 claude /usr/local/bin/claude
+    case "$integrity" in \
+        sha512-*) ;; \
+        *) echo "the opencode integrity for $TARGETARCH is not a sha512 one" >&2; exit 1 ;; \
+    esac; \
+    digest="$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')"; \
+    printf '%s\n' "$digest" | grep -Eqx '[0-9a-f]{128}' \
+        || { echo "the opencode integrity for $TARGETARCH does not decode to 64 bytes" >&2; exit 1; }; \
+    curl -fsSL "$url" -o opencode.tgz; \
+    printf '%s  opencode.tgz\n' "$digest" | sha512sum --check --strict -; \
+    tar -xzf opencode.tgz package/bin/opencode; \
+    install -D -m 0555 package/bin/opencode /out/opencode
 
-FROM --platform=$BUILDPLATFORM debian:trixie-slim AS layout
-COPY runner/bin/session /opt/arbetern/bin/
-COPY runner/claude-hooks/stop /opt/arbetern/claude-hooks/
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS layout
+COPY --from=supervisor /out/arbetern-session /opt/arbetern/bin/
+COPY --from=opencode /out/opencode /opt/arbetern/bin/
 RUN chown -R root:root /opt/arbetern && chmod -R 0555 /opt/arbetern
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ARG EXTRA_APT_PACKAGES=""
 RUN set -eux; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates git curl jq bubblewrap socat $EXTRA_APT_PACKAGES; \
+        ca-certificates git ripgrep $EXTRA_APT_PACKAGES; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd --gid 10001 runner; \
     useradd --uid 10001 --gid 10001 --no-log-init --create-home --home-dir /home/runner --shell /bin/bash runner; \
     git config --system --add safe.directory '*'
-COPY --from=claude /usr/local/bin/claude /usr/local/bin/claude
 # Copying /opt (not /opt/arbetern) keeps the 0555 mode on /opt/arbetern itself.
 COPY --from=layout /opt/ /opt/
-USER 10001:10001
+ENV ARBETERN_OPENCODE_BIN=/opt/arbetern/bin/opencode
+# Light sessions mount no volume here and run on a read-only root, so the directory has to exist in the image.
 WORKDIR /workspace
-ENTRYPOINT ["/opt/arbetern/bin/session"]
+USER 10001:10001
+ENTRYPOINT ["/opt/arbetern/bin/arbetern-session"]

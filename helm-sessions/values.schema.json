@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["namespace", "orchestrator", "image", "sizes", "ttlSecondsAfterFinished", "quota", "jobControllerUser"],
+  "definitions": {
+    "dnsLabel": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
+    "dnsName": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
+    "quantity": {"type": ["string", "integer"], "pattern": "^[0-9]+(\\.[0-9]+)?(m|k|M|G|T|Ki|Mi|Gi|Ti)?$", "minimum": 1},
+    "optionalQuantity": {"type": ["string", "integer"], "pattern": "^([0-9]+(\\.[0-9]+)?(m|k|M|G|T|Ki|Mi|Gi|Ti)?)?$", "minimum": 1},
+    "resources": {
+      "type": "object",
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": {"type": "object", "required": ["cpu", "memory"]},
+        "limits": {"type": "object", "required": ["memory"]}
+      }
+    }
+  },
+  "properties": {
+    "namespace": {"$ref": "#/definitions/dnsLabel"},
+    "orchestrator": {
+      "type": "object",
+      "required": ["namespace", "serviceAccount", "podSelector", "gatewayPort"],
+      "properties": {
+        "namespace": {"$ref": "#/definitions/dnsLabel"},
+        "serviceAccount": {"$ref": "#/definitions/dnsName"},
+        "podSelector": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}},
+        "gatewayPort": {"type": "integer", "minimum": 1, "maximum": 65535}
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": ["repository", "digest"],
+      "properties": {
+        "repository": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+$"},
+        "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "pullPolicy": {"enum": ["IfNotPresent", "Always", "Never"]}
+      }
+    },
+    "sizes": {
+      "type": "object",
+      "required": ["light", "code"],
+      "properties": {
+        "light": {
+          "type": "object",
+          "required": ["resources", "scratchSize", "terminationGracePeriodSeconds"],
+          "properties": {
+            "resources": {"$ref": "#/definitions/resources"},
+            "scratchSize": {"$ref": "#/definitions/quantity"},
+            "terminationGracePeriodSeconds": {"type": "integer", "minimum": 0}
+          }
+        },
+        "code": {
+          "type": "object",
+          "required": ["resources", "workspaceSize", "scratchSize", "terminationGracePeriodSeconds"],
+          "properties": {
+            "resources": {"$ref": "#/definitions/resources"},
+            "workspaceSize": {"$ref": "#/definitions/quantity"},
+            "scratchSize": {"$ref": "#/definitions/quantity"},
+            "terminationGracePeriodSeconds": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    },
+    "ttlSecondsAfterFinished": {"type": "integer", "minimum": 0},
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pods": {"$ref": "#/definitions/optionalQuantity"},
+        "requestsCpu": {"$ref": "#/definitions/optionalQuantity"},
+        "requestsMemory": {"$ref": "#/definitions/optionalQuantity"},
+        "limitsMemory": {"$ref": "#/definitions/optionalQuantity"},
+        "ephemeralStorage": {"$ref": "#/definitions/optionalQuantity"}
+      }
+    },
+    "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+    "tolerations": {"type": "array", "items": {"type": "object"}},
+    "affinity": {"type": "object"},
+    "podAnnotations": {"type": "object", "additionalProperties": {"type": "string"}},
+    "env": {
+      "type": "object",
+      "additionalProperties": {"type": "string"},
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+        "not": {"enum": ["HOME", "TMPDIR", "ARBETERN_TOKEN_FILE", "ARBETERN_WORKSPACE", "ARBETERN_GATEWAY_URL"]}
+      }
+    },
+    "egress": {
+      "type": "object",
+      "properties": {
+        "dns": {"type": "array", "minItems": 1, "items": {"type": "object", "minProperties": 1}},
+        "extraCIDRs": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"}}
+      }
+    },
+    "jobControllerUser": {"type": "string", "pattern": "^system:[A-Za-z0-9:._-]+$"}
+  }
+}

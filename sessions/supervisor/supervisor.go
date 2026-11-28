@@ -1,0 +1,392 @@
+// Package supervisor runs inside a session pod: it takes prompts from the gateway, drives opencode with them and reports what happened.
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/justmike1/arbetern/sessions"
+)
+
+const supervisorName = "arbetern-session"
+
+// Config is what one supervisor run needs; only Gateway and Token are required.
+type Config struct {
+	Gateway   string
+	Token     string
+	Engine    []string
+	ConfigDir string
+	Home      string
+	Workspace string
+	Port      int
+	GitName   string
+	GitEmail  string
+	Logf      func(string, ...any)
+
+	launch launchFunc
+	tune   tuning
+}
+
+type tuning struct {
+	checkInLimit time.Duration
+	gatewayGrace time.Duration
+	retry        time.Duration
+	flush        time.Duration
+	quiet        time.Duration
+	readyLimit   time.Duration
+	exitWait     time.Duration
+	drainLimit   time.Duration
+}
+
+func (t tuning) withDefaults() tuning {
+	def := func(v *time.Duration, d time.Duration) {
+		if *v <= 0 {
+			*v = d
+		}
+	}
+	def(&t.checkInLimit, 3*time.Minute)
+	def(&t.gatewayGrace, 5*time.Minute)
+	def(&t.retry, time.Second)
+	def(&t.flush, time.Second)
+	def(&t.quiet, 30*time.Second)
+	def(&t.readyLimit, time.Minute)
+	def(&t.exitWait, 15*time.Second)
+	def(&t.drainLimit, 10*time.Second)
+	return t
+}
+
+func (c Config) withDefaults() (Config, error) {
+	c.Gateway = strings.TrimRight(strings.TrimSpace(c.Gateway), "/")
+	if c.Gateway == "" {
+		return c, errors.New("supervisor: no gateway URL")
+	}
+	if c.Token == "" {
+		return c, errors.New("supervisor: no session token")
+	}
+	if len(c.Engine) == 0 {
+		c.Engine = []string{"opencode"}
+	}
+	if c.Home == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return c, fmt.Errorf("supervisor: no home directory: %w", err)
+		}
+		c.Home = home
+	}
+	if c.ConfigDir == "" {
+		c.ConfigDir = filepath.Join(c.Home, ".config", "opencode")
+	}
+	if c.Workspace == "" {
+		c.Workspace = filepath.Join(c.Home, "workspace")
+	}
+	logf := c.Logf
+	if logf == nil {
+		logf = func(format string, a ...any) { log.Printf("[supervisor] "+format, a...) }
+	}
+	token := c.Token
+	c.Logf = func(format string, a ...any) {
+		logf("%s", strings.ReplaceAll(fmt.Sprintf(format, a...), token, "[session token]"))
+	}
+	if c.launch == nil {
+		c.launch = launchEngine
+	}
+	c.tune = c.tune.withDefaults()
+	return c, nil
+}
+
+type supervisor struct {
+	cfg      Config
+	gw       *gateway
+	up       *uploader
+	poll     *poller
+	api      *engineAPI
+	proc     process
+	events   chan engineEvent
+	fatal    chan error
+	stopPoll context.CancelFunc
+	stopFeed context.CancelFunc
+	session  string
+	maxSteps int
+	turn     *turn
+	lastDone string
+}
+
+// Run serves one session until the gateway ends it, the engine dies or ctx is cancelled.
+func Run(ctx context.Context, cfg Config) error {
+	cfg, err := cfg.withDefaults()
+	if err != nil {
+		return err
+	}
+	s := &supervisor{
+		cfg:    cfg,
+		gw:     newGateway(cfg.Gateway, cfg.Token, cfg.tune.gatewayGrace),
+		events: make(chan engineEvent, 1024),
+		fatal:  make(chan error, 2),
+	}
+	in, err := s.checkIn(ctx)
+	if err != nil {
+		return err
+	}
+	s.logf("session %s checked in", in.Session)
+	s.maxSteps = in.MaxSteps
+
+	// Reports must still go out after ctx is cancelled, so the helpers live on their own context.
+	bg, stop := context.WithCancel(context.Background())
+	defer stop()
+	s.up = newUploader(s.gw, cfg.tune.retry)
+	go s.up.run(bg, s.fail)
+
+	if err := s.start(ctx, bg, in); err != nil {
+		if ctx.Err() != nil {
+			return s.end(sessions.ReasonTerminated, "", ctx.Err())
+		}
+		s.logf("start: %v", err)
+		return s.end(sessions.ReasonError, clip(err.Error(), 300), err)
+	}
+	return s.loop(ctx)
+}
+
+func (s *supervisor) logf(format string, a ...any) { s.cfg.Logf(format, a...) }
+
+func (s *supervisor) fail(err error) {
+	select {
+	case s.fatal <- err:
+	default:
+	}
+}
+
+func (s *supervisor) checkIn(ctx context.Context) (*sessions.CheckInResponse, error) {
+	limit := s.cfg.tune.checkInLimit
+	deadline := time.Now().Add(limit)
+	backoff := s.cfg.tune.retry
+	for {
+		var res sessions.CheckInResponse
+		err := s.gw.post(ctx, sessions.PathCheckIn, 15*time.Second, sessions.CheckInRequest{Supervisor: supervisorName, Engine: "opencode"}, &res)
+		pause := s.cfg.tune.retry
+		switch {
+		case errors.Is(err, errGone):
+			return nil, fmt.Errorf("check in: %w", err)
+		case err != nil:
+			s.logf("check in: %v", err)
+			pause = backoff
+			backoff = min(backoff*2, 10*s.cfg.tune.retry)
+		case res.Ready && res.Harness != nil:
+			return &res, nil
+		case res.RetryAfter > 0:
+			pause = time.Duration(min(res.RetryAfter, 15)) * time.Second
+		}
+		if time.Now().Add(pause).After(deadline) {
+			return nil, fmt.Errorf("check in: the session was not ready after %s", limit)
+		}
+		if !sleep(ctx, pause) {
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse) error {
+	if s.cfg.GitName == "" && s.cfg.GitEmail == "" {
+		s.cfg.GitName, s.cfg.GitEmail = in.GitName, in.GitEmail
+	}
+	cfg := s.cfg
+	notes, err := writeEngineFiles(cfg.ConfigDir, cfg.Gateway, in.Harness, in.Shell)
+	if err != nil {
+		return fmt.Errorf("write the engine config: %w", err)
+	}
+	if err := os.MkdirAll(cfg.Workspace, 0o755); err != nil {
+		return fmt.Errorf("create the workspace: %w", err)
+	}
+	env, err := engineEnv(cfg, cfg.Token)
+	if err != nil {
+		return fmt.Errorf("prepare the engine's directories: %w", err)
+	}
+	gitOnly := append(baseEnv(cfg.Home), gitEnv(cfg, cfg.Token)...)
+	for _, r := range in.Repos {
+		if err := cloneRepo(ctx, cfg, gitOnly, r); err != nil {
+			notes = append(notes, fmt.Sprintf("%s/%s could not be cloned: %v", r.Owner, r.Name, err))
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	base, password, proc, err := cfg.launch(cfg, env)
+	if err != nil {
+		return err
+	}
+	s.proc, s.api = proc, newEngineAPI(base, password)
+	if err := s.api.waitReady(ctx, proc, cfg.tune.readyLimit); err != nil {
+		return err
+	}
+	feed, stopFeed := context.WithCancel(bg)
+	s.stopFeed = stopFeed
+	go s.api.stream(feed, s.events, s.logf)
+	if err := s.awaitStream(ctx); err != nil {
+		return err
+	}
+	if s.session, err = s.api.createSession(ctx, modelID(in.Harness)); err != nil {
+		return fmt.Errorf("create the engine session: %w", err)
+	}
+	for _, n := range notes {
+		s.note("", n)
+	}
+
+	wait := time.Duration(in.PollSeconds) * time.Second
+	if wait <= 0 {
+		wait = 25 * time.Second
+	}
+	s.poll = newPoller(s.gw, wait+15*time.Second, cfg.tune.retry)
+	pctx, cancel := context.WithCancel(bg)
+	s.stopPoll = cancel
+	go s.poll.run(pctx, s.fail)
+	return nil
+}
+
+func (s *supervisor) awaitStream(ctx context.Context) error {
+	limit := time.NewTimer(s.cfg.tune.readyLimit)
+	defer limit.Stop()
+	for {
+		select {
+		case e := <-s.events:
+			if e.Type == streamConnected {
+				return nil
+			}
+		case <-s.proc.Done():
+			return fmt.Errorf("the engine exited before its event stream opened: %v", s.proc.Err())
+		case <-limit.C:
+			return errors.New("the engine's event stream did not open")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (s *supervisor) loop(ctx context.Context) error {
+	tick := time.NewTicker(s.cfg.tune.flush)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.interrupt(causeExit)
+			return s.end(sessions.ReasonTerminated, "", ctx.Err())
+		case <-s.proc.Done():
+			return s.engineDied()
+		case err := <-s.fatal:
+			return s.abandon(err)
+		case <-s.gw.lost:
+			return s.abandon(errLost)
+		case res := <-s.poll.out:
+			switch {
+			case res.Control == sessions.ControlExit:
+				return s.exit()
+			case res.Control == sessions.ControlInterrupt:
+				s.interrupt(causeInterrupt)
+			case res.Prompt != nil:
+				s.begin(*res.Prompt)
+			}
+		case e := <-s.events:
+			s.handle(e)
+		case <-s.up.moved:
+			s.release()
+		case <-tick.C:
+			s.flushText()
+			s.release()
+			s.watch()
+		}
+	}
+}
+
+func (s *supervisor) exit() error {
+	cut := s.running()
+	if cut {
+		s.interrupt(causeExit)
+		s.awaitTurnEnd(s.cfg.tune.exitWait)
+	}
+	if cut {
+		return s.end(sessions.ReasonStopped, "", nil)
+	}
+	return s.end(sessions.ReasonCompleted, "", nil)
+}
+
+func (s *supervisor) awaitTurnEnd(limit time.Duration) {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	for s.running() {
+		select {
+		case e := <-s.events:
+			s.handle(e)
+		case <-s.proc.Done():
+			return
+		case <-timer.C:
+			return
+		}
+	}
+}
+
+func (s *supervisor) engineDied() error {
+	detail := "the engine exited"
+	if err := s.proc.Err(); err != nil {
+		detail += ": " + err.Error()
+	}
+	if s.running() {
+		s.note(s.turn.key, detail)
+	}
+	return s.end(sessions.ReasonError, detail, errors.New(detail))
+}
+
+func (s *supervisor) abandon(err error) error {
+	s.logf("giving up: %v", err)
+	s.halt(2 * time.Second)
+	return err
+}
+
+func (s *supervisor) halt(grace time.Duration) {
+	if s.stopPoll != nil {
+		s.stopPoll()
+	}
+	if s.stopFeed != nil {
+		s.stopFeed()
+	}
+	if s.proc != nil {
+		s.proc.Stop(grace)
+	}
+}
+
+func (s *supervisor) end(reason, detail string, cause error) error {
+	if s.running() {
+		outcome := sessions.OutcomeInterrupted
+		if reason == sessions.ReasonError {
+			outcome = sessions.OutcomeFailed
+		}
+		s.closeTurn(outcome)
+	}
+	if s.stopPoll != nil {
+		s.stopPoll()
+	}
+	tries, grace := 3, 5*time.Second
+	if reason == sessions.ReasonTerminated {
+		tries, grace = 1, 2*time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.tune.drainLimit)
+	if !s.up.drain(ctx) {
+		s.logf("the last events were not uploaded")
+	}
+	cancel()
+	s.halt(grace)
+
+	ctx, cancel = context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	if err := s.gw.ended(ctx, reason, detail, tries, 8*time.Second); err != nil {
+		s.logf("the end of the session was not recorded: %v", err)
+		if cause == nil {
+			cause = fmt.Errorf("report the end of the session: %w", err)
+		}
+	}
+	return cause
+}

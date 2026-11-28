@@ -1,7 +1,6 @@
 # Google Drive / Sheets Integration
 
-Arbetern integrates with **Google Drive** and **Google Sheets** so the **pulse**
-agent can:
+arbetern integrates with **Google Drive** and **Google Sheets** so sessions can:
 
 - see which Drive folders it has been given (`drive_list_folders`);
 - resolve a file by name across all of them (`drive_find_file`);
@@ -15,17 +14,19 @@ agent can:
   hand-built (`drive_copy_file`) — off unless the credentials carry a writable
   Drive scope.
 
-> **Scope: this integration is restricted to the `pulse` agent only.** Its tools
-> are advertised exclusively to pulse and the dispatch layer rejects the call
-> from any other agent, even if its model fabricates the tool name. The
-> allowlist lives in one place — `restrictedIntegrations` in
-> [`commands/helpers.go`](../commands/helpers.go) (`"google": {"pulse"}`). To
-> expose Google to additional agents, add their IDs there; both tool
-> registration and dispatch read the same map.
+## Access
+
+The integration id is `google`. A person reaches the read tools when the access
+policy lists them under `integrations.google.read`, and `sheets_append_row` and
+`drive_copy_file` when it lists them under `integrations.google.write`; a
+service principal needs `google` in its own `read` or `write` list. Everyone
+the policy admits works through the same service account and so sees the same
+shared folders: grant the integration only to people who may see all of them.
+See [ACCESS.md](ACCESS.md).
 
 ## Scope: sharing is the configuration
 
-There is nothing to configure about *which* folders the agent can use. The
+There is nothing to configure about *which* folders the connector can use. The
 service account has no Drive of its own, so it can only see what somebody
 explicitly shared with it — and the connector simply adopts that:
 
@@ -36,13 +37,13 @@ explicitly shared with it — and the connector simply adopts that:
    redeploy, no restart.
 3. To revoke access, **unshare** it. Same window.
 
-How the agent behaves depends on how many folders it can see:
+How a session behaves depends on how many folders the connector can see:
 
 | Folders shared | Behaviour |
 |---|---|
 | **None** | Every tool fails with a message naming the service-account address to share with |
-| **Exactly one** | It is used implicitly. The agent is instructed never to ask which folder to use |
-| **Several** | Searches span all of them by default. The agent only narrows to one when the user names it, or when a search returns ambiguous matches |
+| **Exactly one** | It is used implicitly. The model is instructed never to ask which folder to use |
+| **Several** | Searches span all of them by default. The model narrows to one only when the person names it, or when a search returns ambiguous matches |
 
 `drive_list_folders` is how the model finds this out, and how you can check what
 the connector actually sees.
@@ -51,7 +52,7 @@ the connector actually sees.
 
 `GOOGLE_DRIVE_FOLDER_IDS` (comma-separated) confines the connector to specific
 folders **even when the service account can see more**. Use it when the account's
-shares are broader than what this agent should touch — for example when the same
+shares are broader than what this deployment should touch — for example when the same
 key is reused elsewhere. Leave it unset for the normal case.
 
 ### What the in-code guard does and does not buy you
@@ -89,27 +90,18 @@ cached for 10 minutes so a batch write does not re-walk every target's ancestry.
 The folders this integration reads hold commercial and customer data, and two
 paths would otherwise carry that data outside the Drive ACL that governs it.
 
-**Pod logs do not receive payloads.** The tool loop logs every call's arguments,
-which is right for control data (a repo, a date window) and wrong for a
-`sheets_append_row` batch carrying customer names, contract values and renewal
-dates. Those arguments are redacted to their *shape* before the log line is
-written, so the log still answers "what did the agent do" without answering
-"what did it say":
+**Pod logs do not receive payloads.** The pod log records that a tool ran, not
+its arguments. File **contents** are never logged: a read logs the byte count,
+content type and file ID only.
 
-```
-LLM called tool: sheets_append_row({"raw":false,"targets":"<2 targets, 3 rows redacted>"})
-LLM called tool: drive_find_file({"limit":200,"names":"<2 items redacted>"})
-```
-
-Spreadsheet IDs stay in the clear for correlation; file names, search terms, cell
-ranges and cell values do not. Arguments that fail to parse — the usual cause is
-a tool call truncated at the model's output ceiling — are logged as
-`<N bytes, unparsed>` rather than as half a payload. The redaction list lives in
-`sensitiveArgTools` in [`commands/helpers.go`](../commands/helpers.go); every
-other connector logs verbatim as before.
-
-File **contents** are never logged: a read logs the byte count, content type and
-file ID only.
+**The audit log keeps the shape of a call, not its content.** Every tool call
+is recorded in the audit log in the state bucket. For the Drive and Sheets
+tools the arguments that carry content are replaced by their shape before the
+entry is written: the rows and targets of `sheets_append_row` (`<2 targets, 14
+rows redacted>`), the range of `sheets_read_range`, the names given to
+`drive_find_file`, and the source and new name of `drive_copy_file`. The
+spreadsheet or file ID stays, so the log still says what was touched. See
+[ACCESS.md](ACCESS.md#audit-log).
 
 **Slack channels do not receive internals.** A Google API failure is split in
 two. The full diagnostic — Google's own message — goes to the pod log, where an
@@ -132,7 +124,7 @@ page and in the boot log, which is where whoever needs to act on it is looking.
 
 ## Auth mode
 
-Arbetern runs headless in a pod, so there is no interactive OAuth flow available.
+arbetern runs headless in a pod, so there is no interactive OAuth flow available.
 Authentication is the **JWT-bearer grant** (RFC 7523): arbetern signs a
 short-lived assertion with the service account's RSA private key and exchanges it
 for an access token at `https://oauth2.googleapis.com/token`. Tokens are cached
@@ -174,7 +166,7 @@ Google Drive: 3 locations reachable: "CS Reporting", "Renewals FY26", "Acme Acco
 With nothing shared yet:
 
 ```
-Google Drive access check failed — nothing is shared with arbetern-pulse-sheets@… — share a Drive folder with that address (Editor to allow appends)
+Google Drive access check failed — nothing is shared with arbetern-sheets@… — share a Drive folder with that address (Editor to allow appends)
 ```
 
 A failed first token exchange is not fatal — the client retries every 5 seconds
@@ -206,8 +198,8 @@ in the background and the tools become available once it connects.
    connector discovers the share within 5 minutes. Share more folders later and
    they appear on their own; unshare one and it disappears.
 
-   Share **exactly one** folder if you want the agent to use it without ever
-   asking which folder to use.
+   Share **exactly one** folder if you want it used without anyone ever
+   being asked which folder to use.
 
    You only need a folder ID if you intend to *pin* the connector to specific
    folders — take it from the folder's URL:
@@ -219,16 +211,16 @@ in the background and the tools become available once it connects.
 
    Files in **subfolders** are in scope too (up to 6 levels deep).
 
-5. **Confirm what it sees.** After the pod is up, ask pulse
+5. **Confirm what it sees.** After the pod is up, mention the bot and ask
    `what Google Drive folders do you have access to` — it calls
    `drive_list_folders` and lists them. Or check the boot log line above.
 
-6. **Verify the boundary.** Ask pulse to read a file ID from a folder that was
+6. **Verify the boundary.** Ask it to read a file ID from a folder that was
    *not* shared. The call must be refused before it is sent, with:
 
    ```
    file <id> is out of scope for this connector: it is not inside any folder
-   shared with arbetern-pulse-sheets@…
+   shared with arbetern-sheets@…
    ```
 
 ### Scopes
@@ -434,35 +426,11 @@ non-empty in `secretValues`, so leaving the block unset cleanly disables the
 integration. `GOOGLE_DRIVE_FOLDER_IDS` and `GOOGLE_SCOPES` are emitted
 independently.
 
-### Restricting to a single agent at deploy time — recommended
-
-Because the tools are already gated to pulse in code, the right production setup
-is to mount the Google credentials **only for pulse** via the chart's per-agent
-credential overlay, instead of the global secret. The folder holds commercial and
-customer data, so keeping the key material off every other agent's process
-environment is worth the extra block:
-
-```yaml
-createSecret: true
-
-customCredentials:
-  pulse:
-    google-credentials-json: "REPLACE_ME"
-```
-
-This provisions `arbetern-pulse-secrets`, mounts it at
-`/etc/arbetern/agent-credentials/pulse/`, and the app overlays those keys on top
-of the global config for pulse only:
-
-```
-Google override for agent "pulse" (service account: arbetern-pulse-sheets@…, scope: all folders shared with the account)
-```
-
 ## Available Tools
 
 | Tool | Description |
 |---|---|
-| **drive_list_folders** | List the folders and shared drives the connector can reach. No arguments. When exactly one is listed the agent uses it silently; when several are, searches span all of them |
+| **drive_list_folders** | List the folders and shared drives the connector can reach. No arguments. When exactly one is listed it is used silently; when several are, searches span all of them |
 | **drive_find_file** | Find files by name across every shared folder and its subfolders, returning each file's ID. Pass a whole list in `names` — resolved by a batched query. `name_contains` does a substring match; omitting both lists everything. `folder_id` narrows to one folder, `spreadsheets_only` to Google Sheets, `recursive` (default true) controls subfolder descent, `limit` caps at 200 |
 | **drive_read_file** | Read a file's contents. Uploaded files come back as text; Google Docs/Sheets/Slides are converted automatically (`export_as` overrides the target). `max_bytes` caps the window and `offset_bytes` continues a truncated read. Binary files return a note naming the type instead of content |
 | **sheets_get_spreadsheet_info** | List a spreadsheet's title and tabs with row/column counts. Use it to get the exact tab name before appending — tab names are case- and space-sensitive |
@@ -485,21 +453,20 @@ guessed or carried in from elsewhere.
 }
 ```
 
-## Example Slack Commands
+## Example Requests
 
 ```
-/pulse what Google Drive folders do you have access to
-/pulse find the "Q3 Renewals" spreadsheet and show me its tabs
-/pulse read the churn-signals.csv file in the shared folder and summarize it
-/pulse read the "FY26 Renewal Playbook" doc and tell me the escalation steps
-/pulse append this quarter's at-risk accounts to the Renewals tab of the Q3 Renewals sheet
-/pulse for each account with a renewal in the next 60 days, add a row to its account-plan sheet
-/pulse set up a signal sheet for a new account by copying the template
+@Arbetern what Google Drive folders do you have access to
+@Arbetern find the "Q3 Renewals" spreadsheet and show me its tabs
+@Arbetern read the churn-signals.csv file in the shared folder and summarize it
+@Arbetern append this quarter's at-risk accounts to the Renewals tab of the Q3 Renewals sheet
+@Arbetern set up a signal sheet for a new account by copying the template
 ```
 
-A scheduled pulse workflow can call these tools directly inside its tool-loop —
-e.g. read a CSV of usage data from the folder, pull renewals from Salesforce,
-then write one batch of rows per account sheet in a single tick.
+A scheduled workflow can call these tools in its session — for example read a
+CSV of usage data from the folder, pull renewals from Salesforce, then write one
+batch of rows per account sheet in a single run. Its service principal needs
+`google` in its `write` list.
 
 ## Limitations
 
@@ -518,7 +485,7 @@ then write one batch of rows per account sheet in a single tick.
   error from Sheets. Discover the exact name with `sheets_get_spreadsheet_info`.
 - **Scope is whatever was shared.** With no pins, anything shared with the service
   account is reachable — which is the point, but it means the Drive share is the
-  only thing standing between the agent and a folder. Pin folder IDs when that is
+  only thing standing between a session and a folder. Pin folder IDs when that is
   not tight enough.
 - **Discovery lags a share by up to 5 minutes.** A newly shared folder appears
   within the discovery cache TTL; there is no way to force it sooner short of a
@@ -542,9 +509,9 @@ tools; nothing about the credential or the folder model has to change.
 
 ## Troubleshooting
 
-- **Tool returns "Google Drive is not configured for this agent"** — the agent is
-  not `pulse`, or `google-credentials-json` is empty. Check the pod env vars and
-  `restrictedIntegrations`.
+- **The Drive and Sheets tools are not offered** — `google-credentials-json` is
+  empty (check the pod env vars), or the person is not listed under
+  `integrations.google` in the policy.
 - **Tool returns "not connected, may still be initializing"** — the first token
   exchange has not succeeded yet. Check the logs for `[google] token retry
   failed`; the usual causes are a mangled private key (see base64 above) or the
@@ -557,10 +524,10 @@ tools; nothing about the credential or the folder model has to change.
   a different address (check for a typo in the service-account email), or it was
   made under 5 minutes ago and discovery has not refreshed. A shared *drive* also
   requires the account to be added as a member, not just given a link.
-- **The agent reports "a defect in arbetern… the Google connector issued a
+- **The answer reports "a defect in arbetern… the Google connector issued a
   request Google rejected"** — a connector bug, not a data or permissions
   problem. The real message is in the pod log (`google error while …`); grep for
-  it there rather than asking the agent for detail it deliberately does not have.
+  it there rather than asking the bot for detail it deliberately does not have.
 - **HTTP 403 with "has not been used in project … or it is disabled"** (pod log)
   — enable the Google Sheets API and Google Drive API on the project. In the
   channel this surfaces as a generic "access was denied".
@@ -568,7 +535,7 @@ tools; nothing about the credential or the folder model has to change.
   with the *service account*. Your own access is irrelevant.
 - **`drive_read_file` says a file is binary** — it is a PDF, image, Office
   document or archive. Convert it in Drive to a Google Doc/Sheet, or point the
-  agent at a text/CSV equivalent.
+  request at a text/CSV equivalent.
 - **A Google Doc read fails with "cannot be exported as …"** — the `export_as`
   value is not offered for that type. Omit it and let the tool choose.
 - **Appends fail with "Unable to parse range"** — the tab name is wrong. Call

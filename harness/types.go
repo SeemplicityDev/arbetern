@@ -1,0 +1,102 @@
+// Package harness assembles what one session runs with: instructions, context, skills, tools, model and size.
+package harness
+
+import (
+	"time"
+
+	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/origin"
+)
+
+// Size is the kind of session pod a run needs.
+type Size string
+
+const (
+	Light Size = "light"
+	Code  Size = "code"
+)
+
+// The values of Harness.Source.
+const (
+	SourcePlanner = "planner"
+	SourceDefault = "default"
+)
+
+// Skill is on-demand knowledge; Integrations must all be readable and Audience, when set, must match the person.
+type Skill struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
+	Integrations []string `json:"integrations,omitempty"`
+	Audience     []string `json:"audience,omitempty"`
+	Body         string   `json:"body"`
+}
+
+// Tool is one callable tool and the integration whose grant it needs.
+type Tool struct {
+	Name        string
+	Description string
+	Integration string
+	Write       bool
+}
+
+// Person is who asked.
+type Person struct {
+	ID       string
+	Name     string
+	Email    string
+	Title    string
+	Timezone string
+}
+
+// Models holds the model id of each tier.
+type Models struct {
+	Fast    string
+	General string
+	Code    string
+	Heavy   string
+}
+
+// Pin fixes choices for unattended runs; Model is a tier name or a model id.
+type Pin struct {
+	Skills []string
+	Model  string
+	Size   Size
+}
+
+// Request is everything the compiler may use for one run; Subjects are the access subjects the person matches.
+type Request struct {
+	Dest         origin.Source
+	Person       Person
+	Grant        access.Grant
+	Subjects     []string
+	Text         string
+	Thread       string
+	Profile      string
+	Recent       []string
+	Instructions string
+	Tools        []Tool
+	Skills       []Skill
+	Now          time.Time
+	Pin          *Pin
+}
+
+// Harness is the compiled result a session starts with.
+type Harness struct {
+	Instructions string   `json:"instructions"`
+	Context      string   `json:"context"`
+	Brief        string   `json:"brief,omitempty"`
+	Skills       []Skill  `json:"skills,omitempty"`
+	Tools        []string `json:"tools"`
+	Model        string   `json:"model"`
+	Size         Size     `json:"size"`
+	Source       string   `json:"source"`
+	Notes        []string `json:"notes,omitempty"`
+}
+
+// Prompt is what the session is asked; Text always carries the person's own words.
+type Prompt struct {
+	Text      string `json:"text"`
+	Original  string `json:"original"`
+	Rewritten bool   `json:"rewritten"`
+}

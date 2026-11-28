@@ -1,0 +1,8 @@
+Fonts served by the console, vendored so it makes no third-party request.
+All are licensed under the SIL Open Font License 1.1 (see the LICENSE-*.txt files).
+
+bricolage-grotesque-latin-wght-normal.woff2  @fontsource-variable/bricolage-grotesque@5.2.10
+archivo-latin-wght-normal.woff2              @fontsource-variable/archivo@5.2.8
+ibm-plex-mono-latin-{400,500,600}-normal.woff2  @fontsource/ibm-plex-mono@5.2.7
+
+Fetched from https://cdn.jsdelivr.net/npm/<package>@<version>/files/<file>; LICENSE from the package root.

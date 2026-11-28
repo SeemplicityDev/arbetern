@@ -1,3 +1,4 @@
+{{- include "arbetern.validate" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,6 +8,10 @@ metadata:
 spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
   {{- end }}
   selector:
     matchLabels:
@@ -39,56 +44,35 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: {{ include "arbetern.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
               containerPort: {{ .Values.containerPort }}
               protocol: TCP
-            {{- if and .Values.projects .Values.projects.enabled }}
             - name: gateway
-              containerPort: {{ .Values.projects.gateway.port }}
+              containerPort: {{ .Values.sessions.gateway.port }}
               protocol: TCP
-            {{- end }}
           env:
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
-            {{- end }}
-            {{- if .Values.headroom.enabled }}
-            - name: HEADROOM_PROXY_URL
-              value: "http://localhost:{{ .Values.headroom.port }}"
-            {{- with .Values.headroom.compressTimeout }}
-            - name: HEADROOM_COMPRESS_TIMEOUT
-              value: {{ . | quote }}
-            {{- end }}
-            {{- end }}
-            {{- if .Values.modelRouter.enabled }}
-            - name: MODEL_ROUTER_URL
-              value: "http://127.0.0.1:{{ .Values.modelRouter.port }}"
-            - name: MODEL_ROUTER_MODEL
-              value: {{ .Values.modelRouter.model.alias | quote }}
-            - name: MODEL_ROUTER_SLOTS
-              value: {{ .Values.modelRouter.parallel | quote }}
-            {{- with .Values.modelRouter.timeout }}
-            - name: MODEL_ROUTER_TIMEOUT
-              value: {{ . | quote }}
-            {{- end }}
-            {{- if not .Values.modelRouter.skipAcknowledgements }}
-            - name: MODEL_ROUTER_SKIP_ACKS
-              value: "false"
-            {{- end }}
             {{- end }}
             - name: SLACK_BOT_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: slack-bot-token
-            - name: SLACK_SIGNING_SECRET
+            - name: SLACK_APP_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
-                  key: slack-signing-secret
+                  key: slack-app-token
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: anthropic-api-key
             {{- if index .Values.secretValues "github-app-id" }}
             - name: GITHUB_APP_ID
               valueFrom:
@@ -114,38 +98,12 @@ spec:
                   name: {{ .Values.secretName }}
                   key: github-token
                   optional: true
-            {{- if index .Values.secretValues "azure-openai-endpoint" }}
-            - name: AZURE_OPEN_AI_ENDPOINT
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secretName }}
-                  key: azure-openai-endpoint
-            - name: AZURE_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secretName }}
-                  key: azure-api-key
-            {{- end }}
-            {{- if index .Values.secretValues "anthropic-api-key" }}
-            - name: ANTHROPIC_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secretName }}
-                  key: anthropic-api-key
-            {{- end }}
             {{- if index .Values.secretValues "bedrock-api-key" }}
             - name: AWS_BEARER_TOKEN_BEDROCK
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: bedrock-api-key
-            {{- end }}
-            {{- if index .Values.secretValues "model-router-api-key" }}
-            - name: MODEL_ROUTER_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secretName }}
-                  key: model-router-api-key
             {{- end }}
             {{- if index .Values.secretValues "atlassian-url" }}
             - name: ATLASSIAN_URL
@@ -182,13 +140,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: jira-project
-            {{- end }}
-            {{- if index .Values.secretValues "slack-app-token" }}
-            - name: SLACK_APP_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secretName }}
-                  key: slack-app-token
             {{- end }}
             {{- if index .Values.secretValues "nvd-api-key" }}
             - name: NVD_API_KEY
@@ -475,29 +426,51 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
-            {{- if and .Values.mcp .Values.mcp.adminTeams }}
-            - name: MCP_ADMIN_TEAMS
-              value: {{ join "," .Values.mcp.adminTeams | quote }}
+            {{- with .Values.console.trustedProxyCIDRs }}
+            - name: TRUSTED_PROXY_CIDRS
+              value: {{ join "," . | quote }}
             {{- end }}
-            {{- if and .Values.mcp .Values.mcp.adminEmails }}
-            - name: MCP_ADMIN_EMAILS
-              value: {{ join "," .Values.mcp.adminEmails | quote }}
+            {{- with .Values.access.admins }}
+            - name: ACCESS_ADMINS
+              value: {{ join "," . | quote }}
             {{- end }}
-            {{- if and .Values.backendView .Values.backendView.teams }}
-            - name: BACKEND_VIEW_TEAMS
-              value: {{ join "," .Values.backendView.teams | quote }}
+            - name: SESSIONS_RUNNER
+              value: kubernetes
+            - name: SESSIONS_NAMESPACE
+              value: {{ .Values.sessions.namespace | quote }}
+            - name: SESSIONS_JOB_TEMPLATE_LIGHT
+              value: {{ printf "%s/%s" (include "arbetern.sessions.templatesDir" .) .Values.sessions.jobTemplates.light | quote }}
+            - name: SESSIONS_JOB_TEMPLATE_CODE
+              value: {{ printf "%s/%s" (include "arbetern.sessions.templatesDir" .) .Values.sessions.jobTemplates.code | quote }}
+            - name: SESSIONS_GATEWAY_PORT
+              value: {{ .Values.sessions.gateway.port | int | quote }}
+            - name: SESSIONS_GATEWAY_URL
+              value: {{ include "arbetern.sessions.gatewayURL" . | quote }}
+            {{- range $name, $key := dict "SESSIONS_IDLE_TIMEOUT" "idleTimeout" "SESSIONS_MAX_LIFETIME" "maxLifetime" "SESSIONS_START_DEADLINE" "startDeadline" "SESSIONS_START_GRACE" "startGrace" "SESSIONS_MAX_OPEN" "maxOpen" "SESSIONS_MAX_PER_PERSON" "maxPerPerson" "SESSIONS_MAX_STEPS" "maxSteps" "SESSIONS_MAX_TOKENS" "maxTokens" }}
+            {{- with get $.Values.sessions $key }}
+            - name: {{ $name }}
+              value: {{ include "arbetern.envValue" . | quote }}
             {{- end }}
-            {{- if and .Values.backendView .Values.backendView.emails }}
-            - name: BACKEND_VIEW_EMAILS
-              value: {{ join "," .Values.backendView.emails | quote }}
             {{- end }}
-            {{- if .Values.customConfigs }}
-            - name: CUSTOM_CONFIG_DIR
-              value: /etc/arbetern/custom-config
+            {{- with .Values.planner.url }}
+            - name: PLANNER_URL
+              value: {{ . | quote }}
+            {{- range $name, $key := dict "PLANNER_MODEL" "model" "PLANNER_SLOTS" "slots" "PLANNER_PLAN_TIMEOUT" "planTimeout" "PLANNER_REWRITE_TIMEOUT" "rewriteTimeout" }}
+            {{- with get $.Values.planner $key }}
+            - name: {{ $name }}
+              value: {{ include "arbetern.envValue" . | quote }}
             {{- end }}
-            {{- if .Values.customCredentials }}
-            - name: AGENT_CREDENTIALS_DIR
-              value: /etc/arbetern/agent-credentials
+            {{- end }}
+            {{- if $.Values.planner.narrowTools }}
+            - name: PLANNER_NARROW_TOOLS
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- range $name, $key := dict "MODEL_FAST" "fast" "MODEL_GENERAL" "general" "MODEL_CODE" "code" "MODEL_HEAVY" "heavy" }}
+            {{- with get $.Values.models $key }}
+            - name: {{ $name }}
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             {{- if and .Values.dashboards.gitops .Values.dashboards.gitops.enabled }}
             {{- if .Values.dashboards.gitops.owner }}
@@ -519,7 +492,7 @@ spec:
               value: "{{ .Values.dashboards.gitops.interval }}"
             {{- end }}
             - name: DASHBOARDS_GITOPS_PRUNE
-              value: {{ .Values.dashboards.gitops.prune | default true | quote }}
+              value: {{ ne (toString .Values.dashboards.gitops.prune) "false" | quote }}
             {{- end }}
             {{- if and .Values.workflows.gitops .Values.workflows.gitops.enabled }}
             {{- if .Values.workflows.gitops.owner }}
@@ -541,32 +514,11 @@ spec:
               value: "{{ .Values.workflows.gitops.interval }}"
             {{- end }}
             - name: WORKFLOWS_GITOPS_PRUNE
-              value: {{ .Values.workflows.gitops.prune | default true | quote }}
+              value: {{ ne (toString .Values.workflows.gitops.prune) "false" | quote }}
             {{- end }}
-            {{- if and .Values.projects .Values.projects.enabled }}
-            {{- include "arbetern.projects.validate" . }}
+            {{- if .Values.projects.enabled }}
             - name: PROJECTS_ENABLED
               value: "true"
-            - name: PROJECTS_GATEWAY_PORT
-              value: {{ .Values.projects.gateway.port | int | quote }}
-            - name: PROJECTS_GATEWAY_URL
-              value: {{ include "arbetern.projects.gatewayURL" . | quote }}
-            - name: PROJECTS_NAMESPACE
-              value: {{ include "arbetern.projects.namespace" . | quote }}
-            - name: PROJECTS_JOB_TEMPLATE
-              value: /etc/arbetern/projects/job.json
-            {{- with .Values.projects.sessions.model }}
-            - name: PROJECTS_MODEL
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.projects.adminTeams }}
-            - name: PROJECTS_ADMIN_TEAMS
-              value: {{ join "," . | quote }}
-            {{- end }}
-            {{- with .Values.projects.adminEmails }}
-            - name: PROJECTS_ADMIN_EMAILS
-              value: {{ join "," . | quote }}
-            {{- end }}
             {{- end }}
           {{- with .Values.livenessProbe }}
           livenessProbe:
@@ -580,221 +532,20 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- with .Values.volumeMounts }}
           volumeMounts:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- if .Values.customConfigs }}
-          {{- if not .Values.volumeMounts }}
-          volumeMounts:
-          {{- end }}
-            - name: custom-config
-              mountPath: /etc/arbetern/custom-config
+            - name: session-job-templates
+              mountPath: {{ include "arbetern.sessions.templatesDir" . }}
               readOnly: true
-          {{- end }}
-          {{- if .Values.customCredentials }}
-          {{- if and (not .Values.volumeMounts) (not .Values.customConfigs) }}
-          volumeMounts:
-          {{- end }}
-          {{- range $agentID, $creds := .Values.customCredentials }}
-          {{- if $creds }}
-            - name: agent-credentials-{{ $agentID }}
-              mountPath: /etc/arbetern/agent-credentials/{{ $agentID }}
-              readOnly: true
-          {{- end }}
-          {{- end }}
-          {{- end }}
-          {{- if and .Values.projects .Values.projects.enabled }}
-          {{- if and (not .Values.volumeMounts) (not .Values.customConfigs) (not .Values.customCredentials) }}
-          volumeMounts:
-          {{- end }}
-            - name: projects-job
-              mountPath: /etc/arbetern/projects
-              readOnly: true
-          {{- end }}
-        {{- if .Values.headroom.enabled }}
-        # Headroom compression sidecar — the app POSTs conversations to its
-        # /v1/compress endpoint (via HEADROOM_PROXY_URL) before each LLM call.
-        - name: headroom
-          image: "{{ .Values.headroom.image.repository }}:{{ .Values.headroom.image.tag }}"
-          imagePullPolicy: {{ .Values.headroom.image.pullPolicy }}
-          # Image ENTRYPOINT is already `headroom proxy`; override it so the
-          # `proxy` arg below isn't doubled into `headroom proxy proxy` (crash).
-          command:
-            - "headroom"
-          args:
-            - "proxy"
-            - "--host"
-            - "0.0.0.0"
-            - "--port"
-            - {{ .Values.headroom.port | quote }}
-            {{- if not .Values.headroom.telemetry }}
-            - "--no-telemetry"
-            {{- end }}
-            {{- with .Values.headroom.extraArgs }}
+            {{- with .Values.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          ports:
-            - name: headroom
-              containerPort: {{ .Values.headroom.port }}
-              protocol: TCP
-          env:
-            # Writable HOME for the non-root user (Headroom caches under ~/.headroom).
-            - name: HOME
-              value: /tmp
-            {{- range $key, $value := .Values.headroom.env }}
-            - name: {{ $key }}
-              value: {{ $value | quote }}
-            {{- end }}
-          {{- with .Values.headroom.livenessProbe }}
-          livenessProbe:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.headroom.readinessProbe }}
-          readinessProbe:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.headroom.resources }}
-          resources:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.headroom.securityContext }}
-          securityContext:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-        {{- end }}
-        {{- if .Values.modelRouter.enabled }}
-        {{- include "arbetern.modelRouter.validate" . }}
-        {{- $model := .Values.modelRouter.model }}
-        {{- $fromDocker := and (not $model.path) $model.docker $model.docker.digest }}
-        - name: model-router
-          image: "{{ .Values.modelRouter.image.repository }}:{{ .Values.modelRouter.image.tag }}"
-          imagePullPolicy: {{ .Values.modelRouter.image.pullPolicy }}
-          {{- if $fromDocker }}
-          # Docker Hub ships the model as a ModelPack artifact, which neither
-          # llama-server's --docker-repo nor a containerd image volume can read,
-          # so the weights layer is fetched by digest before llama-server starts.
-          command:
-            - /bin/sh
-            - -ec
-            - |
-              f="/models/${MODEL_DIGEST#sha256:}.gguf"
-              if [ ! -s "$f" ]; then
-                echo "fetching $MODEL_REPOSITORY@$MODEL_DIGEST from Docker Hub"
-                token=$(curl -fsS --retry 3 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$MODEL_REPOSITORY:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-                [ -n "$token" ] || { echo "no pull token from auth.docker.io" >&2; exit 1; }
-                rm -f "$f.part"
-                curl -fsSL --retry 5 -H "Authorization: Bearer $token" -o "$f.part" "https://registry-1.docker.io/v2/$MODEL_REPOSITORY/blobs/$MODEL_DIGEST"
-                echo "${MODEL_DIGEST#sha256:}  $f.part" | sha256sum -c - || { rm -f "$f.part"; exit 1; }
-                mv "$f.part" "$f"
-              fi
-              exec /app/llama-server --model "$f" "$@"
-            - llama-server
-          {{- end }}
-          args:
-            - "--host"
-            - "127.0.0.1"
-            - "--port"
-            - {{ .Values.modelRouter.port | quote }}
-            {{- if $model.path }}
-            - "--model"
-            - {{ $model.path | quote }}
-            {{- else if not $fromDocker }}
-            - "--hf-repo"
-            - {{ required "modelRouter.model.docker.digest, hfRepo or path is required when modelRouter.enabled" $model.hfRepo | quote }}
-            {{- end }}
-            - "--alias"
-            - {{ .Values.modelRouter.model.alias | quote }}
-            - "--ctx-size"
-            - {{ .Values.modelRouter.contextSize | quote }}
-            - "--parallel"
-            - {{ .Values.modelRouter.parallel | quote }}
-            - "--threads"
-            - {{ .Values.modelRouter.threads | quote }}
-            - "--jinja"
-            - "--load-mode"
-            - "none"
-            - "--cache-ram"
-            - "0"
-            {{- with .Values.modelRouter.extraArgs }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-          env:
-            - name: HOME
-              value: /tmp
-            - name: LLAMA_CACHE
-              value: /models
-            {{- if $fromDocker }}
-            - name: MODEL_REPOSITORY
-              value: {{ $model.docker.repository | quote }}
-            - name: MODEL_DIGEST
-              value: {{ $model.docker.digest | quote }}
-            {{- end }}
-            {{- range $key, $value := .Values.modelRouter.env }}
-            - name: {{ $key }}
-              value: {{ $value | quote }}
-            {{- end }}
-          volumeMounts:
-            - name: model-router-cache
-              mountPath: /models
-          {{- with .Values.modelRouter.livenessProbe }}
-          livenessProbe:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.modelRouter.readinessProbe }}
-          readinessProbe:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.modelRouter.resources }}
-          resources:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.modelRouter.securityContext }}
-          securityContext:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-        {{- end }}
-      {{- with .Values.volumes }}
       volumes:
+        - name: session-job-templates
+          configMap:
+            name: {{ .Values.sessions.jobTemplates.configMap }}
+        {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- if .Values.customConfigs }}
-      {{- if not .Values.volumes }}
-      volumes:
-      {{- end }}
-        - name: custom-config
-          configMap:
-            name: {{ include "arbetern.fullname" . }}-custom-config
-      {{- end }}
-      {{- if .Values.customCredentials }}
-      {{- if and (not .Values.volumes) (not .Values.customConfigs) }}
-      volumes:
-      {{- end }}
-      {{- range $agentID, $creds := .Values.customCredentials }}
-      {{- if $creds }}
-        - name: agent-credentials-{{ $agentID }}
-          secret:
-            secretName: arbetern-{{ $agentID }}-secrets
-            optional: true
-      {{- end }}
-      {{- end }}
-      {{- end }}
-      {{- if and .Values.projects .Values.projects.enabled }}
-      {{- if and (not .Values.volumes) (not .Values.customConfigs) (not .Values.customCredentials) }}
-      volumes:
-      {{- end }}
-        - name: projects-job
-          configMap:
-            name: {{ include "arbetern.projects.jobTemplateName" . }}
-      {{- end }}
-      {{- if .Values.modelRouter.enabled }}
-      {{- if and (not .Values.volumes) (not .Values.customConfigs) (not .Values.customCredentials) (not (and .Values.projects .Values.projects.enabled)) }}
-      volumes:
-      {{- end }}
-        - name: model-router-cache
-          emptyDir:
-            sizeLimit: {{ .Values.modelRouter.cacheSizeLimit }}
-      {{- end }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

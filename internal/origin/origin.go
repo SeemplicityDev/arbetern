@@ -5,16 +5,15 @@ package origin
 type Source string
 
 const (
-	Slack     Source = "slack"
+	Slack Source = "slack"
+	// Chat is the console; stored history and pull request markers carry the older word.
 	Chat      Source = "chat"
 	Workflow  Source = "workflow"
 	Dashboard Source = "dashboard"
 	Project   Source = "project"
-	// Profile is the platform describing a person from their own turns, not an agent answering anyone.
-	Profile Source = "profile"
 )
 
-// OrDefault returns Slack for an unset source: a slash command carries none.
+// OrDefault returns Slack for an unset source.
 func (s Source) OrDefault() Source {
 	if s == "" {
 		return Slack

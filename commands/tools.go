@@ -2,16 +2,14 @@ package commands
 
 // Tool name identifiers.
 //
-// Each tool's wire name (the string the LLM sees and calls) is declared here
+// Each tool's wire name (the string the model sees and calls) is declared here
 // EXACTLY ONCE as a typed constant, then referenced everywhere else:
 //   - the tool definitions in buildTools (Name: …)
 //   - the dispatch switch in executeTool (case …)
-//   - the per-integration gating/catalogue map toolIntegration (below)
+//   - the policy map toolPolicies and the console's catalogue map toolIntegration
 //
 // This makes the names behave like a compile-checked enum: a typo becomes a
-// build error instead of a silently-unroutable tool, and there is a single
-// source of truth shared across the codebase (the UI "Tools" tab, the dispatch
-// guard, and the LLM tool schema all resolve back to these constants).
+// build error instead of a tool that silently cannot be called.
 const (
 	// GitHub.
 	ToolListOrgRepos           = "list_org_repos"
@@ -44,6 +42,8 @@ const (
 	ToolRerunWorkflow          = "rerun_workflow"
 	ToolClosePullRequest       = "close_pull_request"
 	ToolDeleteBranch           = "delete_branch"
+	ToolOpenPullRequest        = "open_pull_request"
+	ToolCommentOnPullRequest   = "comment_on_pull_request"
 
 	// Slack.
 	ToolFetchChannelContext       = "fetch_channel_context"
@@ -179,39 +179,24 @@ const (
 
 	// Universal utility (no integration card).
 	ToolHTTPGet = "http_get"
+
+	// Workflows and dashboards.
+	ToolCallWorkflow    = "call_workflow"
+	ToolListWorkflows   = "list_workflows"
+	ToolFindWorkflow    = "find_workflow"
+	ToolCreateWorkflow  = "create_workflow"
+	ToolUpdateWorkflow  = "update_workflow"
+	ToolDeleteWorkflow  = "delete_workflow"
+	ToolCreateDashboard = "create_dashboard"
+	ToolFindDashboard   = "find_dashboard"
+	ToolListDashboards  = "list_dashboards"
+	ToolDeleteDashboard = "delete_dashboard"
 )
 
-// CompressionExemptTools return exact figures the model computes with; Headroom can drop every row of such a table.
-var CompressionExemptTools = []string{
-	ToolPyPIRelease,
-	ToolDatabricksQuery,
-	ToolClickHouseQuery,
-	ToolClickHouseUsageCost,
-	ToolGrafanaQuerySQL,
-	ToolAWSAthenaQuery,
-	ToolAWSGetCostAndUsage,
-	ToolAWSGetCostForecast,
-	ToolAzureGetCostAndUsage,
-	ToolAzureGetCostForecast,
-}
-
-// toolIntegration maps every integration-scoped tool to the integration that
-// owns it. It is the SINGLE catalogue used both for:
-//   - the dispatch-side gating guard (toolDenied): a tool whose integration is
-//     not in the caller-agent's allowlist is refused before it reaches a
-//     connector; and
-//   - the home page "Tools" tab (ToolsForIntegration): every connector's tools
-//     are listed straight from here.
-//
-// Connectors that are open to every agent (GitHub, Slack, Azure) are listed
-// here too, mapped to their integration id — because those ids are absent from
-// restrictedIntegrations, canUseIntegration returns true for them, so listing
-// them changes no gating decision while giving the UI a single source of truth.
-// Truly universal utility tools (http_get, and the dashboards/workflows tools
-// handled before this switch) are intentionally omitted: they belong to no
-// integration card and must never be gated.
+// toolIntegration maps a tool to the integration card that lists it in the console.
+// What a caller may reach is decided by toolPolicies, not here.
 var toolIntegration = map[string]string{
-	// GitHub (open to all agents).
+	// GitHub.
 	ToolListOrgRepos:           integrationGitHub,
 	ToolListUserRepos:          integrationGitHub,
 	ToolListRepoTeams:          integrationGitHub,
@@ -242,8 +227,10 @@ var toolIntegration = map[string]string{
 	ToolRerunWorkflow:          integrationGitHub,
 	ToolClosePullRequest:       integrationGitHub,
 	ToolDeleteBranch:           integrationGitHub,
+	ToolOpenPullRequest:        integrationGitHub,
+	ToolCommentOnPullRequest:   integrationGitHub,
 
-	// Slack (open to all agents).
+	// Slack.
 	ToolFetchChannelContext:       integrationSlack,
 	ToolReplyInThread:             integrationSlack,
 	ToolPostSlackMessage:          integrationSlack,
@@ -318,7 +305,7 @@ var toolIntegration = map[string]string{
 	ToolAWSAthenaSchema:        integrationAWS,
 	ToolAWSAthenaCatalogs:      integrationAWS,
 
-	// Azure (open to all agents).
+	// Azure.
 	ToolAzureGetCostAndUsage:     integrationAzure,
 	ToolAzureGetCostForecast:     integrationAzure,
 	ToolAzureListDimensionValues: integrationAzure,

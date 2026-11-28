@@ -1,8 +1,7 @@
 # Freshworks Integration
 
-Arbetern integrates with the **Freshworks** product suite so the **pulse**
-(customer-success) and **seihin** (product-management) agents can read support
-and sales context directly from Slack:
+arbetern integrates with the **Freshworks** product suite so sessions can read
+support and sales context:
 
 - **Freshdesk** (ticketing) — list, search and read support tickets and their
   conversation threads, and record an outcome on a ticket as a private note or
@@ -17,14 +16,14 @@ read-only apart from two writes on an existing ticket: a **private note**
 (internal, never shown to the requester) and a **tag**. Nothing creates, closes
 or replies to a ticket, and no tool can send anything to a customer.
 
-> **Scope: this integration is restricted to the `pulse` and `seihin` agents.**
-> The Freshworks tools are advertised exclusively to those agents and the
-> dispatch layer rejects the call from any other agent, even if its model
-> fabricates a tool name. The allowlist lives in one place —
-> `restrictedIntegrations` in
-> [`commands/helpers.go`](../commands/helpers.go) (`"freshworks": {"pulse", "seihin"}`).
-> To expose Freshworks to additional agents, add their IDs there; both tool
-> registration and dispatch read the same map.
+## Access
+
+The integration id is `freshworks`, for all three products together. A person
+reaches the read tools when the access policy lists them under
+`integrations.freshworks.read`, and `freshdesk_add_note` and
+`freshdesk_add_tags` when it lists them under `integrations.freshworks.write`;
+a service principal needs `freshworks` in its own `read` or `write` list. See
+[ACCESS.md](ACCESS.md).
 
 Each product is configured **independently** — set only the products you use.
 A product with missing credentials is simply not advertised; the others still
@@ -114,22 +113,6 @@ secretValues:
 The chart wires each pair into the matching environment variables on the app
 container only when its `-domain` / `-url` key is present.
 
-Because the tools are gated to `pulse` and `seihin` in code, prefer mounting the
-credentials under `customCredentials.pulse` (and `customCredentials.seihin` if
-that agent should also reach Freshworks) so the secret material never reaches
-other agents' pods:
-
-```yaml
-customCredentials:
-  pulse:
-    freshdesk-domain: "acme.freshdesk.com"
-    freshdesk-api-key: "..."
-    freshchat-url: "https://acme-123.freshchat.com/v2"
-    freshchat-api-token: "..."
-    freshworks-crm-domain: "acme.myfreshworks.com"
-    freshworks-crm-api-key: "..."
-```
-
 ## Recurring jobs
 
 `exclude_tags` and `freshdesk_add_tags` are designed to work together, so a
@@ -155,5 +138,5 @@ tagged ticket is never revisited, even if the requester updates it later.
   fails with HTTP 403.
 - API keys/tokens are provided via environment variables (Kubernetes Secrets in
   the Helm chart) and are never logged.
-- Access is restricted to the `pulse` and `seihin` agents via the central
-  allowlist; the dispatch layer refuses the tools for any other agent.
+- Who may use the tools is decided by the access policy, per person; the
+  gateway refuses a call the policy does not allow.

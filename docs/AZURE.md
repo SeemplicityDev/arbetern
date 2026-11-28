@@ -1,6 +1,6 @@
 # Azure Integration
 
-Arbetern integrates with the **Azure Cost Management** REST API so agents and
+arbetern integrates with the **Azure Cost Management** REST API so sessions and
 scheduled workflows can report on Azure spend, project forward, and break
 costs down by service / resource group / region / subscription — symmetrical
 to the AWS Cost Explorer integration in [AWS.md](AWS.md).
@@ -15,6 +15,12 @@ Only Cost Management is wired up today. Authentication uses an AAD service
 principal (client-credentials flow); the same client can later be extended
 to other ARM-based Azure services with no new auth plumbing.
 
+## Access
+
+The integration id is `azure`. All three tools are reads: a person reaches them
+when the access policy lists them under `integrations.azure.read`, and a service
+principal when `azure` is in its `read` list. See [ACCESS.md](ACCESS.md).
+
 ## Required Credentials
 
 Authentication uses the **OAuth 2.0 client-credentials grant** against
@@ -28,14 +34,11 @@ group (or a narrower MG), then expose:
 | `AZURE_CLIENT_ID` | yes | Service principal application (client) ID (GUID) |
 | `AZURE_CLIENT_SECRET` | yes | Service principal client secret |
 | `AZURE_MANAGEMENT_GROUP_ID` | no | Management-group scope to query costs against. Defaults to `AZURE_TENANT_ID` (tenant root MG — tenant-wide reporting across every subscription) |
+| `AZURE_BILLING_ACCOUNT_ID` | no | Enterprise Agreement enrollment number. When set, costs are queried at the billing-account scope instead of a management group, and the service principal needs Enterprise Reader on that billing account |
 | `AZURE_AUTHORITY_HOST` | no | AAD authority. Defaults to `https://login.microsoftonline.com`. Override for Azure Government / China |
 | `AZURE_MANAGEMENT_HOST` | no | ARM endpoint. Defaults to `https://management.azure.com`. Override for sovereign clouds |
 
-> **These are distinct from `AZURE_OPEN_AI_ENDPOINT` / `AZURE_API_KEY`,**
-> which configure Azure OpenAI as an LLM backend. Cost Management uses its
-> own credentials.
-
-Arbetern enables the Azure tools only when the three required values are
+arbetern enables the Azure tools only when the three required values are
 set. On startup the server fetches a token to verify the credentials work;
 a failure is logged with:
 
@@ -92,6 +95,8 @@ secretValues:
   # Optional: scope to a narrower management group. Leave empty / unset
   # for tenant-wide reporting (tenant root MG ID == tenant ID).
   # azure-management-group-id: ""
+  # Optional: EA enrollment number. Wins over the management group when set.
+  # azure-billing-account-id: ""
 
 env:
   # Only set these for sovereign clouds (Azure Government / China).
@@ -127,16 +132,14 @@ All three tools cap windows at 90 days per call and validate date format
 (`YYYY-MM-DD`; `end` is exclusive, matching arbetern's AWS convention —
 arbetern normalises to Cost Management's inclusive `to`).
 
-## Example Slack Commands
+## Example Requests
 
 ```
-/ovad what did we spend on Azure yesterday
-/ovad break down yesterday's Azure spend by ServiceName
-/ovad break down yesterday's Azure spend by SubscriptionName
-/ovad how much did AKS cost us last week
-/ovad show me Azure cost by resource group for the last 7 days
-/ovad forecast our Azure spend for the next 30 days
-/ovad list the exact Azure service names that had cost in the last 30 days
+@Arbetern what did we spend on Azure yesterday
+@Arbetern break down yesterday's Azure spend by ServiceName
+@Arbetern show me Azure cost by resource group for the last 7 days
+@Arbetern forecast our Azure spend for the next 30 days
+@Arbetern list the exact Azure service names that had cost in the last 30 days
 ```
 
 ## Example Workflow: Daily Azure Cost Summary

@@ -1,5 +1,5 @@
 // Package databricks wraps the Databricks SQL Statement Execution API
-// (/api/2.0/sql/statements) so an agent can run read-only SQL against a SQL
+// (/api/2.0/sql/statements) so a session can run read-only SQL against a SQL
 // warehouse and get the rows inline.
 //
 // Auth is OAuth 2.0 machine-to-machine: a service-principal client ID/secret

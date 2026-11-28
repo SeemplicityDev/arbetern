@@ -122,7 +122,7 @@ func clientIP(r *http.Request) string {
 // globalIPGate returns a middleware that denies every request by default and
 // only lets through:
 //   - exempt URL paths (exact match or prefix match when the exempt entry ends
-//     in "/"), e.g. "/healthz" or Slack slash-command webhooks,
+//     in "/"), e.g. "/healthz",
 //   - requests whose client IP falls inside one of the allowed CIDRs.
 //
 // When cidrs is empty the middleware is a no-op — operators who have not

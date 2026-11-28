@@ -68,6 +68,29 @@ type Client struct {
 	s3mu          sync.Mutex
 	s3Clients     map[string]*s3.Client // region -> S3 client
 	bucketRegions map[string]string     // bucket -> region
+	protected     map[string]bool
+}
+
+// Protect puts a bucket out of reach of every S3 call and Athena result location this client makes. Call it before serving.
+func (c *Client) Protect(bucket string) {
+	if bucket = strings.TrimSpace(bucket); bucket == "" {
+		return
+	}
+	c.s3mu.Lock()
+	defer c.s3mu.Unlock()
+	if c.protected == nil {
+		c.protected = map[string]bool{}
+	}
+	c.protected[bucket] = true
+}
+
+func (c *Client) refused(bucket string) error {
+	c.s3mu.Lock()
+	defer c.s3mu.Unlock()
+	if c.protected[bucket] {
+		return fmt.Errorf("bucket %s holds this deployment's own state and is not reachable through the tools", bucket)
+	}
+	return nil
 }
 
 // NewClient creates an AWS client using the default credential chain. region

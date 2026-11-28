@@ -8,8 +8,7 @@ package google
 //
 //   - Every row destined for the same (spreadsheet, tab) pair is sent in ONE
 //     values:append request. 50 rows across 15 spreadsheets is 15 requests, not
-//     50, and it is one tool call — which also matters for the 200-round
-//     per-tick tool budget in config/config.go.
+//     50, and it is one tool call.
 //   - Reads of several ranges in one spreadsheet collapse into one
 //     values:batchGet.
 //   - Targets are issued concurrently with a bounded worker pool, under the

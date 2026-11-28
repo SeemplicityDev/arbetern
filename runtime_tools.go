@@ -1,0 +1,172 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+
+	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/commands"
+	"github.com/justmike1/arbetern/entry"
+	"github.com/justmike1/arbetern/harness"
+	"github.com/justmike1/arbetern/instructions"
+	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/sessions"
+	"github.com/justmike1/arbetern/skills"
+)
+
+type sessionTools struct {
+	box  *commands.Toolbox
+	ctrl *sessions.Controller
+}
+
+func (t sessionTools) Tools() []sessions.ToolSpec {
+	catalog := t.box.Catalog()
+	out := make([]sessions.ToolSpec, 0, len(catalog))
+	for _, info := range catalog {
+		out = append(out, sessions.ToolSpec{
+			Name: info.Name, Description: info.Description, Schema: info.Schema,
+			Integration: info.Policy.Integration, Write: info.Policy.Write, Confirm: info.Policy.Confirm, Timeout: info.Policy.Timeout,
+		})
+	}
+	return out
+}
+
+func callContext(call sessions.ToolCall) commands.CallContext {
+	s := call.Session
+	cc := commands.CallContext{
+		SessionID: s.ID, Channel: s.Channel, ThreadTS: s.ThreadTS, Source: s.Source, Label: "session:" + s.ID, State: call.State,
+		WorkflowID: firstOf(s.Ref, "workflow", "project"), WorkflowName: firstOf(s.Ref, "workflow_name", "project_name"),
+		TaskID: s.Ref["task"],
+	}
+	if s.Kind == sessions.KindWorkflow || s.Kind == sessions.KindDashboard {
+		cc.ItemLabel = s.Ref["label"]
+	}
+	if call.Speaker.Kind == access.Person {
+		cc.UserID, cc.Name = call.Speaker.ID, call.Speaker.Name
+	}
+	return cc
+}
+
+func (t sessionTools) Call(ctx context.Context, call sessions.ToolCall) (string, bool) {
+	s := call.Session
+	cc := callContext(call)
+	if t.ctrl != nil {
+		cc.Branches = t.branches(ctx, s)
+	}
+	text, failed := t.box.Call(ctx, cc, call.Name, string(call.Args))
+	if !failed && s.Turn != nil && answersOwnThread(s, call) {
+		if err := t.ctrl.Mark(ctx, s.ID, entry.MarkPosted, s.Turn.Key); err != nil {
+			log.Printf("[sessions] %s: note the posted answer: %v", s.ID, err)
+		}
+	}
+	return text, failed
+}
+
+func (t sessionTools) Requires(name string, args json.RawMessage) []access.Request {
+	var out []access.Request
+	for _, r := range commands.Requirements(name, string(args)) {
+		action := access.Read
+		if r.Write {
+			action = access.Write
+		}
+		out = append(out, access.Request{Integration: r.Integration, Action: action, Tool: name})
+	}
+	return out
+}
+
+func (t sessionTools) Resources(name string, args json.RawMessage) (map[string]string, bool) {
+	res, ok := commands.Resources(name, string(args))
+	if !ok || res.Channel == "" {
+		return nil, ok
+	}
+	return map[string]string{access.ResourceChannel: res.Channel}, true
+}
+
+func (t sessionTools) RecordArgs(name string, args json.RawMessage) string {
+	return commands.RecordArgs(name, string(args))
+}
+
+// A project session writes to the branches its work order names, which earlier rounds created; its git rule decides for the file tools too.
+func (t sessionTools) branches(ctx context.Context, s *sessions.Session) commands.BranchOwnership {
+	if git := t.ctrl.Hooks(s.Kind).Git; git != nil && s.Kind == sessions.KindProject {
+		return workOrderBranches{scope: git(ctx, s)}
+	}
+	return conversationBranches{ctrl: t.ctrl, conversation: s.Conversation()}
+}
+
+type workOrderBranches struct{ scope sessions.GitScope }
+
+func (b workOrderBranches) Owns(_ context.Context, owner, repo, branch string) (bool, error) {
+	return !b.scope.Disabled && b.scope.Push != nil && b.scope.Push(owner, repo, branch, false) == nil, nil
+}
+
+func (workOrderBranches) Record(context.Context, string, string, string) error { return nil }
+
+type conversationBranches struct {
+	ctrl         *sessions.Controller
+	conversation string
+}
+
+func (b conversationBranches) Owns(ctx context.Context, owner, repo, branch string) (bool, error) {
+	return b.ctrl.OwnsBranch(ctx, b.conversation, owner, repo, branch)
+}
+
+func (b conversationBranches) Record(ctx context.Context, owner, repo, branch string) error {
+	return b.ctrl.RecordBranch(ctx, b.conversation, owner, repo, branch)
+}
+
+func firstOf(m map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if v := m[k]; v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// answersOwnThread reports whether a Slack post went to the thread the session answers in, so the final text is not posted there again.
+func answersOwnThread(s *sessions.Session, call sessions.ToolCall) bool {
+	if s.Kind != sessions.KindThread {
+		return false
+	}
+	switch call.Name {
+	case commands.ToolReplyInThread:
+		return true
+	case commands.ToolPostSlackMessage:
+		var args struct {
+			Channel  string `json:"channel"`
+			ThreadTS string `json:"thread_ts"`
+		}
+		if json.Unmarshal(call.Args, &args) != nil {
+			return false
+		}
+		return args.Channel == s.Channel && args.ThreadTS == s.ThreadTS
+	}
+	return false
+}
+
+type sessionCatalog struct {
+	box    *commands.Toolbox
+	skills *skills.Registry
+}
+
+func (c sessionCatalog) Tools() []harness.Tool {
+	catalog := c.box.Catalog()
+	out := make([]harness.Tool, 0, len(catalog))
+	for _, info := range catalog {
+		out = append(out, harness.Tool{Name: info.Name, Description: info.Description, Integration: info.Policy.Integration, Write: info.Policy.Write})
+	}
+	return out
+}
+
+func (c sessionCatalog) Skills() []harness.Skill {
+	entries := c.skills.Catalog()
+	out := make([]harness.Skill, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, harness.Skill{ID: e.ID, Name: e.Name, Description: e.Description, Integrations: e.Integrations, Audience: e.Audience, Body: e.Body})
+	}
+	return out
+}
+
+func (c sessionCatalog) Instructions(dest origin.Source) string { return instructions.Text(dest) }

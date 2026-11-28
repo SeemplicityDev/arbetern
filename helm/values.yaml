@@ -1,10 +1,13 @@
-# Two replicas by default: every replica serves Slack, chat and the UI, and one
-# of them holds the scheduling lease for workflow ticks and dashboard syncs.
-# Thread sessions, user context and GitOps status live in the state bucket, so
-# a reply may reach either replica.
+# Two replicas by default: every replica serves the console, the session
+# gateway and one Slack Socket Mode connection, and one of them holds the
+# scheduling lease for workflow ticks, dashboard syncs and project rounds.
+# All state lives in the state bucket, so any replica can serve any request
+# and any session pod.
 replicaCount: 2
 
-# Keeps one replica serving during node drains and rolling updates.
+# Keeps one replica serving during node drains and rolling updates. Rendered
+# only when at least two replicas are guaranteed (replicaCount, or
+# autoscaling.minReplicas when autoscaling is on).
 podDisruptionBudget:
   enabled: true
   minAvailable: 1
@@ -15,30 +18,45 @@ topologySpread:
   topologyKey: kubernetes.io/hostname
   maxSkew: 1
 
+# A new replica is ready before an old one stops.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
 image:
   repository: ghcr.io/justmike1/arbetern
   pullPolicy: Always
   tag: ""
+  # sha256:<64 hex characters>. When set, the image is pulled by digest and the tag is ignored.
+  digest: ""
 
 imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: ""
 
+# arbetern creates session Jobs with this service account's token, and the
+# admission rules of the helm-sessions release accept Jobs from exactly this
+# account: its orchestrator.serviceAccount must equal this name and its
+# orchestrator.namespace the namespace of this release. automount has to stay
+# on, because the token is read from the pod.
 serviceAccount:
   create: true
   automount: true
   annotations: {}
-  name: ""
+  name: arbetern
 
 podAnnotations: {}
 podLabels: {}
 
-# Long enough for the whole shutdown sequence: stop serving, hand the
-# scheduling lease over, let the deferred tasks already running finish, then
-# flush the buffered usage and performance samples. Kubernetes defaults to 30s,
-# which cuts that off partway and loses the final flush. Work that still does
-# not finish inside this window is recorded in the state bucket's journal and
-# resumed after the restart.
+# Long enough for the whole shutdown sequence: close the listeners and release
+# the session pods' long polls (30s), hand the scheduling lease over (10s), let
+# the deferred tasks already running finish (20s), flush the access audit log
+# (15s) and the buffered usage and performance samples (30s). Kubernetes
+# defaults to 30s, which cuts that off partway. Work that still does not finish
+# inside this window is recorded in the state bucket's journal and resumed
+# after the restart.
 terminationGracePeriodSeconds: 120
 
 podSecurityContext:
@@ -50,195 +68,152 @@ podSecurityContext:
 
 securityContext: {}
 
+# Console and API listener. Must equal env.PORT.
 containerPort: 8080
 
+# Plain settings passed to the container as they are. Everything the chart
+# wires itself has its own block below (sessions, planner, models, access,
+# console, state, workflows, dashboards, projects); the render refuses those
+# names here.
 env:
   PORT: "8080"
-  GENERAL_MODEL: "openai/gpt-4o" # options: openai/gpt-4o, meta/llama-3.1-405b-instruct, etc.
-  # CODE_MODEL: "openai/gpt-4o"  # Separate model for code-generation tasks (PRs, file edits). Defaults to GENERAL_MODEL.
-  # LIGHT_MODEL: ""  # Cheaper model for quick lookups and greetings. Used only when modelRouter picks the light tier; unset = GENERAL_MODEL.
-  # HEAVY_MODEL: ""  # Stronger model for investigations across several systems. Used only when modelRouter picks the heavy tier; unset = GENERAL_MODEL.
-  # The model settings above (and a workflow's "model") also take the labels fable, opus, sonnet and haiku, resolved to the active backend's ID on the Anthropic API, Bedrock and Azure Foundry.
-  # BEDROCK_REGION: "us-east-1"  # Selects AWS Bedrock as the LLM backend (takes precedence over Azure/GitHub; secretValues.anthropic-api-key takes precedence over it). Set GENERAL_MODEL to a label or a Bedrock model/inference-profile ID, e.g. "us.anthropic.claude-opus-5". Credentials resolve via the standard AWS chain (IRSA / env / profile).
-  APP_URL: ""  # Public base URL of this app (e.g. "https://ai.dev.example.io"). Used for UI link in Jira stamps.
-  # UI_ALLOWED_CIDRS: "10.0.0.0/8,203.0.113.10/32"  # Comma-separated CIDRs; empty = no restriction.
-  # TRUSTED_PROXY_CIDRS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"  # Peers whose X-Auth-Request-Email and X-Forwarded-For headers are believed. REQUIRED when an auth proxy is in front: without it any caller that reaches the pod can claim any identity and pass every allow-list. Set it to the address range the proxy connects from (in-cluster proxies use the pod network).
+  APP_URL: ""  # Public base URL of the console (e.g. "https://ai.example.com"). Used for links in Slack messages and Jira stamps.
+  # UI_HEADER: ""  # Title shown in the console header.
+  # UI_ALLOWED_CIDRS: "10.0.0.0/8,203.0.113.10/32"  # Comma-separated CIDRs that may reach the console and API at all; empty = no restriction. /healthz is exempt.
   # MCP_ALLOWED_ENV: "SOME_TOKEN,OTHER_TOKEN"  # Extra env vars an MCP connector header may expand via ${NAME}. MCP_* is always allowed; nothing else is, so a connector cannot exfiltrate platform credentials.
-  # MCP_ADMIN_TEAMS / MCP_ADMIN_EMAILS: who may add, change, test or delete MCP connectors. Both empty = any console user.
-  # BACKEND_VIEW_TEAMS / BACKEND_VIEW_EMAILS: who may open the read-only backend state view (/api/backend). Both empty disables the view entirely.
-  # AGENTS_DIR: "agents"  # Directory holding the per-agent config.yaml / prompts.yaml. Defaults to ./agents.
-  # AZURE_BILLING_ACCOUNT_ID: ""  # Azure billing account scope for cost queries; falls back to the subscription scope when unset.
-  # WORKFLOW_RUN_HISTORY: "20"  # How many past runs each workflow keeps in its history.
-  # THREAD_SESSION_TTL: "7m"  # How long a thread session stays active (Go duration: 7m, 5m30s, etc.). Default 7m.
-  # CHAT_RETENTION: "168h"  # How long an idle UI chat conversation is kept before auto-deletion (Go duration). Default 168h (1 week).
-  # MAX_TOOL_ROUNDS: "200"  # Max LLM tool-call rounds per request. Default 200; raise for very long multi-step workflows.
+  # ANTHROPIC_BASE_URL: ""  # Anthropic-compatible endpoint the session gateway sends model calls to instead of api.anthropic.com.
+  # BEDROCK_REGION: "us-east-1"  # Region of the Bedrock embedding model (state.vectors). Credentials resolve via the standard AWS chain (IRSA / env), or secretValues.bedrock-api-key.
   # AWS_REGION: "us-east-1"   # Region used to sign Cost Explorer SigV4 calls. CE is global; leave as us-east-1 unless you have a reason not to.
   # The read-only Athena tools need no settings: each call names its own region, workgroup, catalog and database. Only the IAM permissions matter — see docs/AWS.md.
   # AZURE_AUTHORITY_HOST: "https://login.microsoftonline.com"   # Override only for sovereign clouds (Azure Government, China).
   # AZURE_MANAGEMENT_HOST: "https://management.azure.com"       # Override only for sovereign clouds.
+  # WORKFLOW_RUN_HISTORY: "20"  # How many past runs each workflow keeps in its history.
+  # LLM_PRICE_OVERRIDES: ""  # JSON object of model prices laid over the fetched price table; affects future usage only.
+  # PRICE_SOURCE_URL: ""  # Where the model price table is fetched from daily; set it empty to keep the built-in table.
+  # SOCKET_MODE_DEBUG: "1"  # Wire-level logging of the Slack Socket Mode connection.
 
-# Headroom context-compression proxy (https://github.com/headroomlabs-ai/headroom).
-# When enabled, a "headroom" sidecar runs alongside arbetern. Before each LLM
-# call the app POSTs the conversation to the sidecar's /v1/compress endpoint,
-# which shrinks bloated tool outputs (JSON, logs, search results) and returns
-# the compressed messages. The app then calls its normal model provider with the
-# smaller payload — so compression works for EVERY backend (GitHub Models,
-# Azure OpenAI, Azure Foundry / Claude, and AWS Bedrock) with no change to
-# prompts or auth.
-#
-# Data flow when enabled:
-#   arbetern --(HEADROOM_PROXY_URL=http://localhost:<port>)--> headroom /v1/compress
-#   arbetern --(compressed messages)-------------------------> model provider (unchanged)
-#
-# The sidecar is compression-only: it never calls the LLM and needs no provider
-# keys or upstream config. See docs/HEADROOM.md.
-headroom:
-  enabled: false
-  image:
-    repository: ghcr.io/chopratejas/headroom
-    tag: latest
-    pullPolicy: IfNotPresent
-  # Loopback port the sidecar binds; the app reaches it at http://localhost:<port>.
-  port: 8787
-  # Anonymous telemetry is off by default (passes --no-telemetry). Set true to allow it.
-  telemetry: false
-  # Bound for a single /v1/compress round-trip before the app gives up and sends
-  # the conversation uncompressed (fail-open). Injected as HEADROOM_COMPRESS_TIMEOUT.
-  # Empty uses the app default (90s). Raise for very large contexts that the
-  # sidecar can't compress in time (symptom in logs: "headroom compress
-  # unavailable, sending uncompressed: ... context deadline exceeded").
-  compressTimeout: ""
-  # Extra CLI args appended to `headroom proxy`.
-  extraArgs: []
-  # Extra environment variables for the sidecar.
-  env: {}
-  # Compression is CPU-bound and holds the whole conversation in memory. requests
-  # match limits because a request below the limit lets node contention stretch a
-  # compression out, and slow compressions are what trip the app's timeout.
-  resources:
-    requests:
-      cpu: "2"
-      memory: 4Gi
-    limits:
-      cpu: "2"
-      memory: 4Gi
-  # Both probes off by default.
-  #
-  # Liveness: a large /v1/compress leaves the sidecar unresponsive to /health for
-  # as long as it runs, and nothing bounds that — compressTimeout only cancels
-  # arbetern's HTTP request while Headroom keeps working. So "busy" reads as
-  # "dead" and the probe SIGKILLs a healthy compression. Compression fails open,
-  # so a wedged sidecar costs tokens, never correctness.
-  #
-  # Readiness: readiness on any container gates the whole pod, so a slow
-  # compression would drop the app from the Service.
-  #
-  # To opt in, set a probe spec here. Overriding via -f cannot remove one again:
-  # Helm merges maps rather than replacing them, so `{}` leaves the spec intact
-  # and only `null` deletes it.
-  livenessProbe: {}
-  readinessProbe: {}
-  # Must satisfy the pod-level runAsNonRoot policy (uid 65532).
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 65532
-    runAsGroup: 65532
-    allowPrivilegeEscalation: false
-    capabilities:
-      drop:
-        - ALL
+# Sessions: every request (a Slack mention, a console conversation, a workflow
+# tick, a dashboard render, a project round) runs as an opencode process in its
+# own pod. arbetern creates those pods as Jobs in sessions.namespace, from the
+# Job templates the helm-sessions release provides, and the pods reach arbetern
+# only through the session gateway. Install helm-sessions before this chart.
+sessions:
+  # Namespace the Jobs are created in: `namespace` of the helm-sessions release.
+  namespace: arbetern-sessions
+  # The ConfigMap helm-sessions creates in this release's namespace,
+  # "<helm-sessions release name>-job-templates", and its two keys. The pod
+  # does not start while the ConfigMap is missing.
+  jobTemplates:
+    configMap: arbetern-sessions-job-templates
+    light: light.json
+    code: code.json
+  gateway:
+    # Session-facing listener: a second container port with its own ClusterIP
+    # Service, never routed by the Ingress or the HTTPRoute. Must differ from
+    # containerPort and equal orchestrator.gatewayPort of helm-sessions, whose
+    # NetworkPolicy lets session pods reach only this port.
+    port: 8081
+    # How session pods reach the gateway. Empty: the gateway Service,
+    # http://<fullname>-sessions-gateway.<release namespace>.svc:<port>.
+    url: ""
+  # Labels of the session pods (set by helm-sessions' Job templates). The
+  # NetworkPolicy below admits the gateway port only from pods carrying them
+  # in sessions.namespace.
+  podSelector:
+    app.kubernetes.io/name: arbetern-session
+    app.kubernetes.io/component: session
+  # Limits. Empty keeps the built-in default named on each line; durations are Go durations.
+  idleTimeout: ""     # 30m   a session without activity ends
+  maxLifetime: ""     # 8h    hard cap on one session
+  startDeadline: ""   # 2m    how long a request waits for its pod to check in
+  startGrace: ""      # 8m    how long past the start deadline a session may still start while its pod is pending
+  maxOpen: ""         # 40    sessions open at once, across everyone
+  maxPerPerson: ""    # 4     sessions one person may have open
+  maxSteps: ""        # 200   model steps in one request
+  maxTokens: ""       # 60000000  model tokens one session may spend, cached input included
 
-# Model router: a "model-router" sidecar running a small local model
-# (Qwen3-4B-Instruct-2507 on llama.cpp) that reads each interactive request —
-# Slack command, thread reply, console chat — and picks the model it starts on:
-# env.LIGHT_MODEL for quick lookups, GENERAL_MODEL, CODE_MODEL, or
-# env.HEAVY_MODEL for investigations across several systems. A Slack thread
-# reply that only says thanks ends without a model call. Workflow ticks and
-# dashboard renders are never routed. Routing fails open: while the sidecar is
-# loading, slow or down, turns are routed by keyword exactly as without it.
-# See docs/MODEL_ROUTER.md.
-modelRouter:
-  enabled: false
-  image:
-    repository: ghcr.io/ggml-org/llama.cpp
-    # The build these args were verified against. llama-server renames and
-    # drops flags between builds (b11312 rejects --no-mmap), so move it on
-    # deliberately rather than tracking the moving "server" tag.
-    tag: server-b11312
-    pullPolicy: IfNotPresent
-  # The sidecar listens on 127.0.0.1:<port>, so nothing outside the pod can reach it.
-  port: 8788
-  model:
-    # Where the GGUF comes from; the first one set wins: path, docker, hfRepo.
-    # Docker Hub model artifact, fetched at container start by the digest of its
-    # weights layer and checked against it. The default is
-    # ai/qwen3:4b-instruct-2507-q4_K_M, the file the routing prompt was evaluated
-    # with (byte-identical to the hfRepo quant below).
-    docker:
-      repository: ai/qwen3
-      digest: sha256:3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
-    # Hugging Face <repo>[:<quant>] that llama-server downloads itself; used only
-    # when docker.digest is empty.
-    hfRepo: unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M
-    # Path of a GGUF baked into a custom image. Skips the download entirely.
-    path: ""
-    # Name the model is served and reported under (Performance page, logs).
-    alias: qwen3-4b
-  # Total KV cache across slots. Keep it set: llama-server otherwise sizes it to
-  # the model's 256k native context, about 36 GiB.
-  contextSize: 4096
-  # Classifications served at once; each slot keeps the routing prompt cached,
-  # and the app warms every slot at startup (MODEL_ROUTER_SLOTS).
-  parallel: 2
-  # CPU threads. Match resources.limits.cpu: threads beyond the quota only add throttling.
-  threads: 2
-  # Deadline of one classification (MODEL_ROUTER_TIMEOUT). Empty uses the app default (5s).
-  timeout: ""
-  # Let a Slack thread reply that only thanks the bot end without a model turn
-  # (MODEL_ROUTER_SKIP_ACKS). A strict word list decides, the router can only
-  # veto, and a thank-you right after the bot asked a question is answered.
-  skipAcknowledgements: true
-  # Size limit of the emptyDir the model is downloaded into (Q4_K_M is 2.5 GB).
-  cacheSizeLimit: 4Gi
-  # Extra args appended to llama-server.
-  extraArgs: []
-  # Extra environment variables for the sidecar.
-  env: {}
-  # Inference is CPU-bound and latency scales with cores. The router's row on
-  # the Performance page (Model calls, named after model.alias) shows its p95;
-  # raise cpu and threads together if it nears the timeout. Resident memory is
-  # about 3.3 GiB with the chart's args: 2.3 GiB of weights repacked for the
-  # CPU, 0.3 GiB of other tensors, 0.6 GiB of KV cache for contextSize 4096.
-  # The limit leaves room for the page cache of the model file while it loads.
-  resources:
-    requests:
-      cpu: "2"
-      memory: 4Gi
-    limits:
-      cpu: "2"
-      memory: 5Gi
-  # Off for the same reasons as headroom: a readiness probe on any container
-  # gates the whole pod, and the model download alone can outlast a liveness
-  # budget. A missing router costs model choice, never correctness.
-  livenessProbe: {}
-  readinessProbe: {}
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 65532
-    runAsGroup: 65532
-    allowPrivilegeEscalation: false
-    capabilities:
-      drop:
-        - ALL
+# The planner: a small self-hosted model (the helm-planner release) that turns
+# a request into a plan before a session starts. Optional; without a URL
+# requests go to a session unplanned.
+planner:
+  url: ""             # e.g. http://arbetern-planner.<namespace>.svc:9931, printed by helm-planner's NOTES
+  model: ""           # planner   helm-planner's model.alias
+  slots: ""           # 2         helm-planner's parallel
+  planTimeout: ""     # 45s
+  rewriteTimeout: ""  # 4s
+  narrowTools: false  # let the plan narrow the tools a session is offered
 
-# Remote state. Every stateful feature — workflows, dashboards, chat, usage &
-# billing, custom skills, MCP connectors and per-user context — lives in this
-# S3 bucket under <prefix>/<feature>/…; pods keep only an in-memory cache, so
-# any replica can serve any request and a restart loses nothing. Replicas
-# coordinate through the bucket as well: one holds the scheduling lease and
-# runs workflow ticks, dashboard syncs and GitOps reconciles, the others serve
-# Slack, chat and the UI. The IAM principal (IRSA or static keys, see
-# docs/AWS.md) needs s3:ListBucket on the bucket and s3:GetObject /
+# Models per tier: a label (haiku, sonnet, opus, fable) or an Anthropic model
+# ID (claude-...). Empty keeps the default named on each line.
+models:
+  fast: ""      # haiku
+  general: ""   # sonnet
+  code: ""      # sonnet
+  heavy: ""     # opus
+
+# Who may do what is decided per person by the access policy, edited in the
+# console. These subjects are the only ones who may edit it:
+# group:<Slack user group ID>, user:<Slack user ID>, email:<address> or
+# domain:<domain>. Empty = nobody can change the policy.
+access:
+  admins: []
+  # - group:S0123456789
+  # - email:admin@example.com
+
+# Console sign-in. arbetern does no login of its own: it reads the signed-in
+# address from the X-Auth-Request-Email header and believes it only when the
+# request's direct peer is inside trustedProxyCIDRs. Without that list every
+# console request is anonymous and the console API answers 401. Slack and the
+# session gateway do not depend on it.
+console:
+  # Address ranges the auth proxy connects from. The bundled oauth2-proxy runs
+  # as pods, so this is the cluster's pod network (or the subnets pods take
+  # their addresses from). Required as soon as ingress, httpRoute or
+  # oauth2-proxy is enabled.
+  # A CIDR cannot tell the proxy's pods from other pods in the same network:
+  # networkPolicy below is what keeps those away from the console port.
+  trustedProxyCIDRs: []
+  # - 10.0.0.0/8
+  authProxy:
+    # Where the Ingress and the HTTPRoute send console traffic. Empty name:
+    # the bundled oauth2-proxy, which needs oauth2-proxy.enabled. Name the
+    # Service of an auth proxy you run yourself to use that instead; it must
+    # set X-Auth-Request-Email on upstream requests and drop a copy the
+    # client sent.
+    service:
+      name: ""
+      port: 80
+    # true routes the Ingress and the HTTPRoute straight to arbetern. Only for
+    # a load balancer that signs people in itself, sets X-Auth-Request-Email
+    # and removes any copy sent by the client.
+    bypass: false
+
+# Limits who may connect to the arbetern pods: the gateway port admits only
+# session pods (sessions.podSelector in sessions.namespace), the console port
+# only consoleFrom. Needs a CNI that enforces NetworkPolicy.
+networkPolicy:
+  enabled: true
+  # NetworkPolicy peers admitted to the console port. Empty: the bundled
+  # oauth2-proxy pods when oauth2-proxy.enabled, otherwise every source.
+  # List the pods of your own auth proxy or ingress controller here when you
+  # use console.authProxy.service or console.authProxy.bypass. Kubelet probes
+  # come from the node and are not subject to the policy.
+  consoleFrom: []
+  # - namespaceSelector:
+  #     matchLabels:
+  #       kubernetes.io/metadata.name: ingress
+  #   podSelector:
+  #     matchLabels:
+  #       app.kubernetes.io/name: auth-proxy
+
+# Remote state. Every stateful feature — sessions, the access policy and its
+# audit log, workflows, dashboards, projects, usage & billing, skills, MCP
+# connectors and per-person memory — lives in this S3 bucket under
+# <prefix>/<feature>/…; pods keep only an in-memory cache, so any replica can
+# serve any request and a restart loses nothing. Replicas coordinate through
+# the bucket as well: one holds the scheduling lease and runs workflow ticks,
+# dashboard syncs and GitOps reconciles. The IAM principal (IRSA or static
+# keys, see docs/AWS.md) needs s3:ListBucket on the bucket and s3:GetObject /
 # s3:PutObject / s3:DeleteObject on <prefix>/*.
 state:
   s3:
@@ -246,25 +221,24 @@ state:
     #   arn:aws:s3:::acme-arbetern-state          -> objects at the bucket root
     #   arn:aws:s3:::acme-arbetern-state/prod     -> objects under prod/
     arn: ""
-  # Optional S3 Vectors index. When set, the per-user context becomes a
-  # semantic memory: each completed turn is embedded and stored, and the turns
-  # shown to the model are the ones closest to the current question plus the
-  # latest few, instead of a plain recency window. Create a vector bucket and
-  # an index whose dimension matches the embedding model (cosine metric), and
-  # grant s3vectors:GetIndex / PutVectors / QueryVectors / DeleteVectors on the
+  # Optional S3 Vectors index. When set, per-person memory becomes semantic:
+  # each completed turn is embedded and stored, and the turns handed to a
+  # session are the ones closest to the current question plus the latest few,
+  # instead of a plain recency window. Create a vector bucket and an index
+  # whose dimension matches the embedding model (cosine metric), and grant
+  # s3vectors:GetIndex / PutVectors / GetVectors / ListVectors / QueryVectors / DeleteVectors on the
   # index plus bedrock:InvokeModel on the embedding model.
   vectors:
     indexArn: ""          # arn:aws:s3vectors:<region>:<account>:bucket/<vector-bucket>/index/<index>
-    embeddingModel: ""    # default amazon.titan-embed-text-v2:0 (Bedrock); Azure/GitHub Models deployments also work
+    embeddingModel: ""    # default amazon.titan-embed-text-v2:0 (Bedrock)
     dimensions: ""        # must equal the index dimension; defaults per model (Titan v2 = 1024)
 
 # GitOps sync for dashboards and workflows. Both registries always store their
 # state in the bucket; these blocks only add the poller that reconciles JSON
-# descriptors from a GitHub repo into them.
+# descriptors from a GitHub repo into them. See docs/GITOPS.md.
 dashboards:
-  # GitOps sync: same model as workflows below, but for dashboards.
-  # Layout in the remote repo (basePath defaults to "arbetern/dashboards"):
-  #   arbetern/dashboards/<agent>/<id>.json
+  # Same model as workflows below, but for dashboards (basePath defaults to
+  # "arbetern/dashboards").
   gitops:
     enabled: false
     # owner: ""
@@ -275,157 +249,82 @@ dashboards:
     prune: true
 
 workflows:
-  # GitOps sync: poll a remote GitHub repo for workflow JSON descriptors and
-  # reconcile them into the local registry every `interval`. The same
-  # GitHub access (App or GITHUB_TOKEN) the rest of the app uses is required. Workflows synced
-  # this way are tagged Source="gitops" so the UI can mark them read-only
-  # (toggling enabled still works locally; everything else is overwritten
-  # on the next tick to keep git as the source of truth).
-  #
-  # Layout in the remote repo (basePath defaults to "arbetern/workflows"):
-  #   arbetern/workflows/
-  #     <agent>/
-  #       <id>.json    # one descriptor per file; see docs/WORKFLOWS_GITOPS.md
+  # Poll a remote GitHub repo for workflow JSON descriptors and reconcile them
+  # into the registry every `interval`. The same GitHub access (App or
+  # GITHUB_TOKEN) the rest of the app uses is required. Workflows synced this
+  # way are tagged Source="gitops" so the console can mark them read-only
+  # (toggling enabled still works locally; everything else is overwritten on
+  # the next tick to keep git as the source of truth).
   gitops:
     enabled: false
-    # owner: ""                # optional; defaults to bot's resolved owner
+    # owner: ""                # optional; defaults to the GitHub identity's owner
     repo: "<your-workflows-repo>"  # required when enabled
     # branch: ""               # empty == repo default branch
     basePath: "arbetern/workflows"
     interval: "5m"             # Go duration; minimum 30s
-    prune: true                # delete locally-managed workflows that disappear from git
+    prune: true                # delete synced workflows that disappear from git
 
 # Projects: arbetern pursues a standing goal on one GitHub repository through
-# Claude Code sessions it runs as sandboxed Jobs, in the release namespace by
-# default. Every session resource renders only when enabled. See docs/PROJECTS.md.
+# unattended sessions. Needs GitHub access (the App or a token below), because
+# projects open pull requests. See docs/PROJECTS.md.
 projects:
   enabled: false
-  # Slack user-group IDs and emails / @domain entries that may create, change,
-  # run or delete projects. Every console user sees the projects, transcripts
-  # included. Both empty = nobody can change one.
-  adminTeams: []
-  adminEmails: []
-  gateway:
-    port: 8081             # session-facing listener; must differ from containerPort
-  networkPolicy:
-    enabled: true          # also limits arbetern pod ingress to the http port plus the gateway from sessions
-  sessions:
-    namespace:
-      name: ""             # default: the release namespace (needs admissionPolicy); name another for a separate, Pod Security restricted one
-      create: true         # create that separate namespace
-    image:
-      repository: ""       # default: image.repository, the arbetern image
-      tag: runner
-      pullPolicy: Always   # the tag is reused for every build
-    imagePullSecrets: []
-    model: sonnet                    # model for projects that name none; a label or an Anthropic model ID
-    permissionMode: bypassPermissions  # Claude Code permission mode inside the session pod
-    bashSandbox: false               # Claude Code's Bash sandbox (bubblewrap); the nodes must allow user namespaces
-    sandboxAllowedDomains: []        # hosts sandboxed commands may reach besides the gateway, such as a package mirror
-    git:                             # commit identity; empty: the GitHub App's bot account, or arbetern with a token
-      name: ""
-      email: ""
-    job:
-      ttlSecondsAfterFinished: 600
-      terminationGracePeriodSeconds: 120
-    resources:
-      requests:
-        cpu: "2"
-        memory: 4Gi
-        ephemeral-storage: 4Gi
-      limits:
-        cpu: "4"
-        memory: 4Gi
-        ephemeral-storage: 24Gi
-    workspaceSizeLimit: 20Gi
-    runtimeClassName: ""             # e.g. gvisor for a stronger boundary around sessions
-    nodeSelector: {}
-    tolerations: []
-    affinity: {}
-    egress:
-      extraCIDRs: []                 # TCP 443 destinations beyond the gateway, such as a package mirror
-      # Raw NetworkPolicy egress rules added for session pods, e.g. an egress proxy port. With NodeLocal
-      # DNSCache, also allow UDP and TCP 53 to the nameserver in the pods' /etc/resolv.conf (such as
-      # 169.254.20.10/32): the built-in DNS rule reaches only CoreDNS pods.
-      extraRules: []
-    admissionPolicy:
-      enabled: true                  # rendered only when the cluster serves ValidatingAdmissionPolicy v1
-    env: {}                          # extra environment for session pods; never secrets
-
-
-# MCP connectors. Every UI user can see them; only members of these Slack
-# user groups, or these email addresses / domains (matched like an agent's
-# allowed_emails), may add, edit, test or delete one. Both empty = no
-# restriction. Membership is resolved from the email oauth2-proxy injects, so
-# it needs the proxy plus the Slack users:read.email and usergroups:read scopes.
-mcp:
-  adminTeams: []
-  adminEmails: []
-
-# Backend view: the console page that browses the state bucket and the vector
-# index read-only. Closed to everyone until at least one Slack user group or
-# email / domain is listed here; resolved the same way as mcp above.
-backendView:
-  teams: []
-  emails: []
 
 secretName: arbetern-secrets
 
-# Set to true to have the chart create the Secret resource.
+# Set to true to have the chart create the Secret resource from secretValues.
 # If false, create the secret externally before installing:
 #   kubectl create secret generic arbetern-secrets \
 #     --from-literal=slack-bot-token=xoxb-... \
-#     --from-literal=slack-signing-secret=... \
+#     --from-literal=slack-app-token=xapp-... \
+#     --from-literal=anthropic-api-key=sk-ant-... \
 #     --from-literal=github-app-id=123456 \
-#     --from-file=github-app-private-key=arbetern.private-key.pem \
-#     --from-literal=slack-app-token=xapp-...  # optional, for Socket Mode
-# and still list github-app-id below (any non-empty value) so the GitHub App variables are wired.
+#     --from-file=github-app-private-key=arbetern.private-key.pem
+# The three keys slack-bot-token, slack-app-token and anthropic-api-key are
+# always read from the Secret. Every other key is wired only when it is listed
+# below with any non-empty value, so list the ones your external Secret holds.
 createSecret: false
 
 secretValues:
-  slack-bot-token: "xoxb-EXAMPLE-TOKEN"
-  slack-signing-secret: "EXAMPLE-SIGNING-SECRET"
+  # Required. Bot token of the Slack app.
+  slack-bot-token: ""
+  # Required. App-level token (xapp-...) with the connections:write scope:
+  # mentions, replies and button clicks arrive over Socket Mode, so Slack
+  # needs no inbound route to arbetern.
+  slack-app-token: ""
+  # Required. The session gateway adds this key to every model call; session
+  # pods never see it.
+  anthropic-api-key: ""
   # GitHub access as a GitHub App (recommended): GitHub shows the App's bot account as
   # the author of every comment, pull request and commit. See docs/GITHUB_APP.md.
   github-app-id: ""                 # App ID or client ID
   github-app-installation-id: ""    # optional when the App is installed on one account only
   github-app-private-key: ""        # the App's private key: PEM in a | block, or base64-encoded on one line
-  # Personal access token (optional): GitHub access when no App is set, and the
-  # GitHub Models LLM backend. See docs/GITHUB_PAT.md.
+  # Personal access token (optional): GitHub access when no App is set. See docs/GITHUB_PAT.md.
   github-token: ""
-  # Azure OpenAI credentials (optional – when set the app uses Azure instead of GitHub Models)
-  azure-openai-endpoint: ""
-  azure-api-key: ""
-  # Anthropic API key (optional). When set, the app calls the Anthropic API directly,
-  # ahead of Bedrock, Azure OpenAI and GitHub Models. Exported to the pod as ANTHROPIC_API_KEY.
-  # anthropic-api-key: ""
-  # AWS Bedrock API key (optional — bearer token, "ABSK..."). When set alongside
-  # env.BEDROCK_REGION, the app uses Bedrock and authenticates with this key
-  # instead of resolving SigV4 credentials. Leave empty to use the SigV4 chain
-  # (static keys / IRSA). Exported to the pod as AWS_BEARER_TOKEN_BEDROCK.
+  # AWS Bedrock API key (optional — bearer token, "ABSK..."). Authenticates the
+  # embedding calls of state.vectors instead of resolving SigV4 credentials.
+  # Leave empty to use the SigV4 chain (static keys / IRSA). Exported to the
+  # pod as AWS_BEARER_TOKEN_BEDROCK.
   # bedrock-api-key: ""
-  # Bearer key for a hosted model router instead of the modelRouter sidecar, e.g.
-  # TypeSafe Jev with env MODEL_ROUTER_URL=https://api.typesafe.ai and
-  # MODEL_ROUTER_API=systemone. Exported as MODEL_ROUTER_API_KEY. See docs/MODEL_ROUTER.md.
-  # model-router-api-key: ""
-  # Atlassian integration (optional — enables Jira tickets + Confluence page reading)
-  atlassian-url: ""           # e.g. "https://yourorg.atlassian.net"
+  # Atlassian integration (optional — Jira tickets + Confluence page reading). See docs/ATLASSIAN.md.
+  atlassian-url: ""           # e.g. "https://acme.atlassian.net"
   atlassian-email: ""         # Atlassian account email (Basic Auth)
   atlassian-api-token: ""     # Atlassian API token (Basic Auth)
   jira-project: ""            # Default Jira project key (e.g. "ENG")
-  # Slack Socket Mode (optional – enables thread follow-ups without slash commands)
-  slack-app-token: ""    # App-level token (xapp-...) with connections:write scope
-  # NVD CVE API (optional — enables real-time CVE lookups for the security agent)
+  # atlassian-client-id: ""     # OAuth 2.0 client of an Atlassian service account, instead of email + token
+  # atlassian-client-secret: ""
+  # NVD CVE API (optional — real-time CVE lookups)
   nvd-api-key: ""        # Get one at https://nvd.nist.gov/developers/request-an-api-key
-  # Salesforce (optional — enables SOQL queries for the CS agent)
+  # Salesforce (optional — SOQL queries)
   sf-consumer-key: ""    # Salesforce Connected App consumer key
   sf-consumer-secret: "" # Salesforce Connected App consumer secret
   # sf-login-url: ""     # Defaults to https://login.salesforce.com. Use https://test.salesforce.com for sandboxes.
-  # Chorus / ZoomInfo (optional — enables call intelligence and deal momentum for CS agent)
+  # Chorus / ZoomInfo (optional — call intelligence and deal momentum)
   chorus-api-token: ""   # Chorus API token from Personal Settings
   # chorus-base-url: ""  # Defaults to https://chorus.ai
-  # Datadog (optional — enables log search, monitor inspection, and infrastructure visibility)
-  # Supports dual-site: configure US, EU, or both. Site is inferred from user prompts/URLs.
+  # Datadog (optional — log search, monitor inspection, and infrastructure visibility)
+  # Supports dual-site: configure US, EU, or both. Site is inferred from the request.
   # dd-api-key-us: ""   # Datadog US API key (datadoghq.com)
   # dd-app-key-us: ""   # Datadog US Application key
   # dd-api-key-eu: ""   # Datadog EU API key (datadoghq.eu)
@@ -451,9 +350,9 @@ secretValues:
   # azure-tenant-id: ""               # AAD tenant the service principal lives in
   # azure-client-id: ""               # Service principal application (client) ID
   # azure-client-secret: ""           # Service principal client secret
-  # azure-billing-account-id: ""      # EA enrollment number (e.g. 86462187). Wins over MG when set.
+  # azure-billing-account-id: ""      # EA enrollment number (e.g. 12345678). Wins over MG when set.
   # azure-management-group-id: ""     # Optional MG scope. Leave empty for tenant-wide (root MG = tenant ID)
-  # Databricks SQL warehouse (optional — enables the databricks_query tool for the ovad, pulse and hermes agents).
+  # Databricks SQL warehouse (optional — enables the databricks_query tool).
   # Auth is OAuth 2.0 machine-to-machine: create a workspace service principal, grant it CAN USE on the
   # target SQL warehouse plus SELECT on the catalogs/schemas you want queryable, then generate an OAuth
   # secret for it. Host + client ID + secret are required; the warehouse ID is optional.
@@ -466,19 +365,19 @@ secretValues:
   # workspaces the SAME service principal belongs to. Leave unset to pin every query to
   # databricks-host. Only https URLs on a Databricks domain are accepted.
   # databricks-allowed-hosts: ""    # e.g. "https://dbc-eu.cloud.databricks.com,https://dbc-us.cloud.databricks.com"
-  # ClickHouse Cloud (optional — enables the read-only clickhouse_usage_cost tool for the ovad and hermes agents).
+  # ClickHouse Cloud (optional — enables the read-only clickhouse_usage_cost tool).
   # Auth is HTTP Basic: create an API key (key ID + secret) in the ClickHouse Cloud console and note your
   # organization ID. All three keys are required to enable the integration. See docs/CLICKHOUSE.md.
   # clickhouse-key-id: ""             # Cloud API key ID (HTTP Basic username)
   # clickhouse-key-secret: ""         # Cloud API key secret (HTTP Basic password)
   # clickhouse-organization-id: ""    # Organization ID the usage-cost report covers
-  # ClickHouse SQL query interface (optional — enables the read-only clickhouse_query tool for the ovad and hermes agents).
+  # ClickHouse SQL query interface (optional — enables the read-only clickhouse_query tool).
   # Points at a service's own HTTPS endpoint and authenticates with a database user that has ONLY SELECT/SHOW
   # privileges. The connector also refuses any non-read-only statement in code. See docs/CLICKHOUSE.md.
   # clickhouse-query-endpoint: ""     # Service HTTPS endpoint, e.g. https://abc123.us-east-1.aws.clickhouse.cloud:8443
   # clickhouse-query-user: ""         # Read-only database username (HTTP Basic username)
   # clickhouse-query-password: ""     # Database password (HTTP Basic password)
-  # Freshworks suite (optional — enables Freshdesk / Freshchat / CRM tools for the pulse and seihin agents).
+  # Freshworks suite (optional — enables the Freshdesk / Freshchat / CRM tools).
   # Freshchat and CRM are read-only; Freshdesk also writes private notes and tags, which needs an API key
   # whose agent role may edit tickets.
   # Each product is configured independently; set only the products you use. See docs/FRESHWORKS.md.
@@ -488,20 +387,19 @@ secretValues:
   # freshchat-api-token: ""          # Freshchat API token (Bearer JWT, Admin → API Tokens)
   # freshworks-crm-domain: ""        # Freshworks CRM host, e.g. acme.myfreshworks.com
   # freshworks-crm-api-key: ""       # Freshworks CRM API key (Settings → API Settings)
-  # Document360 (optional — enables the read-only document360_* knowledge-base tools for the pulse
-  # agent only). Auth is a scoped API key (Settings → Knowledge base portal → API keys) sent as
+  # Document360 (optional — enables the read-only document360_* knowledge-base tools).
+  # Auth is a scoped API key (Settings → Knowledge base portal → API keys) sent as
   # X-API-Key. Give the key a read-only content role scoped to the workspaces it may read. Only the
   # key is required: the project is discovered when the key sees exactly one. See docs/DOCUMENT360.md.
   # document360-api-key: ""           # Scoped API key, d360_sk_…
   # document360-project-id: ""        # Optional. Project UUID — needed only when the key sees several projects
   # document360-region: ""            # Optional. API region: eu (default), us or ca
-  # Grafana (optional — enables the read-only grafana_* dashboard and ClickHouse query tools for the
-  # ovad, pulse, seihin and hermes agents). Auth is a service-account token; the Viewer role covers
-  # every tool. See docs/GRAFANA.md.
+  # Grafana (optional — enables the read-only grafana_* dashboard and ClickHouse query tools).
+  # Auth is a service-account token; the Viewer role covers every tool. See docs/GRAFANA.md.
   # grafana-url: ""                   # Instance URL, e.g. https://acme.grafana.net
   # grafana-service-account-token: "" # Service-account token, glsa_…
-  # Google Drive / Sheets (optional — enables the drive_* and sheets_* tools for the pulse
-  # agent only). Auth is a service-account key (JWT bearer grant — arbetern is headless, so
+  # Google Drive / Sheets (optional — enables the drive_* and sheets_* tools).
+  # Auth is a service-account key (JWT bearer grant — arbetern is headless, so
   # there is no interactive OAuth flow and no domain-wide delegation).
   # Access is granted by SHARING: share a Drive folder with the service account's email
   # address and the connector discovers it automatically — no config change, no restart
@@ -513,33 +411,39 @@ secretValues:
   # google-drive-folder-ids: ""
   # Optional. Defaults to spreadsheets + drive.readonly. Add
   # https://www.googleapis.com/auth/drive to also enable drive_copy_file (provisioning a
-  # sheet from a template); without it that tool is not offered to the agent.
+  # sheet from a template); without it that tool is not offered.
   # google-scopes: ""
 
-# Optional OAuth2 authentication proxy (oauth2-proxy subchart). Disabled by
-# default; values are passed straight through to the subchart
+# OAuth2 authentication proxy (oauth2-proxy subchart): the documented way to
+# expose the console. Values are passed straight through to the subchart
 # (https://github.com/oauth2-proxy/manifests).
 #
-# When enabled, the arbetern `ingress` below is automatically rewired to
-# backend the oauth2-proxy Service, so traffic hits the proxy first and is
-# forwarded to arbetern via `upstreams`. Only /ui/ and /api/ are gated; Slack
-# webhooks and /healthz stay public via `skip_auth_routes` (Slack can't do an
-# OAuth login). RE2 has no negative lookahead, so we allow-list public paths.
+# When enabled, the Ingress and the HTTPRoute below backend the oauth2-proxy
+# Service, so every console request passes the proxy first, and the
+# NetworkPolicy admits only the proxy's pods to the console port. Only /healthz
+# and the favicon skip sign-in.
+#
+# The proxy runs on its alpha configuration, because that is the only way it
+# sends X-Auth-Request-Email to the upstream: the header is taken from the
+# signed-in session, and a copy the client sent is removed. The legacy
+# set_xauthrequest option only sets the header on responses and lets a client's
+# own copy through, so the render refuses it.
 oauth2-proxy:
   enabled: false
+  image:
+    tag: "v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048"
   config:
-    # OAuth credentials (override per env in deploy.local.values.yaml). Map to
-    # the keys client-id/client-secret/cookie-secret on "<release>-oauth2-proxy".
+    # OAuth credentials (override per environment). They map to the keys
+    # client-id/client-secret/cookie-secret on "<release>-oauth2-proxy" and
+    # reach the proxy as OAUTH2_PROXY_CLIENT_ID / _CLIENT_SECRET / _COOKIE_SECRET.
     # Generate cookieSecret: openssl rand -base64 32 | tr -- '+/' '-_'
     clientID: ""
     clientSecret: ""
     cookieSecret: ""
     # Or reference a pre-existing Secret instead of the inline values above:
     # existingSecret: ""
-    # Legacy oauth2_proxy.cfg format on purpose — it's the chart's stable
-    # config source and works with the chart's env-var credential injection.
-    # `upstreams` host = arbetern Service name = Helm release name
-    # (e.g. release "foo" -> http://foo-arbetern:80); adjust if yours differs.
+    # Core options only: upstreams, providers and headers live in alphaConfig
+    # below, and the proxy refuses to start when they appear here.
     configFile: |-
       # "*" accepts any account the provider will authenticate, which is the
       # only value that works out of the box. NARROW THIS: set it to your own
@@ -547,38 +451,58 @@ oauth2-proxy:
       # `configFile` is one opaque string, so a partial override does nothing —
       # copy this whole block into your own values and edit the one line.
       email_domains = ["*"]
-      upstreams = ["http://arbetern:80"]
-      # Must exceed a UI chat turn (chat.chatRequestTimeout, 5m); the 30s default
-      # aborts long turns with a 502.
-      upstream_timeout = "360s"
-      # Trust the ALB's X-Forwarded-* headers (TLS is terminated upstream).
-      # Required behind an L7 proxy for https callback URLs, the secure cookie,
-      # and real client IP in X-Forwarded-For (arbetern's UI_ALLOWED_CIDRS gate).
+      # Trust the load balancer's X-Forwarded-* headers (TLS is terminated
+      # upstream). Required behind an L7 proxy for https callback URLs, the
+      # secure cookie, and the real client IP in X-Forwarded-For (arbetern's
+      # UI_ALLOWED_CIDRS gate).
       reverse_proxy = true
-      # Single provider (Google) — skip the interstitial sign-in button page.
+      # Single provider — skip the interstitial sign-in button page.
       skip_provider_button = true
-      # Pass the authenticated identity to the upstream app as
-      # X-Auth-Request-Email / X-Auth-Request-Groups. arbetern reads the email
-      # to enforce per-agent chat RBAC (allowed_emails, falling back to
-      # allowed_teams; see customConfigs below). The proxy strips any
-      # client-supplied copies, so they can't be spoofed.
-      set_xauthrequest = true
       # Reject cross-site form posts that ride the session cookie.
       cookie_samesite = "lax"
-      # Paths that bypass auth (RE2 regex). Add entries to expose more.
+      # Paths that bypass sign-in (RE2 regex).
       skip_auth_routes = [
-        "^/healthz",
-        "^/favicon\\.svg$",
-        "^/[^/]+/webhook$"
+        "^/healthz$",
+        "^/favicon\\.svg$"
       ]
+  alphaConfig:
+    enabled: true
+    configData:
+      upstreamConfig:
+        upstreams:
+          - id: arbetern
+            path: /
+            # The arbetern console Service: http://<fullname>:<service.port>.
+            # The fullname is the release name when it contains "arbetern",
+            # "<release>-arbetern" otherwise; the render checks this line.
+            uri: http://arbetern:80
+            # Matches the console listener's write timeout; the 30s default
+            # aborts long requests with a 502.
+            timeout: 360s
+      # The one header arbetern takes the signed-in person from. The proxy
+      # replaces any copy the client sent. oauth2-proxy 7.15 refuses the
+      # older short form (`- claim: email`) at start-up.
+      injectRequestHeaders:
+        - name: X-Auth-Request-Email
+          values:
+            - claimSource:
+                claim: email
+      providers:
+        - id: google
+          provider: google
+          clientID: ${OAUTH2_PROXY_CLIENT_ID}
+          clientSecret: ${OAUTH2_PROXY_CLIENT_SECRET}
   # Prometheus metrics endpoint is enabled by default upstream.
   metrics:
     enabled: false
 
+# The console Service. The session gateway has its own.
 service:
   type: ClusterIP
   port: 80
 
+# Both routes backend the auth proxy (console.authProxy), never arbetern's
+# gateway port, and need console.trustedProxyCIDRs.
 ingress:
   enabled: false
   className: ""
@@ -637,81 +561,17 @@ readinessProbe:
   timeoutSeconds: 5
   failureThreshold: 5
 
+# Every replica holds one Slack Socket Mode connection and Slack allows ten
+# per app, so keep maxReplicas, plus the surge of a rolling update, below that.
 autoscaling:
   enabled: false
-  minReplicas: 1
-  maxReplicas: 100
+  minReplicas: 2
+  maxReplicas: 6
   targetCPUUtilizationPercentage: 80
 
 volumes: []
-volumesMounts: []
+volumeMounts: []
 
-# Custom per-agent config overrides — override agent config.yaml settings at
-# deploy time via ConfigMap, without rebuilding the image. Each key is an agent
-# ID; values are a (possibly partial) copy of that agent's config.yaml. Because
-# the override is a full config file, only the keys you set take effect and
-# everything else falls through to the baked-in config.yaml — and any field
-# added to the agent config in the future is overridable here automatically.
-# Supported fields today: name, allowed_teams, allowed_emails, chat_enabled.
-#   - chat_enabled: turn on the centralized UI chat for an agent.
-#   - allowed_teams: restrict the agent to the listed Slack user group
-#     (subteam) IDs. This is how you do per-agent RBAC at deploy time; when set,
-#     only members of those groups can use the agent, and only they can add,
-#     change or delete the agent's skills in the console. Omit/empty = no
-#     restriction. Also acts as the fallback layer for the UI chat (see below).
-#   - allowed_emails: restrict the agent's UI chat (/ui/<agent>/chat and the
-#     /api/chat API). Chat access is evaluated in two layers, in order:
-#       1. allowed_emails (primary): the email oauth2-proxy injects is matched
-#          against this list — exact addresses (alice@acme.com) or whole
-#          domains (acme.com). Requires oauth2-proxy (set_xauthrequest=true).
-#       2. allowed_teams (fallback): if not in allowed_emails, the email is
-#          resolved to a Slack user (needs users:read.email + usergroups:read)
-#          and checked against allowed_teams above.
-#       3. neither matches -> 403.
-#     Both lists empty = no restriction.
-# Example:
-# customConfigs:
-#   ovad:
-#     chat_enabled: true
-#     shared_memory: false   # ground answers in related questions of other users
-#   pulse:
-#     allowed_teams:
-#       - S0123456789   # CS team
-#       - S0987654321   # DevOps team
-#     allowed_emails:
-#       - solutions@acme.com
-#       - acme.com
-customConfigs: {}
-
-# Per-agent credential overrides. Each key is an agent ID; values are the same
-# kebab-case keys used in `secretValues` (e.g. sf-consumer-key, atlassian-api-token,
-# chorus-api-token, dd-api-key-us, ...). For every entry the chart provisions a
-# Secret named `arbetern-<agent>-secrets` and mounts it at
-# /etc/arbetern/agent-credentials/<agent>/. At runtime the app starts each agent
-# with the global credentials from `secretName` and overlays only the keys
-# present here — anything you do not override falls through to the global value.
-#
-# Use this when one agent needs its own Salesforce app / Atlassian tenant /
-# Datadog account / etc. while the rest of the fleet keeps using the shared
-# credentials.
-#
-# When `createSecret` is true the chart writes the values below verbatim into
-# each per-agent Secret. When false (recommended for production) create the
-# per-agent secrets yourself, e.g.:
-#   kubectl create secret generic arbetern-ovad-secrets \
-#     --from-literal=sf-consumer-key=3MVG9... \
-#     --from-literal=sf-consumer-secret=...
-# and leave the value below as an empty map (the chart will still mount any
-# Secret that exists with the matching name).
-#
-# Example:
-# customCredentials:
-#   ovad:
-#     sf-consumer-key: "REPLACE_ME"
-#     sf-consumer-secret: "REPLACE_ME"
-#   pulse:
-#     chorus-api-token: "REPLACE_ME"
-customCredentials: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}

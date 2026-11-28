@@ -4,7 +4,7 @@ package clickhouse
 // (https://clickhouse.com/docs/en/interfaces/http). Separate from the Cloud
 // billing API in client.go: it POSTs SELECT / SHOW / DESCRIBE / EXISTS to a
 // service's HTTPS endpoint. The tool is deliberately generic — any mapping of
-// a name to a database or table lives in the agent's prompt, not here.
+// a name to a database or table lives in a prompt or a skill, not here.
 //
 // Read-only is enforced two ways: a SELECT-only database user (recommended in
 // the docs) and sqlguard.ValidateClickHouse, which rejects any non-read-only

@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "sessions.serviceAccount" . }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: arbetern-orchestrator
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: arbetern-orchestrator
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: arbetern-orchestrator
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.orchestrator.serviceAccount }}
+    namespace: {{ .Values.orchestrator.namespace }}

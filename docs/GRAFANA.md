@@ -1,7 +1,6 @@
 # Grafana Integration
 
-Arbetern integrates with **Grafana** so the **ovad**, **pulse**, **seihin** and
-**hermes** agents can find dashboards, read how they are built, run the queries
+arbetern integrates with **Grafana** so sessions can find dashboards, read how they are built, run the queries
 saved on their panels, and query the ClickHouse datasources behind them —
 logs, metrics and traces stored by ClickStack / OpenTelemetry, or any table
 with read-only SQL. It talks to one Grafana instance (Grafana Cloud or
@@ -11,11 +10,14 @@ The integration is **read-only**. Nothing creates, edits or deletes anything in
 Grafana or in a datasource; every query goes through Grafana's datasource query
 API and is checked before it is sent (see [Security](#security)).
 
-> **Scope: the tools follow the Datadog observability set.**
-> They are advertised to ovad, pulse, seihin and hermes, and the dispatch layer
-> rejects them for any other agent. The allowlist lives in one place —
-> `restrictedIntegrations` in [`commands/helpers.go`](../commands/helpers.go)
-> (`"grafana": {...}`).
+## Access
+
+The integration id is `grafana`. Every tool is a read: a person reaches them
+when the access policy lists them under `integrations.grafana.read`, and a
+service principal when `grafana` is in its `read` list. Every query runs with
+the one service-account token, so the policy decides who may ask and the
+account's datasource permissions decide what can be read. See
+[ACCESS.md](ACCESS.md).
 
 ## Tools
 
@@ -145,7 +147,7 @@ The tools are advertised once the token has been accepted.
 2. Add a token to the account and copy it.
 3. Set `GRAFANA_URL` and `GRAFANA_SERVICE_ACCOUNT_TOKEN`.
 
-What the agents can query is what the account can query. Datasource
+What sessions can query is what the account can query. Datasource
 permissions are the control: a datasource the account may not query fails with
 a permission error, and the datasource list falls back to the datasources the
 account may query when it lacks `datasources:read`. Give each ClickHouse
@@ -163,8 +165,7 @@ secretValues:
 ```
 
 The chart wires them into `GRAFANA_URL` and `GRAFANA_SERVICE_ACCOUNT_TOKEN`
-only when both are present. Either key can also be set per agent under
-`customCredentials.<agent>`.
+only when both are present.
 
 ## Reliability and cost
 
@@ -194,8 +195,8 @@ only when both are present. Either key can also be set per agent under
   in variables and macros.
 - The token comes from an environment variable (a Kubernetes Secret in the
   Helm chart) and is never logged.
-- Query results go to the agent's model and into the Slack thread it answers
+- Query results go to the session's model and into the thread it answers
   in, like any other integration's data. Keep the account's datasource
-  permissions to what agents may see.
+  permissions to what everyone listed under `integrations.grafana.read` may see.
 - Error text shown to the model is sanitized: connection failures are reported
   without host names, and Grafana's own message and trace ID go to the pod log.

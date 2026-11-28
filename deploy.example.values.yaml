@@ -1,340 +1,234 @@
-# Example local values for Helm deployment.
-# Copy this file to deploy.local.values.yaml and fill in your values.
-# deploy.local.values.yaml is gitignored and will not be committed.
+# Example values for the server chart (helm/).
+# Copy this file to deploy.local.values.yaml and fill in your own values:
+# deploy.local.values.yaml is gitignored and must never be committed.
+#
+# Install order (see README.md and docs/SESSIONS.md):
+#   1. helm-sessions   into the same namespace as this release
+#   2. helm-planner    optional
+#   3. this chart:     helm upgrade --install arbetern ./helm --namespace arbetern -f deploy.local.values.yaml
+#
+# Everything here is a placeholder. Values you do not need can be deleted;
+# helm/values.yaml documents every value and its default.
 
 image:
-  repository: your-registry/arbetern
-  tag: latest
+  repository: registry.example.com/arbetern/server
+  tag: "1.0.0"
+  # digest: sha256:<64 hex characters>   # pulls by digest and ignores the tag
 
-createSecret: true
+# The service account that creates session Jobs. helm-sessions must name the
+# same account (orchestrator.serviceAccount) and this release's namespace
+# (orchestrator.namespace).
+serviceAccount:
+  name: arbetern
+  annotations:
+    # IAM role with access to the state bucket (and to whatever the AWS tools read).
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/arbetern
 
 env:
+  PORT: "8080"
+  APP_URL: "https://ai.example.com"
   UI_HEADER: "arbetern"
-  APP_URL: "https://your-app-url.example.com"
-  GENERAL_MODEL: "gpt-4o"
-  # CODE_MODEL: "gpt-4o"  # Separate model for code tasks (search, file edits, PRs). Defaults to GENERAL_MODEL.
-  # LIGHT_MODEL: ""  # Cheaper model for quick lookups; used only when modelRouter picks the light tier. Defaults to GENERAL_MODEL.
-  # HEAVY_MODEL: ""  # Stronger model for multi-system investigations; used only when modelRouter picks the heavy tier. Defaults to GENERAL_MODEL.
-  # With secretValues.anthropic-api-key, Bedrock or Azure Foundry, the model settings above can be labels: GENERAL_MODEL "sonnet", LIGHT_MODEL "haiku", HEAVY_MODEL "opus" (also "fable").
-  # BEDROCK_REGION: "us-east-1"  # Selects AWS Bedrock as the LLM backend (takes precedence over Azure/GitHub; an Anthropic API key takes precedence over it). With it set, GENERAL_MODEL is a label or a Bedrock model/inference-profile ID, e.g. "us.anthropic.claude-opus-5". Credentials resolve via the AWS chain (IRSA / env / profile).
-  # UI_ALLOWED_CIDRS: "0.0.0.0/0"
-  # TRUSTED_PROXY_CIDRS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"  # Peers whose X-Auth-Request-Email and X-Forwarded-For headers are believed. REQUIRED when an auth proxy is in front: without it any caller that reaches the pod can claim any identity and pass every allow-list. Set it to the address range the proxy connects from (in-cluster proxies use the pod network).
-  # MCP_ALLOWED_ENV: "SOME_TOKEN,OTHER_TOKEN"  # Extra env vars an MCP connector header may expand via ${NAME}. MCP_* is always allowed; nothing else is, so a connector cannot exfiltrate platform credentials.
-  # MCP_ADMIN_TEAMS / MCP_ADMIN_EMAILS: who may add, change, test or delete MCP connectors. Both empty = any console user.
-  # BACKEND_VIEW_TEAMS / BACKEND_VIEW_EMAILS: who may open the read-only backend state view (/api/backend). Both empty disables the view entirely.
-  # AGENTS_DIR: "agents"  # Directory holding the per-agent config.yaml / prompts.yaml. Defaults to ./agents.
-  # AZURE_BILLING_ACCOUNT_ID: ""  # Azure billing account scope for cost queries; falls back to the subscription scope when unset.
-  # WORKFLOW_RUN_HISTORY: "20"  # How many past runs each workflow keeps in its history.
-  # AWS_REGION: "us-east-1"   # Cost Explorer SigV4 signing region. CE is global; us-east-1 is the canonical choice.
-  # The read-only Athena tools need no settings — each call names its own region, workgroup, catalog and database. See docs/AWS.md for the IAM permissions.
+  # UI_ALLOWED_CIDRS: "10.0.0.0/8"
+  # AWS_REGION: "us-east-1"
+  # BEDROCK_REGION: "us-east-1"
 
-# Headroom context-compression sidecar (optional — cuts LLM token usage).
-# When enabled, arbetern compresses each conversation via the in-pod headroom
-# /v1/compress endpoint before calling the model — works with any backend
-# (GitHub Models, Azure OpenAI, Azure Foundry/Claude, AWS Bedrock). See docs/HEADROOM.md.
-# headroom:
-#   enabled: true
-#   # Raise if large contexts trip the compress timeout (default 90s).
-#   # compressTimeout: "3m"
-#   # resources:
-#   #   requests: { cpu: 250m, memory: 1Gi }
-#   #   limits:   { cpu: "2",  memory: 4Gi }
+# Where session pods run. These must agree with the helm-sessions release.
+sessions:
+  namespace: arbetern-sessions
+  jobTemplates:
+    configMap: arbetern-sessions-job-templates   # "<helm-sessions release name>-job-templates"
+  gateway:
+    port: 8081
+  # Limits; empty keeps the default.
+  # idleTimeout: "30m"
+  # maxLifetime: "8h"
+  # startDeadline: "2m"
+  # startGrace: "8m"
+  # maxOpen: "40"
+  # maxPerPerson: "4"
+  # maxSteps: "200"
+  # maxTokens: "60000000"
 
-# Model router sidecar (optional — a local Qwen3-4B on llama.cpp picks the model
-# each Slack / chat turn starts on: env.LIGHT_MODEL, GENERAL_MODEL, CODE_MODEL or
-# env.HEAVY_MODEL, and drops thread replies that only say thanks). Fails open to
-# keyword routing. Downloads the 2.5 GB model from Docker Hub (ai/qwen3) on every pod
-# start. See docs/MODEL_ROUTER.md.
-# modelRouter:
-#   enabled: true
-#   # timeout: "5s"
-#   # skipAcknowledgements: true
-#   # resources:
-#   #   requests: { cpu: "4", memory: 4Gi }
-#   #   limits:   { cpu: "4", memory: 5Gi }
-#   # threads: 4   # match resources.limits.cpu
+# The planner (helm-planner). Leave url empty to run without one.
+planner:
+  url: "http://arbetern-planner.arbetern.svc:9931"
+  # model: "planner"
+  # slots: "2"
+  # narrowTools: false
 
-# Console "Backend" page (state bucket and vector index, read-only). Closed
-# until a Slack user group or an email / domain is listed.
-backendView:
-  teams: []              # e.g. ["S0123456789"]
-  emails: []             # e.g. ["ops@example.com", "example.com"]
+# Model per tier: haiku, sonnet, opus, fable, or an Anthropic model ID.
+# models:
+#   fast: "haiku"
+#   general: "sonnet"
+#   code: "sonnet"
+#   heavy: "opus"
 
-secretValues:
-  # GitHub App (recommended): GitHub shows the App's bot account on everything arbetern does.
-  # See docs/GITHUB_APP.md.
-  github-app-id: "123456"
-  # github-app-installation-id: "12345678"  # only when the App is installed on more than one account
-  github-app-private-key: |
-    -----BEGIN RSA PRIVATE KEY-----
-    your-github-app-private-key
-    -----END RSA PRIVATE KEY-----
-  # or on one line, base64-encoded (base64 -i arbetern.<date>.private-key.pem):
-  # github-app-private-key: "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQo..."
-  # Personal access token instead of an App, or for the GitHub Models LLM backend (docs/GITHUB_PAT.md)
-  # github-token: "ghp_your_github_token"
-  slack-bot-token: "xoxb-your-slack-bot-token"
-  slack-signing-secret: "your-slack-signing-secret"
-  # Anthropic API (optional — takes precedence over Bedrock, Azure OpenAI and GitHub Models)
-  # anthropic-api-key: "your-anthropic-api-key"
-  # Azure OpenAI (optional — omit to use GitHub Models)
-  # azure-openai-endpoint: "https://your-endpoint.openai.azure.com/"
-  # azure-api-key: "your-azure-api-key"
-  # Jira (optional)
-  # jira-url: "https://yourorg.atlassian.net/"
-  # jira-email: "your-service-account@yourorg.atlassian.net"
-  # jira-api-token: "your-jira-api-token"
-  # jira-project: "PROJ"
-  # Jira OAuth (alternative to email+token)
-  # jira-client-id: "your-jira-client-id"
-  # jira-client-secret: "your-jira-client-secret"
-  # NVD CVE API (optional — enables real-time CVE lookups for goldsai)
-  # nvd-api-key: "your-nvd-api-key"
-  # Salesforce (optional — enables SOQL queries for the CS agent, Pulse)
-  # sf-consumer-key: "your-sf-consumer-key"
-  # sf-consumer-secret: "your-sf-consumer-secret"
-  # sf-login-url: "https://login.salesforce.com"  # use https://test.salesforce.com for sandboxes
-  # Chorus / ZoomInfo (optional — enables call intelligence and deal momentum for Pulse)
-  # chorus-api-token: "your-chorus-api-token"  # Chorus → Personal Settings → API Token
-  # chorus-base-url: "https://chorus.ai"        # override for on-prem / custom endpoint
-  # Datadog (optional — enables log search, monitors, infrastructure, and dashboards)
-  # Configure US, EU, or both. The site is inferred from user prompts and URLs.
-  # dd-api-key-us: "your-dd-api-key-us"   # Datadog US (datadoghq.com) → Organization Settings → API Keys
-  # dd-app-key-us: "your-dd-app-key-us"   # Datadog US → Organization Settings → Application Keys
-  # dd-api-key-eu: "your-dd-api-key-eu"   # Datadog EU (datadoghq.eu) → Organization Settings → API Keys
-  # dd-app-key-eu: "your-dd-app-key-eu"   # Datadog EU → Organization Settings → Application Keys
-  # AWS Cost Explorer (optional — enables aws_get_cost_and_usage / aws_get_cost_forecast /
-  # aws_list_dimension_values, and the read-only aws_athena_* query tools).
-  # Preferred auth on EKS is IRSA — annotate the service account instead of setting static keys:
-  #   serviceAccount:
-  #     annotations:
-  #       eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/arbetern-cost-explorer
-  # The IAM role needs ce:GetCostAndUsage, ce:GetCostForecast, ce:GetDimensionValues.
-  # Each CE API call costs $0.01 — keep an eye on workflow intervals.
-  # Static credentials are a fallback for non-EKS clusters:
-  # aws-access-key-id: "AKIA..."
-  # aws-secret-access-key: "your-aws-secret-access-key"
-  # aws-session-token: ""  # only needed for STS temporary credentials
-  # Azure Cost Management (optional — enables azure_get_cost_and_usage / azure_get_cost_forecast / azure_list_dimension_values).
-  # For Enterprise Agreement tenants: grant the SP "Enterprise Reader" on the EA billing account and set azure-billing-account-id.
-  # For PAYG / MCA / CSP: grant the SP "Cost Management Reader" at the tenant root management group (leave azure-management-group-id empty).
-  # azure-tenant-id: "00000000-0000-0000-0000-000000000000"
-  # azure-client-id: "00000000-0000-0000-0000-000000000000"
-  # azure-client-secret: "your-azure-client-secret"
-  # azure-billing-account-id: ""     # EA enrollment number (preferred for EA tenants)
-  # azure-management-group-id: ""    # MG scope (preferred for non-EA tenants); defaults to tenant root MG
-  # Databricks SQL warehouse (optional — enables the read-only databricks_query tool for the ovad, pulse and hermes agents).
-  # OAuth M2M: create a workspace service principal + OAuth secret, grant it CAN USE on the warehouse and
-  # SELECT on the catalogs/schemas you want queryable. All four keys are required. See docs/DATABRICKS.md.
-  # Tip: prefer mounting these under customCredentials.<agent> below so only those agents get them.
-  # databricks-host: "https://dbc-1234abcd-5678.cloud.databricks.com"
-  # databricks-client-id: "00000000-0000-0000-0000-000000000000"
-  # databricks-client-secret: "your-databricks-oauth-secret"
-  # databricks-warehouse-id: "1234567890abcdef"
-  # Optional — extra workspaces a single query may target via databricks_query's host/warehouse_id
-  # arguments (comma-separated). Needed only for reports that span several regional workspaces.
-  # databricks-allowed-hosts: "https://dbc-eu-1234.cloud.databricks.com,https://dbc-us-5678.cloud.databricks.com"
-  # ClickHouse Cloud (optional — enables the read-only clickhouse_usage_cost tool for the ovad and hermes agents).
-  # HTTP Basic auth: create an API key (key ID + secret) in the ClickHouse Cloud console and note your
-  # organization ID. All three keys are required. See docs/CLICKHOUSE.md.
-  # Tip: prefer mounting these under customCredentials.<agent> below so only those agents get them.
-  # clickhouse-key-id: "your-clickhouse-key-id"
-  # clickhouse-key-secret: "your-clickhouse-key-secret"
-  # clickhouse-organization-id: "00000000-0000-0000-0000-000000000000"
-  # ClickHouse SQL query interface (optional — enables the read-only clickhouse_query tool for ovad and hermes).
-  # Point at a service's HTTPS endpoint and authenticate with a database user that has ONLY SELECT/SHOW.
-  # clickhouse-query-endpoint: "https://abc123.us-east-1.aws.clickhouse.cloud:8443"
-  # clickhouse-query-user: "readonly"
-  # clickhouse-query-password: "REPLACE_ME"
-  # Freshworks suite (optional — enables Freshdesk / Freshchat / CRM tools for the pulse and seihin agents).
-  # Freshchat and CRM are read-only; Freshdesk also writes private notes and tags, so its API key needs an
-  # agent role that may edit tickets (a read-only key leaves the writes failing with HTTP 403).
-  # Each product is configured independently; set only the ones you use. The domains are non-secret;
-  # the API keys/tokens are. All keys are gated to pulse and seihin in code — prefer mounting them under
-  # customCredentials.pulse (and customCredentials.seihin) below so the material never reaches other agents. See docs/FRESHWORKS.md.
-  # freshdesk-domain: "acme.freshdesk.com"                      # Freshdesk host
-  # freshdesk-api-key: "your-freshdesk-api-key"                 # Profile settings → Your API Key
-  # freshchat-url: "https://acme-1a2b3c.freshchat.com/v2"       # API base — must include /v2
-  # freshchat-api-token: "your-freshchat-api-token"             # Admin → API Tokens (Bearer JWT)
-  # freshworks-crm-domain: "acme.myfreshworks.com"              # Freshworks CRM host
-  # freshworks-crm-api-key: "your-freshworks-crm-api-key"       # Settings → API Settings
-  # Document360 (optional — enables the read-only document360_list_workspaces / document360_search /
-  # document360_list_categories / document360_list_articles / document360_get_article tools for the
-  # pulse agent only).
-  # Auth is a scoped API key (Settings → Knowledge base portal → API keys). Create it with a read-only
-  # content role and scope it to the workspaces the agent may read; the connector only ever issues GETs.
-  # Only the key is required — the project is discovered when the key sees exactly one. Prefer mounting
-  # it under customCredentials.pulse below so the key never reaches other agents. See docs/DOCUMENT360.md.
-  # document360-api-key: "your-document360-api-key"              # the d360_sk_ secret shown once on creation
-  # document360-project-id: "00000000-0000-0000-0000-000000000000"   # optional: only when the key sees several projects
-  # document360-region: "eu"                                          # optional: eu (default), us or ca
-  # Grafana (optional — enables the read-only grafana_* dashboard, panel-query, annotation and
-  # ClickHouse logs / metrics / traces / SQL tools for the ovad, pulse, seihin and hermes agents).
-  # Auth is a service-account token (Administration → Users and access → Service accounts). The
-  # Viewer role covers every tool; the connector never writes. See docs/GRAFANA.md.
-  # grafana-url: "https://acme.grafana.net"
-  # grafana-service-account-token: "glsa_REPLACE_ME"
-  # Google Drive / Sheets (optional — enables drive_list_folders / drive_find_file /
-  # drive_read_file / sheets_get_spreadsheet_info / sheets_read_range / sheets_append_row
-  # for the pulse agent only).
-  # Auth is a Google service-account key. arbetern runs headless, so there is no interactive
-  # OAuth flow — the JWT-bearer grant is used and there is NO domain-wide delegation: the
-  # account acts as itself.
-  # Access is granted by SHARING, not by config: share a Drive folder with the service
-  # account's email address (Editor to allow appends, Viewer for read-only) and the
-  # connector discovers it on its own. Share several and it works across all of them; share
-  # exactly one and the agent uses it without ever asking which folder to use.
-  # These folders typically hold commercial and customer data, so prefer mounting the key
-  # under customCredentials.pulse below rather than globally. See docs/GOOGLE.md.
-  # google-credentials-json: "PASTE_BASE64_OF_SERVICE_ACCOUNT_KEY_JSON"   # base64 -w0 < key.json
-  # Optional — confine the connector to specific folders even when the service account can
-  # see more. Comma-separated folder IDs from each folder's URL. Leave unset to use all.
-  # google-drive-folder-ids: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456,1ZyXwVu9876543210"
-  # Optional; defaults to spreadsheets + drive.readonly. Adding
-  # https://www.googleapis.com/auth/drive also enables drive_copy_file, which provisions a
-  # sheet by copying a template — without it that tool is not offered to the agent at all.
-  # google-scopes: ""
+# The only people who may edit the access policy. Without an entry nobody can.
+access:
+  admins:
+    - group:S0123456789
+    - email:admin@example.com
 
-# ingress:
-#   enabled: true
-#   className: nginx
-#   annotations: {}
-#   hosts:
-#     - host: arbetern.example.com
-#       paths:
-#         - path: /
-#           pathType: Prefix
+# Console sign-in. The auth proxy below runs as pods, so the trusted range is
+# the cluster's pod network.
+console:
+  trustedProxyCIDRs:
+    - 10.0.0.0/8
 
-# OAuth2 SSO in front of the UI (oauth2-proxy subchart, disabled by default).
-# When enabled, the ingress is auto-rewired to the proxy so /ui/ and /api/
-# require login; Slack webhooks and /healthz stay public. Register
-# https://<your-host>/oauth2/callback as a redirect URI in your OAuth provider.
-# oauth2-proxy:
-#   enabled: true
-#   config:
-#     clientID: "your-oauth-client-id"
-#     clientSecret: "your-oauth-client-secret"
-#     cookieSecret: "your-cookie-secret"  # openssl rand -base64 32 | tr -- '+/' '-_'
-
-# Per-agent config overrides — override agent config.yaml settings at deploy
-# time (without rebuilding the image). The override is a full config file, so
-# only the keys you set take effect; everything else falls through to the
-# baked-in config.yaml, and any field added to the agent config in the future is
-# overridable here automatically. Supported fields today: name, allowed_teams,
-# allowed_emails, chat_enabled.
-#   - chat_enabled: turn on the centralized UI chat for an agent.
-#   - allowed_teams: restrict the agent to the listed Slack user group IDs
-#     (deploy-time RBAC); only members of those groups can use the agent. Also
-#     the fallback layer for UI chat access (see below).
-#   - allowed_emails: restrict the agent's UI chat. Access is evaluated in two
-#     layers: (1) allowed_emails (primary) matched against the email
-#     oauth2-proxy injects — exact addresses (alice@acme.com) or whole domains
-#     (acme.com); (2) allowed_teams (fallback) — the email is resolved to a
-#     Slack user and checked for team membership; (3) otherwise 403.
-#     Requires oauth2-proxy; the fallback also needs the Slack users:read.email
-#     scope.
-# Example:
-# customConfigs:
-#   ovad:
-#     chat_enabled: true
-#     shared_memory: false   # ground answers in related questions of other users
-#   pulse:
-#     chat_enabled: true
-#     allowed_teams:
-#       - S0123456789   # CS team
-#       - S0987654321   # DevOps team
-#     allowed_emails:
-#       - solutions@acme.com
-#       - acme.com
-
-# Per-agent credential overrides — keys match the kebab-case names from
-# secretValues. Each entry produces a Secret named `arbetern-<agent>-secrets`
-# (when createSecret=true) mounted at /etc/arbetern/agent-credentials/<agent>/.
-# Any key not overridden falls through to the global secretValues. Use this
-# when a single agent needs its own Salesforce app / Atlassian tenant / etc.
-# customCredentials:
-#   ovad:
-#     sf-consumer-key: "REPLACE_ME"
-#     sf-consumer-secret: "REPLACE_ME"
-#     # Databricks is gated to ovad/pulse/hermes in code, so mounting it here
-#     # keeps the credentials off every other agent. See docs/DATABRICKS.md.
-#     databricks-host: "https://dbc-1234abcd-5678.cloud.databricks.com"
-#     databricks-client-id: "00000000-0000-0000-0000-000000000000"
-#     databricks-client-secret: "REPLACE_ME"
-#     databricks-warehouse-id: "1234567890abcdef"
-#     databricks-allowed-hosts: "https://dbc-eu-1234.cloud.databricks.com,https://dbc-us-5678.cloud.databricks.com"
-#     # ClickHouse is also gated to ovad/hermes in code; mounting it here keeps
-#     # the credentials off every other agent. See docs/CLICKHOUSE.md.
-#     clickhouse-key-id: "REPLACE_ME"
-#     clickhouse-key-secret: "REPLACE_ME"
-#     clickhouse-organization-id: "00000000-0000-0000-0000-000000000000"
-#     clickhouse-query-endpoint: "https://abc123.us-east-1.aws.clickhouse.cloud:8443"
-#     clickhouse-query-user: "readonly"
-#     clickhouse-query-password: "REPLACE_ME"
-#   pulse:
-#     chorus-api-token: "REPLACE_ME"
-#     # Freshworks is gated to pulse and seihin in code; mounting it here keeps
-#     # the credentials off every other agent. Domains are non-secret. Set only
-#     # the products you use. See docs/FRESHWORKS.md.
-#     freshdesk-domain: "acme.freshdesk.com"
-#     freshdesk-api-key: "REPLACE_ME"
-#     freshchat-url: "https://acme-1a2b3c.freshchat.com/v2"
-#     freshchat-api-token: "REPLACE_ME"
-#     freshworks-crm-domain: "acme.myfreshworks.com"
-#     freshworks-crm-api-key: "REPLACE_ME"
-#     # Document360 is gated to pulse in code; mounting it here keeps the key
-#     # off every other agent. Read-only. See docs/DOCUMENT360.md.
-#     document360-api-key: "REPLACE_ME"
-#     # document360-project-id: "00000000-0000-0000-0000-000000000000"   # optional
-#     # document360-region: "eu"                                          # optional: eu, us or ca
-#     # Google Drive / Sheets is gated to pulse in code; mounting it here keeps
-#     # the credentials off every other agent, which matters because the shared
-#     # folders hold commercial and customer data. Only the key is needed — the
-#     # connector discovers whichever folders are shared with the service
-#     # account. See docs/GOOGLE.md.
-#     google-credentials-json: "REPLACE_ME"   # base64 -w0 < service-account-key.json
-#     # google-drive-folder-ids: "1AbCd...,1ZyXw..."   # optional: confine pulse to these folders
-
-# State backend (required). Every stateful feature lives in this S3 bucket;
-# grant the pod's IAM role the policy in docs/AWS.md. See docs/STATE.md.
 state:
   s3:
-    arn: "arn:aws:s3:::your-arbetern-state-bucket/prod"
-  # Optional: semantic per-user context. Create a vector bucket + index (cosine,
-  # 1024 dims for Titan v2) and grant s3vectors:* on it plus bedrock:InvokeModel.
+    arn: arn:aws:s3:::acme-arbetern-state/prod
+  # Optional semantic memory.
   # vectors:
-  #   indexArn: "arn:aws:s3vectors:eu-central-1:123456789012:bucket/your-vectors/index/user-context"
-  #   embeddingModel: "amazon.titan-embed-text-v2:0"
+  #   indexArn: arn:aws:s3vectors:us-east-1:123456789012:bucket/acme-arbetern-vectors/index/memory
+  #   embeddingModel: amazon.titan-embed-text-v2:0
+  #   dimensions: "1024"
 
-# workflows:
-#   # GitOps: poll a remote GitHub repo and reconcile workflow JSON
-#   # descriptors found at <basePath>/<agent>/<id>.json into the registry on
-#   # `interval`. See docs/GITOPS.md.
-#   gitops:
-#     enabled: true
-#     # owner: "your-org"        # optional; defaults to bot's resolved owner
-#     repo: "<your-workflows-repo>"
-#     # branch: "main"           # empty == repo default branch
-#     basePath: "arbetern/workflows"
-#     interval: "5m"
-#     prune: false               # set true to delete workflows removed from git
+# Optional: workflows and dashboards from a git repository. See docs/GITOPS.md.
+workflows:
+  gitops:
+    enabled: false
+    repo: "acme-automation"
+    basePath: "arbetern/workflows"
+    interval: "5m"
+    prune: true
 
-# Projects (optional — arbetern pursues a standing goal on one GitHub repository
-# through Claude Code sessions it runs itself as sandboxed Jobs). Needs the
-# Anthropic API key and GitHub token above plus the session image built from
-# runner/Dockerfile. Nothing here renders unless enabled. See docs/PROJECTS.md.
-# projects:
-#   enabled: true
-#   adminTeams: ["S0123456789"]                     # who may create, change, run or delete projects
-#   adminEmails: ["ops@example.com", "example.com"] # both empty = nobody; everyone sees projects and transcripts
-#   sessions:
-#     # namespace:
-#     #   name: "arbetern-claude-sessions"          # default: the release namespace; name one for separate, Pod Security restricted sessions
-#     # image:                                    # default: image.repository with the tag "runner"
-#     #   tag: "runner-2.1.280"                     # or pin one tag per Claude Code version
-#     model: sonnet                                 # for projects that name no model
-#     # nodeSelector: { workload: claude-sessions }
-#     # tolerations: [{ key: dedicated, operator: Equal, value: claude-sessions, effect: NoSchedule }]
-#     # egress:
-#     #   extraCIDRs: ["10.0.0.10/32"]              # e.g. an internal package mirror, TCP 443
+dashboards:
+  gitops:
+    enabled: false
+    repo: "acme-automation"
+    basePath: "arbetern/dashboards"
+    interval: "5m"
+    prune: true
 
+# Projects need GitHub access (the App or a token below).
+projects:
+  enabled: false
+
+# The Secret. With createSecret: false, create it yourself and list here, with
+# any non-empty value, every optional key it holds, so the chart wires it.
+createSecret: true
+secretName: arbetern-secrets
+
+secretValues:
+  # Required.
+  slack-bot-token: "xoxb-REPLACE"
+  slack-app-token: "xapp-REPLACE"
+  anthropic-api-key: "sk-ant-REPLACE"
+
+  # GitHub as a GitHub App (docs/GITHUB_APP.md) ...
+  github-app-id: "123456"
+  github-app-installation-id: ""
+  github-app-private-key: |
+    -----BEGIN RSA PRIVATE KEY-----
+    REPLACE
+    -----END RSA PRIVATE KEY-----
+  # ... or with a token (docs/GITHUB_PAT.md).
+  # github-token: "ghp_REPLACE"
+
+  # Atlassian (docs/ATLASSIAN.md)
+  # atlassian-url: "https://acme.atlassian.net"
+  # atlassian-email: "bot@example.com"
+  # atlassian-api-token: "REPLACE"
+  # jira-project: "ENG"
+
+  # Datadog
+  # dd-api-key-us: "REPLACE"
+  # dd-app-key-us: "REPLACE"
+  # dd-api-key-eu: "REPLACE"
+  # dd-app-key-eu: "REPLACE"
+
+  # Salesforce (docs/SALESFORCE.md)
+  # sf-consumer-key: "REPLACE"
+  # sf-consumer-secret: "REPLACE"
+
+  # Chorus (docs/CHORUS.md)
+  # chorus-api-token: "REPLACE"
+
+  # NVD
+  # nvd-api-key: "REPLACE"
+
+  # Azure Cost Management (docs/AZURE.md)
+  # azure-tenant-id: "00000000-0000-0000-0000-000000000000"
+  # azure-client-id: "00000000-0000-0000-0000-000000000000"
+  # azure-client-secret: "REPLACE"
+  # azure-billing-account-id: "12345678"
+
+  # Databricks (docs/DATABRICKS.md)
+  # databricks-host: "https://dbc-1234abcd-5678.cloud.databricks.com"
+  # databricks-client-id: "REPLACE"
+  # databricks-client-secret: "REPLACE"
+  # databricks-warehouse-id: "REPLACE"
+
+  # ClickHouse (docs/CLICKHOUSE.md)
+  # clickhouse-key-id: "REPLACE"
+  # clickhouse-key-secret: "REPLACE"
+  # clickhouse-organization-id: "00000000-0000-0000-0000-000000000000"
+  # clickhouse-query-endpoint: "https://abc123.us-east-1.aws.clickhouse.cloud:8443"
+  # clickhouse-query-user: "arbetern_ro"
+  # clickhouse-query-password: "REPLACE"
+
+  # Freshworks (docs/FRESHWORKS.md)
+  # freshdesk-domain: "acme.freshdesk.com"
+  # freshdesk-api-key: "REPLACE"
+  # freshchat-url: "https://acme-123.freshchat.com/v2"
+  # freshchat-api-token: "REPLACE"
+  # freshworks-crm-domain: "acme.myfreshworks.com"
+  # freshworks-crm-api-key: "REPLACE"
+
+  # Document360 (docs/DOCUMENT360.md)
+  # document360-api-key: "REPLACE"
+
+  # Grafana (docs/GRAFANA.md)
+  # grafana-url: "https://acme.grafana.net"
+  # grafana-service-account-token: "glsa_REPLACE"
+
+  # Google Drive and Sheets (docs/GOOGLE.md)
+  # google-credentials-json: "REPLACE-base64-of-the-key-file"
+
+# The bundled auth proxy in front of the console. The chart's defaults already
+# send X-Auth-Request-Email to arbetern in the one form oauth2-proxy accepts
+# (alphaConfig); only the credentials and the allowed domain are set here.
+oauth2-proxy:
+  enabled: true
+  config:
+    clientID: "REPLACE.apps.googleusercontent.com"
+    clientSecret: "REPLACE"
+    cookieSecret: "REPLACE"   # openssl rand -base64 32 | tr -- '+/' '-_'
+    # configFile is one string, so it is given whole: this is the chart's
+    # block with email_domains narrowed to your own domain.
+    configFile: |-
+      email_domains = ["example.com"]
+      reverse_proxy = true
+      skip_provider_button = true
+      cookie_samesite = "lax"
+      skip_auth_routes = [
+        "^/healthz$",
+        "^/favicon\\.svg$"
+      ]
+  # The default upstream is http://arbetern:80, which is right for a release
+  # named "arbetern". For another release name, override
+  # alphaConfig.configData.upstreamConfig.upstreams with http://<fullname>:80:
+  # the release name when it contains "arbetern", "<release>-arbetern"
+  # otherwise. The render checks it.
+
+ingress:
+  enabled: true
+  className: "nginx"
+  hosts:
+    - host: ai.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: arbetern-tls
+      hosts:
+        - ai.example.com
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi

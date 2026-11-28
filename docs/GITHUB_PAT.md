@@ -2,17 +2,17 @@
 
 > arbetern's default is a **GitHub App** ([GITHUB_APP.md](GITHUB_APP.md)), so
 > GitHub shows the App's bot account on everything arbetern does instead of the
-> token owner's. Use a personal access token when you cannot register an App,
-> or for the GitHub Models LLM backend, which needs one. When an App is
-> configured as well, arbetern uses the App for GitHub and the token only for
-> GitHub Models.
+> token owner's. Use a personal access token when you cannot register an App.
+> When an App is configured as well, arbetern uses the App and ignores the
+> token.
 
 ## Overview
 
-Arbetern uses a GitHub Personal Access Token (PAT) for two purposes:
+arbetern uses the token for GitHub API and git access: reading repositories, creating branches, committing files, opening pull requests, and inspecting GitHub Actions workflow runs. Everything it does on GitHub is shown as the token's owner.
 
-1. **GitHub API access** — reading repositories, creating branches, committing files, opening pull requests, and inspecting GitHub Actions workflow runs.
-2. **LLM inference** — calling the GitHub Models API (e.g., `openai/gpt-4o`) to power the AI assistant. This is not required when using Azure OpenAI instead.
+## Access
+
+The integration id is `github`. A person reaches the read tools, and their sessions may clone and fetch, when the access policy lists them under `integrations.github.read`; the tools that change something, and pushing, need `integrations.github.write`. A service principal needs `github` in its own `read` or `write` list. See [ACCESS.md](ACCESS.md). The token's own reach is the outer bound.
 
 You can use either a **fine-grained PAT** (recommended) or a **classic PAT**.
 
@@ -88,7 +88,7 @@ Check the following scopes:
 
 ---
 
-## Step 4: Configure Arbetern
+## Step 4: Configure arbetern
 
 Set the token as the `GITHUB_TOKEN` environment variable where arbetern runs:
 
@@ -96,21 +96,21 @@ Set the token as the `GITHUB_TOKEN` environment variable where arbetern runs:
 GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-If you are using Azure OpenAI instead of GitHub Models for LLM inference, also set `AZURE_OPEN_AI_ENDPOINT` and `AZURE_API_KEY` and you can skip the GitHub Models requirement. Otherwise, `GITHUB_TOKEN` is used for both API access and LLM calls. With `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` also set, the token serves only LLM calls.
+With the Helm chart, set `secretValues.github-token`, or put the key `github-token` in the Secret you create yourself and list it in `secretValues` with any non-empty value.
 
-See the main [README](../README.md) for the full list of environment variables.
+See the [README](../README.md#settings) for every setting.
 
 ---
 
 ## Verifying the Token
 
-After setting `GITHUB_TOKEN`, start arbetern and run a simple command in Slack (using whatever slash command you configured for your agent):
+Start arbetern, mention the bot in Slack and ask it to list repositories:
 
 ```
-/ovad list repos
+@Arbetern list repos
 ```
 
-If the token is valid and has the correct permissions, the agent will return a list of repositories.
+The console's **Integrations** page shows GitHub with the auth mode **Personal Access Token**.
 
 ---
 

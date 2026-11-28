@@ -14,6 +14,7 @@ import (
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 type tickOutcome struct {
@@ -23,6 +24,7 @@ type tickOutcome struct {
 	groups         int
 	dispatched     int
 	dispatchFailed bool
+	postponed      bool
 	interrupted    bool
 	watches        []prWatch
 	rounds         []roundWant
@@ -97,8 +99,6 @@ func (r *Registry) runTick(ctx context.Context, p *Project, trigger string) *tic
 	if led, err = r.reconcileTasks(ctx, p, led, limits); err != nil {
 		out.fail("reconciling tasks: %v", err)
 		healthy = false
-	} else if len(led.Tasks) >= maxTasks {
-		r.pruneTranscripts(ctx, p.ID, led)
 	}
 	if led, err = r.syncPRs(ctx, p, led, limits, out); err != nil {
 		out.fail("syncing pull requests: %v", err)
@@ -133,16 +133,14 @@ func (r *Registry) reconcileTasks(ctx context.Context, p *Project, led *Ledger, 
 	if err != nil {
 		return led, err
 	}
-	if present, finished, ok := r.cluster.sessionJobs(ctx, p.ID); ok {
-		if led, _, err = r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.reconcileJobs(present, finished, now) }); err != nil {
-			return led, err
-		}
+	if led, err = r.reconcileSessions(ctx, p, led, now); err != nil {
+		return led, err
 	}
 	var unbound []string
 	for i := range led.Tasks {
 		t := &led.Tasks[i]
-		if r.lostDispatch(t, now) {
-			r.cluster.stopTask(ctx, t.ID)
+		for _, n := range lostDispatches(t, now) {
+			r.closeDispatch(ctx, p.ID, t, n)
 		}
 		if !t.Bound {
 			continue
@@ -150,14 +148,7 @@ func (r *Registry) reconcileTasks(ctx context.Context, p *Project, led *Ledger, 
 		if _, running := sessionFinished(t, 0); running {
 			continue
 		}
-		// The Job stops as soon as the work order failed; the binding stays until the pod has reported or the wrap-up passed.
-		if t.Status == StatusFailed {
-			r.cluster.stopSession(ctx, t.SessionID)
-		}
-		if !sessionDone(t, 0, t.ExitReason, now) {
-			continue
-		}
-		if r.deleteBinding(ctx, t.SessionID) {
+		if r.settled(ctx, t, 0, t.SessionID, t.Status == StatusFailed, now) {
 			unbound = append(unbound, t.ID)
 		}
 	}
@@ -166,7 +157,7 @@ func (r *Registry) reconcileTasks(ctx context.Context, p *Project, led *Ledger, 
 			return led, err
 		}
 	}
-	rounds := r.deleteRoundBindings(ctx, led, led.boundRoundSessions(), now)
+	rounds := r.settleRounds(ctx, led, led.boundRoundSessions(), now)
 	if len(rounds) == 0 {
 		return led, nil
 	}
@@ -174,23 +165,78 @@ func (r *Registry) reconcileTasks(ctx context.Context, p *Project, led *Ledger, 
 	return led, err
 }
 
-// lostDispatch tells whether a task, or one of its rounds, was just failed for never recording its session; its Job, if any, is then still unknown to the ledger.
-func (r *Registry) lostDispatch(t *Task, now time.Time) bool {
+func (r *Registry) reconcileSessions(ctx context.Context, p *Project, led *Ledger, now time.Time) (*Ledger, error) {
+	if r.deps.Sessions == nil {
+		return led, nil
+	}
+	type ref struct {
+		task, session string
+		n             int
+	}
+	var running []ref
+	for _, t := range led.Tasks {
+		if t.Status == StatusRunning && t.Outcome == nil && t.ExitReason == "" && t.SessionID != "" && !openingFresh(&t, now) {
+			running = append(running, ref{t.ID, t.SessionID, 0})
+		}
+		if t.Status != StatusPROpen || t.Review == nil {
+			continue
+		}
+		for _, rd := range t.Review.Rounds {
+			if rd.Status == StatusRunning && rd.Outcome == nil && rd.ExitReason == "" && rd.SessionID != "" && !roundReportFresh(&rd, now) {
+				running = append(running, ref{t.ID, rd.SessionID, rd.N})
+			}
+		}
+	}
+	for _, ref := range running {
+		s, open, known := r.sessionOpen(ctx, ref.session)
+		t := led.task(ref.task)
+		if !known || open || t == nil {
+			continue
+		}
+		end := sessionEnd{reason: exitGone}
+		if s != nil {
+			end = r.endOf(ctx, s)
+		}
+		wo := &workOrder{id: ref.session, project: p, ledger: led, task: t, roundN: ref.n}
+		if _, err := r.recordEnd(ctx, wo, end); err != nil {
+			return led, err
+		}
+		led = wo.ledger
+	}
+	return led, nil
+}
+
+func (r *Registry) settled(ctx context.Context, t *Task, round int, sessionID string, failed bool, now time.Time) bool {
+	if r.deps.Sessions == nil {
+		return true
+	}
+	_, open, known := r.sessionOpen(ctx, sessionID)
+	if !known || !open {
+		return known
+	}
+	if finished, _ := sessionFinished(t, round); failed || now.Sub(parseTime(finished)) > sessionWrapUp {
+		r.closeSession(ctx, sessionID)
+	}
+	return false
+}
+
+func lostDispatches(t *Task, now time.Time) []int {
 	recent := func(status Status, sessionID, finishedAt string) bool {
 		return status == StatusFailed && sessionID == "" && now.Sub(parseTime(finishedAt)) < sessionWrapUp
 	}
+	var lost []int
 	if recent(t.Status, t.SessionID, t.FinishedAt) {
-		return true
+		lost = append(lost, 0)
 	}
 	if t.Review == nil {
-		return false
+		return lost
 	}
 	for _, rd := range t.Review.Rounds {
 		if recent(rd.Status, rd.SessionID, rd.FinishedAt) {
-			return true
+			lost = append(lost, rd.N)
 		}
 	}
-	return false
+	return lost
 }
 
 func prCoordinates(p *Project, t *Task) (owner, repo string, number int) {
@@ -270,9 +316,7 @@ func (r *Registry) expireTasks(ctx context.Context, p *Project, led *Ledger, lim
 	now := time.Now().UTC()
 	dropped := 0
 	next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool {
-		if dropped = l.expireTasks(keep, now); dropped > 0 {
-			l.Swept = ""
-		}
+		dropped = l.expireTasks(keep, now)
 		return dropped > 0
 	})
 	if err != nil {
@@ -282,23 +326,7 @@ func (r *Registry) expireTasks(ctx context.Context, p *Project, led *Ledger, lim
 	if dropped > 0 {
 		log.Printf("[projects] %s dropped %s finished more than %s ago", p.ID, plural(dropped, "task"), plural(limits.TaskRetentionDays, "day"))
 	}
-	// A daily sweep also catches transcripts left by a failed sweep or by the task cap.
-	today := now.Format(time.DateOnly)
-	if next.Swept == today || !r.pruneTranscripts(ctx, p.ID, next) {
-		return next
-	}
-	swept, _, err := r.mergeLedger(ctx, p.ID, next, func(l *Ledger) bool {
-		if l.Swept == today {
-			return false
-		}
-		l.Swept = today
-		return true
-	})
-	if err != nil {
-		log.Printf("[projects] %s recording the transcript sweep: %v", p.ID, err)
-		return next
-	}
-	return swept
+	return next
 }
 
 func (r *Registry) closeMergedTickets(ctx context.Context, p *Project, led *Ledger) *Ledger {
@@ -487,7 +515,7 @@ func (r *Registry) dispatch(ctx context.Context, p *Project, limits Limits, out 
 	if len(out.rounds) > 0 {
 		r.dispatchRounds(ctx, p, limits, out)
 	}
-	if !newWork || out.dispatchFailed {
+	if !newWork || out.dispatchFailed || out.postponed {
 		return
 	}
 	if p.Repo.org() {
@@ -547,34 +575,36 @@ func (r *Registry) fireTask(ctx context.Context, p *Project, led *Ledger, taskID
 	if t := led.task(taskID); t != nil {
 		st, err = r.launch(ctx, p, t, 0)
 	}
-	// The Job may have started either way; its result is recorded even when the tick is being cancelled.
+	// The session may have opened either way; its result is recorded even when the tick is being cancelled.
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	now := time.Now().UTC()
 	if err != nil {
 		reason := text.Truncate(err.Error(), maxErrorChars)
-		if next, _, merr := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.failTask(taskID, []Status{StatusDispatching}, reason, now) }); merr != nil {
+		transition := func(l *Ledger) bool { return l.failTask(taskID, []Status{StatusDispatching}, reason, now) }
+		if errors.Is(err, sessions.ErrCapacity) {
+			transition = func(l *Ledger) bool { return l.postponeTask(taskID, reason, now) }
+		}
+		if next, _, merr := r.mergeLedger(pctx, p.ID, led, transition); merr != nil {
 			log.Printf("[projects] %s recording the failure of task %s: %v", p.ID, taskID, merr)
 		} else {
 			led = next
 		}
 		if ctx.Err() == nil {
-			out.dispatchFailed = true
-			out.fail("%s", reason)
+			out.noteFailedDispatch(err, reason)
 		}
 		return led, false
 	}
 	out.dispatched++
 	next, applied, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.markRunning(taskID, st, now) })
 	if err == nil && !applied {
-		// The pod checked in first and the gateway recorded the session.
+		// The pod checked in first and its first call recorded the session.
 		if t := next.task(taskID); t != nil && t.SessionID == st.SessionID {
 			applied = true
 		}
 	}
 	if err != nil || !applied {
-		r.cluster.stopSession(pctx, st.SessionID)
-		r.deleteBinding(pctx, st.SessionID)
+		r.closeSession(pctx, st.SessionID)
 		if err != nil {
 			out.fail("recording the session of task %s: %v", taskID, err)
 			return led, false
@@ -584,6 +614,16 @@ func (r *Registry) fireTask(ctx context.Context, p *Project, led *Ledger, taskID
 	}
 	log.Printf("[projects] %s dispatched task %s (session %s)", p.ID, taskID, st.SessionID)
 	return next, true
+}
+
+func (o *tickOutcome) noteFailedDispatch(err error, reason string) {
+	// Waiting for session capacity must not count towards the automatic pause.
+	if errors.Is(err, sessions.ErrCapacity) {
+		o.postponed = true
+	} else {
+		o.dispatchFailed = true
+	}
+	o.fail("%s", reason)
 }
 
 func (r *Registry) recordTick(p *Project, out *tickOutcome) {

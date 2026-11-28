@@ -11,10 +11,7 @@ import (
 
 // A breaker stops calling a dependency that is failing, so one sick endpoint
 // costs a bounded amount of wall clock instead of its full timeout on every
-// call. It matters most for the compression proxy: compression sits in front of
-// every LLM round, so a hung sidecar multiplies its timeout by the round count
-// and a single tool loop can spend its entire budget waiting for a service
-// whose result is optional.
+// call. It guards the embeddings backend, whose result is optional.
 //
 // Failures are weighted by what they cost to discover. A refused connection or
 // an error status comes back immediately, so a couple of them are tolerated; a
@@ -44,9 +41,6 @@ var (
 	breakers   = map[string]*breaker{}
 )
 
-// breakerFor returns the shared breaker for an endpoint. Clients are cloned per
-// agent and per model override but all point at the same sidecar, so the health
-// of that sidecar is tracked once rather than per clone.
 func breakerFor(key, label string) *breaker {
 	breakersMu.Lock()
 	defer breakersMu.Unlock()
@@ -121,9 +115,7 @@ func (b *breaker) fail(err error) {
 // open. Callers treat it like any other failure of that endpoint.
 var ErrDependencyDown = errors.New("dependency is unhealthy and is being skipped")
 
-// Health describes one endpoint the client has stopped trusting. It names the
-// service, never its address: this is served over the console API, and where a
-// sidecar or model actually lives is not something that response should carry.
+// Health describes one guarded endpoint by its service name, never its address, since the console API serves it.
 type Health struct {
 	Service  string `json:"service"`
 	Healthy  bool   `json:"healthy"`
@@ -131,9 +123,7 @@ type Health struct {
 	RetryIn  string `json:"retry_in,omitempty"`
 }
 
-// Dependencies reports the state of every optional endpoint the client guards,
-// so an operator can see that compression is off rather than infer it from a
-// token count that quietly stopped shrinking.
+// Dependencies reports the state of every optional endpoint a breaker guards.
 func Dependencies() []Health {
 	breakersMu.Lock()
 	all := make([]*breaker, 0, len(breakers))

@@ -12,27 +12,20 @@ import (
 	"sync"
 	"time"
 
-	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/datadog"
 	"github.com/justmike1/arbetern/github"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/ttlcache"
-	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 var (
 	errNotFound = errors.New("project not found")
 	errBusy     = errors.New("a run of this project is in progress")
 )
-
-// ToolProvider runs arbetern's integration tools for sessions.
-type ToolProvider interface {
-	Tools() []llm.Tool
-	Call(ctx context.Context, caller, name, args string) string
-}
 
 // Deps are the services a Registry works with.
 type Deps struct {
@@ -42,18 +35,15 @@ type Deps struct {
 	Skills     func(ids []string) []string
 	SkillKnown func(id string) bool // nil → skill ids are not checked against the console
 	Slack      Poster               // nil → no notifications
-	Usage      func(billing.Event)  // records the model usage of sessions
-	Tools      ToolProvider         // nil → sessions get only the work-order tools
-	Connectors ConnectorTools       // nil → projects cannot name MCP connectors
+	Connectors ConnectorLookup      // nil → projects cannot name MCP connectors
 	Tickets    TicketFiler          // nil → projects whose conventions file tickets cannot open pull requests
-	Cluster    ClusterConfig
+	Sessions   *sessions.Controller // nil → nothing is dispatched
+	Launcher   Launcher             // nil → nothing is dispatched
 }
 
-// ConnectorTools serves the MCP connectors a project names to its sessions, with arbetern's stored credentials.
-type ConnectorTools interface {
+// ConnectorLookup tells whether an MCP connector a project names exists.
+type ConnectorLookup interface {
 	Get(id string) (*mcp.Connector, bool)
-	ProjectTools(ids []string) []mcp.AgentTool
-	Call(ctx context.Context, connectorID, tool string, args json.RawMessage) (string, error)
 }
 
 type runner struct {
@@ -73,12 +63,10 @@ type projectState struct {
 
 // Registry caches the stored projects and runs their ticks.
 type Registry struct {
-	deps    Deps
-	b       *store.Backend
-	gh      *github.Client
-	cluster *cluster
-	usage   *usageMeter
-	docs    *store.Documents[Project]
+	deps Deps
+	b    *store.Backend
+	gh   *github.Client
+	docs *store.Documents[Project]
 
 	mu      sync.RWMutex
 	runners map[string]*runner
@@ -106,8 +94,6 @@ func New(deps Deps) *Registry {
 		deps:    deps,
 		b:       deps.Backend,
 		gh:      deps.GitHub,
-		cluster: newCluster(deps.Cluster),
-		usage:   newUsageMeter(deps.Usage),
 		runners: map[string]*runner{},
 		busy:    map[string]bool{},
 		gens:    map[string]uint64{},
@@ -190,9 +176,6 @@ func (r *Registry) Name(id string) (string, bool) {
 	}
 	return p.Name, true
 }
-
-// RunUsageMeter records sessions' model usage every few minutes until ctx ends, then once more.
-func (r *Registry) RunUsageMeter(ctx context.Context) { r.usage.run(ctx) }
 
 // UseQueue routes manual runs through the durable queue so they land on any replica.
 func (r *Registry) UseQueue(q *queue.Queue) {
@@ -377,12 +360,8 @@ func (r *Registry) checkConnectors(ids []string) error {
 		return invalidf("connectors: this deployment has no MCP connectors")
 	}
 	for _, id := range ids {
-		c, ok := r.deps.Connectors.Get(id)
-		switch {
-		case !ok:
+		if _, ok := r.deps.Connectors.Get(id); !ok {
 			return invalidf("connectors: %q is not an MCP connector", id)
-		case len(c.Agents) > 0:
-			return invalidf("connectors: %s is limited to some agents; a project may name only a connector open to every agent", c.Name)
 		}
 	}
 	return nil
@@ -481,6 +460,9 @@ func (r *Registry) create(ctx context.Context, draft Project, enabled bool, crea
 	if err := r.checkTickets(draft.Conventions); err != nil {
 		return nil, err
 	}
+	if err := r.checkRunAs(ctx, &draft); err != nil {
+		return nil, err
+	}
 	if r.gh == nil {
 		return nil, invalidf("GitHub is not configured in this deployment; projects need it to open pull requests")
 	}
@@ -499,6 +481,7 @@ func (r *Registry) create(ctx context.Context, draft Project, enabled bool, crea
 		Instructions: draft.Instructions,
 		Skills:       draft.Skills,
 		Connectors:   draft.Connectors,
+		RunAs:        draft.RunAs,
 		Conventions:  draft.Conventions,
 		Repo:         draft.Repo,
 		Signal:       draft.Signal,
@@ -524,6 +507,7 @@ func (r *Registry) create(ctx context.Context, draft Project, enabled bool, crea
 
 type projectPatch struct {
 	Name, Description, Goal, Instructions, Interval *string
+	RunAs                                           *string
 	Skills                                          *[]string
 	Connectors                                      *[]string
 	Repo                                            *Repo
@@ -549,6 +533,7 @@ func (pt projectPatch) applyTo(dst *Project) {
 	set(&dst.Goal, pt.Goal)
 	set(&dst.Instructions, pt.Instructions)
 	set(&dst.Interval, pt.Interval)
+	set(&dst.RunAs, pt.RunAs)
 	if pt.Skills != nil {
 		dst.Skills = *pt.Skills
 	}
@@ -595,6 +580,7 @@ func (pt projectPatch) normalized(draft *Project) projectPatch {
 		Goal:         pick(pt.Goal, draft.Goal),
 		Instructions: pick(pt.Instructions, draft.Instructions),
 		Interval:     pick(pt.Interval, draft.Interval),
+		RunAs:        pick(pt.RunAs, draft.RunAs),
 		Enabled:      pt.Enabled,
 	}
 	if pt.Skills != nil {
@@ -657,6 +643,12 @@ func (r *Registry) update(ctx context.Context, id string, pt projectPatch) (*Pro
 	}
 	if pt.Signal != nil {
 		if err := r.checkSites(draft.Signal); err != nil {
+			return nil, err
+		}
+	}
+	// Pausing must stay possible when the principal the project runs as is gone.
+	if pt.Enabled == nil || *pt.Enabled {
+		if err := r.checkRunAs(ctx, &draft); err != nil {
 			return nil, err
 		}
 	}
@@ -747,7 +739,7 @@ func (r *Registry) remove(id string) error {
 		}
 		return fmt.Errorf("reading project %s: %w", id, err)
 	}
-	// A tick of the project, on this replica or behind the lease on another, must not start a Job for a project that is going away.
+	// A tick of the project, on this replica or behind the lease on another, must not open a session for a project that is going away.
 	if !r.tryBusy(id) {
 		return errBusy
 	}
@@ -776,29 +768,26 @@ func (r *Registry) remove(id string) error {
 	if lerr != nil {
 		log.Printf("[projects] reading the ledger of %s before deleting its sessions: %v", id, lerr)
 	} else {
-		for _, t := range led.Tasks {
-			if t.Bound || !isTerminal(t.Status) {
-				r.deleteBinding(ctx, t.SessionID)
-			}
-			if t.Review == nil {
-				continue
-			}
-			for _, rd := range t.Review.Rounds {
-				if rd.Bound || isActive(rd.Status) {
-					r.deleteBinding(ctx, rd.SessionID)
-				}
-			}
-		}
+		r.closeSessions(ctx, id, led)
 	}
-	r.cluster.stopProject(ctx, id)
 	r.deleteState(ctx, id)
-	r.deleteTranscripts(ctx, id)
 	log.Printf("[projects] deleted %s", id)
 	return nil
 }
 
 func (r *Registry) deleteState(ctx context.Context, id string) {
-	for _, obj := range []string{ledgerKey(id), memoryKey(id)} {
+	// The whole prefix goes, which includes what earlier versions kept there.
+	keys := []string{ledgerKey(id), memoryKey(id)}
+	objs, err := r.b.List(ctx, StatePrefix+id+"/")
+	if err != nil {
+		log.Printf("[projects] listing the state of %s: %v", id, err)
+	}
+	for _, o := range objs {
+		if !slices.Contains(keys, o.Key) {
+			keys = append(keys, o.Key)
+		}
+	}
+	for _, obj := range keys {
 		if err := r.b.Delete(ctx, obj, ""); err != nil {
 			log.Printf("[projects] deleting %s: %v", obj, err)
 		}
@@ -819,9 +808,39 @@ func (r *Registry) list() []*Project {
 	return out
 }
 
+type taskSession struct {
+	Round      int    `json:"round"` // 0 is the task's first session
+	SessionID  string `json:"session_id"`
+	Status     Status `json:"status"`
+	ExitReason string `json:"exit_reason,omitempty"`
+	StartedAt  string `json:"started_at,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
+}
+
+type taskView struct {
+	Task
+	Sessions []taskSession `json:"sessions"`
+}
+
+func viewTask(t Task) taskView {
+	v := taskView{Task: t, Sessions: []taskSession{}}
+	if t.SessionID != "" {
+		v.Sessions = append(v.Sessions, taskSession{SessionID: t.SessionID, Status: t.Status, ExitReason: t.ExitReason, StartedAt: t.DispatchedAt, FinishedAt: t.FinishedAt})
+	}
+	if t.Review == nil {
+		return v
+	}
+	for _, rd := range t.Review.Rounds {
+		if rd.SessionID != "" {
+			v.Sessions = append(v.Sessions, taskSession{Round: rd.N, SessionID: rd.SessionID, Status: rd.Status, ExitReason: rd.ExitReason, StartedAt: rd.DispatchedAt, FinishedAt: rd.FinishedAt})
+		}
+	}
+	return v
+}
+
 type projectView struct {
 	Project
-	Tasks      []Task      `json:"tasks"`
+	Tasks      []taskView  `json:"tasks"`
 	Backlog    []Candidate `json:"backlog"`
 	Memory     []Note      `json:"memory"`
 	StateError string      `json:"state_error,omitempty"`
@@ -837,14 +856,16 @@ func (r *Registry) view(id string) (*projectView, bool) {
 		}
 		return nil, false
 	}
-	v := &projectView{Project: *p, Tasks: []Task{}, Backlog: []Candidate{}, Memory: []Note{}}
+	v := &projectView{Project: *p, Tasks: []taskView{}, Backlog: []Candidate{}, Memory: []Note{}}
 	st, err := r.state(ctx, id)
 	if err != nil {
 		log.Printf("[projects] reading the state of %s: %v", id, err)
 		v.StateError = "The tasks, backlog and memory could not be read; try again shortly."
 		return v, true
 	}
-	v.Tasks = append(v.Tasks, st.ledger.Tasks...)
+	for _, t := range st.ledger.Tasks {
+		v.Tasks = append(v.Tasks, viewTask(t))
+	}
 	v.Backlog = st.ledger.backlog(p.signalKey(), p.Limits.effective(), time.Now().UTC(), backlogViewSize)
 	v.Memory = append(v.Memory, st.memory.Notes...)
 	return v, true
@@ -950,35 +971,6 @@ func (r *Registry) addAdminNote(ctx context.Context, id string, n Note) error {
 func (r *Registry) removeNote(ctx context.Context, id, noteID string) (bool, error) {
 	_, removed, err := r.mergeMemory(ctx, id, func(m *Memory) bool { return m.remove(noteID) })
 	return removed, err
-}
-
-func (r *Registry) writeBinding(ctx context.Context, sessionID string, b binding) error {
-	if !sessionKeyRe.MatchString(sessionID) {
-		return errors.New("the session id cannot be used as a binding key")
-	}
-	_, err := store.PutJSON(ctx, r.b, bindingKey(sessionID), b, store.Condition{IfNoneMatch: true})
-	if !errors.Is(err, store.ErrConflict) {
-		return err
-	}
-	cur, _, gerr := store.GetJSON[binding](ctx, r.b, bindingKey(sessionID))
-	if gerr != nil {
-		return gerr
-	}
-	if cur.Project != b.Project || cur.Task != b.Task || cur.Round != b.Round {
-		return errors.New("the session is already bound to another task")
-	}
-	return nil
-}
-
-func (r *Registry) deleteBinding(ctx context.Context, sessionID string) bool {
-	if !sessionKeyRe.MatchString(sessionID) {
-		return true
-	}
-	if err := r.b.Delete(ctx, bindingKey(sessionID), ""); err != nil {
-		log.Printf("[projects] deleting the binding of session %s: %v", sessionID, err)
-		return false
-	}
-	return true
 }
 
 func (r *Registry) refreshStats(id string, led *Ledger) {

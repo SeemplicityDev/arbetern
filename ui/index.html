@@ -4,520 +4,112 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <title>arbetern — Agent Manager</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Archivo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <script>(function(){var d=document.documentElement;try{var t=localStorage.getItem('arbetern-theme');if(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)t='light';d.dataset.theme=t||'dark';if(localStorage.getItem('arbetern-sidebar')==='collapsed')d.dataset.sidebar='collapsed';}catch(e){d.dataset.theme='dark';}})();</script>
+  <title>arbetern</title>
+  <script type="module" src="/ui/js/theme.js"></script>
   <link rel="stylesheet" href="/ui/app.css" />
+  <script type="module" src="/ui/js/main.js"></script>
 </head>
 <body>
 
   <header class="topbar">
     <div class="topbar-left">
-      <button class="icon-btn" id="menu-toggle" type="button" aria-label="Open navigation">
+      <button class="icon-btn" id="menu-toggle" type="button" aria-label="Open navigation" data-action="drawer-toggle">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
-      <a class="logo" href="/ui/" data-page="overview">
+      <a class="logo" href="/ui/">
         <div class="logo-icon" id="logo-icon">a</div>
         <span id="header-title">arbetern</span>
       </a>
     </div>
     <div class="topbar-right">
-      <button class="theme-toggle" id="theme-toggle" type="button" role="switch" aria-label="Toggle color theme">
+      <button class="theme-toggle" id="theme-toggle" type="button" role="switch" aria-label="Toggle color theme" data-action="theme-toggle">
         <span class="theme-toggle-knob">
           <svg class="tt-sun" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></svg>
           <svg class="tt-moon" viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </span>
       </button>
-      <div class="user-menu" id="user-menu">
-        <button class="user-btn" id="user-button" type="button" aria-haspopup="dialog" aria-expanded="false" title="Your identity">
-          <span class="user-avatar muted">?</span><span class="user-name">Signing in…</span>
-        </button>
-        <div class="user-pop" id="user-pop" role="dialog" aria-label="Your identity" hidden></div>
-      </div>
+      <a class="user-btn" id="user-button" href="/ui/context" title="Your profile">
+        <span class="user-avatar muted">?</span><span class="user-name">Signing in…</span>
+      </a>
     </div>
   </header>
 
   <div class="shell">
     <aside class="sidebar" id="sidebar">
       <nav class="sidebar-nav" aria-label="Primary">
-        <a class="nav-item" href="/ui/" data-page="overview" title="Overview">
+        <a class="nav-item" href="/ui/" data-nav="overview" title="Overview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9.5h18M9.5 21V9.5"/></svg>
           <span>Overview</span>
         </a>
+        <a class="nav-item" href="/ui/sessions" data-nav="sessions" title="Sessions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9.5L4 20V5z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
+          <span>Sessions</span>
+        </a>
+        <a class="nav-item" href="/ui/context" data-nav="profile" title="Profile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4"/></svg>
+          <span>Profile</span>
+        </a>
         <div class="nav-sep"></div>
-        <a class="nav-item" href="/ui/integrations" data-page="integrations" title="Integrations">
+        <a class="nav-item" href="/ui/integrations" data-nav="integrations" title="Integrations">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/></svg>
           <span>Integrations</span>
         </a>
-        <a class="nav-item" href="/ui/mcp" data-page="mcp" title="MCP &amp; Connectors">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><path d="M10.2 10.5 6.6 7.4M13.8 10.5l3.6-3.1M12 14.5V18"/></svg>
-          <span>MCP &amp; Connectors</span>
-        </a>
-        <div class="nav-sep"></div>
-        <a class="nav-item" href="/ui/agents" data-page="agents" title="Agents">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M8.5 20v1.5M15.5 20v1.5"/><circle cx="9" cy="14" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="14" r="1" fill="currentColor" stroke="none"/></svg>
-          <span>Agents</span>
-        </a>
-        <a class="nav-item" href="/ui/chats" data-page="chats" title="Chats">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9.5L4 20V5z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
-          <span>Chats</span>
-        </a>
-        <a class="nav-item" href="/ui/skills" data-page="skills" title="Skills">
+        <a class="nav-item" href="/ui/skills" data-nav="skills" title="Skills and instructions">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3l1.9 4.9L17.8 9.8l-4.9 1.9L11 16.6l-1.9-4.9L4.2 9.8l4.9-1.9L11 3z"/><path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/></svg>
-          <span>Skills</span>
+          <span>Skills &amp; instructions</span>
+        </a>
+        <a class="nav-item" href="/ui/mcp" data-nav="connectors" title="Connectors">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><path d="M10.2 10.5 6.6 7.4M13.8 10.5l3.6-3.1M12 14.5V18"/></svg>
+          <span>Connectors</span>
         </a>
         <div class="nav-sep"></div>
-        <a class="nav-item" href="/ui/projects" data-page="projects" title="Projects" id="nav-projects" hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg>
-          <span>Projects</span>
-        </a>
-        <a class="nav-item" href="/ui/workflows" data-page="workflows" title="Workflows">
+        <a class="nav-item" href="/ui/workflows" data-nav="workflows" title="Workflows">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.9-6.6"/><path d="M21 3v5.5h-5.5"/><path d="M12 7.5V12l3 2"/></svg>
           <span>Workflows</span>
         </a>
-        <a class="nav-item" href="/ui/dashboards" data-page="dashboards" title="Dashboards">
+        <a class="nav-item" href="/ui/dashboards" data-nav="dashboards" title="Dashboards">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-7M11 20V5M17 20v-10M3 20h18"/></svg>
           <span>Dashboards</span>
         </a>
-        <a class="nav-item" href="/ui/pulls" data-page="pulls" title="Pull requests">
+        <a class="nav-item" href="/ui/projects" data-nav="projects" title="Projects" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg>
+          <span>Projects</span>
+        </a>
+        <a class="nav-item" href="/ui/pulls" data-nav="pulls" title="Pull requests">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="19" r="2.2"/><path d="M6 7.2v9.6M18 16.8V10a3 3 0 0 0-3-3h-4"/><path d="M13.5 4.5 11 7l2.5 2.5"/></svg>
           <span>Pull requests</span>
         </a>
-        <a class="nav-item" href="/ui/tickets" data-page="tickets" title="Tickets">
+        <a class="nav-item" href="/ui/tickets" data-nav="tickets" title="Tickets">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8z"/><path d="M14 6v12"/></svg>
           <span>Tickets</span>
         </a>
         <div class="nav-sep"></div>
-        <a class="nav-item" href="/ui/changelog" data-page="changelog" title="Changelog">
+        <a class="nav-item" href="/ui/billing" data-nav="usage" title="Usage">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 18a9 9 0 1 1 17 0"/><path d="M12.6 15.6 16.5 9.4"/><circle cx="12" cy="17.2" r="1.5"/></svg>
+          <span>Usage</span>
+        </a>
+        <a class="nav-item" href="/ui/changelog" data-nav="changelog" title="Changelog">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.5"/><path d="M2.5 12h6M15.5 12h6"/></svg>
           <span>Changelog</span>
         </a>
-        <a class="nav-item" href="/ui/performance" data-page="performance" title="Performance">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 18a9 9 0 1 1 17 0"/><path d="M12.6 15.6 16.5 9.4"/><circle cx="12" cy="17.2" r="1.5"/></svg>
-          <span>Performance</span>
-        </a>
-        <a class="nav-item" href="/ui/billing" data-page="billing" title="Usage &amp; Billing">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3h13v18l-2.6-1.8L13.3 21 12 19.6 10.7 21l-2.6-1.8L5.5 21V3z"/><path d="M9 8.5h6M9 12.5h6"/></svg>
-          <span>Usage &amp; Billing</span>
-        </a>
-        <a class="nav-item" href="/ui/backend" data-page="backend" title="Backend" id="nav-backend" hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13"/><path d="M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></svg>
-          <span>Backend</span>
+        <a class="nav-item" href="/ui/access" data-nav="admin" title="Admin" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.2-7.5 9.5-4.4-1.3-7.5-4.9-7.5-9.5V6L12 3z"/><path d="M9 12l2.2 2.2L15.2 10"/></svg>
+          <span>Admin</span>
         </a>
       </nav>
-      <button class="sidebar-collapse" id="sidebar-collapse" type="button" aria-label="Collapse navigation" title="Collapse">
+      <button class="sidebar-collapse" id="sidebar-collapse" type="button" aria-label="Collapse navigation" title="Collapse" data-action="sidebar-collapse">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
         <span>Collapse</span>
       </button>
     </aside>
-    <div class="sidebar-scrim" id="sidebar-scrim"></div>
+    <div class="sidebar-scrim" id="sidebar-scrim" data-action="drawer-close"></div>
 
-    <main class="content">
-      <section class="page" data-page="overview">
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Overview</h1>
-            <p class="page-desc">Who is putting the agents to work, through which door, and how much.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" data-pills="window">
-              <button class="pill" data-days="7">7 days</button>
-              <button class="pill active" data-days="30">30 days</button>
-              <button class="pill" data-days="90">90 days</button>
-              <button class="pill" data-days="0">All time</button>
-            </div>
-          </div>
-        </div>
-        <div class="overview-grid">
-          <section class="panel panel-matrix span-8">
-            <h2>Who asks whom <small id="matrix-meta"></small></h2>
-            <div class="matrix-scroll" id="matrix"><div class="empty tall">Loading activity…</div></div>
-          </section>
-          <section class="panel panel-requests span-4">
-            <h2>Requests <small id="req-meta"></small></h2>
-            <div class="hero-num" id="ov-req">0</div>
-            <div class="hero-sub" id="ov-req-sub">No turns recorded yet</div>
-            <div class="bars" id="ov-bars"></div>
-            <div class="axis"><span id="ov-axis-from">—</span><span id="ov-axis-to">—</span></div>
-          </section>
-          <section class="panel panel-perf span-12">
-            <h2>Response time <small id="ov-perf-meta"></small><a class="h2-link" href="/ui/performance" data-page="performance">Performance</a></h2>
-            <div id="ov-perf"><div class="empty">Loading…</div></div>
-          </section>
-          <section class="panel span-4">
-            <h2>Agents <small id="ov-agents-meta"></small></h2>
-            <div id="ov-agents"></div>
-          </section>
-          <section class="panel span-4">
-            <h2>Top users <small id="ov-users-meta"></small></h2>
-            <div id="ov-users"></div>
-          </section>
-          <div class="span-4 stack">
-            <section class="panel">
-              <h2>Where requests come from</h2>
-              <div id="ov-sources"></div>
-            </section>
-            <section class="panel">
-              <h2>Thread sessions <small id="ov-sessions-meta"></small></h2>
-              <div id="ov-sessions"></div>
-            </section>
-          </div>
-          <section class="panel panel-recent span-7">
-            <h2>Recent activity <small id="ov-recent-meta"></small></h2>
-            <div class="list-scroll" id="ov-recent"></div>
-          </section>
-          <div class="span-5 stack loose">
-            <section class="panel">
-              <h2>Fleet</h2>
-              <div id="ov-fleet"></div>
-            </section>
-            <section class="panel change-hero">
-              <h2>Latest change <a class="h2-link" href="/ui/changelog" data-page="changelog">All changes</a></h2>
-              <div id="ov-change"></div>
-            </section>
-          </div>
-        </div>
-      </section>
-
-      <section class="page" data-page="integrations" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Integrations</h1>
-            <p class="page-desc">Every connector the agents can reach, with its live permission and auth state. Open one to see scopes and tools.</p>
-          </div>
-          <div class="page-actions"><span class="header-badge" id="integration-count"></span></div>
-        </div>
-        <div class="integrations-grid" id="integrations-grid">
-          <div class="empty-state" style="grid-column:1/-1;padding:30px;"><p>Loading integrations...</p></div>
-        </div>
-        <div id="integration-detail"></div>
-      </section>
-
-      <section class="page" data-page="agents" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Agents</h1>
-            <p class="page-desc">The roster. Open a card to read its prompts, or start a chat where it is enabled.</p>
-          </div>
-        </div>
-        <div class="agents-grid" id="agents-grid">
-          <div class="empty-state">
-            <div class="empty-state-icon">&#x1f916;</div>
-            <p>Loading agents...</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="page" data-page="projects" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Projects</h1>
-            <p class="page-desc">Standing goals arbetern pursues on one repository, or across an organization's repositories: it follows the errors or metric series a Datadog query finds, runs a sandboxed Claude Code session to fix each one, and tracks the pull requests that come back.</p>
-          </div>
-          <div class="page-actions">
-            <input class="search-input" id="proj-search" type="search" placeholder="Filter by name, repository or query…" autocomplete="off" aria-label="Filter projects">
-            <button class="btn-mini primary" id="proj-new-btn" type="button" hidden>New project</button>
-          </div>
-        </div>
-        <div class="chip-row" id="proj-summary"></div>
-        <p class="search-note" id="proj-note" hidden></p>
-        <div class="list-panel list-scroll" id="proj-list"><div class="empty tall">Loading projects…</div></div>
-      </section>
-
-      <section class="page" data-page="workflows" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Workflows</h1>
-            <p class="page-desc">Scheduled and event-driven runs across every agent. Open one for its run history and editor.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" id="wf-filter"></div>
-            <input class="search-input" id="wf-search" type="search" placeholder="Search workflows by meaning…" autocomplete="off" aria-label="Search workflows">
-          </div>
-        </div>
-        <div class="gitops-line" id="wf-gitops"></div>
-        <p class="search-note" id="wf-search-note" hidden></p>
-        <div class="list-panel list-scroll" id="wf-list"><div class="empty tall">Loading workflows…</div></div>
-      </section>
-
-      <section class="page" data-page="dashboards" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Dashboards</h1>
-            <p class="page-desc">Recurring data snapshots and prompt-rendered reports, refreshed on their own schedule.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" id="dash-filter"></div>
-            <input class="search-input" id="dash-search" type="search" placeholder="Search dashboards by meaning…" autocomplete="off" aria-label="Search dashboards">
-          </div>
-        </div>
-        <div class="gitops-line" id="dash-gitops"></div>
-        <p class="search-note" id="dash-search-note" hidden></p>
-        <div class="list-panel list-scroll" id="dash-list"><div class="empty tall">Loading dashboards…</div></div>
-      </section>
-
-      <section class="page" data-page="pulls" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Pull requests</h1>
-            <p class="page-desc">Open pull requests the agents authored from Slack, chat and workflow runs, and the ones projects opened. Ready-for-review ones come first, drafts last; merged or closed ones drop off.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" id="pr-filter"></div>
-            <input class="search-input" id="pr-search" type="search" placeholder="Filter by title, repo or requester…" autocomplete="off" aria-label="Filter pull requests">
-          </div>
-        </div>
-        <p class="search-note" id="pr-note" hidden></p>
-        <div class="list-panel list-scroll" id="pr-list"><div class="empty tall">Loading pull requests…</div></div>
-      </section>
-
-      <section class="page" data-page="tickets" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Tickets</h1>
-            <p class="page-desc">Unresolved Jira issues assigned to or reported by the agents' own account, most recently updated first.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" id="ticket-role"></div>
-            <div class="pills" id="ticket-filter"></div>
-            <input class="search-input" id="ticket-search" type="search" placeholder="Filter tickets…" autocomplete="off" aria-label="Filter tickets">
-          </div>
-        </div>
-        <p class="search-note" id="ticket-note" hidden></p>
-        <div class="list-panel list-scroll" id="ticket-list"><div class="empty tall">Loading tickets…</div></div>
-      </section>
-
-      <section class="page" data-page="backend" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Backend</h1>
-            <p class="page-desc">Read-only view of the state bucket, laid out as folders, and of the vector index.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" id="backend-tabs"></div>
-            <input class="search-input" id="backend-search" type="search" placeholder="Filter by key…" autocomplete="off" aria-label="Filter objects">
-          </div>
-        </div>
-        <div class="backend-summary" id="backend-summary"></div>
-        <div id="backend-body"><div class="empty tall">Loading…</div></div>
-      </section>
-
-      <section class="page" data-page="context" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Your context</h1>
-            <p class="page-desc">Everything the agents remember from your own turns, in Slack and in this console. Only you see this page.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" id="context-tabs"></div>
-            <div class="pills" id="context-agent-pills"></div>
-            <input class="search-input" id="context-search" type="search" placeholder="Filter your turns…" autocomplete="off" aria-label="Filter remembered turns" hidden>
-          </div>
-        </div>
-        <div class="chip-row" id="context-summary"></div>
-        <div id="context-body"><div class="empty tall">Loading…</div></div>
-      </section>
-
-      <section class="page" data-page="workflow" hidden><div id="wf-detail"></div></section>
-      <section class="page" data-page="dashboard" hidden><div id="dash-detail"></div></section>
-      <section class="page" data-page="project" hidden><div id="proj-detail"></div></section>
-
-      <section class="page" data-page="mcp" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">MCP &amp; Connectors</h1>
-            <p class="page-desc">Model Context Protocol servers the agents can call. Register a server, test it to discover its tools, then choose which agents may use them.</p>
-          </div>
-          <div class="page-actions"><button class="btn-mini primary" id="mcp-new-btn" type="button">Add connector</button></div>
-        </div>
-        <p class="page-note">Built-in connectors such as GitHub, Jira and Datadog are managed under <a href="/ui/integrations" data-page="integrations">Integrations</a>.</p>
-        <p class="page-note" id="mcp-readonly-note" hidden>Read-only view: adding or changing connectors is limited to the configured admin group.</p>
-        <div class="cards" id="mcp-list"><div class="empty tall">Loading connectors…</div></div>
-      </section>
-
-      <section class="page" data-page="chats" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Chats</h1>
-            <p class="page-desc">Conversations with the agents that have chat enabled. Everyone with access sees the same history.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" id="chat-agent-pills"></div>
-            <button class="btn-mini primary" id="chat-new-btn" type="button" hidden>New chat</button>
-          </div>
-        </div>
-        <div class="list-panel list-scroll" id="chat-list"><div class="empty tall">Loading conversations…</div></div>
-      </section>
-
-      <section class="page" data-page="skills" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Skills</h1>
-            <p class="page-desc">Instruction blocks the agents follow. Built-in skills ship with each agent; custom skills are written here and appended to the prompts of the agents you choose.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" id="skill-filter"></div>
-            <button class="btn-mini primary" id="skill-new-btn" type="button">New skill</button>
-          </div>
-        </div>
-        <p class="page-note" id="skills-readonly-note" hidden></p>
-        <h2 class="group-title">Custom <small id="skills-custom-meta"></small></h2>
-        <div class="cards" id="skills-custom"><div class="empty tall">Loading skills…</div></div>
-        <h2 class="group-title">Built-in <small id="skills-builtin-meta"></small></h2>
-        <div class="cards" id="skills-builtin"></div>
-      </section>
-
-      <section class="page" data-page="changelog" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Changelog</h1>
-            <p class="page-desc">The latest commits to the arbetern repository.</p>
-          </div>
-        </div>
-        <div class="changes-list" id="changes-list">
-          <div class="empty-state" style="padding:30px;"><p>Loading changes...</p></div>
-        </div>
-      </section>
-
-      <section class="page billing perf" data-page="performance" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Performance</h1>
-            <p class="page-desc">How long the agents take to answer, where that time goes, and how often a turn ends without an answer. Nothing here is tied to a person, a channel or a prompt.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" data-pills="window">
-              <button class="pill" data-days="7">7 days</button>
-              <button class="pill active" data-days="30">30 days</button>
-              <button class="pill" data-days="90">90 days</button>
-              <button class="pill" data-days="0">All time</button>
-            </div>
-          </div>
-        </div>
-
-        <section class="ledger">
-          <div class="meter">
-            <div class="eyebrow">Median response</div>
-            <div class="total" id="perf-p50">—</div>
-            <div class="sub" id="perf-sub">No turns recorded yet</div>
-            <div class="est" id="perf-runtime">Runtime loading…</div>
-          </div>
-          <div class="spark">
-            <div class="lbl">Daily p95 response time</div>
-            <div class="bars" id="perf-bars"></div>
-            <div class="axis"><span id="perf-axis-from">—</span><span id="perf-axis-to">—</span></div>
-          </div>
-        </section>
-
-        <section class="stats">
-          <div class="stat"><div class="k">Turns</div><div class="v" id="p-turns">0</div></div>
-          <div class="stat"><div class="k">p95 response</div><div class="v" id="p-p95">—</div></div>
-          <div class="stat"><div class="k">First round</div><div class="v" id="p-first">—</div></div>
-          <div class="stat"><div class="k">Answered</div><div class="v" id="p-ok">—</div></div>
-          <div class="stat"><div class="k">Time in tools</div><div class="v" id="p-tools">—</div></div>
-          <div class="stat"><div class="k">Output speed</div><div class="v" id="p-tps">—</div></div>
-        </section>
-
-        <div class="panel"><h2>Response time distribution <small id="p-hist-meta"></small></h2><div id="p-hist"></div></div>
-
-        <div class="grid2">
-          <div class="panel"><h2>By agent</h2><div id="p-agent"></div></div>
-          <div class="panel"><h2>By entry path</h2><div id="p-source"></div></div>
-        </div>
-        <div class="grid2">
-          <div class="panel"><h2>How turns end</h2><div id="p-outcome"></div></div>
-          <div class="panel"><h2>Deferred work <small>queue backlog</small></h2><div id="p-queue"></div></div>
-        </div>
-        <div class="panel"><h2>Optional services <small>skipped while unhealthy</small></h2><div id="p-deps"></div></div>
-        <div class="panel"><h2>Model backends <small>provider round-trips, retries folded in</small></h2><div id="p-model"></div></div>
-        <div class="panel"><h2>Tool calls <small id="p-tool-meta"></small></h2><div class="list-scroll" id="p-tool"></div></div>
-        <div class="panel"><h2>Slowest recent turns <small id="p-slow-meta"></small></h2><div class="list-scroll" id="p-slow"></div></div>
-
-        <div class="footer">Aggregated from recorded turns · refreshes every 30s · percentiles are interpolated from a latency histogram</div>
-      </section>
-
-      <section class="page billing" data-page="billing" hidden>
-        <div class="page-head">
-          <div>
-            <h1 class="page-title">Usage &amp; Billing</h1>
-            <p class="page-desc">Estimated LLM spend across agents, models, sources, users and workflows.</p>
-          </div>
-          <div class="page-actions">
-            <div class="pills" data-pills="window">
-              <button class="pill" data-days="7">7 days</button>
-              <button class="pill active" data-days="30">30 days</button>
-              <button class="pill" data-days="90">90 days</button>
-              <button class="pill" data-days="0">All time</button>
-            </div>
-          </div>
-        </div>
-
-        <section class="ledger">
-          <div class="meter">
-            <div class="eyebrow">Estimated spend</div>
-            <div class="total" id="total-cost">$0.00</div>
-            <div class="sub" id="total-sub">No usage recorded yet</div>
-            <div class="est" id="price-src">Pricing source loading…</div>
-          </div>
-          <div class="spark">
-            <div class="lbl">Daily spend</div>
-            <div class="bars" id="bars"></div>
-            <div class="axis"><span id="axis-from">—</span><span id="axis-to">—</span></div>
-          </div>
-        </section>
-
-        <section class="stats">
-          <div class="stat"><div class="k">Requests</div><div class="v" id="s-req">0</div></div>
-          <div class="stat"><div class="k">Tokens</div><div class="v" id="s-tok">0</div></div>
-          <div class="stat"><div class="k">Avg / request</div><div class="v" id="s-avg">$0.00</div></div>
-          <div class="stat"><div class="k">Cache hit</div><div class="v" id="s-cache">0%</div></div>
-          <div class="stat"><div class="k">Compression saved</div><div class="v" id="s-comp">0</div></div>
-        </section>
-
-        <div class="grid2">
-          <div class="panel"><h2>By agent</h2><div id="t-agent"></div></div>
-          <div class="panel"><h2>By source</h2><div id="t-source"></div></div>
-        </div>
-        <div class="grid2">
-          <div class="panel"><h2>By user <small>slack &amp; chat</small></h2><div id="t-user"></div></div>
-          <div class="panel"><h2>By workflow, dashboard or project</h2><div id="t-wf"></div></div>
-        </div>
-        <div class="panel"><h2>By model</h2><div id="t-model"></div></div>
-        <div class="panel"><h2>Recent activity <small id="recent-meta"></small></h2><div class="list-scroll" id="t-recent"></div></div>
-
-        <div class="footer">Aggregated from recorded turns · refreshes every 30s · prices are estimates</div>
-      </section>
+    <main class="content" id="view">
+      <div class="empty tall">Loading…</div>
     </main>
   </div>
 
-  <div class="modal-overlay" id="modal-overlay">
-    <div class="modal-panel" id="modal-panel">
-      <div class="modal-header">
-        <div class="modal-header-left">
-          <div class="modal-agent-avatar" id="modal-avatar"></div>
-          <div>
-            <div class="modal-title" id="modal-title"></div>
-            <div class="modal-subtitle" id="modal-subtitle"></div>
-          </div>
-        </div>
-        <button class="modal-close" id="modal-close">&times;</button>
-      </div>
-      <div class="modal-body" id="modal-body"></div>
-      <div class="modal-footer">
-        <div class="readonly-badge">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-          </svg>
-          Read-only — prompts cannot be edited from the UI
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="modal-overlay" id="form-overlay">
+  <div class="modal-overlay" id="form-overlay" data-action="form-dismiss">
     <div class="modal-panel form-panel" id="form-panel">
       <div class="modal-header">
         <div class="modal-header-left">
@@ -526,91 +118,30 @@
             <div class="modal-subtitle" id="form-subtitle"></div>
           </div>
         </div>
-        <button class="modal-close" id="form-close" type="button">&times;</button>
+        <button class="modal-close" type="button" data-action="form-close" aria-label="Close">&times;</button>
       </div>
-      <form class="modal-body form-body" id="form-body" novalidate autocomplete="off"></form>
+      <form class="modal-body form-body" id="form-body" novalidate autocomplete="off" data-action="form-save"></form>
       <div class="modal-footer form-footer">
         <div class="form-error" id="form-error"></div>
         <div class="actions">
-          <button class="btn-mini" type="button" id="form-cancel">Cancel</button>
-          <button class="btn-mini primary" type="button" id="form-save">Save</button>
+          <button class="btn-mini" type="button" data-action="form-close" id="form-cancel">Cancel</button>
+          <button class="btn-mini primary" type="button" data-action="form-save" id="form-save">Save</button>
         </div>
       </div>
     </div>
   </div>
 
-  <div class="modal-overlay" id="chat-overlay">
-    <div class="modal-panel" id="chat-panel">
-      <div class="modal-header">
-        <div class="modal-header-left">
-          <div class="modal-agent-avatar" id="chat-avatar"></div>
-          <div>
-            <div class="modal-title" id="chat-title"></div>
-            <div class="modal-subtitle" id="chat-subtitle"></div>
-          </div>
-        </div>
-        <div class="chat-header-actions">
-          <button class="chat-expand" id="chat-new" title="New chat">&#x2b;</button>
-          <button class="chat-expand" id="chat-expand" title="Open full screen">&#x2197;</button>
-          <button class="modal-close" id="chat-close">&times;</button>
-        </div>
-      </div>
-      <div class="chat-messages" id="chat-messages"></div>
-      <div class="chat-input-bar">
-        <textarea id="chat-input" class="chat-input" rows="1" placeholder="Type a message…"></textarea>
-        <button id="chat-send" class="chat-send">Send</button>
-      </div>
-      <div class="chat-disclaimer">Shared conversation — everyone with access to this agent sees this history.</div>
-    </div>
-  </div>
-
-  <div class="chat-fullscreen" id="chat-fullscreen">
-    <aside class="fs-sidebar">
-      <div class="fs-sidebar-header">
-        <span>arbetern chat</span>
-        <button class="modal-close" id="fs-back" title="Close">&times;</button>
-      </div>
-      <div class="fs-agent-switch">
-        <select id="fs-agent-select" title="Switch agent"></select>
-      </div>
-      <button class="fs-new-chat" id="fs-new-chat">&#x2b; New chat</button>
-      <div class="fs-sidebar-list" id="fs-conv-list"></div>
-    </aside>
-    <section class="fs-main">
-      <div class="modal-header">
-        <div class="modal-header-left">
-          <div class="modal-agent-avatar" id="fs-chat-avatar"></div>
-          <div>
-            <div class="modal-title" id="fs-chat-title"></div>
-            <div class="modal-subtitle" id="fs-chat-subtitle"></div>
-          </div>
-        </div>
-        <div class="chat-header-actions">
-          <button class="chat-expand" id="fs-collapse" title="Collapse to side panel">&#x2199;</button>
-        </div>
-      </div>
-      <div class="chat-messages" id="fs-chat-messages"></div>
-      <div class="chat-input-bar">
-        <textarea id="fs-chat-input" class="chat-input" rows="1" placeholder="Type a message…"></textarea>
-        <button id="fs-chat-send" class="chat-send">Send</button>
-      </div>
-      <div class="chat-disclaimer">Shared conversations — everyone with access to this agent sees this history.</div>
-    </section>
-  </div>
-
-  <div class="dialog-overlay" id="dialog-overlay">
+  <div class="dialog-overlay" id="dialog-overlay" data-action="dialog-dismiss">
     <div class="dialog" id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-message" tabindex="-1">
       <div class="dialog-title" id="dialog-title"></div>
       <div class="dialog-message" id="dialog-message"></div>
-      <input class="form-input dialog-input" id="dialog-input" type="text" autocomplete="off" spellcheck="false" hidden>
       <div class="actions dialog-actions">
-        <button class="btn-mini" type="button" id="dialog-cancel">Cancel</button>
-        <button class="btn-mini primary" type="button" id="dialog-ok">OK</button>
+        <button class="btn-mini" type="button" id="dialog-cancel" data-action="dialog-cancel">Cancel</button>
+        <button class="btn-mini primary" type="button" id="dialog-ok" data-action="dialog-ok">OK</button>
       </div>
     </div>
   </div>
 
-  <script src="/ui/detail.js"></script>
-  <script src="/ui/app.js"></script>
+  <noscript><p class="noscript">The console needs JavaScript.</p></noscript>
 </body>
 </html>

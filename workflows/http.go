@@ -12,35 +12,29 @@ import (
 	"github.com/justmike1/arbetern/internal/httpx"
 )
 
-// RegisterRoutes wires the workflow CRUD API onto the given mux. The shared
-// GET/DELETE/list plumbing lives in internal/crud; the workflow-specific verbs
-// (POST /<id>/run, PATCH/PUT for partial updates) are handled by the Custom
-// hook below.
+// RegisterRoutes mounts the workflows API; authorize gates every request that changes state or starts a run.
 //
-//	GET    /api/workflows                    → list (optional ?agent=)
-//	GET    /api/workflows/<agent>/<id>       → get
-//	PATCH  /api/workflows/<agent>/<id>       → partial update
-//	DELETE /api/workflows/<agent>/<id>       → delete
-//	POST   /api/workflows/<agent>/<id>/run   → run now (returns 202)
-//
-// State-changing verbs additionally require the caller to pass the owning
-// agent's allow-lists, via the authorize callback supplied by main.
-func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(*http.Request, string) bool) {
+//	GET    /api/workflows                    → list (optional ?label=)
+//	GET    /api/workflows/<label>/<id>       → get
+//	PATCH  /api/workflows/<label>/<id>       → partial update
+//	DELETE /api/workflows/<label>/<id>       → delete
+//	POST   /api/workflows/<label>/<id>/run   → run now (returns 202)
+func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(req *http.Request, label, id string) bool) {
 	crud.Mount(apiMux, crud.Spec{
 		Kind:       "workflow",
 		KindPlural: "workflows",
-		Get: func(agent, id string) (any, string, bool) {
-			wf, ok := r.Get(agent, id)
+		Get: func(label, id string) (any, string, bool) {
+			wf, ok := r.Get(label, id)
 			if !ok {
 				return nil, "", false
 			}
 			return wf, wf.Source, true
 		},
-		List: func(agent string) any {
-			return r.ListSummaries(agent)
+		List: func(label string) any {
+			return r.ListSummaries(label)
 		},
-		Delete: func(agent, id string) error {
-			return r.Delete(agent, id)
+		Delete: func(label, id string) error {
+			return r.Delete(label, id)
 		},
 		Custom:    r.handleCustom,
 		Authorize: authorize,
@@ -48,38 +42,38 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(*http.Re
 }
 
 // handleCustom dispatches workflow-specific verbs. crud.Mount has already
-// validated agent/id and stripped the `/api/workflows/<agent>/<id>` prefix
+// validated label/id and stripped the `/api/workflows/<label>/<id>` prefix
 // into subpath.
-func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, agent, id string, subpath []string) bool {
-	// /<agent>/<id>/run — fire-and-forget manual trigger.
+func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label, id string, subpath []string) bool {
+	// /<label>/<id>/run — fire-and-forget manual trigger.
 	if len(subpath) == 1 && subpath[0] == "run" {
 		if req.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return true
 		}
 		// Queue the run and return 202 immediately. Workflow ticks routinely
-		// run for several minutes (LLM tool loops, GitHub API, rate-limit
+		// run for several minutes (a session's model and tool calls, rate-limit
 		// back-offs); blocking the HTTP response that long ties up the "Run
 		// now" UI button and is usually killed by intermediate proxies before
-		// the tick completes. The caller polls GET /api/workflows/<agent>/<id>
+		// the tick completes. The caller polls GET /api/workflows/<label>/<id>
 		// to see results in run history. The per-workflow busy try-lock inside runOnce still
 		// prevents concurrent runs of the same workflow.
-		if err := r.Trigger(req.Context(), agent, id, "manual:api"); err != nil {
+		if err := r.Trigger(req.Context(), label, id, "manual:api"); err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return true
 		}
 		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
 			"accepted": true,
-			"agent":    agent,
+			"label":    label,
 			"id":       id,
 			"message":  "workflow run queued; poll the workflow until the run appears in its history",
 		})
 		return true
 	}
 
-	// Bare /<agent>/<id> with PATCH/PUT — partial update.
+	// Bare /<label>/<id> with PATCH/PUT — partial update.
 	if len(subpath) == 0 && (req.Method == http.MethodPatch || req.Method == http.MethodPut) {
-		r.handleAPIUpdate(agent, id, w, req)
+		r.handleAPIUpdate(label, id, w, req)
 		return true
 	}
 	return false
@@ -92,13 +86,12 @@ const maxUpdateBytes = 256 << 10
 
 // handleAPIUpdate applies a partial edit to a workflow from the UI. Body is a
 // JSON object; only the keys actually present in the payload are treated as
-// intentional edits (mirrors update_workflow tool semantics so a missing
-// field means "unchanged" rather than "clear").
-func (r *Registry) handleAPIUpdate(agent, id string, w http.ResponseWriter, req *http.Request) {
+// intentional edits, so a missing field means "unchanged" rather than "clear".
+func (r *Registry) handleAPIUpdate(label, id string, w http.ResponseWriter, req *http.Request) {
 	req.Body = http.MaxBytesReader(w, req.Body, maxUpdateBytes)
 	// Reject UI edits to gitops-managed workflows. Toggling enabled is the
 	// only allowed mutation; everything else is reverted on the next reconcile.
-	if existing, ok := r.Get(agent, id); ok && existing.Source == "gitops" {
+	if existing, ok := r.Get(label, id); ok && existing.Source == "gitops" {
 		bodyBytes, _ := io.ReadAll(req.Body)
 		_ = req.Body.Close()
 		var peek map[string]json.RawMessage
@@ -183,9 +176,25 @@ func (r *Registry) handleAPIUpdate(agent, id string, w http.ResponseWriter, req 
 		}
 		opts.Enabled = &b
 	}
+	if v, ok := raw["run_as"]; ok {
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			http.Error(w, "'run_as' must be a string (a service name, or empty to run as the label)", http.StatusBadRequest)
+			return
+		}
+		opts.RunAs = &s
+	}
+	if v, ok := raw["skills"]; ok {
+		skills := []string{}
+		if err := json.Unmarshal(v, &skills); err != nil {
+			http.Error(w, "'skills' must be an array of skill ids", http.StatusBadRequest)
+			return
+		}
+		opts.Skills = &skills
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	updated, err := r.Update(ctx, agent, id, opts)
+	updated, err := r.Update(ctx, label, id, opts)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

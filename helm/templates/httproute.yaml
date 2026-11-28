@@ -1,6 +1,6 @@
 {{- if .Values.httpRoute.enabled -}}
 {{- $fullName := include "arbetern.fullname" . -}}
-{{- $svcPort := .Values.service.port -}}
+{{- $backend := splitList ":" (include "arbetern.console.backend" .) -}}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -31,8 +31,8 @@ spec:
       {{- toYaml . | nindent 8 }}
     {{- end }}
       backendRefs:
-        - name: {{ $fullName }}
-          port: {{ $svcPort }}
+        - name: {{ first $backend }}
+          port: {{ last $backend }}
           weight: 1
     {{- end }}
 {{- end }}

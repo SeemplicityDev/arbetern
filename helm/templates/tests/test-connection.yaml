@@ -1,15 +1,37 @@
+{{- /* Through the bundled proxy when it is on: the NetworkPolicy admits nothing else to the console port, and /healthz skips sign-in. */}}
+{{- $target := printf "%s:%d" (include "arbetern.fullname" .) (int .Values.service.port) }}
+{{- if include "arbetern.oauth2Proxy.enabled" . }}
+{{- $target = include "arbetern.oauth2Proxy.backend" . }}
+{{- end }}
 apiVersion: v1
 kind: Pod
 metadata:
   name: "{{ include "arbetern.fullname" . }}-test-connection"
+  {{- /* Not the selector labels: the Services, the NetworkPolicy and the other charts' policies select arbetern pods by them. */}}
   labels:
-    {{- include "arbetern.labels" . | nindent 4 }}
+    helm.sh/chart: {{ include "arbetern.chart" . }}
+    app.kubernetes.io/name: {{ include "arbetern.name" . }}-test
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
   annotations:
     "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation
 spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: wget
-      image: busybox
+      image: busybox:1.37
       command: ['wget']
-      args: ['{{ include "arbetern.fullname" . }}:{{ .Values.service.port }}']
+      args: ['-q', '-T', '10', '-O', '/dev/null', 'http://{{ $target }}/healthz']
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
   restartPolicy: Never

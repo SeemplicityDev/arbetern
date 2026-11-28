@@ -1,5 +1,5 @@
 // Package freshworks wraps the subset of the Freshworks suite that arbetern
-// surfaces to agents:
+// offers as tools:
 //
 //   - Freshdesk (ticketing)     — https://<domain>/api/v2
 //   - Freshchat (conversations) — https://<region>.freshchat.com/v2

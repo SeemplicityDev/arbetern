@@ -1,8 +1,8 @@
 apiVersion: v2
 name: arbetern
-description: AI-powered Slack bot for DevOps assistance using GitHub Models
+description: The arbetern server, which answers Slack mentions and console requests by running each one as a session pod
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "0.1.0"
 icon: https://raw.githubusercontent.com/justmike1/arbetern/main/assets/logo-head.png
 

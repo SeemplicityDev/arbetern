@@ -1,0 +1,214 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/justmike1/arbetern/llm"
+)
+
+// Runners a deployment can start sessions with.
+const (
+	RunnerKubernetes = "kubernetes"
+	RunnerLocal      = "local"
+)
+
+// MemoryBackend as S3_BACKEND_ARN keeps all state in process memory, for local runs only.
+const MemoryBackend = "memory"
+
+const defaultSessionTokens = 60_000_000
+
+// Runtime holds what the session runtime needs: where sessions run, the planner, the model of each tier and who administers access.
+type Runtime struct {
+	SessionsRunner        string
+	SessionsNamespace     string
+	SessionsTemplateLight string
+	SessionsTemplateCode  string
+	SessionsGatewayURL    string
+	SessionsGatewayPort   string
+	SessionsIdleTimeout   time.Duration
+	SessionsMaxLifetime   time.Duration
+	SessionsStartDeadline time.Duration
+	SessionsStartGrace    time.Duration
+	SessionsMaxOpen       int
+	SessionsMaxPerPerson  int
+	SessionsMaxSteps      int
+	SessionsMaxTokens     int64
+	SessionsLocalRoot     string
+	SessionsOpencodeBin   string
+
+	PlannerURL            string
+	PlannerModel          string
+	PlannerSlots          int
+	PlannerPlanTimeout    time.Duration
+	PlannerRewriteTimeout time.Duration
+	PlannerNarrowTools    bool
+
+	ModelFast    string
+	ModelGeneral string
+	ModelCode    string
+	ModelHeavy   string
+
+	// AnthropicBaseURL and SlackAPIURL replace the public endpoints, for a proxy in between or for local runs.
+	AnthropicBaseURL string
+	SlackAPIURL      string
+
+	// AccessAdmins are the subjects who may edit the access policy; the policy document cannot appoint them.
+	AccessAdmins []string
+}
+
+func envDuration(name string, fallback time.Duration) (time.Duration, error) {
+	s := strings.TrimSpace(os.Getenv(name))
+	if s == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid %s %q: must be a positive Go duration (e.g. 30m, 90s)", name, s)
+	}
+	return d, nil
+}
+
+func envInt(name string, fallback int64) (int64, error) {
+	s := strings.TrimSpace(os.Getenv(name))
+	if s == "" {
+		return fallback, nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid %s %q: must be a whole number, zero or more", name, s)
+	}
+	return n, nil
+}
+
+func envModel(name string, fallback llm.ModelLabel) (string, error) {
+	s := strings.TrimSpace(os.Getenv(name))
+	if s == "" {
+		s = string(fallback)
+	}
+	if !llm.KnownModel(s) {
+		return "", fmt.Errorf("invalid %s %q: use a label (haiku, sonnet, opus, fable) or an Anthropic model ID", name, s)
+	}
+	return llm.AnthropicModel(s), nil
+}
+
+func loadRuntime() (Runtime, error) {
+	r := Runtime{
+		SessionsRunner:        strings.ToLower(strings.TrimSpace(os.Getenv("SESSIONS_RUNNER"))),
+		SessionsNamespace:     strings.TrimSpace(os.Getenv("SESSIONS_NAMESPACE")),
+		SessionsTemplateLight: strings.TrimSpace(os.Getenv("SESSIONS_JOB_TEMPLATE_LIGHT")),
+		SessionsTemplateCode:  strings.TrimSpace(os.Getenv("SESSIONS_JOB_TEMPLATE_CODE")),
+		SessionsGatewayURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("SESSIONS_GATEWAY_URL")), "/"),
+		SessionsGatewayPort:   strings.TrimSpace(os.Getenv("SESSIONS_GATEWAY_PORT")),
+		SessionsLocalRoot:     strings.TrimSpace(os.Getenv("SESSIONS_LOCAL_ROOT")),
+		SessionsOpencodeBin:   strings.TrimSpace(os.Getenv("SESSIONS_OPENCODE_BIN")),
+		PlannerURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("PLANNER_URL")), "/"),
+		PlannerModel:          strings.TrimSpace(os.Getenv("PLANNER_MODEL")),
+		PlannerNarrowTools:    strings.EqualFold(strings.TrimSpace(os.Getenv("PLANNER_NARROW_TOOLS")), "true"),
+		AnthropicBaseURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL")), "/"),
+		SlackAPIURL:           strings.TrimSpace(os.Getenv("SLACK_API_URL")),
+		AccessAdmins:          splitList(os.Getenv("ACCESS_ADMINS")),
+	}
+	if r.SessionsRunner == "" {
+		r.SessionsRunner = RunnerKubernetes
+	}
+	if r.SessionsGatewayPort == "" {
+		r.SessionsGatewayPort = defaultSessionsGatewayPort
+	}
+	if r.PlannerModel == "" {
+		r.PlannerModel = "planner"
+	}
+	var err error
+	durations := []struct {
+		name     string
+		into     *time.Duration
+		fallback time.Duration
+	}{
+		{"SESSIONS_IDLE_TIMEOUT", &r.SessionsIdleTimeout, 30 * time.Minute},
+		{"SESSIONS_MAX_LIFETIME", &r.SessionsMaxLifetime, 8 * time.Hour},
+		{"SESSIONS_START_DEADLINE", &r.SessionsStartDeadline, 2 * time.Minute},
+		{"SESSIONS_START_GRACE", &r.SessionsStartGrace, 8 * time.Minute},
+		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, 45 * time.Second},
+		{"PLANNER_REWRITE_TIMEOUT", &r.PlannerRewriteTimeout, 4 * time.Second},
+	}
+	for _, d := range durations {
+		if *d.into, err = envDuration(d.name, d.fallback); err != nil {
+			return r, err
+		}
+	}
+	ints := []struct {
+		name     string
+		into     *int
+		fallback int64
+	}{
+		{"SESSIONS_MAX_OPEN", &r.SessionsMaxOpen, 40},
+		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, 4},
+		{"SESSIONS_MAX_STEPS", &r.SessionsMaxSteps, 200},
+		{"PLANNER_SLOTS", &r.PlannerSlots, 2},
+	}
+	for _, i := range ints {
+		n, err := envInt(i.name, i.fallback)
+		if err != nil {
+			return r, err
+		}
+		*i.into = int(n)
+	}
+	if r.SessionsMaxTokens, err = envInt("SESSIONS_MAX_TOKENS", defaultSessionTokens); err != nil {
+		return r, err
+	}
+	models := []struct {
+		name     string
+		into     *string
+		fallback llm.ModelLabel
+	}{
+		{"MODEL_FAST", &r.ModelFast, llm.ModelHaiku},
+		{"MODEL_GENERAL", &r.ModelGeneral, llm.ModelSonnet},
+		{"MODEL_CODE", &r.ModelCode, llm.ModelSonnet},
+		{"MODEL_HEAVY", &r.ModelHeavy, llm.ModelOpus},
+	}
+	for _, m := range models {
+		if *m.into, err = envModel(m.name, m.fallback); err != nil {
+			return r, err
+		}
+	}
+	return r, nil
+}
+
+func (c *Config) validateRuntime() error {
+	r := c.Runtime
+	port, err := strconv.Atoi(r.SessionsGatewayPort)
+	switch {
+	case c.AnthropicAPIKey == "":
+		return fmt.Errorf("ANTHROPIC_API_KEY is required: the session gateway adds it to every model call")
+	case c.SlackAppToken == "":
+		return fmt.Errorf("SLACK_APP_TOKEN is required: mentions and replies arrive over Socket Mode")
+	case err != nil || port < 1 || port > 65535:
+		return fmt.Errorf("invalid SESSIONS_GATEWAY_PORT %q: must be a port number from 1 to 65535", r.SessionsGatewayPort)
+	case r.SessionsGatewayPort == strings.TrimSpace(c.Port):
+		return fmt.Errorf("SESSIONS_GATEWAY_PORT %s must differ from PORT", r.SessionsGatewayPort)
+	}
+	for name, u := range map[string]string{"PLANNER_URL": r.PlannerURL, "ANTHROPIC_BASE_URL": r.AnthropicBaseURL, "SLACK_API_URL": r.SlackAPIURL} {
+		if u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			return fmt.Errorf("invalid %s %q: must be an http(s) URL", name, u)
+		}
+	}
+	switch r.SessionsRunner {
+	case RunnerKubernetes:
+		if r.SessionsNamespace == "" || r.SessionsTemplateLight == "" || r.SessionsGatewayURL == "" {
+			return fmt.Errorf("SESSIONS_RUNNER=kubernetes needs SESSIONS_NAMESPACE, SESSIONS_JOB_TEMPLATE_LIGHT and SESSIONS_GATEWAY_URL")
+		}
+		if !strings.HasPrefix(r.SessionsGatewayURL, "http://") && !strings.HasPrefix(r.SessionsGatewayURL, "https://") {
+			return fmt.Errorf("invalid SESSIONS_GATEWAY_URL %q: must be an http(s) URL", r.SessionsGatewayURL)
+		}
+	case RunnerLocal:
+		if r.SessionsLocalRoot == "" {
+			return fmt.Errorf("SESSIONS_RUNNER=local needs SESSIONS_LOCAL_ROOT, a directory for the sessions' files")
+		}
+	default:
+		return fmt.Errorf("invalid SESSIONS_RUNNER %q: must be kubernetes or local", r.SessionsRunner)
+	}
+	return nil
+}

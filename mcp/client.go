@@ -171,6 +171,7 @@ func (c *Client) ListTools(ctx context.Context) ([]ToolInfo, error) {
 				Name        string          `json:"name"`
 				Description string          `json:"description"`
 				InputSchema json.RawMessage `json:"inputSchema"`
+				Annotations json.RawMessage `json:"annotations"`
 			} `json:"tools"`
 			NextCursor string `json:"nextCursor"`
 		}
@@ -181,7 +182,12 @@ func (c *Client) ListTools(ctx context.Context) ([]ToolInfo, error) {
 			if strings.TrimSpace(t.Name) == "" {
 				continue
 			}
-			out = append(out, ToolInfo{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+			// Annotations that do not decode leave the tool a write, the cautious reading.
+			var hints struct {
+				ReadOnlyHint bool `json:"readOnlyHint"`
+			}
+			_ = json.Unmarshal(t.Annotations, &hints)
+			out = append(out, ToolInfo{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, ReadOnly: hints.ReadOnlyHint})
 		}
 		if res.NextCursor == "" || res.NextCursor == cursor {
 			break

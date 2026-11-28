@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net/http"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,23 +17,19 @@ import (
 )
 
 const (
-	githubEmbeddingsURL       = "https://models.github.ai/inference/embeddings"
-	azureEmbeddingsAPIVersion = "2024-10-21"
-	embeddingRequestTimeout   = 60 * time.Second
-	maxEmbeddingInputChars    = 24000
+	embeddingRequestTimeout = 60 * time.Second
+	maxEmbeddingInputChars  = 24000
+	maxResponseBody         = 10 << 20
+	baseRetryDelay          = 2 * time.Second
+	maxRetryDelay           = 60 * time.Second
 )
 
-// Embedder produces text embeddings through Bedrock (Amazon Titan), Azure
-// OpenAI or GitHub Models, selected at construction.
+// Embedder produces text embeddings with an Amazon Titan model on Bedrock.
 type Embedder struct {
 	model      string
 	dims       int
 	httpClient *http.Client
-
-	bedrock       *bedrockConfig
-	azureEndpoint string
-	azureAPIKey   string
-	token         string
+	bedrock    *bedrockConfig
 }
 
 // DefaultEmbeddingDimensions is the native output size of a known embedding
@@ -42,10 +39,8 @@ func DefaultEmbeddingDimensions(model string) int {
 	switch {
 	case strings.Contains(m, "titan-embed-text-v2"):
 		return 1024
-	case strings.Contains(m, "titan-embed-text-v1"), strings.Contains(m, "ada-002"), strings.Contains(m, "text-embedding-3-small"):
+	case strings.Contains(m, "titan-embed-text-v1"):
 		return 1536
-	case strings.Contains(m, "text-embedding-3-large"):
-		return 3072
 	}
 	return 0
 }
@@ -62,33 +57,13 @@ func NewBedrockEmbedder(ctx context.Context, region, model, apiKey string, dims 
 	return &Embedder{model: model, dims: dims, httpClient: &http.Client{Timeout: embeddingRequestTimeout}, bedrock: bc}, nil
 }
 
-// NewAzureEmbedder embeds with an Azure OpenAI embeddings deployment.
-func NewAzureEmbedder(endpoint, apiKey, deployment string, dims int) *Embedder {
-	return &Embedder{
-		model:         deployment,
-		dims:          dims,
-		httpClient:    &http.Client{Timeout: embeddingRequestTimeout},
-		azureEndpoint: strings.TrimRight(endpoint, "/"),
-		azureAPIKey:   apiKey,
-	}
-}
-
-// NewGitHubEmbedder embeds with a GitHub Models embedding model.
-func NewGitHubEmbedder(token, model string, dims int) *Embedder {
-	return &Embedder{model: model, dims: dims, httpClient: &http.Client{Timeout: embeddingRequestTimeout}, token: token}
-}
-
 // Model is the embedding model or deployment name.
 func (e *Embedder) Model() string { return e.model }
 
 // Dimensions is the length of every vector Embed returns.
 func (e *Embedder) Dimensions() int { return e.dims }
 
-// Embed returns one vector per text, in order.
-// Embed vectorises texts. Like compression it is guarded by a breaker: the
-// semantic parts of a prompt are optional (retrieval falls back to recency) and
-// indexing is retried from the queue, so a backend that has started failing is
-// better skipped than waited on at the front of every turn.
+// Embed returns one vector per text, in order; a failing backend is skipped by its breaker rather than waited on.
 func (e *Embedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
@@ -105,11 +80,7 @@ func (e *Embedder) Embed(ctx context.Context, texts []string) ([][]float32, erro
 		out [][]float32
 		err error
 	)
-	if e.bedrock != nil {
-		out, err = e.embedTitan(ctx, clipped)
-	} else {
-		out, err = e.embedOpenAI(ctx, clipped)
-	}
+	out, err = e.embedTitan(ctx, clipped)
 	// A caller that gave up says nothing about the backend.
 	if err != nil && ctx.Err() == nil {
 		br.fail(err)
@@ -156,58 +127,6 @@ func (e *Embedder) embedTitan(ctx context.Context, texts []string) ([][]float32,
 	return out, nil
 }
 
-func (e *Embedder) embedOpenAI(ctx context.Context, texts []string) ([][]float32, error) {
-	body := map[string]any{"input": texts}
-	if strings.Contains(strings.ToLower(e.model), "text-embedding-3") {
-		body["dimensions"] = e.dims
-	}
-	var apiURL string
-	authorize := func(r *http.Request) error {
-		r.Header.Set("Content-Type", "application/json")
-		if e.azureEndpoint != "" {
-			r.Header.Set("api-key", e.azureAPIKey)
-		} else {
-			r.Header.Set("Authorization", "Bearer "+e.token)
-		}
-		return nil
-	}
-	if e.azureEndpoint != "" {
-		apiURL = fmt.Sprintf("%s/openai/deployments/%s/embeddings?api-version=%s", e.azureEndpoint, e.model, azureEmbeddingsAPIVersion)
-	} else {
-		apiURL = githubEmbeddingsURL
-		body["model"] = e.model
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := e.post(ctx, apiURL, payload, authorize)
-	if err != nil {
-		return nil, err
-	}
-	var parsed struct {
-		Data []struct {
-			Index     int       `json:"index"`
-			Embedding []float32 `json:"embedding"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(resp, &parsed); err != nil {
-		return nil, fmt.Errorf("decode embeddings: %w", err)
-	}
-	if len(parsed.Data) != len(texts) {
-		return nil, fmt.Errorf("model %s returned %d embeddings for %d inputs", e.model, len(parsed.Data), len(texts))
-	}
-	sort.Slice(parsed.Data, func(i, j int) bool { return parsed.Data[i].Index < parsed.Data[j].Index })
-	out := make([][]float32, len(parsed.Data))
-	for i, d := range parsed.Data {
-		if len(d.Embedding) != e.dims {
-			return nil, fmt.Errorf("model %s returned %d dimensions, expected %d", e.model, len(d.Embedding), e.dims)
-		}
-		out[i] = d.Embedding
-	}
-	return out, nil
-}
-
 func (e *Embedder) post(ctx context.Context, apiURL string, payload []byte, authorize func(*http.Request) error) ([]byte, error) {
 	var lastStatus int
 	var lastBody []byte
@@ -245,4 +164,29 @@ func (e *Embedder) post(ctx context.Context, apiURL string, payload []byte, auth
 		}
 	}
 	return nil, fmt.Errorf("embeddings API returned %d: %s", lastStatus, extractAPIErrorMessage(lastBody))
+}
+
+func isRetryable(statusCode int) bool {
+	return statusCode == http.StatusTooManyRequests || statusCode >= 500
+}
+
+// retryDelay honours Retry-After and otherwise backs off with jitter, so callers that failed together do not come back together.
+func retryDelay(retryAfter string, attempt int) time.Duration {
+	var d time.Duration
+	if ra := strings.TrimSpace(retryAfter); ra != "" {
+		if secs, err := strconv.Atoi(ra); err == nil && secs > 0 {
+			d = time.Duration(secs) * time.Second
+		} else if t, err := http.ParseTime(ra); err == nil {
+			if until := time.Until(t); until > 0 {
+				d = until
+			}
+		}
+	}
+	if d == 0 {
+		d = baseRetryDelay << attempt
+	}
+	if d > maxRetryDelay {
+		d = maxRetryDelay
+	}
+	return d/2 + time.Duration(rand.Int64N(int64(d/2)+1))
 }

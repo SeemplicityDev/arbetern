@@ -10,10 +10,20 @@ No person's or shared machine user's account is involved, the App reaches only
 the repositories it is installed on, and its tokens expire after an hour.
 arbetern renews them itself.
 
-The App covers GitHub API and git access. The GitHub Models LLM backend still
-needs a personal access token (`GITHUB_TOKEN`, see
-[GITHUB_PAT.md](GITHUB_PAT.md)); with the Anthropic API, Amazon Bedrock or
-Azure OpenAI as the LLM backend, no token is needed.
+## Access
+
+The integration id is `github`. A person reaches the read tools, and their
+sessions may clone and fetch, when the access policy lists them under
+`integrations.github.read`; the tools that change something, and pushing, need
+`integrations.github.write`. A service principal needs `github` in its own
+`read` or `write` list. A session pushes and commits only to branches its own
+conversation created; work meant for any other branch goes to a new branch
+with a pull request into it (project sessions keep to their work order's
+branch). `rerun_workflow`, `close_pull_request` and `delete_branch` ask the
+person to confirm first. See [ACCESS.md](ACCESS.md).
+
+The App's installation is the outer bound: nobody reaches a repository the App
+is not installed on, whatever the policy says.
 
 ---
 
@@ -115,8 +125,8 @@ kubectl create secret generic arbetern-secrets \
 and still list `github-app-id` in `secretValues` with any non-empty value, so
 the chart wires the App's variables.
 
-When both an App and `GITHUB_TOKEN` are set, arbetern uses the App for GitHub
-and the token only for the GitHub Models backend.
+When both an App and `GITHUB_TOKEN` are set, arbetern uses the App and ignores
+the token.
 
 ## Verifying the App
 
@@ -125,15 +135,15 @@ and the token only for the GitHub Models backend.
   **GitHub App** and checks every permission above against what the
   installation grants. A permission the App has but arbetern does not use is
   flagged as extra.
-- Ask an agent to list repositories, for example `/ovad list repos`.
+- Mention the bot and ask it to list repositories, for example `@Arbetern list repos`.
 
 ## What Shows the App's Name
 
 | Where | Author |
 |---|---|
 | Pull requests, comments, review replies, branch updates, auto-merge | The bot account, `arbetern[bot]` |
-| Commits arbetern makes through the API, such as an agent's file edit | The bot account; GitHub signs them, so they show as verified |
-| Commits of project sessions | `arbetern[bot]` with the bot's no-reply email (`<id>+arbetern[bot]@users.noreply.github.com`), so GitHub links them to the App. `projects.sessions.git.name` and `email` override it |
+| Commits arbetern makes through the API, such as a file edit by a tool | The bot account; GitHub signs them, so they show as verified |
+| Commits a session makes with git | `arbetern[bot]` with the bot's no-reply email (`<id>+arbetern[bot]@users.noreply.github.com`), so GitHub links them to the App |
 
 The bot's login is `<slug>[bot]` in the REST API and in searches
 (`author:arbetern[bot]`); GraphQL names it by the slug alone.
@@ -154,8 +164,7 @@ The bot's login is `<slug>[bot]` in the REST API and in searches
    on. arbetern treats auto-merge that the token's account turned on as someone
    else's and no longer turns it off. It recognizes its earlier comments by
    their hidden marker, so follow-up rounds do not answer them.
-5. Remove `GITHUB_TOKEN` unless the GitHub Models backend uses it, and revoke
-   the token once nothing else does. The console's **Pull requests** page lists
+5. Remove `GITHUB_TOKEN` and revoke the token once nothing else uses it. The console's **Pull requests** page lists
    pull requests by the current identity, so ones the token opened drop off it.
 
 ## Rotating the Private Key
@@ -191,6 +200,7 @@ The bot's login is `<slug>[bot]` in the REST API and in searches
 **`404 Not Found` for a repository**
 - The App is not installed on that repository.
 
-**Project session commits show `arbetern` instead of the bot**
-- The chart sets `projects.sessions.git.name`, or arbetern could not read the
-  bot account; its log says `the GitHub App's commit identity is unknown`.
+**Session commits show `arbetern` instead of the bot**
+- arbetern could not read the bot account; its log says
+  `the commit identity is unknown`. The session then commits as `arbetern`
+  with `arbetern@users.noreply.github.com`.

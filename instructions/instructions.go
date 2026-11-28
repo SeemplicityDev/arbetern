@@ -1,0 +1,110 @@
+// Package instructions holds the rules every session gets, whatever the request.
+package instructions
+
+import (
+	"embed"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/justmike1/arbetern/internal/origin"
+)
+
+//go:embed blocks/*.md
+var files embed.FS
+
+const (
+	blocksDir    = "blocks"
+	outputPrefix = "output_"
+)
+
+// Block is one titled section of the instructions.
+type Block struct {
+	ID    string
+	Title string
+	Body  string
+}
+
+var all = sync.OnceValue(func() []Block {
+	entries, err := files.ReadDir(blocksDir)
+	if err != nil {
+		panic(fmt.Sprintf("instructions: read %s: %v", blocksDir, err))
+	}
+	out := make([]Block, 0, len(entries))
+	for _, e := range entries {
+		raw, err := files.ReadFile(blocksDir + "/" + e.Name())
+		if err != nil {
+			panic(fmt.Sprintf("instructions: read %s: %v", e.Name(), err))
+		}
+		b, err := parse(e.Name(), string(raw))
+		if err != nil {
+			panic(fmt.Sprintf("instructions: %s: %v", e.Name(), err))
+		}
+		out = append(out, b)
+	}
+	return out
+})
+
+func parse(name, raw string) (Block, error) {
+	stem := strings.TrimSuffix(name, ".md")
+	if len(stem) < 4 || stem[2] != '-' || !isDigit(stem[0]) || !isDigit(stem[1]) {
+		return Block{}, fmt.Errorf("file name must be NN-<id>.md")
+	}
+	heading, body, _ := strings.Cut(strings.TrimSpace(raw), "\n")
+	title, ok := strings.CutPrefix(heading, "# ")
+	title, body = strings.TrimSpace(title), strings.TrimSpace(body)
+	if !ok || title == "" {
+		return Block{}, fmt.Errorf("first line must be a level-one heading")
+	}
+	if body == "" {
+		return Block{}, fmt.Errorf("empty body")
+	}
+	return Block{ID: strings.ReplaceAll(stem[3:], "-", "_"), Title: title, Body: body}, nil
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func (b Block) render() string { return "# " + b.Title + "\n\n" + b.Body }
+
+// Blocks returns the always-on blocks in order, without the output rules.
+func Blocks() []Block {
+	var out []Block
+	for _, b := range all() {
+		if !strings.HasPrefix(b.ID, outputPrefix) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// Output returns the formatting rules for the place the answer goes.
+func Output(dest origin.Source) string {
+	id := outputPrefix + string(outputFor(dest))
+	for _, b := range all() {
+		if b.ID == id {
+			return b.render()
+		}
+	}
+	panic("instructions: no output rules for " + id)
+}
+
+func outputFor(dest origin.Source) origin.Source {
+	switch dest {
+	case origin.Chat, origin.Workflow, origin.Dashboard:
+		return dest
+	case origin.Project:
+		return origin.Workflow
+	default:
+		return origin.Slack
+	}
+}
+
+// Text returns every block joined by blank lines, with the output rules for dest last.
+func Text(dest origin.Source) string {
+	blocks := Blocks()
+	parts := make([]string, 0, len(blocks)+1)
+	for _, b := range blocks {
+		parts = append(parts, b.render())
+	}
+	return strings.Join(append(parts, Output(dest)), "\n\n")
+}

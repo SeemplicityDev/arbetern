@@ -1,0 +1,66 @@
+package commands
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// contentArgs names, per tool, the arguments that carry third-party content rather than control data: cell values,
+// file names, search terms. A record of the call keeps their shape, so it still says what was done, and drops what was said.
+var contentArgs = map[string][]string{
+	ToolSheetsAppendRow:   {"rows", "targets"},
+	ToolSheetsReadRange:   {"range", "ranges"},
+	ToolDriveFindFile:     {"names", "name_contains"},
+	ToolDriveCopyFile:     {"source", "new_name"},
+	ToolDocument360Search: {"query", "queries"},
+}
+
+// RecordArgs renders a call's arguments for a record of the call, with content-bearing values replaced by their shape.
+func RecordArgs(name, argsJSON string) string {
+	keys, ok := contentArgs[name]
+	if !ok {
+		return argsJSON
+	}
+	var raw map[string]any
+	// Arguments that do not parse were usually cut mid-value, which is the payload this exists to keep out.
+	if err := json.Unmarshal([]byte(argsJSON), &raw); err != nil {
+		return fmt.Sprintf("<%d bytes, unparsed>", len(argsJSON))
+	}
+	for _, k := range keys {
+		if v, ok := raw[k]; ok {
+			raw[k] = argShape(k, v)
+		}
+	}
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(raw); err != nil {
+		return fmt.Sprintf("<%d bytes, unrenderable>", len(argsJSON))
+	}
+	return strings.TrimRight(buf.String(), "\n")
+}
+
+func argShape(key string, v any) string {
+	switch t := v.(type) {
+	case []any:
+		if key != "targets" {
+			return fmt.Sprintf("<%d items redacted>", len(t))
+		}
+		rows := 0
+		for _, el := range t {
+			if m, ok := el.(map[string]any); ok {
+				if r, ok := m["rows"].([]any); ok {
+					rows += len(r)
+				}
+			}
+		}
+		return fmt.Sprintf("<%d targets, %d rows redacted>", len(t), rows)
+	case string:
+		return fmt.Sprintf("<%d chars redacted>", len(t))
+	case nil:
+		return "<null>"
+	default:
+		return "<redacted>"
+	}
+}

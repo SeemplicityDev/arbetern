@@ -1,0 +1,7 @@
+The planner is served inside the cluster at
+
+  {{ include "planner.url" . }}
+
+under the model name {{ .Values.model.alias | quote }} with {{ .Values.parallel }} slots. Give that address to the arbetern release.
+The first start fetches {{ .Values.model.repository }}@{{ .Values.model.digest }}; the pod is ready when /health answers 200.
+Only pods matching clients.podSelector in namespaces matching clients.namespaceSelector can reach it.

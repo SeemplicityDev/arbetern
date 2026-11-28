@@ -1,0 +1,222 @@
+# Access
+
+Who may use arbetern, and what a request may reach, is decided per person by one document: the access policy. Anything the policy does not list is denied. This guide covers the policy, how arbetern knows who is asking, service principals for unattended work, confirmations, the audit log and how the first policy gets installed.
+
+## Principals
+
+Every request acts for a principal.
+
+- **A person** is a member of the Slack workspace, identified by their Slack user id. arbetern reads the profile, the email address and the user-group memberships from Slack. In Slack the person is whoever wrote the message. In the console the person is the Slack member whose email address equals the signed-in address (see [Console identity](#console-identity)).
+- **A service principal** is a name the policy declares under `services`, for work nobody is present for: workflow runs, dashboard renders, project rounds. Its id is `svc:<name>`.
+
+Bots, guests, people from other workspaces and deactivated accounts are **external**. In Slack their messages are ignored. Elsewhere `*`, `group:` and `domain:` subjects never match them; only a `user:` or `email:` subject that names them does. A deactivated account is denied everything.
+
+Profiles and group memberships are cached for five minutes, so a change in Slack takes up to that long to arrive.
+
+## The policy document
+
+The policy is one JSON object stored in the state bucket at `policy/guardrail.json`. Access admins edit it in the console under **Admin → Access policy**. Unknown fields are rejected.
+
+```json
+{
+  "version": 7,
+  "use": ["domain:example.com", "group:S0123456789"],
+  "integrations": {
+    "slack":      { "read": ["*"], "write": ["*"] },
+    "github":     { "read": ["*"], "write": ["group:S0123456789"] },
+    "atlassian":  { "read": ["*"], "write": ["*"] },
+    "datadog":    { "read": ["group:S0123456789", "email:oncall@example.com"] },
+    "aws":        { "read": ["group:S0234567890"] },
+    "salesforce": { "read": ["group:S0345678901"] },
+    "web":        { "read": ["*"] },
+    "arbetern":   { "read": ["*"], "write": ["user:U0123456789"] },
+    "mcp:acme-wiki": { "read": ["*"], "write": ["group:S0123456789"] }
+  },
+  "confirm": ["open_pull_request", "post_slack_message"],
+  "roles": {
+    "project_admin":    ["group:S0123456789"],
+    "connector_admin":  ["email:admin@example.com"],
+    "state_viewer":     ["email:admin@example.com"],
+    "automation_admin": ["group:S0123456789"]
+  },
+  "services": {
+    "projects": {
+      "read":  ["github", "atlassian", "datadog"],
+      "write": ["github", "atlassian"],
+      "owner": "platform team"
+    },
+    "reports": {
+      "read":  ["aws", "datadog", "slack"],
+      "write": ["slack"],
+      "trigger": ["group:S0123456789"],
+      "owner": "U0123456789"
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | Set by the server: it goes up by one on every save. A save must carry the version it was edited from, or it is refused as a conflict. |
+| `updated_at`, `updated_by` | Set by the server on every save. |
+| `use` | Subjects who may use the assistant at all. Someone outside this list gets "You are not enabled to use this assistant; ask an access admin." whatever else the policy grants. An empty list admits nobody. |
+| `integrations` | Per integration id, the subjects who may `read` and who may `write`. Write includes read. An integration that is not listed is denied to every person. |
+| `confirm` | Tool names whose writes ask the person to confirm first, in addition to the tools that always ask. See [Confirmations](#confirmations). |
+| `roles` | Console roles and the subjects who hold them. See [Roles](#roles). |
+| `services` | Service principals: the integration ids each may `read` and `write`, plus `trigger` (subjects) and `owner` (free text). See [Service principals](#service-principals-and-run_as). |
+| `derived` | Per integration `off`, `shadow` or `enforce`: whether the person must also hold the access in the integration itself. No integration ships such a check yet. Leave it out; `enforce` on an integration without a check denies every call to it. |
+
+### Subjects
+
+| Subject | Matches |
+|---|---|
+| `*` | Every full member of the workspace. Never an external principal. |
+| `group:S0123456789` | Members of that Slack user group. |
+| `user:U0123456789` | That Slack user. |
+| `email:a@example.com` | The person whose Slack profile carries that address. |
+| `domain:example.com` | Full members whose address is in that domain. |
+
+Group and user ids are Slack ids: a group id starts with `S`, a user id with `U` or `W`. To find a group id, open the user group in Slack and copy its link.
+
+### Integration ids
+
+The ids are the ones the tools are filed under: `slack`, `github`, `atlassian`, `datadog`, `aws`, `azure`, `databricks`, `clickhouse`, `grafana`, `salesforce`, `chorus`, `freshworks`, `google`, `document360`, `nvd`, `pypi`, and three that are not external products:
+
+- `web` is fetching a public URL. It reaches no system of yours, but a fetch can carry what a session has read in its address, so it is granted like any other integration.
+- `arbetern` is the tools that act on arbetern itself: listing and finding workflows and dashboards (read), creating a dashboard and deleting a workflow or a dashboard (write).
+- `mcp:<connector id>` is one MCP connector. A tool its server marks read-only is a read; every other tool is a write that the person confirms.
+
+`aws` covers Cost Explorer, the Athena tools and the S3 object tools. The bucket that holds arbetern's own state is out of reach of every tool, whatever the policy says.
+
+For `slack`, a call that names a channel also requires the person to be a member of that channel.
+
+For `github`, a session may read a repository when the person has `github` read, and push when the person has `github` write. A push may create a branch of any name, but it updates only branches its conversation created: the Slack thread or direct-message conversation, the console conversation or the workflow, in any of its sessions. Any other branch is never written to: the work goes on a new branch cut from it, with a pull request into it, and the file tools do that on their own. Deleting a ref and pushing a tag are refused.
+
+## Roles
+
+| Role | Allows |
+|---|---|
+| `access_admin` | Reading and saving the policy, reading the audit log. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
+| `project_admin` | Creating and changing projects. |
+| `connector_admin` | Creating and changing MCP connectors. |
+| `state_viewer` | The state view under Admin, and reading every session, not only one's own. |
+| `automation_admin` | Changing, pausing, deleting and running workflows and dashboards, starting a GitOps sync, and managing skills. Workflows and dashboards are created from git or, for a dashboard, by a session's `create_dashboard` tool. |
+
+A role does not stand in for `use`: the console answers a person `use` does not list with 403 on every call but `/api/me` and `/api/settings`, whatever roles they hold. Only access admins get in without `use`.
+
+## ACCESS_ADMINS
+
+`ACCESS_ADMINS` (chart value `access.admins`) is a comma-separated list of subjects: `group:`, `user:`, `email:` or `domain:`. `*` is refused. These people are the only ones who may edit the policy, and they reach the console even when `use` does not list them, so that somebody can always install or repair a policy.
+
+It is a deployment setting on purpose: a policy that could appoint its own editors could be widened by anyone it let in. When it is empty the server logs a warning and nobody can change the policy.
+
+## Console identity
+
+arbetern has no login. An auth proxy in front of the console signs people in and sets the header `X-Auth-Request-Email` on each request. arbetern believes that header only when the direct peer of the request is inside `TRUSTED_PROXY_CIDRS` (chart value `console.trustedProxyCIDRs`), and only when the header appears exactly once.
+
+Without `TRUSTED_PROXY_CIDRS` no request carries an identity. Every console API call except `/api/me` and `/api/settings` answers 401, and the console shows that nobody is signed in. This is why the console is closed by default: a header from an unknown peer is a claim anyone can make, and every allow-list in the policy would hang on it.
+
+Set it to the address range the auth proxy connects from. For a proxy that runs as pods this is the pod network. A CIDR cannot tell the proxy's pods from other pods in the same network, so the server chart also installs a NetworkPolicy that admits only the proxy to the console port.
+
+The chart bundles oauth2-proxy for this. It runs on its alpha configuration, which is the only form that sends the header to the upstream and removes a copy the client sent:
+
+```yaml
+oauth2-proxy:
+  alphaConfig:
+    configData:
+      injectRequestHeaders:
+        - name: X-Auth-Request-Email
+          values:
+            - claimSource:
+                claim: email
+```
+
+The render fails when this block is missing, when `preserveRequestValue` is set on it, or when `oauth2-proxy.config.configFile` still carries the legacy options (`upstreams`, `set_xauthrequest`, `provider` and the like).
+
+The signed-in address is then matched to a Slack member by email, which is what the `users:read.email` scope is for. An address no member has is treated as anonymous.
+
+State-changing console calls are also refused when a browser reports them as cross-site.
+
+## Service principals and run_as
+
+Unattended work runs as a service principal, never as the person who set it up.
+
+- A workflow or a dashboard runs as its `run_as`. When that is empty it runs as its label.
+- A project runs as its `run_as`. When that is empty it runs as `projects`.
+
+The name must be declared under `services` in the policy. A service reaches exactly the integration ids in its `read` and `write` lists (write includes read); the `integrations` section does not apply to it. A run whose service is not declared fails with `no service principal "<name>" in the access policy: add it under services, or set run_as to one that exists`.
+
+A service is never asked to confirm anything, because nobody is present to answer. Its rule is what was reviewed when the policy was saved, so keep each service's lists as short as its work needs.
+
+`trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `automation_admin` role: **Run now** on a workflow, **Render** and **Re-render** on a prompt dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with `automation_admin`. Projects do not read it: who may change or run a project is the `project_admin` role. `owner` is free text for whoever reads the policy.
+
+## A session never reaches further than its opener
+
+When a session opens, arbetern records what its opener may reach at that moment. That grant is the session's ceiling.
+
+In practice:
+
+- A tool the ceiling does not cover is not shown to the session at all.
+- Every tool call is checked again, at the time of the call, against the live policy for the person the current request runs for. Access removed while a session is open is gone on the next call.
+- When someone other than the opener writes in the thread, each call must be allowed for that person **and** for the opener. If the opener may not, the call is refused with "the person who opened it is not allowed to, and a session never reaches further than its opener."
+- A person whose own access does not cover what the session has already used does not join it. Their message opens a session of their own in the same thread.
+- Access the opener gains later does not widen a session that is already open. A new session picks it up.
+- Tool calls and pushes are refused outside a request in progress, so a pod cannot act on its own between requests.
+
+## Confirmations
+
+Some writes wait for the person the request runs for.
+
+Tools that always ask a person: `rerun_workflow`, `close_pull_request`, `delete_branch`, `aws_s3_put_object`, `delete_workflow`, `delete_dashboard`, and every tool of an MCP connector that its server does not mark read-only. The policy's `confirm` list adds more tool names; it applies to writes only.
+
+How it works:
+
+- The call is shown whole: the tool name and every argument, one per line, exactly as it will run. The model cannot word the request. A call too large to show whole is not asked about and does not run.
+- In Slack the question is a message in the thread with **Approve** and **Deny** buttons. In the console it is listed on the session's page.
+- Only the person the request runs for can answer. Anyone else who clicks is told so.
+- The answer is bound to that one call with those exact arguments. It expires after 10 minutes without an answer, and the call does not run.
+- After an approval the access check runs again before the call is made.
+
+## Audit log
+
+Every tool call a session makes is recorded, and so is every refusal, every confirmation and every policy save.
+
+| Kind | Recorded when |
+|---|---|
+| `tool` | A tool call ran. Carries the session, the principal, the tool, the integration, read or write, the arguments and how long it took. Credentials in the arguments are redacted, the text is cut at 2,000 characters, and arguments that carry content rather than control data (sheet rows and ranges, Drive file names, knowledge-base search terms) are recorded as their shape only. |
+| `deny` | A call was refused, with the reason. |
+| `confirm` | A confirmation was answered or expired. |
+| `policy` | The policy was saved, or the migration command ran. |
+
+Entries are buffered in memory and written to the state bucket every 10 seconds as JSON-lines objects under `audit/<YYYY-MM-DD>/`. Access admins read them in the console under **Admin → Audit log**, one UTC day at a time, or from `GET /api/access/audit?day=YYYY-MM-DD`, which returns up to 500 entries.
+
+The log is flushed on shutdown. If the bucket cannot be written for long enough that 4,096 entries pile up, the oldest are dropped and the next entry written carries the count in `dropped`.
+
+## Installing the first policy
+
+A state bucket without `policy/guardrail.json` denies everything, and the server logs `no policy at policy/guardrail.json: everything is denied until one is saved`.
+
+**A new deployment.** Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Admin → Access policy**, paste a policy and save. Start small: your own domain in `use`, the integrations you have configured, and the service principals your workflows and projects need.
+
+**An existing agent-era deployment.** The migration command builds the first policy from what the old deployment allowed and installs it:
+
+```sh
+S3_BACKEND_ARN=arn:aws:s3:::acme-arbetern-state/prod /app/arbetern-migrate -from old-deployment.json
+S3_BACKEND_ARN=arn:aws:s3:::acme-arbetern-state/prod /app/arbetern-migrate -from old-deployment.json -apply
+```
+
+It never changes a policy that is already stored. [MIGRATION.md](MIGRATION.md) has the whole runbook.
+
+## Changing the policy
+
+A save replaces the whole document. The replica that took the save uses it at once; the other replicas re-read the policy every 30 seconds. When two admins edit at the same time the second save is refused with a conflict; reload, apply the edit again and save.
+
+A stored document that fails validation is ignored: the server keeps the last valid version it loaded and logs `stored policy rejected`.
+
+The policy can also be read and written over the API by an access admin: `GET /api/access/policy` and `PUT /api/access/policy`.
+
+## Checking what someone has
+
+`GET /api/me` returns what the signed-in person resolves to: their id, groups, roles, whether they may use the assistant, the integrations they may read and write, and under `start` the service principals whose runs they may start. The console's Profile page shows the same.
+
+A person who may not use the assistant is told so in Slack in a message only they can see. A refused tool call is answered to the model with its reason, which it passes on in its answer; the same reason is in the audit log as a `deny` entry.

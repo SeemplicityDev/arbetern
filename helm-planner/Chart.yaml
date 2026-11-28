@@ -1,0 +1,6 @@
+apiVersion: v2
+name: arbetern-planner
+description: The planner model for arbetern, served by llama.cpp behind a cluster-internal Service
+type: application
+version: 0.1.0
+appVersion: "1.1.0"

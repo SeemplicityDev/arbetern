@@ -3,21 +3,25 @@
 arbetern can keep both its workflow and dashboard registries in sync with a
 directory of JSON descriptors checked into a GitHub repository. Once
 enabled, the running pod polls the configured remote on a fixed interval
-and reconciles every JSON file under `<basePath>/<agent>/<id>.json` into
-the local registry — creating new entries, applying edits to existing
+and reconciles every JSON descriptor under `<basePath>` into
+the registry: creating new entries, applying edits to existing
 ones, and (optionally) pruning entries that have been removed from git.
+
+For what a workflow or a dashboard is, what a label is and how `run_as` and
+`skills` work, see [WORKFLOWS.md](WORKFLOWS.md).
 
 The two syncers are independent — you can enable workflows-only,
 dashboards-only, or both, against the same or different repositories.
-GitOps-managed entries are flagged in the UI: the edit button is hidden
-on workflows, both views show a banner linking back to the source file,
-and the API rejects edits/deletes on gitops-managed objects (toggling a
-workflow's `enabled` flag is the one allowed mutation).
+GitOps-managed entries are flagged in the console: both views show a banner
+linking back to the source file, and the API rejects edits and deletes on
+gitops-managed objects (toggling a workflow's `enabled` flag is the one
+allowed mutation).
 
 This turns workflow management into a normal pull-request flow: someone
-opens a PR adding `arbetern/workflows/ovad/aws-daily-cost.json`, it gets
-reviewed and merged, and within one poll interval (default 5 minutes) the
-running arbetern instance picks it up and starts ticking the workflow.
+opens a PR adding `arbetern/workflows/aws-daily-cost.json` with
+`"label": "platform"`, it gets reviewed and merged, and within one poll
+interval (default 5 minutes) the running arbetern instance picks it up and
+starts ticking the workflow.
 
 ---
 
@@ -26,26 +30,81 @@ running arbetern instance picks it up and starts ticking the workflow.
 ```
 arbetern/
 ├── workflows/
-│   ├── ovad/
-│   │   ├── aws-daily-cost.json
-│   │   └── jira-bug-autofix.json
-│   └── seihin/
-│       └── seihin-application-triage.json
+│   ├── aws-daily-cost.json
+│   ├── jira-bug-autofix.json
+│   ├── jira-bug-autofix-prompt.md
+│   └── ticket-triage.json
 └── dashboards/
-    ├── ovad/
-    │   └── infra-overview.json
-    └── pulse/
-        └── account-acme.json
+    ├── account-summary.json
+    └── infra-overview.json
 ```
 
 - Top-level paths default to `arbetern/workflows` and `arbetern/dashboards`
   but can be relocated via `basePath` / `*_GITOPS_BASE_PATH`. The two
   syncers can target different base paths and even different repos.
-- Each immediate subdirectory is the agent ID (`ovad`, `seihin`,
-  `goldsai`, …). Files outside an agent subdirectory are ignored.
-- Each `*.json` file inside an agent directory is one workflow or
+- Each `*.json` file directly under the base path is one workflow or
   dashboard. The file *name* is purely cosmetic — the syncer keys off
-  the JSON `id` field.
+  the item's label and its JSON `id` field. Other files, such as prompt
+  files or a README, are read only when a descriptor references them.
+- Each item has a label (`platform`, `support`, …): a free-form group name,
+  set in the descriptor's `label` field. It is also the service principal the
+  item runs as, unless the descriptor sets `run_as`. See [Labels](#labels).
+
+### Label directories
+
+The layout of earlier releases, one directory per label, is still read, and
+the two layouts can be mixed under one base path:
+
+```
+arbetern/workflows/
+├── aws-daily-cost.json
+└── support/
+    ├── ticket-triage.json
+    └── ticket-triage-prompt.md
+```
+
+Each immediate subdirectory of the base path is a label, and each `*.json`
+file in it is one item of that label: here `aws-daily-cost.json` names its
+label in its `label` field, and `ticket-triage.json` has the label
+`support`. Descriptors in deeper directories are not read.
+
+### Labels
+
+- A file in a label directory takes the directory name as its label. A
+  `label` or `agent` field in it is ignored.
+- A file directly under the base path takes its `label` field. When `label`
+  is absent, it takes `agent`, the field's former name, which files written
+  for earlier releases carry with the name of their directory. When both are
+  absent, its `run_as` is the label.
+- A label is lowercase letters, digits and hyphens, at most 63 characters,
+  starting with a letter or digit. A `run_as` that is not a valid label (one
+  with `:` or `/`, for example) cannot stand in for one: set `label`.
+- A file directly under the base path with none of the three, or with an
+  invalid label, is skipped with a `parse <path>: ...` line in the log. What
+  it synced before stays as it is.
+- When two files name the same label and `id`, the first one read wins and
+  the other is logged as a duplicate. Files directly under the base path are
+  read before label directories.
+
+### Moving files
+
+A stored item is identified by its label and its `id`, not by its path.
+Moving a descriptor, out of its label directory into the base path or to
+another file name, keeps the stored item, its run history and its enabled
+state as long as its label and `id` stay the same: the next poll updates its
+`source_ref` and prunes nothing. A file whose label or `id` changes is a
+different item: the old one is pruned (with `prune` on) and a new one starts
+without history.
+
+Paths are not rewritten when files move:
+
+- A relative `prompt_path` resolves against the descriptor's new directory,
+  so move the prompt file in the same change. Until it is found, the
+  descriptor is skipped and the item it names is kept as it was.
+- A repository path written out in full, in a repo-absolute `prompt_path` or
+  inside a prompt (for example a prompt that reads another file with
+  `get_file_content`), still points at the old location. Update it in the
+  same change.
 
 ## File format
 
@@ -58,13 +117,15 @@ reconciles).
 ```json
 {
   "id": "c8df2f8d27e3d875",
-  "agent": "ovad",
+  "label": "platform",
   "name": "Daily AWS cost report",
   "short_name": "aws-daily-cost",
   "description": "Posts a daily AWS Cost Explorer summary to Slack at 05:00 UTC.",
   "cron": "0 5 * * *",
   "prompt": "Daily report — post to Slack channel C0123456789. ...",
   "trigger": { "type": "schedule" },
+  "run_as": "reports",
+  "skills": ["athena-queries"],
   "enabled": true,
   "created_by": "U0123456789"
 }
@@ -72,17 +133,20 @@ reconciles).
 
 | Field         | Required          | Notes                                                                                              |
 |---------------|-------------------|----------------------------------------------------------------------------------------------------|
-| `id`          | yes               | Stable identifier (also the object name in the state bucket). Hex-ish: `[a-z0-9-]{1,63}`.  |
-| `agent`       | recommended       | Must match the parent directory name. The directory wins on conflict.                              |
-| `name`        | yes               | Human-readable title shown in `/arbetern list workflows` and the UI.                               |
+| `id`          | yes               | Stable identifier (also the object name in the state bucket). Lowercase letters, digits and hyphens, 1 to 63 characters, starting with a letter or digit. |
+| `label`       | yes\*\*           | The item's label. \*\* Directly under the base path, unless `agent` or `run_as` gives it. Ignored in a label directory. See [Labels](#labels). |
+| `agent`       | optional          | Former name of `label`, read when `label` is absent.                                               |
+| `name`        | yes               | Human-readable title shown in the console.                               |
 | `short_name`  | optional          | Slugified from `name` when omitted.                                                                |
 | `description` | optional          | One-line description for the UI.                                                                   |
-| `cron`        | yes for schedules | Standard 5-field UTC cron expression (e.g. `0 9 * * *`) or `@daily` / `@hourly` / `@every 1h`.     |
+| `cron`        | optional          | Standard 5-field UTC cron expression (e.g. `0 9 * * *`) or `@daily` / `@hourly` / `@every 1h`. Empty means `@every 5m`. |
 | `prompt`      | yes\*             | Natural-language prompt; `\*` either `prompt`, `prompt_path`, or `tasks` is required.              |
 | `prompt_path` | optional          | Load the prompt from a companion file. See [Prompt files](#prompt-files) below. Wins over `prompt` if both are set. |
 | `tasks`       | yes\*             | Ordered list of `{name, prompt}` for multi-step (subflows) workflows.                              |
-| `model`       | optional          | Model for this workflow's ticks, overriding the agent's default `CODE_MODEL`: a [label](../README.md#model-labels) (`opus`, `sonnet`, `haiku`, `fable`) or a backend model ID (e.g. a cheaper model for simple reporting workflows). Empty = use `CODE_MODEL`. |
-| `trigger`     | optional          | `{ "type": "schedule" }` (default), `manual`, `on_success`/`on_failure` (with `"ref":"agent/id"`). |
+| `model`       | optional          | Model for this workflow's runs: a label (`opus`, `sonnet`, `haiku`, `fable`) or an Anthropic model ID; an older ID runs on its family's current model. Empty uses the general tier (`MODEL_GENERAL`). |
+| `run_as`      | optional          | Service principal the workflow runs as. Empty means the label. It must be declared under `services` in the access policy. Directly under the base path it is also the label when neither `label` nor `agent` is set. |
+| `skills`      | optional          | Ids of skills pinned into every run's session.                                                     |
+| `trigger`     | optional          | `{ "type": "schedule" }` (default), `manual`, `on_success`/`on_failure` (with `"ref":"<label>/<id>"`). |
 | `enabled`     | optional          | Defaults to `true`.                                                                                |
 | `created_by`  | optional          | Slack user ID; surfaced in the UI for attribution.                                                 |
 
@@ -98,7 +162,7 @@ to one of:
 
 - **Relative to the descriptor** — `"./jira-bug-autofix-prompt.md"`,
   `"prompt.md"`, `"../shared/triage.md"`. Resolved against the directory
-  the descriptor lives in (`arbetern/workflows/<agent>/`).
+  the descriptor lives in: the base path, or its label directory.
 - **Repo-absolute** — `"/arbetern/workflows/_shared/prompt.md"`. Treated
   as a path from the source repo's root.
 - **Cross-repo URL** — `"https://github.com/<owner>/<repo>/blob/<branch>/<path>"`.
@@ -109,7 +173,7 @@ to one of:
 ```jsonc
 {
   "id": "a1b2c3d4e5f60718",
-  "agent": "ovad",
+  "label": "platform",
   "name": "Jira Bug Auto-Fix",
   "short_name": "jira-bug-autofix",
   "description": "Polls Jira every hour for open ENG tickets ...",
@@ -126,8 +190,9 @@ the usual `prompt` field — `prompt_path` is purely a source-of-truth
 indirection for git, never written back to the stored state. If both `prompt` and
 `prompt_path` appear in the same descriptor, `prompt_path` wins and a
 warning is logged. Resolution failures (missing file, 404, escapes repo
-root) skip the workflow on that reconcile and surface in the syncer's
-last-error status.
+root) skip the workflow on that reconcile, which keeps it as it was, and are
+logged as `[gitopssync] parse <path>: ...`; they do not show in the sync
+status.
 
 This indirection is **gitops-only**. Workflows created or edited via the
 UI / HTTP API continue to use the inline `prompt` field exactly as
@@ -141,15 +206,15 @@ Dashboard files have the dashboards-registry shape, with runtime fields
 ```json
 {
   "id": "infra-overview",
-  "agent": "ovad",
+  "label": "platform",
   "name": "Infra overview",
   "short_name": "infra-overview",
   "description": "Cluster + cost rollup, refreshed every 15 minutes.",
   "kind": "sources",
   "sync_interval": "15m",
   "sources": [
-    { "name": "aws_cost", "type": "aws_cost_explorer", "args": { "granularity": "DAILY" } },
-    { "name": "github_prs", "type": "github_open_prs", "args": { "repo": "arbetern" } }
+    { "name": "open_bugs", "type": "jira_search", "args": { "jql": "project = ENG AND type = Bug AND resolution = Unresolved" } },
+    { "name": "open_prs", "type": "github_list_prs", "args": { "repo": "acme-api", "state": "open" } }
   ],
   "created_by": "U0123456789"
 }
@@ -158,7 +223,8 @@ Dashboard files have the dashboards-registry shape, with runtime fields
 | Field           | Required    | Notes                                                                              |
 |-----------------|-------------|------------------------------------------------------------------------------------|
 | `id`            | yes         | Stable identifier; same character set as workflows.                                |
-| `agent`         | recommended | Must match the parent directory name. Directory wins on conflict.                  |
+| `label`         | yes\*\*     | As for workflows. A `sources` dashboard cannot set `run_as`, so directly under the base path it needs `label` or `agent`. |
+| `agent`         | optional    | Former name of `label`, read when `label` is absent.                               |
 | `name`          | yes         | Human-readable title.                                                              |
 | `short_name`    | optional    | Slugified from `name` when omitted.                                                |
 | `description`   | optional    | One-line description for the UI.                                                   |
@@ -167,38 +233,57 @@ Dashboard files have the dashboards-registry shape, with runtime fields
 | `sources`       | yes\*       | `sources` dashboards only: array of `{name, type, args}` refreshed on every sync.  |
 | `prompt`        | yes\*       | `prompt` dashboards only: the report prompt. `\*` `sources` OR (`prompt`/`prompt_path`) is required for its kind. |
 | `prompt_path`   | optional    | `prompt` dashboards: load the prompt from a companion file (relative to the descriptor). Wins over `prompt`. |
+| `run_as`        | optional    | `prompt` dashboards: service principal the renders run as. Empty means the label. Directly under the base path it is also the label when neither `label` nor `agent` is set. |
+| `skills`        | optional    | `prompt` dashboards: ids of skills pinned into every render's session.             |
 
 **Prompt dashboards (`kind: "prompt"`)** are defined like a workflow. Any
 `{{VAR}}` placeholder in the `prompt` (e.g. `{{TENANT}}`) becomes a declared
 **input**. The GitOps descriptor is a *template*: it is not rendered itself.
-From the dashboard's page in the management UI a user fills in the inputs and
-presses **Render**, which substitutes the values, runs the prompt through the
-owning agent's LLM tool-loop, and stores the Markdown output as a per-input
-**instance** under `/ui/<agent>/dashboard/<id>-<slug>`. Instances (and
+From the dashboard's page in the console a person fills in the inputs and
+presses **Render**, which substitutes the values, runs the prompt as a session
+of the dashboard's service principal, and stores the Markdown output as a
+per-input **instance** under `/ui/<label>/dashboard/<id>-<slug>`. Instances (and
 placeholder-free prompt dashboards) **auto-refresh** on their `sync_interval`.
 
 ## Reconcile semantics
 
 Every poll the syncer:
 
-1. Lists `<basePath>/<agent>/` for every agent subdirectory.
-2. Reads every `*.json`, parses it, and keys the result by `(agent, id)`.
+1. Lists `<basePath>`, then each label directory in it.
+2. Reads every `*.json` directly under the base path and in the label
+   directories, parses it, and keys the result by `(label, id)`.
 3. For each desired workflow, calls `Registry.Upsert` — either creating a
    new workflow or applying any field that differs (a content fingerprint
-   skips no-op writes so the stored JSON and tick goroutine are not
-   bounced when nothing changed).
+   skips no-op writes so the stored JSON and the schedule are not
+   bounced when nothing changed). An item whose service principal is not
+   declared in the access policy is still synced, with a warning in the sync
+   status and the log, and fails when it runs.
 4. If `prune` is enabled, finds every locally-stored workflow that was
    previously synced from this source (`source = "gitops"`) but is no
-   longer present in git, and deletes it. With `prune` disabled (default),
-   missing-from-git workflows are left in place and a warning is logged.
+   longer present in git, and deletes it. A workflow whose label directory
+   or file could not be listed, read or parsed on this poll is not deleted,
+   and neither is one whose `id` is named by a file that could not be used:
+   it is kept as it is until a poll reads its file again or finds it gone.
+   With `prune` disabled, missing-from-git workflows are left in place and a
+   warning is logged.
+
+If GitHub answers 404 for the base path, the poll creates, changes and
+deletes nothing, with `prune` on or off, and fails with
+`base path "<path>" not found in <owner>/<repo>@<branch>, or the repository is not readable: nothing was pruned`,
+which the sync status shows. GitHub gives that answer for a path or a
+branch that does not exist, and also for a repository that arbetern's
+GitHub access can no longer read, for example after the GitHub App was
+removed from it, so a 404 is never taken to mean that every item left git.
+To remove every item, keep the base path with no descriptor in it, for
+example with only a README: git does not keep an empty directory.
 
 Workflows created by the syncer are tagged `source = "gitops"` and
 `source_ref = "<owner>/<repo>@<branch>:<path-in-repo>"`. The UI surfaces
 this so reviewers know which workflows are git-managed.
 
-> **Local edits will be overwritten.** If you edit a gitops-managed
-> workflow's prompt/cron via the UI or `/agent` slash commands, the
-> syncer will revert it on the next tick. Toggling `enabled` is the one
+> **Local edits will be overwritten.** If a gitops-managed workflow's
+> prompt or cron is changed any other way, the syncer reverts it on the
+> next tick. Toggling `enabled` is the one
 > exception — the syncer respects whatever the file in git says, but if
 > you set `enabled: true` in git you can still pause the workflow from
 > the UI. Re-enabling matters because re-enabling clears the
@@ -220,14 +305,14 @@ syncer.
 | `workflows.gitops.branch`                 | `WORKFLOWS_GITOPS_BRANCH`        | repo default branch     | Branch to read.                                                      |
 | `workflows.gitops.basePath`               | `WORKFLOWS_GITOPS_BASE_PATH`     | `arbetern/workflows`    | Top-level path inside the repo.                                      |
 | `workflows.gitops.interval`               | `WORKFLOWS_GITOPS_INTERVAL`      | `5m`                    | Go duration. Minimum 30 s.                                           |
-| `workflows.gitops.prune`                  | `WORKFLOWS_GITOPS_PRUNE`         | `true`                  | Delete locally-managed workflows that disappear from git.            |
+| `workflows.gitops.prune`                  | `WORKFLOWS_GITOPS_PRUNE`         | chart `true`, variable unset `false` | Delete locally-managed workflows that disappear from git. |
 | `dashboards.gitops.enabled`               | (implicit)                       | `false`                 | Enables the dashboards syncer when `repo` is also set.               |
 | `dashboards.gitops.owner`                 | `DASHBOARDS_GITOPS_OWNER`        | bot's resolved owner    |                                                                      |
 | `dashboards.gitops.repo`                  | `DASHBOARDS_GITOPS_REPO`         | (required)              |                                                                      |
 | `dashboards.gitops.branch`                | `DASHBOARDS_GITOPS_BRANCH`       | repo default branch     |                                                                      |
 | `dashboards.gitops.basePath`              | `DASHBOARDS_GITOPS_BASE_PATH`    | `arbetern/dashboards`   |                                                                      |
 | `dashboards.gitops.interval`              | `DASHBOARDS_GITOPS_INTERVAL`     | `5m`                    | Go duration. Minimum 30 s.                                           |
-| `dashboards.gitops.prune`                 | `DASHBOARDS_GITOPS_PRUNE`        | `true`                  | Delete locally-managed dashboards that disappear from git.           |
+| `dashboards.gitops.prune`                 | `DASHBOARDS_GITOPS_PRUNE`        | chart `true`, variable unset `false` | Delete locally-managed dashboards that disappear from git. |
 
 Both syncers reuse the rest of the app's GitHub access (its GitHub App or
 `GITHUB_TOKEN`), so it needs `contents:read` on the source repo(s). No extra
@@ -237,7 +322,6 @@ credentials.
 
 ```yaml
 workflows:
-  enabled: true
   gitops:
     enabled: true
     repo: <your-workflows-repo>
@@ -246,7 +330,6 @@ workflows:
     prune: true
 
 dashboards:
-  enabled: true
   gitops:
     enabled: true
     repo: <your-dashboards-repo>      # may be the same repo as workflows
@@ -295,10 +378,14 @@ spec:
 
 - Each syncer logs one summary line per reconcile under its own prefix:
   `[gitopssync]` for workflows, `[dashboards/gitopssync]` for dashboards.
-- A failed read of an individual file (bad JSON, agent dir typo, etc.)
-  does not abort the rest of the tick — that file is logged and skipped.
-- The first reconcile runs synchronously at startup so any wiring problem
-  shows up in the pod's startup logs immediately.
-- Health: there is no `/healthz` integration yet; failures surface only
-  in logs. Watch for `[gitopssync] reconcile failed` in your log
-  pipeline.
+- A failed read of an individual file (bad JSON, a missing `id` or label, an
+  error from GitHub, and so on) does not abort the rest of the tick: that
+  file is logged and skipped, and what it last synced stays stored.
+- Reconciles run on the replica that holds the scheduling lease. The first
+  one runs as soon as that replica takes the lease.
+- Status: `GET /api/workflows/_gitops` and `GET /api/dashboards/_gitops`
+  return the last reconcile's result, and the console's Workflows and
+  Dashboards pages show it. `POST /api/workflows/_gitops/sync` (and the
+  dashboards equivalent) starts a reconcile at once; it needs the
+  `automation_admin` role.
+- Failures are also in the log: watch for `[gitopssync] reconcile failed`.

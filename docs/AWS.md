@@ -1,13 +1,13 @@
 # AWS Integration
 
-Arbetern uses AWS in four ways:
+arbetern uses AWS in four ways:
 
 - **State backend (required)** — every piece of service state lives in the
-  S3 bucket named by `S3_BACKEND_ARN`; optionally an S3 Vectors index turns
-  the per-user context into a semantic memory. See [STATE.md](STATE.md).
+  S3 bucket named by `S3_BACKEND_ARN`; optionally an S3 Vectors index makes
+  per-person memory semantic. See [STATE.md](STATE.md).
 - **Cost Explorer** — report on spend, project forward, and break costs down
   by service / account / region.
-- **S3 tools** — read, write, and list objects from agents and workflows (for
+- **S3 tools** — read, write, and list objects from sessions and workflows (for
   example persisting a daily CSV report, or reading back a manifest).
 - **Athena tools** — read-only SQL over the Cost and Usage Report (and any
   other table in the Glue catalog), for the cost attribution Cost Explorer
@@ -16,15 +16,25 @@ Arbetern uses AWS in four ways:
 All of them reuse the standard SDK credential chain, so adding more services
 later (CloudWatch, EC2, …) reuses the same auth plumbing.
 
-> **Bedrock is separate.** AWS **Bedrock** can also serve the agents' underlying
-> LLM (Claude), but that is an *inference backend*, not one of the integration
-> tools above. It is enabled with `BEDROCK_REGION` (an `ANTHROPIC_API_KEY`
-> takes precedence over it) and authenticates either with a Bedrock API key
-> (`AWS_BEARER_TOKEN_BEDROCK`) or, if that is unset, with this same SigV4
-> credential chain (needing only `bedrock:InvokeModel`). See
-> [LLM backends](../README.md#llm-backends). The `AWS_REGION` and IAM
-> permissions documented here are for the cost / S3 / Athena tools; Bedrock
-> uses its own `BEDROCK_REGION`.
+> **Bedrock is separate.** Model calls go to the Anthropic API, not to AWS.
+> Bedrock is used only for the embedding model behind the optional S3 Vectors
+> index: `BEDROCK_REGION` names its region, and the calls authenticate with a
+> Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`) or, when that is unset, with
+> this same credential chain (needing only `bedrock:InvokeModel`). The
+> `AWS_REGION` and IAM permissions documented here are for the cost / S3 /
+> Athena tools.
+
+## Access
+
+The integration id is `aws`. It covers Cost Explorer, the Athena tools and the
+S3 object tools together: a person reaches the read tools when the access
+policy lists them under `integrations.aws.read`, and `aws_s3_put_object` when
+it lists them under `integrations.aws.write`. A service principal needs `aws`
+in its own `read` or `write` list. `aws_s3_put_object` always asks the person
+to confirm first. See [ACCESS.md](ACCESS.md).
+
+The bucket that holds arbetern's own state is refused by every S3 tool,
+whatever the policy and the IAM role allow.
 
 ## Required Credentials
 
@@ -52,7 +62,7 @@ section below.
 
 **Athena needs no configuration of its own.** Credentials are the only AWS
 setting in the deployment: the region, workgroup, catalog and database are
-arguments of each tool call, supplied by the agent's prompt or Skill or
+arguments of each tool call, taken from the request or a skill or
 discovered at run time, and the IAM policy is what bounds where a query can
 actually run. Region defaults to `AWS_REGION` when a call doesn't name one.
 
@@ -214,17 +224,17 @@ features you use.
 > dollars — prefer one grouped call over N filtered calls, and avoid
 > looping over services.
 
-> **Athena scope:** the four Athena statements are only needed if agents use
-> the `aws_athena_*` tools. Pin the workgroup ARN to the one workgroup
+> **Athena scope:** the four Athena statements are only needed if the
+> `aws_athena_*` tools are used. Pin the workgroup ARN to the one workgroup
 > arbetern may use — the workgroup is what decides where results are written,
 > so pinning it plus the result prefix bounds every write the integration can
 > make. `s3:ListBucket` on the source and result buckets can be narrowed
-> further with an `s3:prefix` condition. Arbetern itself never issues a write
+> further with an `s3:prefix` condition. arbetern itself never issues a write
 > statement (see *Read-only enforcement* below), but the policy should not
 > rely on that.
 
-> **S3 tools scope:** `S3Tools` / `S3ToolsList` are only needed if agents use
-> the `aws_s3_*` tools. Replace `your-bucket` with the bucket(s) they should
+> **S3 tools scope:** `S3Tools` / `S3ToolsList` are only needed if the
+> `aws_s3_*` tools are used. Replace `your-bucket` with the bucket(s) sessions should
 > read/write — `s3:ListBucket` is granted on the bucket ARN, while
 > `s3:GetObject` / `s3:PutObject` are granted on the objects ARN (`/*`).
 > Grant only the buckets you actually need.
@@ -307,8 +317,7 @@ AWS integration enabled (signing region: us-east-1)
 ```
 
 If credentials are misconfigured, arbetern logs the reason and leaves the
-tools disabled; any agent call trying `aws_*` tools returns a clear
-"integration is not configured" error.
+tools disabled: sessions are not offered the `aws_*` tools at all.
 
 ## Available Tools
 
@@ -322,7 +331,7 @@ tools disabled; any agent call trying `aws_*` tools returns a clear
 | **aws_s3_list_objects** | List objects in a bucket, optionally under a key prefix, sorted by key (so date-stamped filenames come back chronologically). Single page, capped at 1000 keys |
 | **aws_athena_query** | Run read-only SQL (Trino dialect) in a named workgroup and database, returning the rows inline. Blocks until the query finishes, then reports the rows plus how many bytes it scanned. 500 rows by default, 5000 max; cancelled after 3 minutes. Optional `region` and `output_location` |
 | **aws_athena_schema** | Browse the Glue catalog: databases, a database's tables, or one table's columns **and partition keys**. The model is told to call this before writing a query rather than guessing column names |
-| **aws_athena_catalogs** | List the Athena workgroups and data catalogs in a region — how an agent finds the `workgroup` a query needs when its prompt doesn't name one |
+| **aws_athena_catalogs** | List the Athena workgroups and data catalogs in a region — how a session finds the `workgroup` a query needs when the request doesn't name one |
 
 The three Cost Explorer tools cap time windows at 90 days per call and
 validate date format (`YYYY-MM-DD`; `end` is exclusive, matching Cost
@@ -345,7 +354,7 @@ Three tools come with the AWS integration, and none of them are configured:
   and partition keys.
 - `aws_athena_query` — the query itself, naming a workgroup and database.
 
-An agent gets the workgroup and database from its prompt or its console Skill
+A session takes the workgroup and database from the request or from a skill
 when they are known, and discovers them otherwise. The workgroup carries the
 result location, so arbetern writes nowhere else — the query tool's
 `output_location` argument can override it but normally should not be passed.
@@ -390,28 +399,23 @@ through April 21 2026 inclusive, pass `end=2026-04-22`. The default
 
 which is what you want for a "daily cost summary" posted at morning UTC.
 
-## Example Slack Commands
+## Example Requests
 
 ```
-/ovad what did we spend on AWS yesterday
-/ovad break down yesterday's AWS spend by service
-/ovad how much did EKS cost us last week
-/ovad show me AWS cost by linked account for the last 7 days
-/ovad forecast our AWS spend for the next 30 days
-/ovad which services grew the most week-over-week
-/ovad list the exact service names that had cost in the last 30 days
-/ovad what did EKS cost per namespace last month
-/ovad break down last month's EKS spend by workload for the platform namespace
-/ovad which pods drove the biggest cost increase week-over-week
-/ovad what columns does the CUR table have
-/hermes list the athena catalogs and databases
-/hermes what partition columns does the events table have in athena
-/hermes count rows per day in the events table for the last 7 days
+@Arbetern what did we spend on AWS yesterday
+@Arbetern break down yesterday's AWS spend by service
+@Arbetern show me AWS cost by linked account for the last 7 days
+@Arbetern forecast our AWS spend for the next 30 days
+@Arbetern list the exact service names that had cost in the last 30 days
+@Arbetern what did EKS cost per namespace last month
+@Arbetern what columns does the CUR table have
+@Arbetern list the athena catalogs and databases
+@Arbetern count rows per day in the events table for the last 7 days
 ```
 
 ## Example Workflow: Daily Cost Summary
 
-A scheduled monoflow workflow for a morning cost report:
+A scheduled workflow for a morning cost report:
 
 ```
 Daily AWS cost summary — 08:00 UTC
@@ -438,8 +442,9 @@ Daily AWS cost summary — 08:00 UTC
    - One-line net delta summary
 ```
 
-Create it from Slack with the built-in workflow tools, or edit it from the
-console (the **Edit** button on `/ui/<agent>/workflow/<id>`).
+Create it in the console under **Workflows**, or sync it from a repository
+([GITOPS.md](GITOPS.md)). The workflow runs as a service principal, which needs
+`aws` in its `read` list and `slack` in its `write` list ([WORKFLOWS.md](WORKFLOWS.md)).
 
 ## Troubleshooting
 
@@ -473,12 +478,12 @@ console (the **Edit** button on `/ui/<agent>/workflow/<id>`).
   the result prefix.
 
 **`workgroup is required` / `database is required` from `aws_athena_query`**
-- Nothing is configured server-side by design. Name them in the agent's prompt
-  or Skill, or have the agent call `aws_athena_catalogs` / `aws_athena_schema`
+- Nothing is configured server-side by design. Name them in the request or in
+  a skill, or let the session call `aws_athena_catalogs` / `aws_athena_schema`
   first.
 
 **`statement starting with "…" is not allowed`**
-- The model tried a write (CTAS, `INSERT`, `UNLOAD`, `MSCK REPAIR`). Arbetern
+- The model tried a write (CTAS, `INSERT`, `UNLOAD`, `MSCK REPAIR`). arbetern
   refuses these by design; rephrase the request as a `SELECT`.
 
 **Athena query cancelled after 3 minutes, or a huge `scanned` figure**

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: arbetern-sessions
+description: The fenced namespace arbetern runs session pods in, and the Job templates it creates them from
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

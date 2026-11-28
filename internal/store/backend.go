@@ -21,6 +21,7 @@ import (
 var (
 	ErrNotFound = errors.New("object not found")
 	ErrConflict = errors.New("object was modified concurrently")
+	ErrReadOnly = errors.New("state backend is read-only")
 )
 
 const (
@@ -32,10 +33,12 @@ const (
 
 // Backend is the bucket and key prefix holding all service state.
 type Backend struct {
-	client *s3.Client
-	bucket string
-	prefix string
-	region string
+	client   *s3.Client
+	bucket   string
+	prefix   string
+	region   string
+	mem      *memory
+	readOnly bool
 }
 
 // Object describes one stored object. Key is relative to the backend prefix.
@@ -114,7 +117,12 @@ func bucketRegion(ctx context.Context, cfg awsv2.Config, bucket string) (string,
 	return "", fmt.Errorf("resolve region of bucket %q: %w", bucket, err)
 }
 
-func (b *Backend) String() string { return "s3://" + b.bucket + "/" + b.prefix }
+func (b *Backend) String() string {
+	if b.mem != nil {
+		return "memory://" + b.prefix
+	}
+	return "s3://" + b.bucket + "/" + b.prefix
+}
 
 // Region is the region the bucket lives in.
 func (b *Backend) Region() string { return b.region }
@@ -136,6 +144,9 @@ func withTimeout(ctx context.Context, d time.Duration) (context.Context, context
 
 // Get returns the object body and ETag, or ErrNotFound.
 func (b *Backend) Get(ctx context.Context, key string) ([]byte, string, error) {
+	if b.mem != nil {
+		return b.mem.get(b.prefix + key)
+	}
 	ctx, cancel := withTimeout(ctx, opTimeout)
 	defer cancel()
 	out, err := b.client.GetObject(ctx, &s3.GetObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)})
@@ -153,21 +164,15 @@ func (b *Backend) Get(ctx context.Context, key string) ([]byte, string, error) {
 	return body, etag(out.ETag), nil
 }
 
-// Stream opens the object body for reading, bounded by ctx alone, or yields ErrNotFound. The caller closes it.
-func (b *Backend) Stream(ctx context.Context, key string) (io.ReadCloser, error) {
-	out, err := b.client.GetObject(ctx, &s3.GetObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)})
-	if err != nil {
-		if isNotFound(err) {
-			return nil, ErrNotFound
-		}
-		return nil, fmt.Errorf("get %s: %w", key, err)
-	}
-	return out.Body, nil
-}
-
 // Put writes body and returns the new ETag. An unmet Condition yields
 // ErrConflict; an IfMatch against a missing object yields ErrNotFound.
 func (b *Backend) Put(ctx context.Context, key string, body []byte, contentType string, cond Condition) (string, error) {
+	if b.readOnly {
+		return "", fmt.Errorf("put %s: %w", key, ErrReadOnly)
+	}
+	if b.mem != nil {
+		return b.mem.put(b.prefix+key, body, cond)
+	}
 	ctx, cancel := withTimeout(ctx, opTimeout)
 	defer cancel()
 	in := &s3.PutObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key), Body: bytes.NewReader(body)}
@@ -196,6 +201,12 @@ func (b *Backend) Put(ctx context.Context, key string, body []byte, contentType 
 // Delete removes an object; a missing object is not an error. With ifMatch
 // set, the object is only removed while it still carries that ETag.
 func (b *Backend) Delete(ctx context.Context, key, ifMatch string) error {
+	if b.readOnly {
+		return fmt.Errorf("delete %s: %w", key, ErrReadOnly)
+	}
+	if b.mem != nil {
+		return b.mem.delete(b.prefix+key, ifMatch)
+	}
 	ctx, cancel := withTimeout(ctx, opTimeout)
 	defer cancel()
 	in := &s3.DeleteObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)}
@@ -216,6 +227,9 @@ func (b *Backend) Delete(ctx context.Context, key, ifMatch string) error {
 
 // List returns every object under prefix, following pagination.
 func (b *Backend) List(ctx context.Context, prefix string) ([]Object, error) {
+	if b.mem != nil {
+		return b.mem.list(b.prefix, prefix), nil
+	}
 	ctx, cancel := withTimeout(ctx, listTimeout)
 	defer cancel()
 	pager := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{

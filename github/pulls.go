@@ -18,12 +18,13 @@ import (
 // AutomatedPR is an open pull request arbetern authored, as listed by the
 // console's Pull requests page.
 type AutomatedPR struct {
-	Repo      string        `json:"repo"`
-	Number    int           `json:"number"`
-	Title     string        `json:"title"`
-	URL       string        `json:"url"`
-	Draft     bool          `json:"draft"`
-	Agent     string        `json:"agent,omitempty"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+	Draft  bool   `json:"draft"`
+	// Label is the label a workflow pull request's marker carries, where it carries one.
+	Label     string        `json:"agent,omitempty"`
 	Source    origin.Source `json:"source,omitempty"`
 	Origin    *Origin       `json:"origin,omitempty"`
 	Comments  int           `json:"comments"`
@@ -69,7 +70,7 @@ func (c *Client) ListOpenAutomatedPullRequests(ctx context.Context) ([]Automated
 				Title:     issue.GetTitle(),
 				URL:       issue.GetHTMLURL(),
 				Draft:     issue.GetDraft(),
-				Agent:     attribution.Agent,
+				Label:     attribution.Label,
 				Source:    attribution.Source,
 				Origin:    attribution.Origin(),
 				Comments:  issue.GetComments(),

@@ -1,6 +1,6 @@
 // Package mcp registers Model Context Protocol servers as connectors, stores
-// them under Prefix in the state bucket, discovers their tools, and exposes
-// those tools to the agents allowed to use each connector.
+// them under Prefix in the state bucket, discovers their tools and calls them.
+// Who may use a connector is decided by the access policy, not here.
 package mcp
 
 import (
@@ -43,17 +43,18 @@ var (
 	ErrNotFound  = errors.New("connector not found")
 	ErrDisabled  = errors.New("connector is disabled")
 	ErrForbidden = errors.New("changing connectors is restricted to the configured admin group")
+	ErrChanged   = errors.New("the connector's URL changed while it was being tested; test it again")
 )
 
-// ToolInfo is a tool advertised by an MCP server.
+// ToolInfo is a tool advertised by an MCP server; ReadOnly is the server's own readOnlyHint.
 type ToolInfo struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+	ReadOnly    bool            `json:"read_only,omitempty"`
 }
 
-// Connector is one registered MCP server. Agents is the allowlist of agent IDs
-// that may call its tools; empty means every agent.
+// Connector is one registered MCP server.
 type Connector struct {
 	ID              string            `json:"id"`
 	Name            string            `json:"name"`
@@ -61,7 +62,6 @@ type Connector struct {
 	Transport       string            `json:"transport"`
 	URL             string            `json:"url"`
 	Headers         map[string]string `json:"headers,omitempty"`
-	Agents          []string          `json:"agents"`
 	Enabled         bool              `json:"enabled"`
 	Tools           []ToolInfo        `json:"tools,omitempty"`
 	ServerName      string            `json:"server_name,omitempty"`
@@ -72,6 +72,26 @@ type Connector struct {
 	CreatedBy       string            `json:"created_by,omitempty"`
 	CreatedAt       string            `json:"created_at"`
 	UpdatedAt       string            `json:"updated_at,omitempty"`
+	// LegacyAgents is what a document written before the access policy still carries; nothing sets or enforces it.
+	LegacyAgents []string `json:"legacy_agents,omitempty"`
+	// ClearedHeaders names the stored headers an update dropped because the URL moved to another server; only that update's result carries it.
+	ClearedHeaders []string `json:"cleared_headers,omitempty"`
+}
+
+// UnmarshalJSON also reads the list from its former name, agents.
+func (c *Connector) UnmarshalJSON(raw []byte) error {
+	type plain Connector
+	doc := struct {
+		*plain
+		Agents []string `json:"agents"`
+	}{plain: (*plain)(c)}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	if len(c.LegacyAgents) == 0 {
+		c.LegacyAgents = doc.Agents
+	}
+	return nil
 }
 
 // Patch carries the fields a PATCH request may change; nil means unchanged.
@@ -80,12 +100,11 @@ type Patch struct {
 	Description *string            `json:"description"`
 	URL         *string            `json:"url"`
 	Headers     *map[string]string `json:"headers"`
-	Agents      *[]string          `json:"agents"`
 	Enabled     *bool              `json:"enabled"`
 }
 
-// AgentTool is one MCP tool as exposed to an agent's LLM tool loop.
-type AgentTool struct {
+// ConnectorTool is one connector tool as a session is offered it.
+type ConnectorTool struct {
 	ConnectorID   string
 	ConnectorName string
 	Tool          ToolInfo
@@ -94,7 +113,7 @@ type AgentTool struct {
 
 // Description prefixes the tool description with its connector so the model
 // can tell MCP tools apart from built-in ones.
-func (t AgentTool) Description() string {
+func (t ConnectorTool) Description() string {
 	d := strings.TrimSpace(t.Tool.Description)
 	if d == "" {
 		d = "MCP tool " + t.Tool.Name
@@ -103,7 +122,7 @@ func (t AgentTool) Description() string {
 }
 
 // Schema returns the tool's input schema, defaulting to an empty object.
-func (t AgentTool) Schema() json.RawMessage {
+func (t ConnectorTool) Schema() json.RawMessage {
 	s := t.Tool.InputSchema
 	if len(s) == 0 || string(s) == "null" {
 		return json.RawMessage(`{"type":"object","properties":{}}`)
@@ -115,9 +134,8 @@ func (t AgentTool) Schema() json.RawMessage {
 type Registry struct {
 	docs *store.Documents[Connector]
 
-	mu          sync.RWMutex
-	knownAgents map[string]bool
-	authorize   func(*http.Request) bool
+	mu        sync.RWMutex
+	authorize func(*http.Request) bool
 }
 
 // New loads the connectors stored under Prefix.
@@ -129,7 +147,6 @@ func New(ctx context.Context, b *store.Backend) (*Registry, error) {
 			}
 			return nil
 		}),
-		knownAgents: map[string]bool{},
 	}
 	if err := r.docs.Load(ctx); err != nil {
 		return nil, fmt.Errorf("load mcp connectors: %w", err)
@@ -154,7 +171,7 @@ func normalize(c *Connector) {
 }
 
 // SetAuthorizer installs the check every request that adds, changes, tests
-// or deletes a connector must pass. Reads stay open to every UI user.
+// or deletes a connector must pass. Reads stay open to every console user.
 func (r *Registry) SetAuthorizer(fn func(*http.Request) bool) {
 	r.mu.Lock()
 	r.authorize = fn
@@ -166,16 +183,6 @@ func (r *Registry) authorized(req *http.Request) bool {
 	fn := r.authorize
 	r.mu.RUnlock()
 	return fn == nil || fn(req)
-}
-
-// SetKnownAgents restricts the agent IDs a connector may target.
-func (r *Registry) SetKnownAgents(ids []string) {
-	r.mu.Lock()
-	r.knownAgents = make(map[string]bool, len(ids))
-	for _, id := range ids {
-		r.knownAgents[id] = true
-	}
-	r.mu.Unlock()
 }
 
 // List returns every connector with header values masked, sorted by name.
@@ -200,7 +207,7 @@ func (r *Registry) Get(id string) (*Connector, bool) {
 	return &p, true
 }
 
-// Create validates and stores a new connector.
+// Create validates and stores a new connector from the name, description, URL, headers and enabled flag of in.
 func (r *Registry) Create(ctx context.Context, in Connector) (*Connector, error) {
 	c := Connector{
 		Name:        strings.TrimSpace(in.Name),
@@ -208,12 +215,11 @@ func (r *Registry) Create(ctx context.Context, in Connector) (*Connector, error)
 		Transport:   TransportHTTP,
 		URL:         strings.TrimSpace(in.URL),
 		Headers:     cleanHeaders(in.Headers, nil),
-		Agents:      normalizeAgents(in.Agents),
 		Enabled:     in.Enabled,
 		CreatedBy:   strings.TrimSpace(in.CreatedBy),
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := r.validate(&c); err != nil {
+	if err := validate(&c); err != nil {
 		return nil, err
 	}
 	id, err := store.NewID()
@@ -229,10 +235,13 @@ func (r *Registry) Create(ctx context.Context, in Connector) (*Connector, error)
 }
 
 // Update applies a partial change. A changed URL or headers clears the
-// discovered tools until the connector is tested again.
+// discovered tools until the connector is tested again, and a URL on another
+// scheme, host or port keeps only the header values the same update carries.
 func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Connector, error) {
+	var cleared []string
 	c, err := r.docs.Update(ctx, docKey(id), func(c *Connector) error {
 		normalize(c)
+		cleared = nil
 		if p.Name != nil {
 			c.Name = strings.TrimSpace(*p.Name)
 		}
@@ -240,16 +249,20 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Connector, 
 			c.Description = strings.TrimSpace(*p.Description)
 		}
 		endpointChanged := false
+		stored := c.Headers
 		if p.URL != nil && strings.TrimSpace(*p.URL) != c.URL {
+			if serverOf(*p.URL) != serverOf(c.URL) {
+				// A masked value stands for a stored secret; it must not follow the connector to another server.
+				stored = nil
+				cleared = droppedByMove(c.Headers, p.Headers)
+				c.Headers = nil
+			}
 			c.URL = strings.TrimSpace(*p.URL)
 			endpointChanged = true
 		}
 		if p.Headers != nil {
-			c.Headers = cleanHeaders(*p.Headers, c.Headers)
+			c.Headers = cleanHeaders(*p.Headers, stored)
 			endpointChanged = true
-		}
-		if p.Agents != nil {
-			c.Agents = normalizeAgents(*p.Agents)
 		}
 		if p.Enabled != nil {
 			c.Enabled = *p.Enabled
@@ -259,7 +272,7 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Connector, 
 			c.ServerName, c.ServerVersion, c.ProtocolVersion = "", "", ""
 			c.LastCheck, c.LastError = "", ""
 		}
-		if err := r.validate(c); err != nil {
+		if err := validate(c); err != nil {
 			return err
 		}
 		c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -272,6 +285,7 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Connector, 
 		return nil, err
 	}
 	pub := c.public()
+	pub.ClearedHeaders = cleared
 	return &pub, nil
 }
 
@@ -305,6 +319,10 @@ func (r *Registry) Test(ctx context.Context, id string) (*Connector, error) {
 
 	c, uerr := r.docs.Update(ctx, docKey(id), func(c *Connector) error {
 		normalize(c)
+		// The tools and their read-only marks must describe the server the connector points at now.
+		if c.URL != snapshot.URL {
+			return ErrChanged
+		}
 		c.LastCheck = time.Now().UTC().Format(time.RFC3339)
 		if err != nil {
 			c.LastError = err.Error()
@@ -325,21 +343,11 @@ func (r *Registry) Test(ctx context.Context, id string) (*Connector, error) {
 	return &p, nil
 }
 
-// ToolsFor returns the tools of every enabled connector agentID may use, each
-// with a unique LLM-safe name.
-func (r *Registry) ToolsFor(agentID string) []AgentTool {
-	return r.toolsWhere(func(c *Connector) bool { return appliesTo(c, agentID) })
-}
-
-// ProjectTools returns the tools of the enabled connectors with these ids that are open to every agent, named as ToolsFor names them.
-func (r *Registry) ProjectTools(ids []string) []AgentTool {
-	return r.toolsWhere(func(c *Connector) bool { return slices.Contains(ids, c.ID) && len(c.Agents) == 0 })
-}
-
-func (r *Registry) toolsWhere(keep func(*Connector) bool) []AgentTool {
+// Tools returns the tools of every enabled, healthy connector, each with a unique LLM-safe name.
+func (r *Registry) Tools() []ConnectorTool {
 	var eligible []*Connector
 	r.docs.Range(func(_ string, c *Connector) {
-		if c.Enabled && c.LastError == "" && len(c.Tools) > 0 && keep(c) {
+		if c.Enabled && c.LastError == "" && len(c.Tools) > 0 {
 			eligible = append(eligible, c)
 		}
 	})
@@ -360,7 +368,7 @@ func (r *Registry) toolsWhere(keep func(*Connector) bool) []AgentTool {
 		}
 	}
 	// A shared name gets a suffix of its connector and tool, not of its position, so a reordered tool list never maps a name to another tool.
-	var out []AgentTool
+	var out []ConnectorTool
 	taken := map[string]bool{}
 	for _, cd := range all {
 		name := cd.base
@@ -372,7 +380,7 @@ func (r *Registry) toolsWhere(keep func(*Connector) bool) []AgentTool {
 			name = withNameSuffix(cd.base, fmt.Sprintf("_%d", i))
 		}
 		taken[name] = true
-		out = append(out, AgentTool{ConnectorID: cd.c.ID, ConnectorName: cd.c.Name, Tool: cd.t, LLMName: name})
+		out = append(out, ConnectorTool{ConnectorID: cd.c.ID, ConnectorName: cd.c.Name, Tool: cd.t, LLMName: name})
 	}
 	return out
 }
@@ -410,6 +418,7 @@ func (r *Registry) Call(ctx context.Context, connectorID, tool string, args json
 
 func (c Connector) public() Connector {
 	out := c
+	out.ClearedHeaders = nil
 	if len(c.Headers) > 0 {
 		out.Headers = make(map[string]string, len(c.Headers))
 		for k, v := range c.Headers {
@@ -420,37 +429,38 @@ func (c Connector) public() Connector {
 			}
 		}
 	}
-	if out.Agents == nil {
-		out.Agents = []string{}
-	}
 	return out
 }
 
-func appliesTo(c *Connector, agentID string) bool {
-	if len(c.Agents) == 0 {
-		return true
+func serverOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
 	}
-	for _, a := range c.Agents {
-		if a == agentID {
-			return true
-		}
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
 	}
-	return false
+	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
-func normalizeAgents(in []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(in))
-	for _, a := range in {
-		a = strings.TrimSpace(a)
-		if a == "" || seen[a] {
-			continue
+func droppedByMove(stored map[string]string, sent *map[string]string) []string {
+	var names []string
+	if sent == nil {
+		for k := range stored {
+			names = append(names, k)
 		}
-		seen[a] = true
-		out = append(out, a)
+	} else {
+		for k, v := range *sent {
+			k = strings.TrimSpace(k)
+			if _, ok := stored[k]; ok && strings.TrimSpace(v) == MaskedValue {
+				names = append(names, k)
+			}
+		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(names)
+	return slices.Compact(names)
 }
 
 var headerNameRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
@@ -479,7 +489,7 @@ func cleanHeaders(in, previous map[string]string) map[string]string {
 	return out
 }
 
-func (r *Registry) validate(c *Connector) error {
+func validate(c *Connector) error {
 	switch {
 	case c.Name == "":
 		return errors.New("name is required")
@@ -508,15 +518,6 @@ func (r *Registry) validate(c *Connector) error {
 			}
 		}
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.knownAgents) > 0 {
-		for _, a := range c.Agents {
-			if !r.knownAgents[a] {
-				return fmt.Errorf("unknown agent %q", a)
-			}
-		}
-	}
 	return nil
 }
 
@@ -539,7 +540,7 @@ func withNameSuffix(base, suffix string) string {
 //	GET    /api/mcp             → list connectors (header values masked)
 //	POST   /api/mcp             → create a connector
 //	GET    /api/mcp/{id}        → one connector
-//	PATCH  /api/mcp/{id}        → partial update
+//	PATCH  /api/mcp/{id}        → partial update; cleared_headers lists what a move to another server dropped
 //	DELETE /api/mcp/{id}        → delete
 //	POST   /api/mcp/{id}/test   → handshake + tool discovery, result stored
 //
@@ -559,15 +560,22 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 				http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
 				return
 			}
-			var in Connector
+			var in struct {
+				Name        string            `json:"name"`
+				Description string            `json:"description"`
+				URL         string            `json:"url"`
+				Headers     map[string]string `json:"headers"`
+				Enabled     bool              `json:"enabled"`
+			}
 			if err := decodeBody(req, &in); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			draft := Connector{Name: in.Name, Description: in.Description, URL: in.URL, Headers: in.Headers, Enabled: in.Enabled}
 			if userFor != nil {
-				in.CreatedBy = userFor(req)
+				draft.CreatedBy = userFor(req)
 			}
-			c, err := r.Create(req.Context(), in)
+			c, err := r.Create(req.Context(), draft)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -640,8 +648,11 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 }
 
 func statusFor(err error) int {
-	if errors.Is(err, ErrNotFound) {
+	switch {
+	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, ErrChanged):
+		return http.StatusConflict
 	}
 	return http.StatusBadRequest
 }

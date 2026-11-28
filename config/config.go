@@ -3,144 +3,105 @@ package config
 import (
 	_ "embed"
 	"fmt"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/justmike1/arbetern/llm"
 )
-
-// extensions.json is generated during the Docker build from github-linguist.
-// When building locally without the file, the embed yields an empty JSON array
-// and extension-based code-intent detection is silently skipped.
-//
-//go:embed extensions.json
-var ExtensionsRaw string
 
 const (
-	defaultPort             = "8080"
-	defaultThreadSessionTTL = 7 * time.Minute
-	// defaultChatRetention is how long a UI chat conversation is kept after
-	// its last activity before the background sweeper deletes it. One week by
-	// default; override with CHAT_RETENTION (Go duration).
-	defaultChatRetention = 7 * 24 * time.Hour
-	// defaultMaxToolRounds bounds the LLM tool-loop per request. Multi-step
-	// scheduled workflows (e.g. an auto-fix tick that walks 10 Jira tickets,
-	// fetches several SKILL.md files, opens PRs, and posts comments) can
-	// easily issue 100+ tool calls in a single tick. The previous ceiling of
-	// 50 caused those workflows to auto-disable after 3 consecutive
-	// max-rounds failures, even when each individual tool call succeeded.
-	// 200 leaves headroom for the worst observed legitimate flow without
-	// becoming a license to loop forever.
-	defaultMaxToolRounds = 200
+	defaultPort = "8080"
 
-	defaultProjectsGatewayPort = "8081"
-	defaultModelRouterSlots    = 2
+	defaultSessionsGatewayPort = "8081"
 )
 
-// Credentials holds every value that ships to the app as a Kubernetes
-// Secret entry (and the corresponding env var locally). Each field is
-// tagged with the kebab-case key the Helm chart uses in `secretValues` /
-// `customCredentials`, which is also the single source of truth for the
-// per-agent override system in agent_credentials.go.
-//
-// Splitting these off from the rest of Config keeps the "what can be
-// overridden per agent" surface area obvious — anything in this struct
-// can be overridden, nothing outside it can.
+// Credentials are the secrets of the integrations, read from the environment.
 type Credentials struct {
-	SlackBotToken      string `cred:"slack-bot-token"`
-	SlackSigningSecret string `cred:"slack-signing-secret"`
-	SlackAppToken      string `cred:"slack-app-token"`
-	GitHubToken        string `cred:"github-token"`
-	AzureEndpoint      string `cred:"azure-openai-endpoint"`
-	AzureAPIKey        string `cred:"azure-api-key"`
-	AnthropicAPIKey    string `cred:"anthropic-api-key"`
+	SlackBotToken   string
+	SlackAppToken   string
+	GitHubToken     string
+	AnthropicAPIKey string
 	// A GitHub App installation, used for GitHub instead of GitHubToken when set.
-	GitHubAppID             string `cred:"github-app-id"`              // App ID or client ID.
-	GitHubAppInstallationID string `cred:"github-app-installation-id"` // Optional when the App has a single installation.
-	GitHubAppPrivateKey     string `cred:"github-app-private-key"`     // PEM, raw or base64-encoded.
+	GitHubAppID             string // App ID or client ID.
+	GitHubAppInstallationID string // Optional when the App has a single installation.
+	GitHubAppPrivateKey     string // PEM, raw or base64-encoded.
 	// BedrockAPIKey is an AWS Bedrock API key (bearer token). When set, the
 	// Bedrock backend authenticates with it instead of resolving SigV4
 	// credentials. Sourced from AWS_BEARER_TOKEN_BEDROCK. Requires
 	// BedrockRegion to select Bedrock.
-	BedrockAPIKey         string `cred:"bedrock-api-key"`
-	AtlassianURL          string `cred:"atlassian-url"`
-	AtlassianEmail        string `cred:"atlassian-email"`
-	AtlassianAPIToken     string `cred:"atlassian-api-token"`
-	AtlassianClientID     string `cred:"atlassian-client-id"`
-	AtlassianClientSecret string `cred:"atlassian-client-secret"`
-	JiraProject           string `cred:"jira-project"`
-	NVDAPIKey             string `cred:"nvd-api-key"`
-	SFConsumerKey         string `cred:"sf-consumer-key"`
-	SFConsumerSecret      string `cred:"sf-consumer-secret"`
-	SFLoginURL            string `cred:"sf-login-url"` // defaults to "https://login.salesforce.com"
-	ChorusAPIToken        string `cred:"chorus-api-token"`
-	ChorusBaseURL         string `cred:"chorus-base-url"` // defaults to "https://chorus.ai"
-	DDAPIKeyUS            string `cred:"dd-api-key-us"`   // Datadog US (datadoghq.com)
-	DDAppKeyUS            string `cred:"dd-app-key-us"`
-	DDAPIKeyEU            string `cred:"dd-api-key-eu"` // Datadog EU (datadoghq.eu)
-	DDAppKeyEU            string `cred:"dd-app-key-eu"`
+	BedrockAPIKey         string
+	AtlassianURL          string
+	AtlassianEmail        string
+	AtlassianAPIToken     string
+	AtlassianClientID     string
+	AtlassianClientSecret string
+	JiraProject           string
+	NVDAPIKey             string
+	SFConsumerKey         string
+	SFConsumerSecret      string
+	SFLoginURL            string // defaults to "https://login.salesforce.com"
+	ChorusAPIToken        string
+	ChorusBaseURL         string // defaults to "https://chorus.ai"
+	DDAPIKeyUS            string // Datadog US (datadoghq.com)
+	DDAppKeyUS            string
+	DDAPIKeyEU            string // Datadog EU (datadoghq.eu)
+	DDAppKeyEU            string
 
-	// Azure Cost Management service-principal — distinct from the
-	// AzureEndpoint/AzureAPIKey fields above which configure Azure OpenAI
-	// for LLM access. Cost Management uses a client-credentials flow
-	// against AAD.
-	AzureTenantID          string `cred:"azure-tenant-id"`
-	AzureClientID          string `cred:"azure-client-id"`
-	AzureClientSecret      string `cred:"azure-client-secret"`
-	AzureManagementGroupID string `cred:"azure-management-group-id"` // Optional. Defaults to tenant root MG (= tenant ID) for tenant-wide cost reporting.
-	AzureBillingAccountID  string `cred:"azure-billing-account-id"`  // Optional. EA enrollment number. When set, queries hit billing-account scope (preferred for EA tenants) and AzureManagementGroupID is ignored.
+	// Azure Cost Management service principal: a client-credentials flow against AAD.
+	AzureTenantID          string
+	AzureClientID          string
+	AzureClientSecret      string
+	AzureManagementGroupID string // Optional. Defaults to tenant root MG (= tenant ID) for tenant-wide cost reporting.
+	AzureBillingAccountID  string // Optional. EA enrollment number. When set, queries hit billing-account scope (preferred for EA tenants) and AzureManagementGroupID is ignored.
 
 	// Databricks SQL warehouse — OAuth 2.0 machine-to-machine (service
 	// principal) against the workspace token endpoint. The host is the
 	// workspace URL; the warehouse ID selects the compute that runs queries.
-	DatabricksHost         string `cred:"databricks-host"`          // Default workspace URL, e.g. "https://dbc-1234.cloud.databricks.com".
-	DatabricksClientID     string `cred:"databricks-client-id"`     // Service-principal OAuth client ID.
-	DatabricksClientSecret string `cred:"databricks-client-secret"` // Service-principal OAuth client secret.
-	DatabricksWarehouseID  string `cred:"databricks-warehouse-id"`  // Default SQL warehouse ID that executes statements.
+	DatabricksHost         string // Default workspace URL, e.g. "https://dbc-1234.cloud.databricks.com".
+	DatabricksClientID     string // Service-principal OAuth client ID.
+	DatabricksClientSecret string // Service-principal OAuth client secret.
+	DatabricksWarehouseID  string // Default SQL warehouse ID that executes statements.
 	// Comma-separated extra workspace URLs a single query may be redirected to
 	// via databricks_query's host/warehouse_id arguments. Empty pins every
 	// query to DatabricksHost.
-	DatabricksAllowedHosts string `cred:"databricks-allowed-hosts"`
+	DatabricksAllowedHosts string
 
 	// ClickHouse Cloud billing — HTTP Basic auth against the Cloud API
 	// (https://api.clickhouse.cloud). The key ID/secret are generated in the
 	// ClickHouse Cloud console; the organization ID selects which org the
 	// usage-cost report covers.
-	ClickHouseKeyID          string `cred:"clickhouse-key-id"`          // Cloud API key ID (HTTP Basic username).
-	ClickHouseKeySecret      string `cred:"clickhouse-key-secret"`      // Cloud API key secret (HTTP Basic password).
-	ClickHouseOrganizationID string `cred:"clickhouse-organization-id"` // Organization ID the report covers.
+	ClickHouseKeyID          string // Cloud API key ID (HTTP Basic username).
+	ClickHouseKeySecret      string // Cloud API key secret (HTTP Basic password).
+	ClickHouseOrganizationID string // Organization ID the report covers.
 
 	// ClickHouse SQL query interface — HTTP Basic auth against a service's
 	// HTTPS endpoint. A separate surface from the billing API above: it runs
 	// read-only SQL against the databases/tables. Use a SELECT/SHOW-only user.
-	ClickHouseQueryEndpoint string `cred:"clickhouse-query-endpoint"` // Service HTTPS endpoint, e.g. "https://abc123.us-east-1.aws.clickhouse.cloud:8443".
-	ClickHouseQueryUser     string `cred:"clickhouse-query-user"`     // Read-only database username (HTTP Basic username).
-	ClickHouseQueryPassword string `cred:"clickhouse-query-password"` // Database password (HTTP Basic password).
+	ClickHouseQueryEndpoint string // Service HTTPS endpoint, e.g. "https://abc123.us-east-1.aws.clickhouse.cloud:8443".
+	ClickHouseQueryUser     string // Read-only database username (HTTP Basic username).
+	ClickHouseQueryPassword string // Database password (HTTP Basic password).
 
 	// Freshworks suite (read-only). Each product authenticates differently and
 	// is configured independently — a product with missing credentials is
 	// simply not advertised. Freshdesk uses HTTP Basic (API key as username);
 	// Freshchat uses a Bearer JWT; the CRM uses a `Token token=<key>` header.
-	FreshdeskDomain     string `cred:"freshdesk-domain"`       // Freshdesk host, e.g. "acme.freshdesk.com".
-	FreshdeskAPIKey     string `cred:"freshdesk-api-key"`      // Freshdesk API key (HTTP Basic username).
-	FreshchatURL        string `cred:"freshchat-url"`          // Freshchat API base incl. /v2, e.g. "https://acme-123.freshchat.com/v2".
-	FreshchatAPIToken   string `cred:"freshchat-api-token"`    // Freshchat API token (Bearer JWT).
-	FreshworksCRMDomain string `cred:"freshworks-crm-domain"`  // Freshworks CRM host, e.g. "acme.myfreshworks.com".
-	FreshworksCRMAPIKey string `cred:"freshworks-crm-api-key"` // Freshworks CRM API key.
+	FreshdeskDomain     string // Freshdesk host, e.g. "acme.freshdesk.com".
+	FreshdeskAPIKey     string // Freshdesk API key (HTTP Basic username).
+	FreshchatURL        string // Freshchat API base incl. /v2, e.g. "https://acme-123.freshchat.com/v2".
+	FreshchatAPIToken   string // Freshchat API token (Bearer JWT).
+	FreshworksCRMDomain string // Freshworks CRM host, e.g. "acme.myfreshworks.com".
+	FreshworksCRMAPIKey string // Freshworks CRM API key.
 
 	// Document360 knowledge base (read-only) — a scoped API key against the
 	// v3 customer API. The project is discovered when the key sees exactly
 	// one; the region selects the API host.
-	Document360APIKey    string `cred:"document360-api-key"`    // Scoped API key (d360_sk_…), sent as X-API-Key.
-	Document360ProjectID string `cred:"document360-project-id"` // Optional. Project UUID; required only when the key sees several projects.
-	Document360Region    string `cred:"document360-region"`     // Optional. API region: eu (default), us or ca.
+	Document360APIKey    string // Scoped API key (d360_sk_…), sent as X-API-Key.
+	Document360ProjectID string // Optional. Project UUID; required only when the key sees several projects.
+	Document360Region    string // Optional. API region: eu (default), us or ca.
 
 	// Grafana (read-only) — a service-account token against one instance's HTTP API.
-	GrafanaURL                 string `cred:"grafana-url"`                   // Instance URL, e.g. "https://acme.grafana.net".
-	GrafanaServiceAccountToken string `cred:"grafana-service-account-token"` // Service-account token (glsa_…), sent as a Bearer token.
+	GrafanaURL                 string // Instance URL, e.g. "https://acme.grafana.net".
+	GrafanaServiceAccountToken string // Service-account token (glsa_…), sent as a Bearer token.
 
 	// Google Drive / Sheets — a service-account key with the JWT-bearer grant
 	// (arbetern is headless, so there is no interactive OAuth flow and no
@@ -152,53 +113,23 @@ type Credentials struct {
 	// config change. GoogleDriveFolderIDs is an OPTIONAL tightening — set it to
 	// confine the connector to specific folders even when the account can see
 	// more.
-	GoogleCredentialsJSON string `cred:"google-credentials-json"` // Service-account key file, base64-encoded (or raw JSON).
-	GoogleDriveFolderIDs  string `cred:"google-drive-folder-ids"` // Optional. Comma-separated folder IDs to confine the connector to.
-	GoogleScopes          string `cred:"google-scopes"`           // Optional. Defaults to spreadsheets + drive.readonly.
+	GoogleCredentialsJSON string // Service-account key file, base64-encoded (or raw JSON).
+	GoogleDriveFolderIDs  string // Optional. Comma-separated folder IDs to confine the connector to.
+	GoogleScopes          string // Optional. Defaults to spreadsheets + drive.readonly.
 }
 
-// Config bundles every runtime setting the app reads on startup. Credential
-// values live on the embedded Credentials struct so they can be promoted
-// (`cfg.SlackBotToken`) while also being addressable as a unit
-// (`cfg.Credentials`) for the per-agent override path.
+// Config bundles every setting the app reads on startup.
 type Config struct {
 	Credentials
+	Runtime Runtime
 
-	GeneralModel string // Required model/deployment for general queries.
-	CodeModel    string // Model/deployment for code-generation tasks (PRs, modify_file). Falls back to GeneralModel when unset.
-	// CodeModelExplicit is true when CODE_MODEL was set explicitly (before the
-	// fall-back to GeneralModel is applied), so callers can surface a distinct
-	// code model only when the operator actually configured one.
-	CodeModelExplicit bool
-	LightModel        string // Optional cheaper model for simple interactive requests, used only when the model router picks it.
-	HeavyModel        string // Optional stronger model for multi-system investigations, used only when the model router picks it.
-	Port              string
-	UIAllowedCIDRs    string
+	Port           string
+	UIAllowedCIDRs string
 	// TrustedProxyCIDRs lists the peers whose X-Forwarded-For and
 	// X-Auth-Request-Email headers are believed. Leave empty only where
 	// nothing but a trusted proxy can reach the pod.
 	TrustedProxyCIDRs string
 	AppURL            string
-	ThreadSessionTTL  time.Duration
-	MaxToolRounds     int
-
-	// HeadroomURL is the base URL of a Headroom compression proxy (empty =
-	// disabled); set from HEADROOM_PROXY_URL. See llm.Client.compressMessages.
-	HeadroomURL string
-
-	// HeadroomTimeout bounds a single /v1/compress round-trip before the app
-	// gives up and sends the conversation uncompressed (fail-open). Set from
-	// HEADROOM_COMPRESS_TIMEOUT; zero uses the llm package default.
-	HeadroomTimeout time.Duration
-
-	// ModelRouterURL is the base URL of an OpenAI-compatible server whose small model picks each interactive turn's tier; empty disables routing.
-	ModelRouterURL      string
-	ModelRouterAPI      string // "openai" for the sidecar and other chat-completions servers, "systemone" for TypeSafe Jev.
-	ModelRouterAPIKey   string
-	ModelRouterModel    string
-	ModelRouterTimeout  time.Duration
-	ModelRouterSkipAcks bool
-	ModelRouterSlots    int
 
 	// AWSRegion controls where Cost Explorer SigV4 calls are signed. Empty
 	// falls back to the aws package default (us-east-1, where the CE
@@ -209,17 +140,10 @@ type Config struct {
 	AWSRegion  string
 	AWSEnabled bool // set true when AWS credentials appear present (enables the cost-explorer tools).
 
-	// BedrockRegion selects Amazon Bedrock as the LLM backend when set (e.g.
-	// "us-east-1"). It is deliberately separate from AWSRegion (which signs
-	// Cost Explorer calls): Bedrock model / inference-profile availability is
-	// region-specific, and setting it is the explicit opt-in that distinguishes
-	// "use Bedrock for inference" from "AWS creds happen to be present for the
-	// cost tools". Credentials resolve through the same AWS SDK chain.
+	// BedrockRegion is apart from AWSRegion because the embedding model is not offered in every region.
 	BedrockRegion string
 
-	// Sovereign-cloud overrides for Azure Cost Management. Default to the
-	// public-cloud endpoints when unset. Not per-agent overridable — these
-	// are deployment-wide.
+	// Sovereign-cloud overrides for Azure Cost Management; the public-cloud endpoints when unset.
 	AzureAuthorityHost  string
 	AzureManagementHost string
 
@@ -235,27 +159,9 @@ type Config struct {
 	EmbeddingModel      string
 	EmbeddingDimensions int
 
-	// MCPAdminTeams and MCPAdminEmails restrict who may add, change, test or
-	// delete MCP connectors from the UI: Slack user-group IDs, and email
-	// addresses or domains matched like an agent's allowed_emails. Set from
-	// MCP_ADMIN_TEAMS / MCP_ADMIN_EMAILS (comma-separated); both empty means
-	// every UI user may.
-	MCPAdminTeams  []string
-	MCPAdminEmails []string
 	// MCPAllowedEnv names the environment variables an MCP connector header
 	// may expand, on top of the always-available MCP_* namespace.
 	MCPAllowedEnv []string
-
-	// BackendViewTeams and BackendViewEmails admit users to the console's
-	// read-only view of the state bucket and vector index. Set from
-	// BACKEND_VIEW_TEAMS / BACKEND_VIEW_EMAILS; both empty disables the view.
-	BackendViewTeams  []string
-	BackendViewEmails []string
-
-	// ChatRetention is how long a UI chat conversation is kept after its last
-	// activity before it is deleted by the background sweeper. Applies to all
-	// agents. Defaults to one week; override with CHAT_RETENTION.
-	ChatRetention time.Duration
 
 	// GitOps sync: when WorkflowsGitOpsRepo is set, arbetern reconciles
 	// workflow JSON descriptors from a remote GitHub repo into the local
@@ -276,15 +182,8 @@ type Config struct {
 	DashboardsGitOpsInterval time.Duration
 	DashboardsGitOpsPrune    bool
 
-	// Projects: standing goals pursued by Claude Code sessions arbetern runs as Jobs.
-	ProjectsEnabled     bool
-	ProjectsGatewayPort string
-	ProjectsAdminTeams  []string
-	ProjectsAdminEmails []string // with ProjectsAdminTeams also empty, nobody may change projects
-	ProjectsNamespace   string   // where session Jobs run
-	ProjectsJobTemplate string   // file holding the session Job template
-	ProjectsGatewayURL  string   // the gateway as session pods reach it
-	ProjectsModel       string   // model for sessions whose project names none
+	// ProjectsEnabled turns on projects: standing goals that sessions pursue unattended.
+	ProjectsEnabled bool
 }
 
 // GitHubAppConfigured returns true when arbetern authenticates to GitHub as a GitHub App.
@@ -301,23 +200,6 @@ func (c *Config) GitHubConfigured() bool {
 func (c *Config) GitHubAppInstallation() int64 {
 	n, _ := strconv.ParseInt(c.GitHubAppInstallationID, 10, 64)
 	return n
-}
-
-// UseAzure returns true when Azure OpenAI credentials are configured.
-func (c *Config) UseAzure() bool {
-	return c.AzureEndpoint != "" && c.AzureAPIKey != ""
-}
-
-// UseAnthropic returns true when an Anthropic API key is set; it outranks every other LLM backend.
-func (c *Config) UseAnthropic() bool {
-	return c.AnthropicAPIKey != ""
-}
-
-// UseBedrock returns true when Amazon Bedrock is selected as the LLM backend
-// (BEDROCK_REGION is set and no Anthropic API key is). Bedrock takes precedence
-// over Azure OpenAI and GitHub Models when more than one is configured.
-func (c *Config) UseBedrock() bool {
-	return c.BedrockRegion != "" && !c.UseAnthropic()
 }
 
 // AtlassianConfigured returns true when Atlassian credentials are present.
@@ -384,25 +266,6 @@ func (c *Config) AzureCostConfigured() bool {
 func (c *Config) DatabricksConfigured() bool {
 	return c.DatabricksHost != "" && c.DatabricksClientID != "" &&
 		c.DatabricksClientSecret != ""
-}
-
-// DatabricksMissing names the credential keys DatabricksConfigured found
-// empty, so a partial configuration can report what it is waiting on instead
-// of failing silently.
-func (c *Config) DatabricksMissing() []string {
-	var missing []string
-	for _, f := range []struct {
-		key, value string
-	}{
-		{"databricks-host", c.DatabricksHost},
-		{"databricks-client-id", c.DatabricksClientID},
-		{"databricks-client-secret", c.DatabricksClientSecret},
-	} {
-		if strings.TrimSpace(f.value) == "" {
-			missing = append(missing, f.key)
-		}
-	}
-	return missing
 }
 
 // DatabricksAllowedHostList splits DatabricksAllowedHosts into individual
@@ -480,11 +343,8 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		Credentials: Credentials{
 			SlackBotToken:          os.Getenv("SLACK_BOT_TOKEN"),
-			SlackSigningSecret:     os.Getenv("SLACK_SIGNING_SECRET"),
 			SlackAppToken:          os.Getenv("SLACK_APP_TOKEN"),
 			GitHubToken:            os.Getenv("GITHUB_TOKEN"),
-			AzureEndpoint:          os.Getenv("AZURE_OPEN_AI_ENDPOINT"),
-			AzureAPIKey:            os.Getenv("AZURE_API_KEY"),
 			AnthropicAPIKey:        strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
 			BedrockAPIKey:          os.Getenv("AWS_BEARER_TOKEN_BEDROCK"),
 			AtlassianURL:           os.Getenv("ATLASSIAN_URL"),
@@ -545,20 +405,10 @@ func Load() (*Config, error) {
 			GoogleScopes:          os.Getenv("GOOGLE_SCOPES"),
 		},
 
-		GeneralModel:        os.Getenv("GENERAL_MODEL"),
-		CodeModel:           os.Getenv("CODE_MODEL"),
-		LightModel:          strings.TrimSpace(os.Getenv("LIGHT_MODEL")),
-		HeavyModel:          strings.TrimSpace(os.Getenv("HEAVY_MODEL")),
-		ModelRouterURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("MODEL_ROUTER_URL")), "/"),
-		ModelRouterAPI:      strings.ToLower(strings.TrimSpace(os.Getenv("MODEL_ROUTER_API"))),
-		ModelRouterAPIKey:   strings.TrimSpace(os.Getenv("MODEL_ROUTER_API_KEY")),
-		ModelRouterModel:    strings.TrimSpace(os.Getenv("MODEL_ROUTER_MODEL")),
-		ModelRouterSkipAcks: !strings.EqualFold(strings.TrimSpace(os.Getenv("MODEL_ROUTER_SKIP_ACKS")), "false"),
 		Port:                os.Getenv("PORT"),
 		UIAllowedCIDRs:      os.Getenv("UI_ALLOWED_CIDRS"),
 		TrustedProxyCIDRs:   os.Getenv("TRUSTED_PROXY_CIDRS"),
 		AppURL:              os.Getenv("APP_URL"),
-		HeadroomURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("HEADROOM_PROXY_URL")), "/"),
 		AWSRegion:           os.Getenv("AWS_REGION"),
 		BedrockRegion:       strings.TrimSpace(os.Getenv("BEDROCK_REGION")),
 		AzureAuthorityHost:  os.Getenv("AZURE_AUTHORITY_HOST"),
@@ -566,11 +416,7 @@ func Load() (*Config, error) {
 		StateBackendARN:     strings.TrimSpace(os.Getenv("S3_BACKEND_ARN")),
 		VectorsIndexARN:     strings.TrimSpace(os.Getenv("S3_VECTORS_INDEX_ARN")),
 		EmbeddingModel:      strings.TrimSpace(os.Getenv("EMBEDDING_MODEL")),
-		MCPAdminTeams:       splitList(os.Getenv("MCP_ADMIN_TEAMS")),
-		MCPAdminEmails:      splitList(os.Getenv("MCP_ADMIN_EMAILS")),
 		MCPAllowedEnv:       splitList(os.Getenv("MCP_ALLOWED_ENV")),
-		BackendViewTeams:    splitList(os.Getenv("BACKEND_VIEW_TEAMS")),
-		BackendViewEmails:   splitList(os.Getenv("BACKEND_VIEW_EMAILS")),
 
 		WorkflowsGitOpsOwner:    os.Getenv("WORKFLOWS_GITOPS_OWNER"),
 		WorkflowsGitOpsRepo:     os.Getenv("WORKFLOWS_GITOPS_REPO"),
@@ -584,14 +430,7 @@ func Load() (*Config, error) {
 		DashboardsGitOpsBasePath: os.Getenv("DASHBOARDS_GITOPS_BASE_PATH"),
 		DashboardsGitOpsPrune:    strings.EqualFold(strings.TrimSpace(os.Getenv("DASHBOARDS_GITOPS_PRUNE")), "true"),
 
-		ProjectsEnabled:     strings.EqualFold(strings.TrimSpace(os.Getenv("PROJECTS_ENABLED")), "true"),
-		ProjectsGatewayPort: strings.TrimSpace(os.Getenv("PROJECTS_GATEWAY_PORT")),
-		ProjectsAdminTeams:  splitList(os.Getenv("PROJECTS_ADMIN_TEAMS")),
-		ProjectsAdminEmails: splitList(os.Getenv("PROJECTS_ADMIN_EMAILS")),
-		ProjectsNamespace:   strings.TrimSpace(os.Getenv("PROJECTS_NAMESPACE")),
-		ProjectsJobTemplate: strings.TrimSpace(os.Getenv("PROJECTS_JOB_TEMPLATE")),
-		ProjectsGatewayURL:  strings.TrimSpace(os.Getenv("PROJECTS_GATEWAY_URL")),
-		ProjectsModel:       strings.TrimSpace(os.Getenv("PROJECTS_MODEL")),
+		ProjectsEnabled: strings.EqualFold(strings.TrimSpace(os.Getenv("PROJECTS_ENABLED")), "true"),
 	}
 	if s := strings.TrimSpace(os.Getenv("WORKFLOWS_GITOPS_INTERVAL")); s != "" {
 		if d, err := time.ParseDuration(s); err == nil {
@@ -619,9 +458,6 @@ func Load() (*Config, error) {
 	if cfg.SlackBotToken == "" {
 		return nil, fmt.Errorf("SLACK_BOT_TOKEN is required")
 	}
-	if cfg.SlackSigningSecret == "" {
-		return nil, fmt.Errorf("SLACK_SIGNING_SECRET is required")
-	}
 	if cfg.StateBackendARN == "" {
 		return nil, fmt.Errorf("S3_BACKEND_ARN is required")
 	}
@@ -633,103 +469,21 @@ func Load() (*Config, error) {
 		cfg.EmbeddingDimensions = n
 	}
 
-	// A GitHub token, an Anthropic API key, Azure credentials, or a Bedrock
-	// region is required for LLM access.
-	if cfg.GitHubToken == "" && !cfg.UseAnthropic() && !cfg.UseAzure() && !cfg.UseBedrock() {
-		return nil, fmt.Errorf("GITHUB_TOKEN is required (or set ANTHROPIC_API_KEY, AZURE_OPEN_AI_ENDPOINT and AZURE_API_KEY, or BEDROCK_REGION)")
-	}
 	if err := cfg.validateGitHubApp(); err != nil {
 		return nil, err
-	}
-
-	// GENERAL_MODEL is required for every backend — there is no default model,
-	// so an unset value never silently ships a wrong provider's model ID.
-	if cfg.GeneralModel == "" {
-		return nil, fmt.Errorf("GENERAL_MODEL is required")
 	}
 	if cfg.Port == "" {
 		cfg.Port = defaultPort
 	}
-	if cfg.ProjectsGatewayPort == "" {
-		cfg.ProjectsGatewayPort = defaultProjectsGatewayPort
+	var err error
+	if cfg.Runtime, err = loadRuntime(); err != nil {
+		return nil, err
 	}
-	if cfg.ProjectsEnabled {
-		if err := cfg.validateProjects(); err != nil {
-			return nil, err
-		}
+	if err := cfg.validateRuntime(); err != nil {
+		return nil, err
 	}
-
-	// CODE_MODEL is optional and falls back to the general model when unset.
-	// Record whether it was set explicitly before applying the fall-back.
-	cfg.CodeModelExplicit = cfg.CodeModel != ""
-	if cfg.CodeModel == "" {
-		cfg.CodeModel = cfg.GeneralModel
-	}
-
-	if mtrStr := os.Getenv("MAX_TOOL_ROUNDS"); mtrStr != "" {
-		if n, err := strconv.Atoi(mtrStr); err == nil && n > 0 {
-			cfg.MaxToolRounds = n
-		} else {
-			return nil, fmt.Errorf("invalid MAX_TOOL_ROUNDS %q: must be a positive integer", mtrStr)
-		}
-	} else {
-		cfg.MaxToolRounds = defaultMaxToolRounds
-	}
-
-	if ttlStr := os.Getenv("THREAD_SESSION_TTL"); ttlStr != "" {
-		if d, err := time.ParseDuration(ttlStr); err == nil && d > 0 {
-			cfg.ThreadSessionTTL = d
-		} else {
-			return nil, fmt.Errorf("invalid THREAD_SESSION_TTL %q: must be a positive Go duration (e.g. 3m, 5m30s)", ttlStr)
-		}
-	} else {
-		cfg.ThreadSessionTTL = defaultThreadSessionTTL
-	}
-
-	if cfg.ModelRouterURL != "" {
-		if u, err := url.Parse(cfg.ModelRouterURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("invalid MODEL_ROUTER_URL %q: must be an http(s) URL such as http://127.0.0.1:8788", cfg.ModelRouterURL)
-		}
-	}
-	switch cfg.ModelRouterAPI {
-	case "":
-		cfg.ModelRouterAPI = "openai"
-	case "openai", "systemone":
-	default:
-		return nil, fmt.Errorf("invalid MODEL_ROUTER_API %q: must be openai or systemone", cfg.ModelRouterAPI)
-	}
-	if s := strings.TrimSpace(os.Getenv("MODEL_ROUTER_TIMEOUT")); s != "" {
-		d, err := time.ParseDuration(s)
-		if err != nil || d <= 0 {
-			return nil, fmt.Errorf("invalid MODEL_ROUTER_TIMEOUT %q: must be a positive Go duration (e.g. 5s, 1500ms)", s)
-		}
-		cfg.ModelRouterTimeout = d
-	}
-	cfg.ModelRouterSlots = defaultModelRouterSlots
-	if s := strings.TrimSpace(os.Getenv("MODEL_ROUTER_SLOTS")); s != "" {
-		n, err := strconv.Atoi(s)
-		if err != nil || n <= 0 {
-			return nil, fmt.Errorf("invalid MODEL_ROUTER_SLOTS %q: must be a positive integer", s)
-		}
-		cfg.ModelRouterSlots = n
-	}
-
-	if hcStr := os.Getenv("HEADROOM_COMPRESS_TIMEOUT"); hcStr != "" {
-		if d, err := time.ParseDuration(hcStr); err == nil && d > 0 {
-			cfg.HeadroomTimeout = d
-		} else {
-			return nil, fmt.Errorf("invalid HEADROOM_COMPRESS_TIMEOUT %q: must be a positive Go duration (e.g. 90s, 2m)", hcStr)
-		}
-	}
-
-	if retStr := os.Getenv("CHAT_RETENTION"); retStr != "" {
-		if d, err := time.ParseDuration(retStr); err == nil && d > 0 {
-			cfg.ChatRetention = d
-		} else {
-			return nil, fmt.Errorf("invalid CHAT_RETENTION %q: must be a positive Go duration (e.g. 168h, 720h)", retStr)
-		}
-	} else {
-		cfg.ChatRetention = defaultChatRetention
+	if cfg.ProjectsEnabled && !cfg.GitHubConfigured() {
+		return nil, fmt.Errorf("PROJECTS_ENABLED needs GitHub access (GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY, or GITHUB_TOKEN): projects open pull requests")
 	}
 
 	return cfg, nil
@@ -744,30 +498,6 @@ func (c *Config) validateGitHubApp() error {
 	case c.GitHubAppInstallationID != "" && c.GitHubAppInstallation() <= 0:
 		return fmt.Errorf("invalid GITHUB_APP_INSTALLATION_ID %q: must be a positive integer", c.GitHubAppInstallationID)
 	}
-	return nil
-}
-
-func (c *Config) validateProjects() error {
-	switch {
-	case c.ProjectsNamespace == "" || c.ProjectsJobTemplate == "" || c.ProjectsGatewayURL == "":
-		return fmt.Errorf("PROJECTS_ENABLED needs PROJECTS_NAMESPACE, PROJECTS_JOB_TEMPLATE and PROJECTS_GATEWAY_URL")
-	case !strings.HasPrefix(c.ProjectsGatewayURL, "http://") && !strings.HasPrefix(c.ProjectsGatewayURL, "https://"):
-		return fmt.Errorf("invalid PROJECTS_GATEWAY_URL %q: must be an http(s) URL", c.ProjectsGatewayURL)
-	case c.AnthropicAPIKey == "" || !c.GitHubConfigured():
-		return fmt.Errorf("PROJECTS_ENABLED needs ANTHROPIC_API_KEY and GitHub access (GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY, or GITHUB_TOKEN), which arbetern adds to the sessions' model and git calls")
-	}
-	if c.ProjectsModel != "" && !llm.KnownModel(c.ProjectsModel) {
-		return fmt.Errorf("invalid PROJECTS_MODEL %q: use a label (sonnet, opus, haiku, fable) or an Anthropic model ID", c.ProjectsModel)
-	}
-	port, err := strconv.Atoi(c.ProjectsGatewayPort)
-	if err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("invalid PROJECTS_GATEWAY_PORT %q: must be a port number from 1 to 65535", c.ProjectsGatewayPort)
-	}
-	mainPort := strings.TrimSpace(c.Port)
-	if n, err := strconv.Atoi(mainPort); (err == nil && n == port) || mainPort == c.ProjectsGatewayPort {
-		return fmt.Errorf("PROJECTS_GATEWAY_PORT %d must differ from PORT", port)
-	}
-	c.ProjectsGatewayPort = strconv.Itoa(port)
 	return nil
 }
 

@@ -1,5 +1,5 @@
 // Package google wraps the narrow slice of Google Workspace that arbetern
-// surfaces to agents: Google Sheets (read a range, append rows) and the Drive
+// offers as tools: Google Sheets (read a range, append rows) and the Drive
 // file index needed to resolve a spreadsheet by name.
 //
 // Three properties shape the whole package:

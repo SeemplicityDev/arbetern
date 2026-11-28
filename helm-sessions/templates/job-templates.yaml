@@ -1,0 +1,117 @@
+{{- /* Takes (dict "root" $ "size" "light"|"code"). The runner fills in the name, namespace, deadline, gateway URL and the token Secret's name. */}}
+{{- define "sessions.job" -}}
+{{- $ := .root -}}
+{{- $size := index $.Values.sizes .size -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    {{- include "sessions.selectorLabels" $ | nindent 4 }}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: {{ $.Values.ttlSecondsAfterFinished | int }}
+  template:
+    metadata:
+      {{- with $.Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "sessions.selectorLabels" $ | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "sessions.serviceAccount" $ }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $size.terminationGracePeriodSeconds | int }}
+      {{- with $.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: session
+          image: {{ include "sessions.image" $ | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          env:
+            - name: HOME
+              value: /home/runner
+            - name: TMPDIR
+              value: /tmp
+            - name: ARBETERN_TOKEN_FILE
+              value: /var/run/arbetern/token
+            - name: ARBETERN_WORKSPACE
+              value: /workspace
+            {{- range $key, $value := $.Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml $size.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: token
+              mountPath: /var/run/arbetern
+              readOnly: true
+            - name: opencode
+              mountPath: /etc/opencode
+            {{- if eq .size "code" }}
+            - name: workspace
+              mountPath: /workspace
+            {{- end }}
+            - name: home
+              mountPath: /home/runner
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: token
+          secret:
+            secretName: arbetern-session-token
+            defaultMode: 0440
+        - name: opencode
+          emptyDir:
+            sizeLimit: 16Mi
+        {{- if eq .size "code" }}
+        - name: workspace
+          emptyDir:
+            sizeLimit: {{ $size.workspaceSize }}
+        {{- end }}
+        - name: home
+          emptyDir:
+            sizeLimit: {{ $size.scratchSize }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ $size.scratchSize }}
+{{- end }}
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sessions.jobTemplatesName" . }}
+  namespace: {{ .Values.orchestrator.namespace }}
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+data:
+  light.json: |-
+    {{- include "sessions.job" (dict "root" . "size" "light") | fromYaml | toJson | nindent 4 }}
+  code.json: |-
+    {{- include "sessions.job" (dict "root" . "size" "code") | fromYaml | toJson | nindent 4 }}

@@ -287,26 +287,6 @@ func In(field string, values []string) map[string]any {
 	return map[string]any{field: map[string]any{"$in": list}}
 }
 
-// NotIn builds a metadata filter requiring field to be none of values.
-func NotIn(field string, values []string) map[string]any {
-	switch len(values) {
-	case 0:
-		return nil
-	case 1:
-		return Ne(field, values[0])
-	}
-	list := make([]any, 0, len(values))
-	for _, v := range values {
-		list = append(list, v)
-	}
-	return map[string]any{field: map[string]any{"$nin": list}}
-}
-
-// Ne builds a metadata filter requiring field to differ from value.
-func Ne(field string, value any) map[string]any {
-	return map[string]any{field: map[string]any{"$ne": value}}
-}
-
 // Gte builds a metadata filter requiring field to be at least value.
 func Gte(field string, value any) map[string]any {
 	return map[string]any{field: map[string]any{"$gte": value}}

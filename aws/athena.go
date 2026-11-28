@@ -3,7 +3,7 @@
 // per-workload cost attribution has to come from here.
 //
 // Nothing about the target is configured at deploy time. Every call names its
-// own region, workgroup, catalog and database, which an agent discovers with
+// own region, workgroup, catalog and database, which a session discovers with
 // AthenaCatalogs / AthenaSchema or takes from its prompt — the IAM policy is
 // what actually bounds where a query may run and where its results land.
 //
@@ -163,6 +163,10 @@ func (c *Client) AthenaQuery(ctx context.Context, opts AthenaQueryOpts) (*Athena
 		},
 	}
 	if loc := strings.TrimSpace(opts.OutputLocation); loc != "" {
+		bucket, _ := normalizeS3Target(loc, "")
+		if err := c.refused(bucket); err != nil {
+			return nil, err
+		}
 		in.ResultConfiguration = &atypes.ResultConfiguration{OutputLocation: awsv2.String(loc)}
 	}
 	started, err := cl.StartQueryExecution(ctx, in)

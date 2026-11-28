@@ -14,6 +14,7 @@ import (
 	"github.com/justmike1/arbetern/github"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 const (
@@ -481,27 +482,30 @@ func (r *Registry) fireRound(ctx context.Context, p *Project, led *Ledger, taskI
 	if t := led.task(taskID); t != nil {
 		st, err = r.launch(ctx, p, t, n)
 	}
-	// The Job may have started either way; its result is recorded even when the tick is being cancelled.
+	// The session may have opened either way; its result is recorded even when the tick is being cancelled.
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	now := time.Now().UTC()
 	if err != nil {
 		reason := text.Truncate(err.Error(), maxErrorChars)
-		if next, _, merr := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.failRound(taskID, n, []Status{StatusDispatching}, reason, now) }); merr != nil {
+		transition := func(l *Ledger) bool { return l.failRound(taskID, n, []Status{StatusDispatching}, reason, now) }
+		if errors.Is(err, sessions.ErrCapacity) {
+			transition = func(l *Ledger) bool { return l.postponeRound(taskID, n, []Status{StatusDispatching}, reason, now) }
+		}
+		if next, _, merr := r.mergeLedger(pctx, p.ID, led, transition); merr != nil {
 			log.Printf("[projects] %s recording the failure of task %s round %d: %v", p.ID, taskID, n, merr)
 		} else {
 			led = next
 		}
 		if ctx.Err() == nil {
-			out.dispatchFailed = true
-			out.fail("%s", reason)
+			out.noteFailedDispatch(err, reason)
 		}
 		return led, false
 	}
 	out.dispatched++
 	next, applied, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.roundRunning(taskID, n, st, now) })
 	if err == nil && !applied {
-		// The pod checked in first and the gateway recorded the session.
+		// The pod checked in first and its first call recorded the session.
 		if t := next.task(taskID); t != nil && t.Review != nil {
 			if rd := t.Review.round(n); rd != nil && rd.SessionID == st.SessionID {
 				applied = true
@@ -509,8 +513,7 @@ func (r *Registry) fireRound(ctx context.Context, p *Project, led *Ledger, taskI
 		}
 	}
 	if err != nil || !applied {
-		r.cluster.stopSession(pctx, st.SessionID)
-		r.deleteBinding(pctx, st.SessionID)
+		r.closeSession(pctx, st.SessionID)
 		if err != nil {
 			out.fail("recording the session of task %s round %d: %v", taskID, n, err)
 			return led, false
@@ -586,7 +589,7 @@ func plural(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
-func (r *Registry) deleteRoundBindings(ctx context.Context, led *Ledger, bound map[string][]int, now time.Time) map[string][]int {
+func (r *Registry) settleRounds(ctx context.Context, led *Ledger, bound map[string][]int, now time.Time) map[string][]int {
 	unbound := map[string][]int{}
 	for id, ns := range bound {
 		t := led.task(id)
@@ -601,13 +604,7 @@ func (r *Registry) deleteRoundBindings(ctx context.Context, led *Ledger, bound m
 			if _, running := sessionFinished(t, n); running {
 				continue
 			}
-			if rd.Status == StatusFailed || isTerminal(t.Status) {
-				r.cluster.stopSession(ctx, rd.SessionID)
-			}
-			if !sessionDone(t, n, rd.ExitReason, now) {
-				continue
-			}
-			if r.deleteBinding(ctx, rd.SessionID) {
+			if r.settled(ctx, t, n, rd.SessionID, rd.Status == StatusFailed || isTerminal(t.Status), now) {
 				unbound[id] = append(unbound[id], n)
 			}
 		}

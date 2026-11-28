@@ -1,0 +1,821 @@
+package sessions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/store"
+)
+
+const (
+	pollTick      = 2 * time.Second
+	seenEvery     = 30 * time.Second
+	relayClaimTTL = 45 * time.Second
+	closingGrace  = 2 * time.Minute
+	lostAfter     = 3 * time.Minute
+)
+
+// Config bounds what sessions may use.
+type Config struct {
+	IdleTimeout   time.Duration
+	MaxLifetime   time.Duration
+	StartDeadline time.Duration
+	// StartGrace is how long past StartDeadline a session may still start while its pod exists and has not failed:
+	// a new node and a first image pull take minutes, and ending the session then would fail work about to run.
+	StartGrace   time.Duration
+	PollWait     time.Duration
+	MaxOpen      int
+	MaxPerPerson int
+	MaxSteps     int
+}
+
+func (c Config) withDefaults() Config {
+	def := func(v *time.Duration, d time.Duration) {
+		if *v <= 0 {
+			*v = d
+		}
+	}
+	def(&c.IdleTimeout, 30*time.Minute)
+	def(&c.MaxLifetime, 8*time.Hour)
+	def(&c.StartDeadline, 2*time.Minute)
+	def(&c.StartGrace, 8*time.Minute)
+	def(&c.PollWait, 25*time.Second)
+	if c.MaxOpen <= 0 {
+		c.MaxOpen = 40
+	}
+	if c.MaxPerPerson <= 0 {
+		c.MaxPerPerson = 4
+	}
+	if c.MaxSteps <= 0 {
+		c.MaxSteps = 200
+	}
+	return c
+}
+
+// Controller owns the session records: it opens sessions, feeds them prompts and takes their events.
+type Controller struct {
+	b      *store.Backend
+	runner Runner
+	cfg    Config
+	now    func() time.Time
+
+	mu     sync.Mutex
+	hooks  map[Kind]Hooks
+	wakers map[string]chan struct{}
+
+	draining  chan struct{}
+	drainOnce sync.Once
+}
+
+// NewController returns a controller over the state bucket that starts sessions with r.
+func NewController(b *store.Backend, r Runner, cfg Config) *Controller {
+	return &Controller{b: b, runner: r, cfg: cfg.withDefaults(), now: time.Now, hooks: map[Kind]Hooks{}, wakers: map[string]chan struct{}{}, draining: make(chan struct{})}
+}
+
+// Drain makes waiting polls answer at once and later ones not wait, so a replica can stop without holding its long polls open.
+func (c *Controller) Drain() {
+	c.drainOnce.Do(func() { close(c.draining) })
+}
+
+// Config returns the limits in effect.
+func (c *Controller) Config() Config { return c.cfg }
+
+// Register sets the hooks of one kind of session.
+func (c *Controller) Register(k Kind, h Hooks) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hooks[k] = h
+}
+
+// Hooks returns the hooks registered for one kind of session.
+func (c *Controller) Hooks(k Kind) Hooks {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hooks[k]
+}
+
+func (c *Controller) logf(format string, a ...any) { log.Printf("[sessions] "+format, a...) }
+
+func (c *Controller) waiter(id string) <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch := c.wakers[id]
+	if ch == nil {
+		ch = make(chan struct{})
+		c.wakers[id] = ch
+	}
+	return ch
+}
+
+func (c *Controller) wake(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ch := c.wakers[id]; ch != nil {
+		close(ch)
+		delete(c.wakers, id)
+	}
+}
+
+// Spec describes a session to open.
+type Spec struct {
+	Kind     Kind
+	Key      string
+	Source   origin.Source
+	Opener   access.Principal
+	Ceiling  access.Grant
+	Channel  string
+	ThreadTS string
+	Title    string
+	Ref      map[string]string
+	Harness  *Harness
+	First    *Prompt
+	// HarnessWait holds the pod back until SetHarness is called or the wait runs out, whichever is first.
+	HarnessWait time.Duration
+	IdleTimeout time.Duration
+	MaxLifetime time.Duration
+	// MaxSteps replaces Config.MaxSteps for this session when it is positive.
+	MaxSteps int
+}
+
+// Open starts a session. While an open session already holds spec.Key that session is returned and created is false.
+func (c *Controller) Open(ctx context.Context, spec Spec) (s *Session, created bool, err error) {
+	if spec.Harness == nil {
+		return nil, false, errors.New("sessions: a session needs a harness")
+	}
+	id, token, err := NewCredentials()
+	if err != nil {
+		return nil, false, err
+	}
+	if spec.Key != "" {
+		existing, err := c.claimKey(ctx, spec.Key, id)
+		if err != nil || existing != nil {
+			return existing, false, err
+		}
+	}
+	if err := c.capacity(ctx, spec.Opener); err != nil {
+		c.releaseKey(ctx, spec.Key, id)
+		return nil, false, err
+	}
+	now := c.now().UTC()
+	idle, life := spec.IdleTimeout, spec.MaxLifetime
+	if idle <= 0 {
+		idle = c.cfg.IdleTimeout
+	}
+	if life <= 0 {
+		life = c.cfg.MaxLifetime
+	}
+	s = &Session{
+		ID: id, Kind: spec.Kind, Key: spec.Key, Source: spec.Source, Opener: spec.Opener, Ceiling: spec.Ceiling,
+		Channel: spec.Channel, ThreadTS: spec.ThreadTS, Title: spec.Title, Ref: spec.Ref, Harness: spec.Harness,
+		State: Starting, TokenHash: HashToken(token), CreatedAt: now, ActiveAt: now,
+		StartBy: now.Add(c.cfg.StartDeadline), ExpiresAt: now.Add(life), IdleSeconds: int(idle.Seconds()), MaxSteps: max(spec.MaxSteps, 0),
+	}
+	if spec.HarnessWait > 0 {
+		s.HarnessBy = now.Add(spec.HarnessWait)
+	}
+	if spec.First != nil {
+		first := *spec.First
+		if first.At.IsZero() {
+			first.At = now
+		}
+		s.Pending = []Prompt{first}
+	}
+	if _, err := store.PutJSON(ctx, c.b, recordKey(id), s, store.Condition{IfNoneMatch: true}); err != nil {
+		c.releaseKey(ctx, spec.Key, id)
+		return nil, false, fmt.Errorf("sessions: write %s: %w", id, err)
+	}
+	c.indexOpen(ctx, s)
+	name, err := c.runner.Start(ctx, s, token)
+	if err != nil {
+		if _, ferr := c.finish(context.WithoutCancel(ctx), id, ReasonNotStarted, err.Error()); ferr != nil {
+			c.logf("end %s after its start failed: %v", id, ferr)
+		}
+		return nil, false, fmt.Errorf("sessions: start %s: %w", id, err)
+	}
+	if name != "" {
+		if cur, err := c.update(ctx, id, func(s *Session) bool { s.Runner = name; return true }); err == nil {
+			s = cur
+		}
+	}
+	return s, true, nil
+}
+
+func (c *Controller) capacity(ctx context.Context, opener access.Principal) error {
+	open, err := c.ListOpen(ctx)
+	if err != nil {
+		return err
+	}
+	if len(open) >= c.cfg.MaxOpen {
+		return fmt.Errorf("%w: %d sessions are open", ErrCapacity, len(open))
+	}
+	if opener.Kind != access.Person {
+		return nil
+	}
+	mine := 0
+	for _, o := range open {
+		if o.Opener == opener.ID {
+			mine++
+		}
+	}
+	if mine >= c.cfg.MaxPerPerson {
+		return fmt.Errorf("%w: you already have %d open sessions", ErrCapacity, mine)
+	}
+	return nil
+}
+
+func (c *Controller) claimKey(ctx context.Context, key, id string) (*Session, error) {
+	for attempt := 0; attempt < 4; attempt++ {
+		_, err := store.PutJSON(ctx, c.b, keyIndexKey(key), keyRecord{Key: key, Session: id}, store.Condition{IfNoneMatch: true})
+		if err == nil {
+			return nil, nil
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return nil, err
+		}
+		cur, tag, err := store.GetJSON[keyRecord](ctx, c.b, keyIndexKey(key))
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		holder, err := c.load(ctx, cur.Session)
+		if err == nil && holder.accepting() {
+			return holder, nil
+		}
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		if err := c.b.Delete(ctx, keyIndexKey(key), tag); err != nil && !errors.Is(err, store.ErrConflict) {
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("sessions: key %q: %w", key, store.ErrConflict)
+}
+
+func (c *Controller) releaseKey(ctx context.Context, key, id string) {
+	if key == "" {
+		return
+	}
+	cur, tag, err := store.GetJSON[keyRecord](ctx, c.b, keyIndexKey(key))
+	if err != nil || cur.Session != id {
+		return
+	}
+	if err := c.b.Delete(ctx, keyIndexKey(key), tag); err != nil && !errors.Is(err, store.ErrConflict) {
+		c.logf("release key of %s: %v", id, err)
+	}
+}
+
+func (s *Session) accepting() bool { return s.State.Open() && s.ClosingAt.IsZero() }
+
+func (s *Session) knows(key string) bool {
+	if s.Turn != nil && s.Turn.Key == key {
+		return true
+	}
+	if slices.Contains(s.Seen, key) {
+		return true
+	}
+	return slices.ContainsFunc(s.Pending, func(p Prompt) bool { return p.Key == key })
+}
+
+func (s *Session) remember(key string) {
+	s.Seen = append(s.Seen, key)
+	if len(s.Seen) > seenKept {
+		s.Seen = s.Seen[len(s.Seen)-seenKept:]
+	}
+}
+
+// Find returns the session that holds key and still takes prompts, or nil.
+func (c *Controller) Find(ctx context.Context, key string) (*Session, error) {
+	cur, _, err := store.GetJSON[keyRecord](ctx, c.b, keyIndexKey(key))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s, err := c.load(ctx, cur.Session)
+	if errors.Is(err, ErrNotFound) || (err == nil && !s.accepting()) {
+		return nil, nil
+	}
+	return s, err
+}
+
+// Get returns a session by id.
+func (c *Controller) Get(ctx context.Context, id string) (*Session, error) { return c.load(ctx, id) }
+
+// SetHarness replaces the harness of a session whose pod has not checked in yet and lets the pod proceed; the pod size stays as started.
+func (c *Controller) SetHarness(ctx context.Context, id string, h Harness, key, text string) error {
+	_, err := c.update(ctx, id, func(s *Session) bool {
+		if !s.CheckedInAt.IsZero() {
+			return false
+		}
+		if s.Harness != nil && h.Size != s.Harness.Size {
+			h.Notes = append(slices.Clone(h.Notes), fmt.Sprintf("The pod was already started as %s, so it stays that size.", s.Harness.Size))
+			h.Size = s.Harness.Size
+		}
+		s.Harness = &h
+		s.HarnessBy = time.Time{}
+		s.rewrite(key, text)
+		return true
+	})
+	c.wake(id)
+	return err
+}
+
+func (s *Session) rewrite(key, text string) bool {
+	for i := range s.Pending {
+		if s.Pending[i].Key == key && text != "" {
+			s.Pending[i].Text = text
+			s.Pending[i].NotBefore = time.Time{}
+			return true
+		}
+	}
+	return false
+}
+
+// Rewrite replaces the text of a prompt that is still waiting and releases it; a prompt already taken is left alone.
+func (c *Controller) Rewrite(ctx context.Context, id, key, text string) error {
+	_, err := c.update(ctx, id, func(s *Session) bool {
+		for i := range s.Pending {
+			if s.Pending[i].Key != key {
+				continue
+			}
+			if text != "" {
+				s.Pending[i].Text = text
+			}
+			s.Pending[i].NotBefore = time.Time{}
+			return true
+		}
+		return false
+	})
+	c.wake(id)
+	return err
+}
+
+// Deliver queues a prompt; queued is false when the session already has a prompt with that key.
+func (c *Controller) Deliver(ctx context.Context, id string, p Prompt) (queued bool, err error) {
+	if p.Key == "" {
+		return false, errors.New("sessions: a prompt needs a key")
+	}
+	if p.At.IsZero() {
+		p.At = c.now().UTC()
+	}
+	closed := false
+	_, err = c.update(ctx, id, func(s *Session) bool {
+		closed, queued = !s.accepting(), false
+		if closed || s.knows(p.Key) {
+			return false
+		}
+		s.Pending = append(s.Pending, p)
+		s.ActiveAt = c.now().UTC()
+		queued = true
+		return true
+	})
+	if err != nil {
+		return false, err
+	}
+	if closed {
+		return false, ErrClosed
+	}
+	c.wake(id)
+	return queued, nil
+}
+
+// Stop asks the turn in progress to stop; the session stays open.
+func (c *Controller) Stop(ctx context.Context, id string) (stopping bool, err error) {
+	_, err = c.update(ctx, id, func(s *Session) bool {
+		stopping = s.State.Open() && s.Turn != nil
+		if !stopping || s.Stop == s.Turn.Key {
+			return false
+		}
+		s.Stop = s.Turn.Key
+		return true
+	})
+	c.wake(id)
+	return stopping, err
+}
+
+// Close asks a session to end; its pod exits on its next poll.
+func (c *Controller) Close(ctx context.Context, id, reason string) error {
+	_, err := c.update(ctx, id, func(s *Session) bool {
+		if !s.accepting() {
+			return false
+		}
+		s.ClosingAt = c.now().UTC()
+		s.Reason = reason
+		return true
+	})
+	c.wake(id)
+	return err
+}
+
+// Mark keeps a small value with the session for its hooks.
+func (c *Controller) Mark(ctx context.Context, id, name, value string) error {
+	_, err := c.update(ctx, id, func(s *Session) bool {
+		if s.Marks[name] == value {
+			return false
+		}
+		if s.Marks == nil {
+			s.Marks = map[string]string{}
+		}
+		if value == "" {
+			delete(s.Marks, name)
+		} else {
+			s.Marks[name] = value
+		}
+		return true
+	})
+	return err
+}
+
+// NoteUse records that the session used an integration, which is what another speaker must cover to continue it.
+func (c *Controller) NoteUse(ctx context.Context, s *Session, integration string, a access.Action) {
+	if s.Used.Allows(integration, a) {
+		return
+	}
+	_, err := c.update(ctx, s.ID, func(cur *Session) bool {
+		if cur.Used.Allows(integration, a) {
+			return false
+		}
+		cur.Used = cur.Used.With(integration, a)
+		return true
+	})
+	if err != nil {
+		c.logf("note use on %s: %v", s.ID, err)
+	}
+}
+
+// BeginWrite records that the session is about to write to an integration, before it does; false means it takes no more work.
+func (c *Controller) BeginWrite(ctx context.Context, s *Session, integration string) bool {
+	if s.Used.Allows(integration, access.Write) {
+		return true
+	}
+	ok := false
+	_, err := c.update(ctx, s.ID, func(cur *Session) bool {
+		if ok = cur.accepting(); !ok || cur.Used.Allows(integration, access.Write) {
+			return false
+		}
+		cur.Used = cur.Used.With(integration, access.Write)
+		return true
+	})
+	if err != nil {
+		c.logf("note write on %s: %v", s.ID, err)
+		return false
+	}
+	return ok
+}
+
+// Held returns the sessions created at or after since that hold or held key, the one still holding it first.
+func (c *Controller) Held(ctx context.Context, key string, since time.Time) ([]*Session, error) {
+	var out []*Session
+	seen := map[string]bool{}
+	add := func(id string) error {
+		if seen[id] {
+			return nil
+		}
+		seen[id] = true
+		s, err := c.load(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err == nil && s.Key == key && !s.CreatedAt.Before(since) {
+			out = append(out, s)
+		}
+		return err
+	}
+	cur, _, err := store.GetJSON[keyRecord](ctx, c.b, keyIndexKey(key))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if err == nil {
+		if err := add(cur.Session); err != nil {
+			return nil, err
+		}
+	}
+	today := c.now().UTC().Truncate(24 * time.Hour)
+	for day := since.UTC().Truncate(24 * time.Hour); !day.After(today); day = day.AddDate(0, 0, 1) {
+		ended, err := c.ListEnded(ctx, day.Format(time.DateOnly))
+		if err != nil {
+			return nil, err
+		}
+		for _, sum := range ended {
+			if sum.Key != key || sum.CreatedAt.Before(since) {
+				continue
+			}
+			if err := add(sum.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// AddUsage adds model usage to the session's total.
+func (c *Controller) AddUsage(ctx context.Context, id string, u Usage) error {
+	_, err := c.update(ctx, id, func(s *Session) bool {
+		s.Usage.Requests += u.Requests
+		s.Usage.Input += u.Input
+		s.Usage.Output += u.Output
+		s.Usage.CacheRead += u.CacheRead
+		s.Usage.CacheWrite += u.CacheWrite
+		s.Usage.ModelMS += u.ModelMS
+		return true
+	})
+	return err
+}
+
+// Authenticate returns the open session a token belongs to.
+func (c *Controller) Authenticate(ctx context.Context, token string) (*Session, error) {
+	id, ok := TokenID(token)
+	if !ok {
+		return nil, ErrToken
+	}
+	s, err := c.load(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrToken
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !s.State.Open() || !tokenMatches(token, s.TokenHash) {
+		return nil, ErrToken
+	}
+	return s, nil
+}
+
+// CheckIn marks the pod as running; ready is false while the harness is still being compiled.
+func (c *Controller) CheckIn(ctx context.Context, id string) (s *Session, ready bool, err error) {
+	s, err = c.update(ctx, id, func(s *Session) bool {
+		now := c.now().UTC()
+		ready = s.State.Open() && (s.HarnessBy.IsZero() || !now.Before(s.HarnessBy))
+		if !ready || s.State == Live {
+			return false
+		}
+		s.State = Live
+		s.CheckedInAt, s.SeenAt, s.ActiveAt = now, now, now
+		s.HarnessBy = time.Time{}
+		return true
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if !s.State.Open() {
+		return s, false, ErrClosed
+	}
+	if ready && s.State == Live {
+		c.indexOpen(ctx, s)
+	}
+	return s, ready, nil
+}
+
+// PollResult is what a supervisor's poll returns.
+type PollResult struct {
+	Prompt  *Prompt
+	Control string
+}
+
+// Poll acknowledges a finished prompt and waits for the next prompt or control.
+func (c *Controller) Poll(ctx context.Context, id, ack string, busy bool) (PollResult, error) {
+	deadline := time.Now().Add(c.cfg.PollWait)
+	for {
+		wait := c.waiter(id)
+		res, err := c.pollOnce(ctx, id, ack, busy)
+		if err != nil || res.Control == ControlExit {
+			c.wake(id)
+		}
+		if err != nil || res.Prompt != nil || res.Control != "" {
+			return res, err
+		}
+		ack = ""
+		left := time.Until(deadline)
+		if left <= 0 {
+			return PollResult{}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return PollResult{}, ctx.Err()
+		case <-c.draining:
+			return PollResult{}, nil
+		case <-wait:
+		case <-time.After(min(pollTick, left)):
+		}
+	}
+}
+
+func (c *Controller) pollOnce(ctx context.Context, id, ack string, busy bool) (PollResult, error) {
+	var res PollResult
+	acked := false
+	s, err := c.update(ctx, id, func(s *Session) bool {
+		res, acked = PollResult{}, false
+		now := c.now().UTC()
+		changed := false
+		if ack != "" && s.Turn != nil && s.Turn.Key == ack {
+			s.remember(ack)
+			if sp := s.Turn.Speaker; !sp.IsZero() {
+				s.LastSpeaker = &sp
+			}
+			s.Turn, s.Stop = nil, ""
+			s.Turns++
+			s.ActiveAt = now
+			changed, acked = true, true
+		}
+		if now.Sub(s.SeenAt) > seenEvery {
+			s.SeenAt = now
+			changed = true
+		}
+		switch {
+		case !s.State.Open(), !s.ClosingAt.IsZero():
+			res.Control = ControlExit
+		case busy:
+			if s.Turn != nil && s.Stop == s.Turn.Key {
+				res.Control = ControlInterrupt
+			}
+		case s.Turn != nil:
+			p := *s.Turn
+			res.Prompt = &p
+		default:
+			if i := slices.IndexFunc(s.Pending, func(p Prompt) bool { return !now.Before(p.NotBefore) }); i >= 0 {
+				p := s.Pending[i]
+				s.Pending = slices.Delete(s.Pending, i, i+1)
+				p.Tally = &Tally{Usage: s.Usage}
+				s.Turn = &p
+				s.ActiveAt = now
+				res.Prompt = &p
+				changed = true
+			}
+		}
+		return changed
+	})
+	if err != nil {
+		return PollResult{}, err
+	}
+	if !acked || res.Prompt != nil || res.Control != "" || len(s.Pending) > 0 {
+		return res, nil
+	}
+	idle := c.Hooks(s.Kind).Idle
+	if idle == nil {
+		return res, nil
+	}
+	next, done := idle(ctx, s)
+	switch {
+	case next != nil:
+		if _, err := c.Deliver(ctx, id, *next); err != nil {
+			return PollResult{}, err
+		}
+		return c.pollOnce(ctx, id, "", busy)
+	case done:
+		if err := c.Close(ctx, id, ReasonCompleted); err != nil {
+			return PollResult{}, err
+		}
+		return PollResult{Control: ControlExit}, nil
+	}
+	return res, nil
+}
+
+// Record stores a batch of events and runs the session's hooks on the ones not handled before.
+func (c *Controller) Record(ctx context.Context, id string, events []Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	for i := range events {
+		if events[i].Seq <= 0 || (i > 0 && events[i].Seq != events[i-1].Seq+1) {
+			return fmt.Errorf("sessions: events of %s are not consecutive", id)
+		}
+	}
+	body, err := json.Marshal(events)
+	if err != nil {
+		return err
+	}
+	if _, err := c.b.Put(ctx, eventsKey(id, events[0].Seq), body, "application/json", store.Condition{IfNoneMatch: true}); err != nil && !errors.Is(err, store.ErrConflict) {
+		return err
+	}
+	last, me := events[len(events)-1].Seq, store.InstanceID()
+	run := false
+	var from int64
+	s, err := c.update(ctx, id, func(s *Session) bool {
+		run = false
+		now := c.now().UTC()
+		if t := s.Turn; t != nil && t.Tally != nil {
+			limit := now.Sub(s.turnStart())
+			for _, e := range events {
+				if e.Seq > s.Events && e.Turn == t.Key {
+					t.Tally.add(e, limit)
+				}
+			}
+		}
+		s.Events = max(s.Events, last)
+		// Only work on a request counts as activity, or a pod could hold itself open by uploading events.
+		if s.Turn != nil {
+			s.ActiveAt = now
+		}
+		if last <= s.Relayed {
+			return true
+		}
+		if r := s.Relaying; r != nil && r.Seq >= last && r.By != me && now.Sub(r.At) < relayClaimTTL {
+			return true
+		}
+		s.Relaying = &relayClaim{Seq: last, By: me, At: now}
+		from, run = s.Relayed, true
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	defer c.wake(id)
+	if !run {
+		return nil
+	}
+	if hook := c.Hooks(s.Kind).Event; hook != nil {
+		for _, e := range events {
+			if e.Seq > from {
+				hook(ctx, s, e)
+			}
+		}
+	}
+	_, err = c.update(ctx, id, func(s *Session) bool {
+		s.Relayed = max(s.Relayed, last)
+		s.Relaying = nil
+		return true
+	})
+	return err
+}
+
+// Finish ends a session: its token dies, its key is released and its hooks are told.
+func (c *Controller) Finish(ctx context.Context, id, reason, detail string) error {
+	_, err := c.finish(ctx, id, reason, detail)
+	return err
+}
+
+func (c *Controller) finish(ctx context.Context, id, reason, detail string) (*Session, error) {
+	ended := false
+	s, err := c.update(ctx, id, func(s *Session) bool {
+		ended = s.State.Open()
+		if !ended {
+			return false
+		}
+		if s.Reason == "" || strings.HasPrefix(reason, interruptedPrefix) || reason == ReasonError {
+			s.Reason = reason
+		}
+		s.State = Done
+		if s.Reason == ReasonError || s.Interrupted() {
+			s.State = Failed
+		}
+		s.Detail = detail
+		s.EndedAt = c.now().UTC()
+		s.TokenHash = ""
+		s.Relaying = nil
+		return true
+	})
+	if err != nil || !ended {
+		return s, err
+	}
+	c.releaseKey(ctx, s.Key, s.ID)
+	c.indexDone(ctx, s)
+	if hook := c.Hooks(s.Kind).Ended; hook != nil {
+		hook(ctx, s)
+	}
+	c.wake(id)
+	return s, nil
+}
+
+// Wait blocks until the turn of the prompt with this key has ended, and returns its closing event and its text.
+func (c *Controller) Wait(ctx context.Context, id, key string) (Event, error) {
+	var after int64
+	for {
+		wait := c.waiter(id)
+		events, err := c.Events(ctx, id, after)
+		if err != nil {
+			return Event{}, err
+		}
+		for _, e := range events {
+			after = max(after, e.Seq)
+			if e.Type == EventTurnEnded && e.Turn == key {
+				return e, nil
+			}
+		}
+		s, err := c.load(ctx, id)
+		if err != nil {
+			return Event{}, err
+		}
+		if !s.State.Open() {
+			c.wake(id)
+			return Event{}, fmt.Errorf("session %s ended before the turn did: %s %s: %w", id, s.Reason, s.Detail, ErrClosed)
+		}
+		select {
+		case <-ctx.Done():
+			return Event{}, ctx.Err()
+		case <-wait:
+		case <-time.After(pollTick):
+		}
+	}
+}

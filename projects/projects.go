@@ -1,4 +1,4 @@
-// Package projects gives arbetern standing goals on GitHub repositories, pursued by Claude Code sessions it runs as Jobs in its own cluster.
+// Package projects gives arbetern standing goals on GitHub repositories, pursued by sessions it opens as a service principal.
 package projects
 
 import (
@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/github"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/llm"
@@ -65,12 +66,11 @@ const (
 )
 
 const (
-	Prefix        = "projects/"
-	StatePrefix   = "project-state/"
-	SessionPrefix = "project-sessions/"
-	QueueTopic    = "project-tick"
+	Prefix      = "projects/"
+	StatePrefix = "project-state/"
+	QueueTopic  = "project-tick"
 
-	BranchPrefix = "claude/"
+	BranchPrefix = "arbetern/"
 
 	MaxConsecutiveFailures = 3
 )
@@ -87,9 +87,7 @@ const (
 	maxStagger         = 60 * time.Second
 	dispatchLostAfter  = 15 * time.Minute
 	runningGrace       = 30 * time.Minute
-	jobGoneAfter       = 10 * time.Minute
 	lostDispatch       = "dispatch outcome unknown"
-	jobFinished        = "session ended without a report (the Job finished)"
 	failedCooldown     = time.Hour
 	unreadablePRGrace  = 72 * time.Hour
 	openingStaleAfter  = 2 * time.Minute
@@ -189,19 +187,19 @@ const (
 var mergeMethods = []string{github.MergeSquash, github.MergeRebase, github.MergeCommit}
 
 var (
-	ownerRe      = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
-	botLoginRe   = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\[bot\]$`)
-	repoNameRe   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
-	repoGlobRe   = regexp.MustCompile(`^[A-Za-z0-9._*?\[\]-]{1,100}$`)
-	branchRe     = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,200}$`)
-	sessionKeyRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-	noteIDRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-	groupedRe    = regexp.MustCompile(`(?i)\bby\s*\{\s*[^{}\s][^{}]*\}`)
-	tagKeyRe     = regexp.MustCompile(`^[a-z][a-z0-9_./-]{0,199}$`)
-	attributeRe  = regexp.MustCompile(`^@?[A-Za-z_][A-Za-z0-9_.-]{0,199}$`)
-	channelIDRe  = regexp.MustCompile(`^[CG][A-Z0-9]{8,12}$`)
-	modelRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$`)
-	ecosystemRe  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	ownerRe     = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
+	botLoginRe  = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\[bot\]$`)
+	repoNameRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	repoGlobRe  = regexp.MustCompile(`^[A-Za-z0-9._*?\[\]-]{1,100}$`)
+	branchRe    = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,200}$`)
+	runAsRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,126}$`)
+	noteIDRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	groupedRe   = regexp.MustCompile(`(?i)\bby\s*\{\s*[^{}\s][^{}]*\}`)
+	tagKeyRe    = regexp.MustCompile(`^[a-z][a-z0-9_./-]{0,199}$`)
+	attributeRe = regexp.MustCompile(`^@?[A-Za-z_][A-Za-z0-9_.-]{0,199}$`)
+	channelIDRe = regexp.MustCompile(`^[CG][A-Z0-9]{8,12}$`)
+	modelRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$`)
+	ecosystemRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 )
 
 // Repo is the GitHub repository a project works on.
@@ -239,10 +237,10 @@ type Evidence struct {
 	Fields     []string          `json:"fields,omitempty"`   // log attributes kept in samples; empty keeps them all
 }
 
-// Session configures the Claude Code session each task runs in.
+// Session configures the session each task runs in.
 type Session struct {
 	Model    string `json:"model,omitempty"`     // model label or ID; empty uses the deployment's default
-	MaxTurns int    `json:"max_turns,omitempty"` // 10–500, default 200
+	MaxTurns int    `json:"max_turns,omitempty"` // 10–500, default 200, model steps one prompt may take
 }
 
 // Review controls how a project follows the pull requests it opens.
@@ -322,6 +320,7 @@ type Project struct {
 	Instructions        string      `json:"instructions,omitempty"` // ≤8000
 	Skills              []string    `json:"skills,omitempty"`       // console skill ids whose instructions go into every work order
 	Connectors          []string    `json:"connectors,omitempty"`   // MCP connector ids whose tools sessions may call
+	RunAs               string      `json:"run_as,omitempty"`       // service principal the sessions run as; empty means DefaultRunAs
 	Repo                Repo        `json:"repo"`
 	Signal              Signal      `json:"signal"`
 	Session             Session     `json:"session"`
@@ -750,7 +749,7 @@ func (e *Evidence) normalize() error {
 func (s *Session) normalize() error {
 	s.Model = strings.TrimSpace(s.Model)
 	if s.Model != "" && (!modelRe.MatchString(s.Model) || !llm.KnownModel(s.Model)) {
-		return invalidf("session.model %q is not a model label such as sonnet or an Anthropic model ID such as claude-sonnet-5-5", s.Model)
+		return invalidf("session.model %q is not a model label such as sonnet or a model ID", s.Model)
 	}
 	switch {
 	case s.MaxTurns == 0:
@@ -903,6 +902,10 @@ func (p *Project) normalize() error {
 	p.Description = strings.TrimSpace(p.Description)
 	p.Goal = strings.TrimSpace(p.Goal)
 	p.Instructions = strings.TrimSpace(p.Instructions)
+	p.RunAs = strings.TrimSpace(p.RunAs)
+	if p.RunAs != "" && (!runAsRe.MatchString(p.RunAs) || strings.HasPrefix(p.RunAs, access.ServicePrefix)) {
+		return invalidf("run_as %q is not the name of a service principal", p.RunAs)
+	}
 	checks := []error{
 		checkText("name", p.Name, 1, 80),
 		checkText("description", p.Description, 0, 240),

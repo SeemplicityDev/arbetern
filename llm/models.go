@@ -16,46 +16,22 @@ const (
 	ModelHaiku  ModelLabel = "haiku"
 )
 
-type provider string
-
-const (
-	providerAnthropic provider = "anthropic"
-	providerBedrock   provider = "bedrock"
-	providerAzure     provider = "azure"
-	providerGitHub    provider = "github"
-)
-
-var modelIDs = map[ModelLabel]map[provider]string{
-	ModelFable: {
-		providerAnthropic: "claude-fable-5-1",
-		providerAzure:     "claude-fable-5-1",
-	},
-	ModelOpus: {
-		providerAnthropic: "claude-opus-5-5",
-		providerAzure:     "claude-opus-5-5",
-		providerBedrock:   "global.anthropic.claude-opus-5-5",
-	},
-	ModelSonnet: {
-		providerAnthropic: "claude-sonnet-5-5",
-		providerAzure:     "claude-sonnet-5-5",
-		providerBedrock:   "global.anthropic.claude-sonnet-5-5",
-	},
-	ModelHaiku: {
-		providerAnthropic: "claude-haiku-5-5",
-		providerAzure:     "claude-haiku-5-5",
-		providerBedrock:   "global.anthropic.claude-haiku-5-5",
-	},
+var modelIDs = map[ModelLabel]string{
+	ModelFable:  "claude-fable-5-2",
+	ModelOpus:   "claude-opus-5-5",
+	ModelSonnet: "claude-sonnet-5-5",
+	ModelHaiku:  "claude-haiku-5-5",
 }
 
 // Model IDs name their family and version either as claude-<family>-<major>[-<minor>] or, before the 4 series, as claude-<major>[-<minor>]-<family>.
 var (
 	familyFirstRe  = regexp.MustCompile(`^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:$|[-@:\[])`)
 	versionFirstRe = regexp.MustCompile(`^claude-(\d+)(?:-(\d{1,2}))?-(fable|opus|sonnet|haiku)(?:$|[-@:\[])`)
-	// optionSuffixRe matches a Claude Code option such as "[1m]", kept when the ID before it is upgraded.
+	// optionSuffixRe matches an option suffix such as "[1m]", kept when the ID before it is upgraded.
 	optionSuffixRe = regexp.MustCompile(`\[[^\]]*\]$`)
 )
 
-// familyVersion reads a Claude model ID's family label and version, ignoring a Bedrock region prefix.
+// familyVersion reads a Claude model ID's family label and version, ignoring another provider's prefix.
 func familyVersion(id string) (ModelLabel, int, bool) {
 	id = bareModelID(strings.ToLower(strings.TrimSpace(id)))
 	family, major, minor := "", "", ""
@@ -77,7 +53,7 @@ func superseded(id string) ModelLabel {
 	if !ok {
 		return ""
 	}
-	_, current, ok := familyVersion(modelIDs[label][providerAnthropic])
+	_, current, ok := familyVersion(modelIDs[label])
 	if !ok || version >= current {
 		return ""
 	}
@@ -85,7 +61,24 @@ func superseded(id string) ModelLabel {
 }
 
 // AnthropicModel resolves a model label or ID to its Anthropic API ID; an older release of a family resolves to the family's current model.
-func AnthropicModel(model string) string { return resolveModel(providerAnthropic, model) }
+func AnthropicModel(model string) string {
+	name := strings.TrimSpace(model)
+	key := strings.ToLower(name)
+	if id, ok := modelIDs[ModelLabel(key)]; ok {
+		return id
+	}
+	if label := superseded(key); label != "" {
+		return modelIDs[label] + optionSuffixRe.FindString(name)
+	}
+	if bare := bareModelID(key); bare != key {
+		for _, id := range modelIDs {
+			if id == bare {
+				return id
+			}
+		}
+	}
+	return name
+}
 
 // KnownModel reports whether model is a label arbetern maps or an Anthropic model ID.
 func KnownModel(model string) bool {
@@ -96,45 +89,7 @@ func KnownModel(model string) bool {
 	return strings.HasPrefix(key, "claude-")
 }
 
-func resolveModel(p provider, model string) string {
-	name := strings.TrimSpace(model)
-	key := strings.ToLower(name)
-	label := ModelLabel(key)
-	if _, ok := modelIDs[label]; !ok {
-		native := strings.Contains(key, "anthropic.") == (p == providerBedrock)
-		switch {
-		case native && p != providerAnthropic:
-			// A pinned Bedrock geo profile and an Azure deployment name are the operator's to choose.
-			return name
-		case superseded(key) != "":
-			if id := modelIDs[superseded(key)][p]; id != "" {
-				return id + optionSuffixRe.FindString(name)
-			}
-			return name
-		case native:
-			return name
-		default:
-			label = labelOf(key)
-		}
-	}
-	if id := modelIDs[label][p]; id != "" {
-		return id
-	}
-	return name
-}
-
-func labelOf(id string) ModelLabel {
-	id = bareModelID(id)
-	for label, ids := range modelIDs {
-		for _, known := range ids {
-			if bareModelID(known) == id {
-				return label
-			}
-		}
-	}
-	return ""
-}
-
+// bareModelID strips the "<region>.anthropic." prefix other providers put before a model ID.
 func bareModelID(id string) string {
 	if _, after, ok := strings.Cut(id, "anthropic."); ok {
 		return after

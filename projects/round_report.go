@@ -91,7 +91,7 @@ func planReplies(items []Feedback, args []replyArg, requireAll bool) ([]plannedR
 	return out, ""
 }
 
-func (g *gateway) reportRound(ctx context.Context, s *session, a reportArgs) (string, bool, error) {
+func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) (string, bool, error) {
 	rd := s.round()
 	if rd == nil {
 		return "This follow-up round is no longer in the ledger.", true, nil
@@ -112,7 +112,7 @@ func (g *gateway) reportRound(ctx context.Context, s *session, a reportArgs) (st
 	description := strings.TrimSpace(stripControl(a.Description))
 	if problem == "" && description != "" {
 		if problem = checkRoundDescription(s.project, description); problem == "" {
-			problem = g.placeholderProblem(ctx, s.project, prRepo, "description", description)
+			problem = r.placeholderProblem(ctx, s.project, prRepo, "description", description)
 		}
 	}
 	if problem == "" && o.Title != "" {
@@ -128,12 +128,12 @@ func (g *gateway) reportRound(ctx context.Context, s *session, a reportArgs) (st
 		return problem, true, nil
 	case rd.Status != StatusRunning:
 		return "This follow-up round is not running (" + string(rd.Status) + ").", true, nil
-	case g.r.gh == nil:
+	case r.gh == nil:
 		return "GitHub is not configured in this deployment, so nothing can be posted.", true, nil
 	}
 	taskID, n := s.task.ID, s.roundN
 	guard := now.Format(time.RFC3339Nano)
-	if _, err := g.apply(ctx, s, func(l *Ledger) bool { return l.beginRoundReport(taskID, n, guard, now) }); err != nil {
+	if _, err := r.apply(ctx, s, func(l *Ledger) bool { return l.beginRoundReport(taskID, n, guard, now) }); err != nil {
 		return "", false, err
 	}
 	if rd = s.round(); rd == nil || rd.Reporting != guard {
@@ -148,8 +148,8 @@ func (g *gateway) reportRound(ctx context.Context, s *session, a reportArgs) (st
 	if o.Status == OutcomeFixed {
 		var problem string
 		var rewritten bool
-		if head, problem, rewritten = g.landRound(ctx, rd, owner, repo, number, o.Branch); problem != "" {
-			g.releaseRoundReport(s, guard)
+		if head, problem, rewritten = r.landRound(ctx, rd, owner, repo, number, o.Branch); problem != "" {
+			r.releaseRoundReport(s, guard)
 			return problem, true, nil
 		}
 		if rewritten {
@@ -157,38 +157,38 @@ func (g *gateway) reportRound(ctx context.Context, s *session, a reportArgs) (st
 			extra = append(extra, "The pull request branch no longer contains `"+shortSHA(rd.HeadBefore)+"`, the head this round started from: its history was rewritten while the round ran.")
 		}
 	}
-	plan := g.planDescription(ctx, s, owner, repo, number, description, o, rd)
+	plan := r.planDescription(ctx, s, owner, repo, number, description, o, rd)
 	if description != "" && plan.edited {
-		g.releaseRoundReport(s, guard)
+		r.releaseRoundReport(s, guard)
 		return "The pull request description was edited on GitHub since arbetern wrote it, so arbetern will not replace it: call report_outcome again without description, and say in your reply what the description should change.", true, nil
 	}
-	posted := g.postReplies(ctx, owner, repo, number, replies)
+	posted := r.postReplies(ctx, owner, repo, number, replies)
 	check := s.project.Review.DescriptionCheck
 	redescribe := check != "" && plan.next != nil && head == rd.HeadBefore
-	rerun := a.RerunChecks && head == rd.HeadBefore && !redescribe && g.rerunChecks(ctx, s, rd, owner, repo)
+	rerun := a.RerunChecks && head == rd.HeadBefore && !redescribe && r.rerunChecks(ctx, s, rd, owner, repo)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	described, sha, fact := g.applyDescription(pctx, s, owner, repo, number, plan)
+	described, sha, fact := r.applyDescription(pctx, s, owner, repo, number, plan)
 	if fact != "" {
 		extra = append(extra, fact)
 	}
 	if redescribe {
 		// A workflow reads the description only when it runs, and re-running its failed jobs alone keeps their earlier result.
-		if described != nil && g.recheck(pctx, owner, repo, head, check) {
+		if described != nil && r.recheck(pctx, owner, repo, head, check) {
 			extra = append(extra, "Re-ran the workflow of `"+check+"` on `"+shortSHA(head)+"` so it reads the new description.")
 		} else if a.RerunChecks {
-			rerun = g.rerunChecks(pctx, s, rd, owner, repo)
+			rerun = r.rerunChecks(pctx, s, rd, owner, repo)
 		}
 	}
-	title, fact := g.retitle(pctx, s, owner, repo, number, o.Title)
+	title, fact := r.retitle(pctx, s, owner, repo, number, o.Title)
 	if fact != "" {
 		extra = append(extra, fact)
 	}
-	if _, err := g.r.gh.CommentOnPullRequest(ctx, owner, repo, number, roundComment(s.project, rd, o, owner, repo, head, posted, rerun, extra)); err != nil {
+	if _, err := r.gh.CommentOnPullRequest(ctx, owner, repo, number, roundComment(s.project, rd, o, owner, repo, head, posted, rerun, extra)); err != nil {
 		log.Printf("[projects] %s task %s round %d: posting the round summary: %v", s.project.ID, taskID, n, err)
 	}
 	res := roundResult{outcome: o, head: head, replies: posted, rerun: rerun, described: described, bodySHA: sha, title: title}
-	changed, err := g.apply(pctx, s, func(l *Ledger) bool { return l.finishRound(taskID, n, res, now) })
+	changed, err := r.apply(pctx, s, func(l *Ledger) bool { return l.finishRound(taskID, n, res, now) })
 	if err != nil {
 		log.Printf("[projects] %s task %s round %d: recording the report: %v", s.project.ID, taskID, n, err)
 		return "Your replies and summary are posted, but arbetern could not record the round. Do not report again; you can stop now.", false, nil
@@ -199,14 +199,14 @@ func (g *gateway) reportRound(ctx context.Context, s *session, a reportArgs) (st
 			status = string(rd.Status)
 		}
 		log.Printf("[projects] %s task %s round %d was %s before its report landed; its replies stay posted", s.project.ID, taskID, n, status)
-		if _, err := g.apply(pctx, s, func(l *Ledger) bool { return l.recordRoundReplies(taskID, n, res, now) }); err != nil {
+		if _, err := r.apply(pctx, s, func(l *Ledger) bool { return l.recordRoundReplies(taskID, n, res, now) }); err != nil {
 			log.Printf("[projects] %s task %s round %d: recording the replies: %v", s.project.ID, taskID, n, err)
 		}
 		return "Your replies and summary are posted, but arbetern had already ended this round (" + status + "). Do not report again; you can stop now.", false, nil
 	}
 	log.Printf("[projects] %s task %s round %d reported %s (%d of %d replies posted)", s.project.ID, taskID, n, o.Status, posted, len(replies))
-	g.r.refreshStats(s.project.ID, s.ledger)
-	g.r.notify(s.project, noteRound(s.task, o))
+	r.refreshStats(s.project.ID, s.ledger)
+	r.notify(s.project, noteRound(s.task, o))
 	if description != "" && described == nil {
 		return "Recorded, but the pull request description could not be updated; the round summary says why. You can stop now.", false, nil
 	}
@@ -231,7 +231,7 @@ type descriptionPlan struct {
 }
 
 // planDescription works out whether the round changes what the description shows: the session's new description, or the decision callout.
-func (g *gateway) planDescription(ctx context.Context, s *session, owner, repo string, number int, description string, o Outcome, rd *Round) descriptionPlan {
+func (r *Registry) planDescription(ctx context.Context, s *workOrder, owner, repo string, number int, description string, o Outcome, rd *Round) descriptionPlan {
 	t := s.task
 	if t.Outcome == nil || t.PR == nil {
 		return descriptionPlan{reason: "the task has no recorded description"}
@@ -247,7 +247,7 @@ func (g *gateway) planDescription(ctx context.Context, s *session, owner, repo s
 	if next.Summary == t.Outcome.Summary && next.Question == t.Outcome.Question {
 		return descriptionPlan{}
 	}
-	pr, err := g.r.gh.PullRequestState(ctx, owner, repo, number)
+	pr, err := r.gh.PullRequestState(ctx, owner, repo, number)
 	if err != nil {
 		log.Printf("[projects] %s task %s round %d: reading the pull request description: %v", s.project.ID, t.ID, s.roundN, err)
 		return descriptionPlan{reason: "GitHub could not be read"}
@@ -258,7 +258,7 @@ func (g *gateway) planDescription(ctx context.Context, s *session, owner, repo s
 	return descriptionPlan{next: &next, body: prBody(s.project, t, next)}
 }
 
-func (g *gateway) retitle(ctx context.Context, s *session, owner, repo string, number int, title string) (applied, fact string) {
+func (r *Registry) retitle(ctx context.Context, s *workOrder, owner, repo string, number int, title string) (applied, fact string) {
 	t := s.task
 	if title == "" || t.PR == nil {
 		return "", ""
@@ -267,7 +267,7 @@ func (g *gateway) retitle(ctx context.Context, s *session, owner, repo string, n
 	if next == t.PR.Title {
 		return "", ""
 	}
-	pr, err := g.r.gh.PullRequestState(ctx, owner, repo, number)
+	pr, err := r.gh.PullRequestState(ctx, owner, repo, number)
 	switch {
 	case err != nil:
 		log.Printf("[projects] %s task %s round %d: reading the pull request title: %v", s.project.ID, t.ID, s.roundN, err)
@@ -275,7 +275,7 @@ func (g *gateway) retitle(ctx context.Context, s *session, owner, repo string, n
 	case pr.Title != t.PR.Title:
 		return "", "The pull request title was left as is: someone renamed it on GitHub since arbetern set it."
 	}
-	if err := g.r.gh.EditPullRequestTitle(ctx, owner, repo, number, next); err != nil {
+	if err := r.gh.EditPullRequestTitle(ctx, owner, repo, number, next); err != nil {
 		log.Printf("[projects] %s task %s round %d: renaming the pull request: %v", s.project.ID, t.ID, s.roundN, err)
 		return "", "The pull request title could not be updated: GitHub refused the edit."
 	}
@@ -286,16 +286,16 @@ func arbeternWrote(t *Task, body string) bool {
 	return t.PR.BodySHA != "" && bodySHA(body) == t.PR.BodySHA
 }
 
-func (g *gateway) applyDescription(ctx context.Context, s *session, owner, repo string, number int, plan descriptionPlan) (described *Outcome, sha, fact string) {
+func (r *Registry) applyDescription(ctx context.Context, s *workOrder, owner, repo string, number int, plan descriptionPlan) (described *Outcome, sha, fact string) {
 	switch {
 	case plan.next == nil && plan.reason != "":
 		return nil, "", "The pull request description was left as is: " + plan.reason + "."
 	case plan.next == nil:
 		return nil, "", ""
 	}
-	if err := g.r.gh.EditPullRequestBody(ctx, owner, repo, number, plan.body); err != nil {
+	if err := r.gh.EditPullRequestBody(ctx, owner, repo, number, plan.body); err != nil {
 		// GitHub may have applied the edit and failed only to answer.
-		if pr, rerr := g.r.gh.PullRequestState(ctx, owner, repo, number); rerr != nil || bodySHA(pr.Body) != bodySHA(plan.body) {
+		if pr, rerr := r.gh.PullRequestState(ctx, owner, repo, number); rerr != nil || bodySHA(pr.Body) != bodySHA(plan.body) {
 			log.Printf("[projects] %s task %s round %d: updating the pull request description: %v", s.project.ID, s.task.ID, s.roundN, err)
 			return nil, "", "The pull request description could not be updated: GitHub refused the edit."
 		}
@@ -308,18 +308,18 @@ func bodySHA(body string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (g *gateway) releaseRoundReport(s *session, guard string) {
+func (r *Registry) releaseRoundReport(s *workOrder, guard string) {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	taskID, n := s.task.ID, s.roundN
-	if _, err := g.apply(ctx, s, func(l *Ledger) bool { return l.clearRoundReport(taskID, n, guard) }); err != nil {
+	if _, err := r.apply(ctx, s, func(l *Ledger) bool { return l.clearRoundReport(taskID, n, guard) }); err != nil {
 		log.Printf("[projects] %s task %s round %d: clearing the report guard: %v", s.project.ID, taskID, n, err)
 	}
 }
 
 // landRound reports the pull request head the round's commits are on, and whether its history no longer holds the head the round started from.
-func (g *gateway) landRound(ctx context.Context, rd *Round, owner, repo string, number int, branch string) (head, problem string, rewritten bool) {
-	gh := g.r.gh
+func (r *Registry) landRound(ctx context.Context, rd *Round, owner, repo string, number int, branch string) (head, problem string, rewritten bool) {
+	gh := r.gh
 	pr, err := gh.PullRequestState(ctx, owner, repo, number)
 	switch {
 	case err != nil:
@@ -362,15 +362,15 @@ func (g *gateway) landRound(ctx context.Context, rd *Round, owner, repo string, 
 	return sha, "", false
 }
 
-func (g *gateway) postReplies(ctx context.Context, owner, repo string, number int, replies []plannedReply) int {
+func (r *Registry) postReplies(ctx context.Context, owner, repo string, number int, replies []plannedReply) int {
 	posted := 0
 	for _, rp := range replies {
 		body := cleanPRText(rp.body, maxReplyChars) + "\n\n" + commentMarker
 		var err error
 		if strings.HasPrefix(rp.item.ID, github.DiscussionInline+":") && rp.item.Thread != 0 {
-			_, err = g.r.gh.ReplyToReviewComment(ctx, owner, repo, number, rp.item.Thread, body)
+			_, err = r.gh.ReplyToReviewComment(ctx, owner, repo, number, rp.item.Thread, body)
 		} else {
-			_, err = g.r.gh.CommentOnPullRequest(ctx, owner, repo, number, quotedReply(rp.item, body))
+			_, err = r.gh.CommentOnPullRequest(ctx, owner, repo, number, quotedReply(rp.item, body))
 		}
 		if err != nil {
 			log.Printf("[projects] replying to %s on %s/%s#%d: %v", rp.item.ID, owner, repo, number, err)
@@ -393,7 +393,7 @@ func quotedReply(f Feedback, body string) string {
 	return fmt.Sprintf("> %s wrote: %s\n\n%s", who, quote, body)
 }
 
-func (g *gateway) rerunChecks(ctx context.Context, s *session, rd *Round, owner, repo string) bool {
+func (r *Registry) rerunChecks(ctx context.Context, s *workOrder, rd *Round, owner, repo string) bool {
 	if s.task.Review != nil && s.task.Review.RerunHead == rd.HeadBefore {
 		return false
 	}
@@ -406,7 +406,7 @@ func (g *gateway) rerunChecks(ctx context.Context, s *session, rd *Round, owner,
 	}
 	rerun := false
 	for id := range runs {
-		if err := g.r.gh.RerunFailedJobs(ctx, owner, repo, id); err != nil {
+		if err := r.gh.RerunFailedJobs(ctx, owner, repo, id); err != nil {
 			log.Printf("[projects] re-running the failed jobs of run %d in %s/%s: %v", id, owner, repo, err)
 			continue
 		}
@@ -415,8 +415,8 @@ func (g *gateway) rerunChecks(ctx context.Context, s *session, rd *Round, owner,
 	return rerun
 }
 
-func (g *gateway) recheck(ctx context.Context, owner, repo, head, check string) bool {
-	checks, err := g.r.gh.ChecksForRef(ctx, owner, repo, head)
+func (r *Registry) recheck(ctx context.Context, owner, repo, head, check string) bool {
+	checks, err := r.gh.ChecksForRef(ctx, owner, repo, head)
 	if err != nil {
 		log.Printf("[projects] reading the checks of %s in %s/%s: %v", shortSHA(head), owner, repo, err)
 		return false
@@ -425,11 +425,11 @@ func (g *gateway) recheck(ctx context.Context, owner, repo, head, check string) 
 		if !strings.EqualFold(c.Name, check) || c.Status != github.CheckCompleted || c.Conclusion == "skipped" {
 			continue
 		}
-		o, r, id, err := github.ParseWorkflowRunURL(c.URL)
-		if err != nil || !strings.EqualFold(o, owner) || !strings.EqualFold(r, repo) {
+		runOwner, runRepo, id, err := github.ParseWorkflowRunURL(c.URL)
+		if err != nil || !strings.EqualFold(runOwner, owner) || !strings.EqualFold(runRepo, repo) {
 			continue
 		}
-		if err := g.r.gh.RerunWorkflow(ctx, owner, repo, id); err != nil {
+		if err := r.gh.RerunWorkflow(ctx, owner, repo, id); err != nil {
 			log.Printf("[projects] re-running run %d in %s/%s for a new description: %v", id, owner, repo, err)
 			return false
 		}

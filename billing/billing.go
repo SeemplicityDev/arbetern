@@ -1,6 +1,6 @@
-// Package billing tracks the LLM token cost of every arbetern turn — Slack
-// command, scheduled workflow tick, and web chat — and aggregates it so usage
-// and spend can be reviewed per agent, model, source, and workflow.
+// Package billing tracks the model token cost of every session and aggregates
+// it so usage and spend can be reviewed per label, model, source, person and
+// workflow.
 //
 // Data lives under Prefix in the state bucket: one rolling object per calendar
 // month (usage-YYYY-MM.json) plus a recent-events feed (recent.json). Events
@@ -18,7 +18,6 @@ import (
 	"log"
 	"regexp"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -41,12 +40,11 @@ const (
 	maxMergeAttempts = 4
 )
 
-// Event is one billable LLM turn. Cost is derived from Model + token counts at
-// record time, so callers only supply tokens and metadata. PromptTokens and
-// CompletionTokens are the cumulative counts across all tool-loop rounds.
+// Event is one billable model call; its cost is derived from the model and the tokens when it is recorded.
 type Event struct {
-	At                 time.Time     `json:"at"`
-	Agent              string        `json:"agent"`
+	At time.Time `json:"at"`
+	// Label is the label of the workflow or dashboard that ran, else the kind of session.
+	Label              string        `json:"agent"`
 	Source             origin.Source `json:"source"`
 	UserID             string        `json:"user_id,omitempty"`
 	WorkflowID         string        `json:"workflow_id,omitempty"`
@@ -58,27 +56,20 @@ type Event struct {
 	CacheWriteTokens   int           `json:"cache_write_tokens,omitempty"`
 	CompletionTokens   int           `json:"completion_tokens"`
 	TotalTokens        int           `json:"total_tokens"`
-	// Compression{Input,Saved}Tokens track Headroom savings for this turn; the
-	// saved-% is derived as CompressionSavedTokens / CompressionInputTokens.
-	CompressionInputTokens int     `json:"compression_input_tokens,omitempty"`
-	CompressionSavedTokens int     `json:"compression_saved_tokens,omitempty"`
-	CostUSD                float64 `json:"cost_usd"`
-	Unpriced               bool    `json:"unpriced,omitempty"`
+	CostUSD            float64       `json:"cost_usd"`
+	Unpriced           bool          `json:"unpriced,omitempty"`
 }
 
 // Counts is a rolled-up tally shared by every aggregation dimension.
 type Counts struct {
-	Requests           int   `json:"requests"`
-	PromptTokens       int64 `json:"prompt_tokens"`
-	CachedPromptTokens int64 `json:"cached_prompt_tokens"`
-	CacheWriteTokens   int64 `json:"cache_write_tokens"`
-	CompletionTokens   int64 `json:"completion_tokens"`
-	TotalTokens        int64 `json:"total_tokens"`
-	// Headroom compression rollup; saved-% = CompressionSavedTokens / CompressionInputTokens.
-	CompressionInputTokens int64   `json:"compression_input_tokens"`
-	CompressionSavedTokens int64   `json:"compression_saved_tokens"`
-	CostUSD                float64 `json:"cost_usd"`
-	Unpriced               int     `json:"unpriced"`
+	Requests           int     `json:"requests"`
+	PromptTokens       int64   `json:"prompt_tokens"`
+	CachedPromptTokens int64   `json:"cached_prompt_tokens"`
+	CacheWriteTokens   int64   `json:"cache_write_tokens"`
+	CompletionTokens   int64   `json:"completion_tokens"`
+	TotalTokens        int64   `json:"total_tokens"`
+	CostUSD            float64 `json:"cost_usd"`
+	Unpriced           int     `json:"unpriced"`
 }
 
 func (c *Counts) add(e Event) {
@@ -88,8 +79,6 @@ func (c *Counts) add(e Event) {
 	c.CacheWriteTokens += int64(e.CacheWriteTokens)
 	c.CompletionTokens += int64(e.CompletionTokens)
 	c.TotalTokens += int64(e.TotalTokens)
-	c.CompressionInputTokens += int64(e.CompressionInputTokens)
-	c.CompressionSavedTokens += int64(e.CompressionSavedTokens)
 	c.CostUSD += e.CostUSD
 	if e.Unpriced {
 		c.Unpriced++
@@ -98,22 +87,21 @@ func (c *Counts) add(e Event) {
 
 // wfCounts is a per-workflow tally carrying display metadata.
 type wfCounts struct {
-	Agent  string `json:"agent"`
+	Label  string `json:"agent"`
 	Name   string `json:"name"`
 	Counts        // embedded; flattened in JSON
 }
 
 // monthData is the persisted shape of one calendar month.
 type monthData struct {
-	Month      string               `json:"month"`
-	Totals     Counts               `json:"totals"`
-	Days       map[string]*Counts   `json:"days"`
-	Agents     map[string]*Counts   `json:"agents"`
-	Models     map[string]*Counts   `json:"models"`
-	Sources    map[string]*Counts   `json:"sources"`
-	Users      map[string]*Counts   `json:"users"`
-	UserAgents map[string]*Counts   `json:"user_agents"`
-	Workflows  map[string]*wfCounts `json:"workflows"`
+	Month     string               `json:"month"`
+	Totals    Counts               `json:"totals"`
+	Days      map[string]*Counts   `json:"days"`
+	Labels    map[string]*Counts   `json:"agents"`
+	Models    map[string]*Counts   `json:"models"`
+	Sources   map[string]*Counts   `json:"sources"`
+	Users     map[string]*Counts   `json:"users"`
+	Workflows map[string]*wfCounts `json:"workflows"`
 }
 
 func newMonth(key string) *monthData {
@@ -126,8 +114,8 @@ func (m *monthData) ensureMaps() {
 	if m.Days == nil {
 		m.Days = map[string]*Counts{}
 	}
-	if m.Agents == nil {
-		m.Agents = map[string]*Counts{}
+	if m.Labels == nil {
+		m.Labels = map[string]*Counts{}
 	}
 	if m.Models == nil {
 		m.Models = map[string]*Counts{}
@@ -138,9 +126,6 @@ func (m *monthData) ensureMaps() {
 	if m.Users == nil {
 		m.Users = map[string]*Counts{}
 	}
-	if m.UserAgents == nil {
-		m.UserAgents = map[string]*Counts{}
-	}
 	if m.Workflows == nil {
 		m.Workflows = map[string]*wfCounts{}
 	}
@@ -150,18 +135,17 @@ func (m *monthData) ensureMaps() {
 func (m *monthData) add(e Event) {
 	m.Totals.add(e)
 	bucket(m.Days, dayKey(e.At)).add(e)
-	bucket(m.Agents, e.Agent).add(e)
+	bucket(m.Labels, e.Label).add(e)
 	bucket(m.Models, e.Model).add(e)
 	bucket(m.Sources, string(e.Source)).add(e)
 	if e.UserID != "" {
 		bucket(m.Users, e.UserID).add(e)
-		bucket(m.UserAgents, e.UserID+userAgentSep+e.Agent).add(e)
 	}
 	if e.WorkflowID != "" {
-		key := e.Agent + "/" + e.WorkflowID
+		key := e.Label + "/" + e.WorkflowID
 		wf := m.Workflows[key]
 		if wf == nil {
-			wf = &wfCounts{Agent: e.Agent, Name: e.WorkflowName}
+			wf = &wfCounts{Label: e.Label, Name: e.WorkflowName}
 			m.Workflows[key] = wf
 		}
 		if e.WorkflowName != "" {
@@ -225,10 +209,6 @@ func dayKey(t time.Time) string   { return t.UTC().Format("2006-01-02") }
 // hand-edited document must not be able to steer that write elsewhere.
 var monthRe = regexp.MustCompile(`^\d{4}-\d{2}$`)
 
-// userAgentSep joins a user ID and an agent ID into one UserAgents key. Agent
-// IDs never contain it, so the key splits unambiguously at its last occurrence.
-const userAgentSep = "|"
-
 func bucket(m map[string]*Counts, k string) *Counts {
 	c := m[k]
 	if c == nil {
@@ -241,7 +221,7 @@ func bucket(m map[string]*Counts, k string) *Counts {
 // Record tallies one turn. Cost is computed from the model price table unless
 // the caller already set CostUSD. Empty/zero-token events are ignored so the
 // feed only reflects real spend. Never returns an error: billing must never
-// break an agent turn.
+// break a turn.
 func (s *Store) Record(e Event) {
 	if e.TotalTokens == 0 && e.PromptTokens == 0 && e.CompletionTokens == 0 {
 		return
@@ -456,25 +436,24 @@ func (s *Store) StartRefresh(ctx context.Context, interval time.Duration) {
 type Row struct {
 	Key    string `json:"key"`
 	Name   string `json:"name,omitempty"`
-	Agent  string `json:"agent,omitempty"`
+	Label  string `json:"agent,omitempty"`
 	Counts Counts `json:"counts"`
 }
 
 // Summary is the aggregated view served to the UI for a trailing window.
 type Summary struct {
-	Days        int         `json:"days"`
-	Since       string      `json:"since"`
-	Totals      Counts      `json:"totals"`
-	ByAgent     []Row       `json:"by_agent"`
-	ByModel     []Row       `json:"by_model"`
-	BySource    []Row       `json:"by_source"`
-	ByUser      []Row       `json:"by_user"`
-	ByUserAgent []Row       `json:"by_user_agent"`
-	ByWorkflow  []Row       `json:"by_workflow"`
-	Daily       []Row       `json:"daily"`
-	Recent      []Event     `json:"recent"`
-	Months      []string    `json:"months"`
-	Pricing     PriceSource `json:"pricing"`
+	Days       int         `json:"days"`
+	Since      string      `json:"since"`
+	Totals     Counts      `json:"totals"`
+	ByLabel    []Row       `json:"by_agent"`
+	ByModel    []Row       `json:"by_model"`
+	BySource   []Row       `json:"by_source"`
+	ByUser     []Row       `json:"by_user"`
+	ByWorkflow []Row       `json:"by_workflow"`
+	Daily      []Row       `json:"daily"`
+	Recent     []Event     `json:"recent"`
+	Months     []string    `json:"months"`
+	Pricing    PriceSource `json:"pricing"`
 }
 
 // Summarize aggregates the trailing `days` (UTC) into a single view. days<=0
@@ -491,11 +470,10 @@ func (s *Store) Summarize(days int) Summary {
 	if !since.IsZero() {
 		out.Since = since.Format("2006-01-02")
 	}
-	agents := map[string]*Counts{}
+	labels := map[string]*Counts{}
 	models := map[string]*Counts{}
 	sources := map[string]*Counts{}
 	users := map[string]*Counts{}
-	userAgents := map[string]*Counts{}
 	wfs := map[string]*wfCounts{}
 	daily := map[string]*Counts{}
 
@@ -508,29 +486,26 @@ func (s *Store) Summarize(days int) Summary {
 			out.Totals.addCounts(c)
 			bucket(daily, d).addCounts(c)
 		}
-		merge(agents, m.Agents)
+		merge(labels, m.Labels)
 		merge(models, m.Models)
 		merge(sources, m.Sources)
 		merge(users, m.Users)
-		merge(userAgents, m.UserAgents)
 		for k, wf := range m.Workflows {
 			dst := wfs[k]
 			if dst == nil {
-				dst = &wfCounts{Agent: wf.Agent, Name: wf.Name}
+				dst = &wfCounts{Label: wf.Label, Name: wf.Name}
 				wfs[k] = dst
 			}
 			dst.addCounts(&wf.Counts)
 		}
 	}
 	sort.Strings(out.Months)
-	out.ByAgent = rows(agents)
+	out.ByLabel = rows(labels)
 	out.ByModel = rows(models)
 	out.BySource = rows(sources)
 	out.ByUser = rows(users)
-	out.ByUserAgent = userAgentRows(userAgents)
 	out.ByWorkflow = wfRows(wfs)
 	s.labelUsers(out.ByUser)
-	s.labelUsers(out.ByUserAgent)
 	out.Daily = dailyRows(daily)
 	out.Recent = recentSince(s.recent, since)
 	out.Pricing = SourceInfo()
@@ -544,14 +519,12 @@ func (c *Counts) addCounts(o *Counts) {
 	c.CacheWriteTokens += o.CacheWriteTokens
 	c.CompletionTokens += o.CompletionTokens
 	c.TotalTokens += o.TotalTokens
-	c.CompressionInputTokens += o.CompressionInputTokens
-	c.CompressionSavedTokens += o.CompressionSavedTokens
 	c.CostUSD += o.CostUSD
 	c.Unpriced += o.Unpriced
 }
 
 // merge sums per-month dimension buckets. Day-level filtering applies to
-// totals/daily; the agent/model/source rollups span every retained month that
+// totals/daily; the label/model/source rollups span every retained month that
 // has activity in the window — accurate for the common "all" and full-month
 // windows, generous for sub-month ones.
 func merge(dst, src map[string]*Counts) {
@@ -567,19 +540,6 @@ func rows(m map[string]*Counts) []Row {
 			k = "(unknown)"
 		}
 		out = append(out, Row{Key: k, Counts: *c})
-	}
-	sortRows(out)
-	return out
-}
-
-func userAgentRows(m map[string]*Counts) []Row {
-	out := make([]Row, 0, len(m))
-	for k, c := range m {
-		user, agent := k, ""
-		if i := strings.LastIndex(k, userAgentSep); i >= 0 {
-			user, agent = k[:i], k[i+len(userAgentSep):]
-		}
-		out = append(out, Row{Key: user, Agent: agent, Counts: *c})
 	}
 	sortRows(out)
 	return out
@@ -601,7 +561,7 @@ func (s *Store) labelUsers(rows []Row) {
 func wfRows(m map[string]*wfCounts) []Row {
 	out := make([]Row, 0, len(m))
 	for k, c := range m {
-		out = append(out, Row{Key: k, Name: c.Name, Agent: c.Agent, Counts: c.Counts})
+		out = append(out, Row{Key: k, Name: c.Name, Label: c.Label, Counts: c.Counts})
 	}
 	sortRows(out)
 	return out

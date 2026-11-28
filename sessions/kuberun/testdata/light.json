@@ -1,0 +1,131 @@
+{
+  "apiVersion": "batch/v1",
+  "kind": "Job",
+  "metadata": {
+    "labels": {
+      "app.kubernetes.io/component": "session",
+      "app.kubernetes.io/instance": "sessions",
+      "app.kubernetes.io/name": "arbetern-session"
+    }
+  },
+  "spec": {
+    "backoffLimit": 0,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/component": "session",
+          "app.kubernetes.io/instance": "sessions",
+          "app.kubernetes.io/name": "arbetern-session"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "containers": [
+          {
+            "env": [
+              {
+                "name": "HOME",
+                "value": "/home/runner"
+              },
+              {
+                "name": "TMPDIR",
+                "value": "/tmp"
+              },
+              {
+                "name": "ARBETERN_TOKEN_FILE",
+                "value": "/var/run/arbetern/token"
+              },
+              {
+                "name": "ARBETERN_WORKSPACE",
+                "value": "/workspace"
+              }
+            ],
+            "image": "registry.example.com/arbetern/session@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "session",
+            "resources": {
+              "limits": {
+                "ephemeral-storage": "1Gi",
+                "memory": "512Mi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "ephemeral-storage": "1Gi",
+                "memory": "512Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/arbetern",
+                "name": "token",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/etc/opencode",
+                "name": "opencode"
+              },
+              {
+                "mountPath": "/home/runner",
+                "name": "home"
+              },
+              {
+                "mountPath": "/tmp",
+                "name": "tmp"
+              }
+            ]
+          }
+        ],
+        "enableServiceLinks": false,
+        "restartPolicy": "Never",
+        "securityContext": {
+          "fsGroup": 10001,
+          "runAsGroup": 10001,
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "serviceAccountName": "arbetern-session",
+        "terminationGracePeriodSeconds": 30,
+        "volumes": [
+          {
+            "name": "token",
+            "secret": {
+              "defaultMode": 288,
+              "secretName": "arbetern-session-token"
+            }
+          },
+          {
+            "emptyDir": {
+              "sizeLimit": "16Mi"
+            },
+            "name": "opencode"
+          },
+          {
+            "emptyDir": {
+              "sizeLimit": "256Mi"
+            },
+            "name": "home"
+          },
+          {
+            "emptyDir": {
+              "sizeLimit": "256Mi"
+            },
+            "name": "tmp"
+          }
+        ]
+      }
+    },
+    "ttlSecondsAfterFinished": 300
+  }
+}

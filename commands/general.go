@@ -19,11 +19,9 @@ import (
 	"github.com/justmike1/arbetern/atlassian"
 	"github.com/justmike1/arbetern/aws"
 	"github.com/justmike1/arbetern/azure"
-	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/chorus"
 	"github.com/justmike1/arbetern/clickhouse"
-	"github.com/justmike1/arbetern/config"
 	"github.com/justmike1/arbetern/dashboards"
 	"github.com/justmike1/arbetern/databricks"
 	"github.com/justmike1/arbetern/datadog"
@@ -33,7 +31,6 @@ import (
 	"github.com/justmike1/arbetern/google"
 	"github.com/justmike1/arbetern/grafana"
 	"github.com/justmike1/arbetern/internal/origin"
-	"github.com/justmike1/arbetern/internal/progress"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
@@ -44,37 +41,15 @@ import (
 	"github.com/justmike1/arbetern/workflows"
 )
 
-// knownExtensions is the set of all known programming-language file extensions
-// sourced from github-linguist/linguist. Built once at init time.
-var knownExtensions map[string]bool
-
 // maxFileContentLen is the character limit for file content returned by the
 // get_file_content tool. Files longer than this are truncated with a warning.
 const maxFileContentLen = 32000
 
 const pypiReleaseList = 30
 
-// extensionRe matches tokens that look like file extensions (e.g. ".yaml", ".go")
-// or filenames with extensions (e.g. "main.go", "deploy.yaml") in user text.
-var extensionRe = regexp.MustCompile(`(?i)\.[a-z0-9_][a-z0-9_.]*`)
-
-func init() {
-	knownExtensions = make(map[string]bool, 1500)
-	var exts []string
-	if err := json.Unmarshal([]byte(config.ExtensionsRaw), &exts); err != nil {
-		// Empty or missing file — extension detection disabled.
-		return
-	}
-	for _, ext := range exts {
-		knownExtensions[strings.ToLower(ext)] = true
-	}
-}
-
 type GeneralHandler struct {
 	slackClient       SlackClient
 	ghClient          *github.Client
-	modelsClient      *llm.Client
-	codeModelsClient  *llm.Client
 	jiraClient        *atlassian.Client
 	nvdClient         *nvd.Client
 	pypiClient        *pypi.Client
@@ -92,76 +67,34 @@ type GeneralHandler struct {
 	dashboards        *dashboards.Registry
 	workflows         *workflows.Registry
 	mcp               *mcp.Registry
-	mcpTools          map[string]mcp.AgentTool
+	mcpTools          map[string]mcp.ConnectorTool
 	contextProvider   *ContextProvider
 	catalog           *catalog.Index
-	prompts           PromptProvider
-	agentID           string
 	appURL            string
-	maxToolRounds     int
-	userContext       string
 	currentChannelID  string
-	currentAuditTS    string
+	currentThreadTS   string
 	branchMgr         *BranchManager
-	session           *ThreadSession
-	userContextStore  *UserContextStore
-	// billing records the token cost of each turn for the Usage & Billing
-	// tab. Optional — nil disables tracking. billingSource and the workflow
-	// fields tag the recorded event with its entry path.
-	billing             UsageRecorder
-	billingSource       origin.Source
-	billingWorkflowID   string
-	billingWorkflowName string
-	// perf records how long the turn and its tool calls took. Optional — nil
-	// disables tracking.
-	perf PerfRecorder
-	// modelOverride, when set, replaces the default CODE_MODEL for a headless
-	// workflow tick with a specific backend deployment (workflow.Model).
-	modelOverride string
-	tiers         ModelTiers
-	// followUp marks a message that continues a conversation: a Slack thread
-	// reply, or a chat turn with history.
-	followUp bool
-	// aggregateCache holds the structured results of datadog_logs_aggregate
-	// calls made during this run, keyed by the short ID returned to the LLM
-	// (agg_1, agg_2, …). It lets upload_aggregate_csv assemble a CSV file
-	// server-side so the model never has to re-emit the full dataset inline
-	// (which it does unreliably for large tables). Per-run state: a fresh
-	// handler is created for each command/tick by newGeneralHandler.
-	aggregateCache map[string]cachedAggregate
-	// postedSlackSigs deduplicates post_slack_message calls within a single
-	// headless run, keyed by a (channel, thread_ts, text, blocks) signature → the ts
-	// of the message that was actually posted. A scheduled tick's LLM loop
-	// occasionally calls post_slack_message twice for the same report, which
-	// produces duplicate top-level messages in the channel. The guard performs
-	// the real post once and returns the original ts for any exact repeat, so
-	// the model still has a valid thread parent for its threaded reply. Per-run
-	// state: a fresh handler is created for each tick by newGeneralHandler.
-	postedSlackSigs map[string]string
-	// headless is true when the handler is executing a scheduled workflow
-	// tick rather than a Slack-driven command. Affects tool gating (e.g.
-	// reply_in_thread is suppressed) and suppresses audit messaging.
-	headless bool
-	// unrestricted lifts the per-agent integration allow-list; a Toolkit applies its own.
-	unrestricted bool
-	// requesterEmail is the OAuth-proxy-verified email of the web-chat user,
-	// set only for interactive chat turns (which are also headless). Empty for
-	// Slack commands and scheduled workflows. Used to attribute a created Jira
-	// ticket's Reporter to the requester when there is no Slack identity.
-	requesterEmail string
-	// requesterName caches the requesting Slack user's human name for PR
-	// attribution so a turn that opens several PRs makes one users.info call
-	// instead of one per write tool; requesterNameLookedUp marks the lookup as
-	// attempted so a user with no resolvable name is not refetched. The userID
-	// is constant for the life of a handler (one per command/tick), so a single
-	// slot is enough. Per-run state, like aggregateCache.
+	// entrySource and the workflow fields say what a call runs for; pull request attribution reads them.
+	entrySource  origin.Source
+	workflowID   string
+	workflowName string
+	itemLabel    string
+	taskID       string
+	perf         PerfRecorder
+	// unattended is set when no person is behind the call: a workflow, dashboard or project run.
+	unattended bool
+	// requesterNameLookedUp keeps a failed name lookup from being repeated.
 	requesterName         string
 	requesterNameLookedUp bool
+	// state, when set, holds the aggregate cache and the duplicate-post guard across calls of one session;
+	// without it aggregateCache and postedSlackSigs stand in and last as long as the handler.
+	state           callState
+	aggregateCache  map[string]cachedAggregate
+	postedSlackSigs map[string]string
 }
 
-// cachedAggregate is one datadog_logs_aggregate result retained for the
-// duration of a run so upload_aggregate_csv can render it to CSV without the
-// model re-emitting the data.
+// cachedAggregate is one datadog_logs_aggregate result kept so upload_aggregate_csv
+// can render it to CSV without the model re-emitting the data.
 type cachedAggregate struct {
 	query   string
 	results []datadog.PercentileResult
@@ -195,11 +128,6 @@ func (g *groupBySpec) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// resolveUploadChannel picks the Slack channel a file upload should be shared
-// to. It prefers an explicit channel_id from the tool args, then the channel
-// the command is running in, then the handler's current channel. In a headless
-// workflow tick all of those are empty unless the model passes channel_id, so
-// the caller must treat an empty result as a precondition error.
 func (h *GeneralHandler) resolveUploadChannel(channelID, argChannelID string) string {
 	if c := strings.TrimSpace(argChannelID); c != "" {
 		return c
@@ -210,19 +138,18 @@ func (h *GeneralHandler) resolveUploadChannel(channelID, argChannelID string) st
 	return strings.TrimSpace(h.currentChannelID)
 }
 
-// resolveUploadThread picks the thread timestamp a file upload should be posted
-// under. It prefers an explicit thread_ts from the tool args, then the current
-// audit thread (Slack-driven commands). Empty means top-level channel post.
 func (h *GeneralHandler) resolveUploadThread(argThreadTS string) string {
 	if t := strings.TrimSpace(argThreadTS); t != "" {
 		return t
 	}
-	return strings.TrimSpace(h.currentAuditTS)
+	return strings.TrimSpace(h.currentThreadTS)
 }
 
-// cacheAggregate stores a structured aggregate result under a fresh per-run ID
-// (agg_1, agg_2, …) and returns that ID.
+// cacheAggregate stores an aggregate result and returns the id the model names it by.
 func (h *GeneralHandler) cacheAggregate(query string, results []datadog.PercentileResult) string {
+	if h.state != nil {
+		return h.state.saveAggregate(cachedAggregate{query: query, results: results})
+	}
 	if h.aggregateCache == nil {
 		h.aggregateCache = make(map[string]cachedAggregate)
 	}
@@ -245,9 +172,9 @@ func (h *GeneralHandler) buildAggregateCSV(ids []string) (string, string) {
 	rows := 0
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
-		cached, ok := h.aggregateCache[id]
+		cached, ok := h.lookupAggregate(id)
 		if !ok {
-			return fmt.Sprintf("Error: aggregate_id %q not found. Valid ids are the ones returned by datadog_logs_aggregate calls in this run.", id), ""
+			return fmt.Sprintf("Error: aggregate_id %q not found. Valid ids are the ones returned by datadog_logs_aggregate calls in this session.", id), ""
 		}
 		for _, res := range cached.results {
 			for _, r := range res.Rows {
@@ -275,383 +202,8 @@ func (h *GeneralHandler) buildAggregateCSV(ids []string) (string, string) {
 	return "", sb.String()
 }
 
-// recordUsage tags the cumulative token usage of a finished turn with the
-// handler's agent and entry-path metadata and hands it to the billing store.
-// No-op when billing is disabled or no tokens were consumed. comp carries the
-// Headroom compression savings accumulated across the turn's LLM rounds.
-func (h *GeneralHandler) recordUsage(model, userID string, u llm.Usage, comp llm.CompressionStats) {
-	if h.billing == nil || u.TotalTokens == 0 {
-		return
-	}
-	src := h.source()
-	// Attribute interactive turns (Slack / chat) to the human who prompted
-	// them; scheduled workflow ticks are attributed via the workflow name, not
-	// the creator, so the user ID is omitted for them.
-	attrUser := ""
-	if src == origin.Slack || src == origin.Chat {
-		attrUser = userID
-	}
-	h.billing.Record(billing.Event{
-		Agent:                  h.agentID,
-		Source:                 src,
-		UserID:                 attrUser,
-		WorkflowID:             h.billingWorkflowID,
-		WorkflowName:           h.billingWorkflowName,
-		Model:                  model,
-		PromptTokens:           u.PromptTokens,
-		CachedPromptTokens:     u.CachedPromptTokens,
-		CacheWriteTokens:       u.CacheWriteTokens,
-		CompletionTokens:       u.CompletionTokens,
-		TotalTokens:            u.TotalTokens,
-		CompressionInputTokens: comp.TokensBefore,
-		CompressionSavedTokens: comp.TokensSaved,
-	})
-}
-
-func (h *GeneralHandler) Execute(ctx context.Context, channelID, userID, text, responseURL, auditTS string) {
-	started := time.Now()
-	reporter := startSlackProgress(h.slackClient, channelID, auditTS)
-	defer reporter.done()
-	h.currentChannelID = channelID
-	h.currentAuditTS = auditTS
-	h.aggregateCache = nil
-	h.branchMgr = NewBranchManager(h.ghClient, h.agentID, h.session)
-	h.branchMgr.Authorize(text)
-	logPrefix := fmt.Sprintf("[user=%s channel=%s]", userID, channelID)
-	thanksOnly := onlyThanks(text)
-	ackable := h.followUp && h.tiers.SkipAcks && thanksOnly
-	route := h.startRouting(ctx, text, ackable)
-
-	tools := h.buildTools()
-
-	channelContext := ""
-	if cc, err := h.contextProvider.GetChannelContext(channelID); err == nil {
-		channelContext = cc
-	}
-
-	if ackable && route().is(llm.TierThanks) && !h.botAskedInThread(channelID, auditTS) {
-		log.Printf("%s thread reply only thanks the bot; no model turn", logPrefix)
-		return
-	}
-
-	// Everything below changes from one turn to the next, so it is kept out of
-	// the cached system block and sent after the prompt-cache breakpoint.
-	var turnCtx strings.Builder
-	turnCtx.WriteString(userContextPrompt(h.readPersistentUserContext(ctx, userID, channelID, text)))
-	if channelContext != "" && channelContext != "(no recent messages)" {
-		fmt.Fprintf(&turnCtx, "\n\nRecent channel messages for context:\n%s", channelContext)
-	}
-	if h.followUp {
-		if thread := threadTranscript(h.slackClient, channelID, auditTS, userID, text); thread != "" {
-			fmt.Fprintf(&turnCtx, "\n\n%s", thread)
-		}
-	}
-	// Proactively fetch workflow run logs from GitHub Actions URLs found in the user's message
-	// (not channel context — channel context may contain unrelated CI notifications).
-	if workflowLogs := h.fetchWorkflowLogs(ctx, text, userID, channelID); workflowLogs != "" {
-		fmt.Fprintf(&turnCtx, "\n\nGitHub Actions workflow run details and logs (auto-fetched from URLs found in your message):\n\n%s", workflowLogs)
-	}
-
-	codeIntent := isCodeIntent(strings.ToLower(text))
-	start := h.chooseStart(route(), codeIntent, thanksOnly)
-	logTurnStart(logPrefix, route(), start, codeIntent)
-	activeClient := start.client
-
-	systemMsg := h.systemPrompt()
-	systemMsg = strings.Replace(systemMsg, "{{MODEL}}", activeClient.Model(), 1)
-	systemMsg = strings.Replace(systemMsg, "{{USER_ID}}", userID, 1)
-	systemMsg = strings.Replace(systemMsg, "{{USER_CONTEXT}}", h.userContext, 1)
-
-	messages := []llm.ChatMessage{
-		llm.NewChatMessage("system", systemMsg),
-		llm.NewVolatileSystemMessage(turnCtx.String()),
-		llm.NewChatMessage("user", text),
-	}
-
-	repliedInThread := false
-	res, err := h.runToolLoop(ctx, toolLoop{
-		logPrefix:         logPrefix,
-		client:            activeClient,
-		codeClient:        start.codeClient,
-		tools:             tools,
-		messages:          messages,
-		rounds:            h.maxToolRounds,
-		emptyRetries:      2,
-		guardPreActionAck: codeIntent || route().is(llm.TierCode),
-		channelID:         channelID,
-		userID:            userID,
-		auditTS:           auditTS,
-		progress:          reporter.tracker(),
-		afterTool: func(name, result string) {
-			if name == "reply_in_thread" && !toolFailed(result) {
-				repliedInThread = true
-			}
-		},
-	})
-	if err != nil {
-		log.Printf("[user=%s channel=%s] LLM completion failed for general query: %v", userID, channelID, err)
-		h.replyDefault(channelID, responseURL, auditTS, fmt.Sprintf("Failed to process request: %v", err))
-		return
-	}
-	stamp := llm.FormatUsageStamp(&res.Usage, res.Model, time.Since(started))
-	reply := func(text string) {
-		if repliedInThread {
-			log.Printf("[user=%s channel=%s] skipping reply (already replied in thread)", userID, channelID)
-			if stamp != "" {
-				_ = h.slackClient.PostThreadReply(channelID, auditTS, stamp)
-			}
-			return
-		}
-		h.replyDefault(channelID, responseURL, auditTS, text+stamp)
-	}
-	switch res.Outcome {
-	case loopCompleted:
-		log.Printf("[user=%s channel=%s] general query completed successfully", userID, channelID)
-		if !res.Degraded {
-			h.persistUserContext(ctx, userID, channelID, text, res.Final)
-		}
-		reply(res.Final)
-	case loopNoChoices:
-		reply("No response from the model.")
-	case loopPreActionAck:
-		reply("I couldn't complete this yet because tool execution did not start. Please retry the same request; I'll return only completed results from tool outputs.")
-	case loopTruncatedCalls:
-		reply(truncatedCallsFallback)
-	case loopEmpty:
-		reply(emptyTurnFallback)
-	case loopMaxRounds:
-		reply("The request required too many steps. Please try a simpler query.")
-	}
-}
-
-// ExecuteHeadless runs the agent's LLM tool-loop against a single prompt,
-// with no Slack audit thread, response URL, or channel context. Intended for
-// scheduled workflow ticks: the prompt is expected to be fully self-contained
-// and drive all side effects through tools (post_slack_message, create_pr,
-// Jira, etc.). Returns the final assistant message (or the first tool-loop
-// error) — the caller persists this as the run result.
-func (h *GeneralHandler) ExecuteHeadless(ctx context.Context, userID, prompt string) (string, error) {
-	h.currentChannelID = ""
-	h.currentAuditTS = ""
-	h.aggregateCache = nil
-	h.postedSlackSigs = nil
-	h.branchMgr = NewBranchManager(h.ghClient, h.agentID, nil)
-	h.branchMgr.Authorize(prompt)
-
-	tools := h.buildTools()
-
-	// Scheduled/triggered workflow ticks and call_workflow chains always use
-	// the CODE_MODEL when available — the execution needs structured,
-	// tool-heavy reasoning (PRs, JSON construction, tool composition) rather
-	// than conversational chit-chat, which is the general model's domain.
-	// If no dedicated code model is configured the general model is used as
-	// a fallback and a warning is logged so operators can notice the drift.
-	//
-	// A per-workflow Model override (h.modelOverride) wins over CODE_MODEL. The
-	// chosen client is captured once as codeClient and reused for the whole
-	// tick so the mid-loop code-tool switch can never revert the override.
-	codeClient := h.codeModelsClient
-	if codeClient == nil {
-		codeClient = h.modelsClient
-	}
-	if h.modelOverride != "" {
-		codeClient = codeClient.WithModel(h.modelOverride)
-	}
-	activeClient := codeClient
-	switch {
-	case h.modelOverride != "":
-		log.Printf("[workflow user=%s agent=%s] using model override (%s) for headless execution",
-			userID, h.agentID, activeClient.Model())
-	case h.codeModelsClient != nil:
-		log.Printf("[workflow user=%s agent=%s] using code model (%s) for headless execution",
-			userID, h.agentID, activeClient.Model())
-	default:
-		log.Printf("[workflow user=%s agent=%s] WARNING: no code model configured, falling back to general model (%s)",
-			userID, h.agentID, activeClient.Model())
-	}
-
-	systemMsg := h.systemPrompt()
-	systemMsg = strings.Replace(systemMsg, "{{MODEL}}", activeClient.Model(), 1)
-	// A scheduled tick has no requesting Slack user. Blank out {{USER_ID}} rather
-	// than substituting the workflow creator's ID: agent prompts that reference
-	// {{USER_ID}} treat it as "the current user", and leaking the creator there
-	// makes the model use that ID as a fallback @-mention / assignee. The creator
-	// ID is retained in `userID` purely for the operator logs below.
-	systemMsg = strings.Replace(systemMsg, "{{USER_ID}}", "", 1)
-	systemMsg = strings.Replace(systemMsg, "{{USER_CONTEXT}}", h.userContext, 1)
-	systemMsg += "\n\n[SCHEDULED WORKFLOW CONTEXT]\n" +
-		"You are executing a scheduled workflow tick. There is NO interactive Slack thread for this run. " +
-		"Do not emit placeholder acknowledgements — call tools immediately and return only concrete outcomes. " +
-		"To notify a Slack channel, use post_slack_message with an explicit channel_id. " +
-		"Do not call create_workflow / update_workflow / delete_workflow from inside a tick."
-
-	messages := []llm.ChatMessage{
-		llm.NewChatMessage("system", systemMsg),
-		llm.NewChatMessage("user", prompt),
-	}
-
-	logPrefix := fmt.Sprintf("[workflow user=%s agent=%s]", userID, h.agentID)
-	var mutatingFailures []string
-	res, err := h.runToolLoop(ctx, toolLoop{
-		logPrefix:    logPrefix,
-		client:       activeClient,
-		tools:        tools,
-		messages:     messages,
-		rounds:       h.maxToolRounds,
-		emptyRetries: 1,
-		userID:       userID,
-		afterTool: func(name, result string) {
-			if !toolFailed(result) {
-				return
-			}
-			preview := previewText(result, 300)
-			if isPreconditionErr(result) {
-				log.Printf("%s tool %s precondition rejected (no side effect attempted): %s", logPrefix, name, preview)
-				return
-			}
-			log.Printf("%s tool %s returned: %s", logPrefix, name, preview)
-			if mutatingTools[name] {
-				mutatingFailures = append(mutatingFailures, fmt.Sprintf("%s: %s", name, preview))
-			}
-		},
-	})
-	if err != nil {
-		log.Printf("%s LLM completion failed after %d rounds / %d tool calls: %v", logPrefix, res.Rounds, res.ToolCalls, err)
-		return "", fmt.Errorf("LLM completion failed: %w", err)
-	}
-	switch res.Outcome {
-	case loopNoChoices:
-		return "", fmt.Errorf("LLM returned no choices")
-	case loopTruncatedCalls:
-		return "", fmt.Errorf("workflow tick abandoned: %d tool calls were truncated at the model's output limit and discarded unexecuted (last: %s)",
-			maxTruncatedToolRounds+1, res.LastTruncated)
-	case loopMaxRounds:
-		return "", fmt.Errorf("workflow tick exceeded max tool rounds (%d)", res.Rounds)
-	}
-	log.Printf("%s completed after %d rounds / %d tool calls; final (%d chars): %q",
-		logPrefix, res.Rounds, res.ToolCalls, len(res.Final), previewText(res.Final, 200))
-	if res.Outcome == loopEmpty && isTruncatedFinish(res.FinishReason) {
-		return "", fmt.Errorf("workflow tick output was truncated at the model's output limit before producing a result")
-	}
-	if len(mutatingFailures) > 0 {
-		last := mutatingFailures[len(mutatingFailures)-1]
-		return res.Final, fmt.Errorf("workflow tick had %d failed mutating tool call(s); last: %s", len(mutatingFailures), last)
-	}
-	return res.Final, nil
-}
-
-// ExecuteChat runs the agent's LLM tool-loop for an interactive UI chat turn
-// and returns the final assistant message. It seeds the conversation with the
-// prior transcript (history, oldest first) followed by the new user message,
-// then runs the same tool loop — and therefore the same integrations (GitHub,
-// Jira, Datadog, Databricks, …) — that a Slack command gets. Like a headless
-// run there is no Slack audit thread, response URL, or channel, so Slack-only
-// tools (reply_in_thread, …) are suppressed via h.headless and the reply is
-// returned to the caller (the chat registry) to persist and display rather
-// than posted to Slack.
-//
-// It starts on the model the model router picks (the general model without
-// one), upgrading to the code model after a code-related tool is invoked —
-// mirroring the interactive Execute path. Returns the reply text or the first
-// tool-loop error.
-func (h *GeneralHandler) ExecuteChat(ctx context.Context, userID string, history []llm.ChatMessage, userMessage string, tracker *progress.Tracker) (string, error) {
-	h.currentChannelID = ""
-	h.currentAuditTS = ""
-	h.aggregateCache = nil
-	h.postedSlackSigs = nil
-	h.branchMgr = NewBranchManager(h.ghClient, h.agentID, nil)
-	// The transcript counts as part of the request: a chat turn gets a fresh
-	// BranchManager, so a PR opened earlier in the same chat is only reachable
-	// through the branch or URL named in those earlier messages.
-	for _, m := range history {
-		h.branchMgr.Authorize(m.Content)
-	}
-	h.branchMgr.Authorize(userMessage)
-
-	if h.modelsClient == nil {
-		return "", fmt.Errorf("LLM client is not configured")
-	}
-	h.followUp = len(history) > 0
-	route := h.startRouting(ctx, userMessage, false)
-
-	tools := h.buildTools()
-
-	memoryUser := h.requesterEmail
-	turnCtx := ""
-	if memoryUser != "" {
-		turnCtx = userContextPrompt(h.readPersistentUserContext(ctx, memoryUser, "", userMessage))
-	}
-
-	logPrefix := fmt.Sprintf("[chat user=%s agent=%s]", userID, h.agentID)
-	start := h.chooseStart(route(), false, onlyThanks(userMessage))
-	logTurnStart(logPrefix, route(), start, false)
-	activeClient := start.client
-
-	systemMsg := h.systemPrompt()
-	systemMsg = strings.Replace(systemMsg, "{{MODEL}}", activeClient.Model(), 1)
-	systemMsg = strings.Replace(systemMsg, "{{USER_ID}}", userID, 1)
-	systemMsg = strings.Replace(systemMsg, "{{USER_CONTEXT}}", h.userContext, 1)
-
-	messages := make([]llm.ChatMessage, 0, len(history)+3)
-	messages = append(messages, llm.NewChatMessage("system", systemMsg))
-	if turnCtx != "" {
-		messages = append(messages, llm.NewVolatileSystemMessage(turnCtx))
-	}
-	messages = append(messages, history...)
-	messages = append(messages, llm.NewChatMessage("user", userMessage))
-
-	res, err := h.runToolLoop(ctx, toolLoop{
-		logPrefix:    logPrefix,
-		client:       activeClient,
-		codeClient:   start.codeClient,
-		tools:        tools,
-		messages:     messages,
-		rounds:       h.maxToolRounds,
-		emptyRetries: 2,
-		userID:       userID,
-		progress:     tracker,
-	})
-	if err != nil {
-		log.Printf("%s LLM completion failed after %d rounds: %v", logPrefix, res.Rounds, err)
-		return "", fmt.Errorf("LLM completion failed: %w", err)
-	}
-	switch res.Outcome {
-	case loopNoChoices:
-		return "", fmt.Errorf("LLM returned no choices")
-	case loopTruncatedCalls:
-		return truncatedCallsFallback, nil
-	case loopEmpty:
-		return emptyTurnFallback, nil
-	case loopMaxRounds:
-		return "", fmt.Errorf("chat exceeded max tool rounds (%d)", res.Rounds)
-	}
-	log.Printf("%s completed after %d rounds", logPrefix, res.Rounds)
-	if memoryUser != "" && !res.Degraded {
-		h.persistUserContext(ctx, memoryUser, "", userMessage, res.Final)
-	}
-	return res.Final, nil
-}
-
 func (h *GeneralHandler) source() origin.Source {
-	return h.billingSource.OrDefault()
-}
-
-// systemPrompt is the agent's prompt plus the formatting rules for the
-// destination this turn is answering into: the same answer is read by Slack,
-// by the console's Markdown chat view and by a stored dashboard report, and
-// each renders a different syntax.
-func (h *GeneralHandler) systemPrompt() string {
-	return withOutputRules(h.prompts, "general", h.source())
-}
-
-// withOutputRules appends the destination's formatting block to a system
-// prompt, last so it is the most recent instruction the model reads.
-func withOutputRules(p PromptProvider, key string, source origin.Source) string {
-	prompt := p.SystemPrompt(key)
-	if rules := p.OutputPrompt(source); rules != "" {
-		prompt += "\n\n" + rules
-	}
-	return prompt
+	return h.entrySource.OrDefault()
 }
 
 func (h *GeneralHandler) buildTools() []llm.Tool {
@@ -818,7 +370,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolModifyFile,
-				Description: "Modify a file in a GitHub repository using a safe find-and-replace approach. Provide the exact text to find (old_content) and the replacement text (new_content). The tool reads the FULL file from GitHub, performs the replacement, then commits the change and opens a PR for it. To change a pull request that is ALREADY open (review feedback, requested changes, a follow-up fix), pass pr_number or pr_url — the commit lands on that PR's branch and NO new PR is opened. Multiple modify_file calls for the SAME repository are grouped into a SINGLE pull request as long as they omit branch_name — so a change that touches several files lands in one PR. To open a SEPARATE PR for each independent fix in the same repository, pass a distinct branch_name (with its own pr_title and pr_body) on the first call of each fix; see branch_name. IMPORTANT: old_content must be an exact substring of the current file — include enough surrounding lines (3-5) will ensure a unique match. Only the matched section is replaced; the rest of the file is preserved.",
+				Description: "Modify a file in a GitHub repository using a safe find-and-replace approach. Provide the exact text to find (old_content) and the replacement text (new_content). The tool reads the FULL file from GitHub, performs the replacement, then commits the change and opens a PR for it. To change a pull request that is ALREADY open (review feedback, requested changes, a follow-up fix), pass pr_number or pr_url — when this conversation opened that PR the commit lands on its branch and NO new PR is opened; any other PR gets a new PR into it (see pr_number). Multiple modify_file calls for the SAME repository are grouped into a SINGLE pull request as long as they omit branch_name — so a change that touches several files lands in one PR. To open a SEPARATE PR for each independent fix in the same repository, pass a distinct branch_name (with its own pr_title and pr_body) on the first call of each fix; see branch_name. IMPORTANT: old_content must be an exact substring of the current file — include enough surrounding lines (3-5) will ensure a unique match. Only the matched section is replaced; the rest of the file is preserved.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -828,11 +380,11 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"new_content":{"type":"string","description":"The replacement text that will replace old_content."},
 						"description":{"type":"string","description":"Short description of what was changed (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Use this to give reviewers real context (Jira/ticket link, summary of the change, testing notes, applicable skills). Only the call that OPENS a PR establishes its body — later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name. When omitted, a short generic attribution line is used."},
-						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title (no agent-name prefix is added). Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the default '<agent-id>: <description>' title."},
-						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request to commit this change onto (its head branch). Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X' — so the change lands on that PR instead of opening another one. Only for a PR you opened while handling THIS request or that the request itself names: a PR you merely found by listing the repo belongs to someone else's work and is rejected. The file is read from the PR's branch, so old_content must match the PR's current version of the file. Leave empty only when this change should start a NEW pull request."},
-						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed, must still be open, and must be one you opened for this request or one the request names."},
-						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR (e.g. 'ENG-1234/fix-timeout'). This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch, so separate fixes never stack on one another. Write all files of one fix consecutively before starting the next fix's branch — you cannot go back and add a file to an earlier PR. Leave empty on every call to use the platform's auto-generated unique branch name. Must be a valid git branch name. Naming a branch that ALREADY exists on the remote commits onto it only when the request names that branch or its PR (use pr_number when you have the PR); otherwise a fresh branch is used, so unrelated work in the repo never receives your commits."},
-						"branch":{"type":"string","description":"BASE branch the PR should be opened against (typically the repo's default branch — main/master). LEAVE EMPTY in almost all cases; the platform auto-resolves the default branch AND auto-generates a unique head branch per run. Only set this if you specifically need to target a long-lived non-default base like 'develop' or 'release/*'. Never pass a head branch from list_pull_requests or a prior PR — those are auto-generated per-tick and will be ignored."}
+						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the description as the title."},
+						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this change belongs to. Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X'. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The file is read from the PR's branch, so old_content must match the PR's current version of the file. Leave empty only when this change should start a NEW pull request."},
+						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
+						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR (e.g. 'ENG-1234/fix-timeout'). This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch, so separate fixes never stack on one another. Write all files of one fix consecutively before starting the next fix's branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works, including one the person or the repository's conventions ask for. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch is never written to: the change goes on a new branch cut from it, with a PR into it."},
+						"branch":{"type":"string","description":"BASE branch the PR should be opened against (typically the repo's default branch — main/master). LEAVE EMPTY in almost all cases; the platform auto-resolves the default branch AND auto-generates a unique head branch per run. Only set this if you specifically need to target a long-lived non-default base like 'develop' or 'release/*'. Never pass a head branch from list_pull_requests or a prior PR — those are generated for one pull request each and will be ignored."}
 					},
 					"required":["repo","path","old_content","new_content","description"]
 				}`),
@@ -851,10 +403,10 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"content":{"type":"string","description":"The full content of the new file."},
 						"description":{"type":"string","description":"Short description of what was added (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Use this to give reviewers real context (Jira/ticket link, summary, testing notes). Only the call that OPENS a PR establishes its body; later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name."},
-						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title (no agent-name prefix is added). Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the default '<agent-id>: <description>' title."},
-						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request to commit this change onto (its head branch). Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X' — so the change lands on that PR instead of opening another one. Only for a PR you opened while handling THIS request or that the request itself names: a PR you merely found by listing the repo belongs to someone else's work and is rejected. The file is committed onto the PR's branch, so it must not already exist there. Leave empty only when this change should start a NEW pull request."},
-						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed, must still be open, and must be one you opened for this request or one the request names."},
-						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch. Write all files of one fix consecutively before starting the next fix's branch — you cannot go back and add a file to an earlier PR. Leave empty on every call to use the platform's auto-generated unique branch name. Must be a valid git branch name. Naming a branch that ALREADY exists on the remote commits onto it only when the request names that branch or its PR (use pr_number when you have the PR); otherwise a fresh branch is used, so unrelated work in the repo never receives your commits."},
+						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the description as the title."},
+						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this change belongs to. Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X'. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The file must not already exist on the PR's branch. Leave empty only when this change should start a NEW pull request."},
+						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
+						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch. Write all files of one fix consecutively before starting the next fix's branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works, including one the person or the repository's conventions ask for. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch is never written to: the change goes on a new branch cut from it, with a PR into it."},
 						"branch":{"type":"string","description":"BASE branch the PR should target. LEAVE EMPTY in almost all cases — the platform resolves the repo default branch and auto-generates the head branch. Do not pass an existing PR head branch here."}
 					},
 					"required":["repo","path","content","description"]
@@ -873,10 +425,10 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"path":{"type":"string","description":"Path of the file to delete within the repository"},
 						"description":{"type":"string","description":"Short description of why the file is removed (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Only the call that OPENS a PR establishes its body; later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name."},
-						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title (no agent-name prefix is added). Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Leave empty to use the default '<agent-id>: <description>' title."},
-						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request to commit this deletion onto (its head branch). Use this for every follow-up round on a PR that is already open. Only for a PR you opened while handling THIS request or that the request itself names: a PR you merely found by listing the repo belongs to someone else's work and is rejected. The file must exist on the PR's branch. Leave empty only when this change should start a NEW pull request."},
-						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed, must still be open, and must be one you opened for this request or one the request names."},
-						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this deletion to that PR. Pass a NEW distinct name to open a separate branch and PR instead. Each new branch is cut from the base branch. Leave empty on every call to use the platform's auto-generated unique branch name. Must be a valid git branch name. Naming a branch that ALREADY exists on the remote commits onto it only when the request names that branch or its PR (use pr_number when you have the PR); otherwise a fresh branch is used."},
+						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Leave empty to use the description as the title."},
+						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this deletion belongs to. Use this for every follow-up round on a PR that is already open. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The file must exist on the PR's branch. Leave empty only when this change should start a NEW pull request."},
+						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
+						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this deletion to that PR. Pass a NEW distinct name to open a separate branch and PR instead. Each new branch is cut from the base branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch gets a new branch cut from it, with a PR into it."},
 						"branch":{"type":"string","description":"BASE branch the PR should target. LEAVE EMPTY in almost all cases — the platform resolves the repo default branch and auto-generates the head branch. Do not pass an existing PR head branch here."}
 					},
 					"required":["repo","path","description"]
@@ -896,10 +448,10 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"new_path":{"type":"string","description":"New path for the file within the repository"},
 						"description":{"type":"string","description":"Short description of the rename (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Only the call that OPENS a PR establishes its body; later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name."},
-						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title (no agent-name prefix is added). Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Leave empty to use the default '<agent-id>: <description>' title."},
-						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request to commit this move onto (its head branch). Use this for every follow-up round on a PR that is already open. Only for a PR you opened while handling THIS request or that the request itself names: a PR you merely found by listing the repo belongs to someone else's work and is rejected. The file must exist at path on the PR's branch. Leave empty only when this change should start a NEW pull request."},
-						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed, must still be open, and must be one you opened for this request or one the request names."},
-						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this move to that PR. Pass a NEW distinct name to open a separate branch and PR instead. Each new branch is cut from the base branch. Leave empty on every call to use the platform's auto-generated unique branch name. Must be a valid git branch name. Naming a branch that ALREADY exists on the remote commits onto it only when the request names that branch or its PR (use pr_number when you have the PR); otherwise a fresh branch is used."},
+						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Leave empty to use the description as the title."},
+						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this move belongs to. Use this for every follow-up round on a PR that is already open. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The file must exist at path on the PR's branch. Leave empty only when this change should start a NEW pull request."},
+						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
+						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this move to that PR. Pass a NEW distinct name to open a separate branch and PR instead. Each new branch is cut from the base branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch gets a new branch cut from it, with a PR into it."},
 						"branch":{"type":"string","description":"BASE branch the PR should target. LEAVE EMPTY in almost all cases — the platform resolves the repo default branch and auto-generates the head branch. Do not pass an existing PR head branch here."}
 					},
 					"required":["repo","path","new_path","description"]
@@ -920,10 +472,10 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"replacement":{"type":"string","description":"Replacement string. Use $1, $2, etc. to reference captured groups (e.g. '${1}latest')."},
 						"description":{"type":"string","description":"Short description of what was changed (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Use this to give reviewers real context. Only the call that OPENS a PR establishes its body; later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name."},
-						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title (no agent-name prefix is added). Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the default '<agent-id>: <description>' title."},
-						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request to commit this change onto (its head branch). Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X' — so the change lands on that PR instead of opening another one. Only for a PR you opened while handling THIS request or that the request itself names: a PR you merely found by listing the repo belongs to someone else's work and is rejected. The file is read from the PR's branch, so old_content must match the PR's current version of the file. Leave empty only when this change should start a NEW pull request."},
-						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed, must still be open, and must be one you opened for this request or one the request names."},
-						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch. Write all files of one fix consecutively before starting the next fix's branch — you cannot go back and add a file to an earlier PR. Leave empty on every call to use the platform's auto-generated unique branch name. Must be a valid git branch name. Naming a branch that ALREADY exists on the remote commits onto it only when the request names that branch or its PR (use pr_number when you have the PR); otherwise a fresh branch is used, so unrelated work in the repo never receives your commits."},
+						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the description as the title."},
+						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this change belongs to. Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X'. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The pattern is matched against the PR's current version of the file. Leave empty only when this change should start a NEW pull request."},
+						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
+						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch. Write all files of one fix consecutively before starting the next fix's branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works, including one the person or the repository's conventions ask for. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch is never written to: the change goes on a new branch cut from it, with a PR into it."},
 						"branch":{"type":"string","description":"BASE branch the PR should target. LEAVE EMPTY in almost all cases — the platform resolves the repo default branch and auto-generates the head branch. Do not pass an existing PR head branch here."}
 					},
 					"required":["repo","path","pattern","replacement","description"]
@@ -1180,7 +732,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolPostSlackMessage,
-				Description: "Post a message to a specific Slack channel by channel ID. Use this when the user gives you an explicit channel ID (e.g. 'C0123456789') and asks you to send a message there, OR inside a scheduled workflow tick where no interactive thread is available. If 'thread_ts' is set, the message is posted as a threaded reply under that parent message (use this to keep multi-part reports on the same thread — capture the ts returned by the first call and pass it as thread_ts on subsequent calls). Supports Slack markdown. For a table, write a fenced block opened with ```table and one row per line with cells separated by '|' (header row first); the tool pads the columns (first left-aligned, the rest right-aligned) and renders a normal code block, so never pad columns yourself. Messages longer than Slack's limit are split at line breaks into consecutive posts, closing and reopening code blocks at the cut. To use Slack Block Kit instead (e.g. a native table block), pass 'blocks': they are posted exactly as given as a single message, with no ```table rendering or splitting, and 'text' becomes the notification fallback. Returns the posted message ts on success (the first part's ts when split).",
+				Description: "Post a message to a specific Slack channel by channel ID. Use this when the user gives you an explicit channel ID (e.g. 'C0123456789') and asks you to send a message there, OR in a scheduled workflow run, where there is no thread to answer in. If 'thread_ts' is set, the message is posted as a threaded reply under that parent message (use this to keep multi-part reports on the same thread — capture the ts returned by the first call and pass it as thread_ts on subsequent calls). Supports Slack markdown. For a table, write a fenced block opened with ```table and one row per line with cells separated by '|' (header row first); the tool pads the columns (first left-aligned, the rest right-aligned) and renders a normal code block, so never pad columns yourself. Messages longer than Slack's limit are split at line breaks into consecutive posts, closing and reopening code blocks at the cut. To use Slack Block Kit instead (e.g. a native table block), pass 'blocks': they are posted exactly as given as a single message, with no ```table rendering or splitting, and 'text' becomes the notification fallback. Returns the posted message ts on success (the first part's ts when split).",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -1197,7 +749,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolSlackConversationsHistory,
-				Description: "Read recent messages from a Slack channel by channel ID. Use this in scheduled workflows that need to react to messages posted in a specific channel (e.g. polling an alerts channel). Returns messages newest-first, each annotated with ts, thread_ts, sender, and whether it was posted by a bot. Pass 'oldest' to fetch only messages posted after a prior watermark ts — leave empty to fetch the most recent 'limit' messages regardless of age. Typical first-run usage: oldest='' and limit=1 to grab only the latest message; subsequent ticks: oldest=<previous-watermark-ts> and limit=20.",
+				Description: "Read recent messages from a Slack channel by channel ID. Use this in scheduled workflows that need to react to messages posted in a specific channel (e.g. polling an alerts channel). Returns messages newest-first, each annotated with ts, thread_ts, sender, and whether it was posted by a bot. Pass 'oldest' to fetch only messages posted after a prior watermark ts — leave empty to fetch the most recent 'limit' messages regardless of age. Typical first-run usage: oldest='' and limit=1 to grab only the latest message; later runs: oldest=<previous-watermark-ts> and limit=20.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -1213,7 +765,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolSlackConversationsReplies,
-				Description: "Read the replies in a Slack thread by channel ID and the parent message's ts. Use this in scheduled workflows to inspect a thread before acting on it — e.g. to dedupe (check whether a prior tick already replied to an alert with a tracking link or an ack) or to read follow-up context. Returns the parent message followed by its replies, oldest-first, each annotated with ts, thread_ts, sender, and whether it was posted by a bot. The 'thread_ts' is the ts of the parent (top-level) message; for a reply's ts use its 'thread_ts' field to address the parent thread.",
+				Description: "Read the replies in a Slack thread by channel ID and the parent message's ts. Use this in scheduled workflows to inspect a thread before acting on it — e.g. to dedupe (check whether an earlier run already replied to an alert with a tracking link or an ack) or to read follow-up context. Returns the parent message followed by its replies, oldest-first, each annotated with ts, thread_ts, sender, and whether it was posted by a bot. The 'thread_ts' is the ts of the parent (top-level) message; for a reply's ts use its 'thread_ts' field to address the parent thread.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -1237,7 +789,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"filename":{"type":"string","description":"Filename for the snippet (e.g. 'search-results.txt', 'clickhouse-usages.csv', 'report.md'). Use an appropriate extension."},
 						"title":{"type":"string","description":"Display title for the snippet in Slack (e.g. 'clickhouse_connection usages across org')."},
 						"filetype":{"type":"string","description":"Slack file type for syntax highlighting (e.g. 'text', 'markdown', 'csv', 'python', 'yaml', 'json'). Default: 'text'."},
-						"channel_id":{"type":"string","description":"Slack channel ID to share the file into. REQUIRED in scheduled workflows (there is no current channel) — use the same channel you post the report to. In an interactive thread it defaults to the current channel."},
+						"channel_id":{"type":"string","description":"Slack channel ID to share the file into. REQUIRED when the session was not started from a Slack thread (a scheduled workflow, the console): there is no current channel, so use the same channel you post the report to. In a Slack thread it defaults to that thread's channel."},
 						"thread_ts":{"type":"string","description":"OPTIONAL. Parent message ts to attach the file under (e.g. the ts returned by a prior post_slack_message), so the file lands in that thread instead of as a new top-level message."}
 					},
 					"required":["content","filename","title"]
@@ -1248,14 +800,14 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolUploadAggregateCSV,
-				Description: "Attach the FULL result(s) of one or more datadog_logs_aggregate calls to Slack as a single downloadable CSV file. Use this for performance-baseline / per-endpoint / per-tenant reports instead of pasting big tables into messages or trying to retype the data into upload_snippet. Each datadog_logs_aggregate call returns an aggregate_id (e.g. 'agg_1'); pass those ids here and the complete tables are rendered server-side — you do NOT need to (and must not) re-emit the rows yourself. The CSV columns are: site,group_by,key,measure,count,p50,p95,p99. The file is posted into the current thread/channel. Optionally pass 's3_bucket' + 's3_key' to ALSO archive the exact same CSV bytes to S3 (durable storage outside Slack's ~retention); on success the tool result includes the s3:// URI and a clickable AWS-console link you can post into the thread.",
+				Description: "Attach the FULL result(s) of one or more datadog_logs_aggregate calls to Slack as a single downloadable CSV file. Use this for performance-baseline / per-endpoint / per-tenant reports instead of pasting big tables into messages or trying to retype the data into upload_snippet. Each datadog_logs_aggregate call returns an aggregate_id (e.g. 'agg_1'); pass those ids here and the complete tables are rendered server-side — you do NOT need to (and must not) re-emit the rows yourself. The CSV columns are: site,group_by,key,measure,count,p50,p95,p99. The file is posted into the current thread/channel. Optionally pass 's3_bucket' + 's3_key' to ALSO archive the exact same CSV bytes to S3 (durable storage outside Slack's retention); on success the tool result includes the s3:// URI and a clickable AWS-console link you can post into the thread.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"aggregate_ids":{"type":"array","items":{"type":"string"},"description":"The aggregate_id values returned by prior datadog_logs_aggregate calls in this run (e.g. [\"agg_1\",\"agg_2\",\"agg_3\"]). All listed results are combined into one CSV, one row per (site, group key)."},
+						"aggregate_ids":{"type":"array","items":{"type":"string"},"description":"The aggregate_id values returned by earlier datadog_logs_aggregate calls in this session (e.g. [\"agg_1\",\"agg_2\",\"agg_3\"]). All listed results are combined into one CSV, one row per (site, group key)."},
 						"filename":{"type":"string","description":"Filename for the CSV (e.g. 'latency-baseline.csv'). Should end in .csv."},
 						"title":{"type":"string","description":"Display title for the file in Slack."},
-						"channel_id":{"type":"string","description":"Slack channel ID to share the CSV into. REQUIRED in scheduled workflows (there is no current channel) — use the same channel you post the report to. In an interactive thread it defaults to the current channel."},
+						"channel_id":{"type":"string","description":"Slack channel ID to share the CSV into. REQUIRED when the session was not started from a Slack thread (a scheduled workflow, the console): there is no current channel, so use the same channel you post the report to. In a Slack thread it defaults to that thread's channel."},
 						"thread_ts":{"type":"string","description":"OPTIONAL. Parent message ts to attach the CSV under (e.g. the ts returned by the summary post_slack_message), so the file lands in that thread."},
 						"s3_bucket":{"type":"string","description":"OPTIONAL. When set, the identical file content is also written to this S3 bucket (in addition to the Slack upload). Requires the AWS integration. Pass 's3_key' too. May be a bare bucket name or a full s3://bucket/key URI / arn:aws:s3:::bucket/key ARN."},
 						"s3_key":{"type":"string","description":"OPTIONAL. Object key for the S3 archive, e.g. 'reports/2026-06-14/data.csv'. Use whatever folder prefix, filename and extension fit the content. Required when 's3_bucket' is a bare bucket name (omit only if the full key is already embedded in 's3_bucket')."}
@@ -1280,8 +832,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		},
 	}
 
-	// NVD CVE lookup tools — gated to agents whose UI card includes NVD.
-	if h.canUseIntegration(integrationNVD) && h.nvdClient != nil {
+	if h.nvdClient != nil {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -1312,7 +863,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	if h.canUseIntegration(integrationPyPI) && h.pypiClient != nil {
+	if h.pypiClient != nil {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -1332,8 +883,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// Salesforce tools — gated to agents whose UI card includes Salesforce.
-	if h.canUseIntegration(integrationSalesforce) && h.sfClient != nil && h.sfClient.Ready() {
+	if h.sfClient != nil && h.sfClient.Ready() {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -1363,8 +913,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// Chorus tools — gated to agents whose UI card includes Chorus.
-	if h.canUseIntegration(integrationChorus) && h.chorusClient != nil && h.chorusClient.Ready() {
+	if h.chorusClient != nil && h.chorusClient.Ready() {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -1447,8 +996,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// Jira tools — gated to agents whose UI card includes Jira/Confluence.
-	if h.canUseIntegration(integrationAtlassian) && h.jiraClient != nil && h.jiraClient.Ready() {
+	if h.jiraClient != nil && h.jiraClient.Ready() {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -1649,11 +1197,11 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		Type: "function",
 		Function: llm.ToolFunction{
 			Name:        ToolGetSlackUserInfo,
-			Description: "Get the real name and profile information of a Slack user by their user ID. Use this to resolve the current user's real name for Jira queries. The user_id is available from the conversation context (the person who sent the command).",
+			Description: "Get the real name and profile information of a Slack user by their user ID. Use this to resolve the current user's real name for Jira queries. The user_id of the person who asked is in the request context.",
 			Parameters: json.RawMessage(`{
 				"type":"object",
 				"properties":{
-					"user_id":{"type":"string","description":"Slack user ID (e.g. 'U01ABC123'). Use the current user's ID from the command context."}
+					"user_id":{"type":"string","description":"Slack user ID (e.g. 'U01ABC123'). Use the ID of the person who asked, from the request context."}
 				},
 				"required":["user_id"]
 			}`),
@@ -1679,7 +1227,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 	})
 
 	// Jira user resolution tool — resolves a person's name/email to their Jira account ID.
-	if h.canUseIntegration(integrationAtlassian) && h.jiraClient != nil && h.jiraClient.Ready() {
+	if h.jiraClient != nil && h.jiraClient.Ready() {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -1794,8 +1342,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// Datadog tools — gated to agents whose UI card includes Datadog.
-	if h.canUseIntegration(integrationDatadog) && h.datadogClients != nil {
+	if h.datadogClients != nil {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -1960,9 +1507,8 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 
 	// AWS tools — only Cost Explorer for now. Enabled when AWS credentials
 	// resolved at startup. All three tools share the single us-east-1-signed
-	// Cost Explorer client; cost data returned is account-global. Gated to
-	// agents whose UI card includes AWS.
-	if h.canUseIntegration(integrationAWS) && h.awsClient != nil {
+	// Cost Explorer client; cost data returned is account-global.
+	if h.awsClient != nil {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -2069,12 +1615,12 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 
 	// Athena tools — read-only SQL over the Cost and Usage Report and any
 	// other table in the Glue catalog. Nothing is configured at deploy time:
-	// the region, workgroup, catalog and database come from the call (an
-	// agent's prompt or skill, or the discovery tools below), and the IAM
+	// the region, workgroup, catalog and database come from the call (a
+	// prompt or skill, or the discovery tools below), and the IAM
 	// policy is what bounds where a query may run. This is the surface for
 	// cost questions Cost Explorer cannot answer — CUR keeps the resource
 	// tags (namespace, workload, pod) its aggregated dimensions drop.
-	if h.canUseIntegration(integrationAWS) && h.awsClient != nil {
+	if h.awsClient != nil {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -2088,7 +1634,6 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"database":{"type":"string","description":"Glue database (schema) to run against. Discover with aws_athena_schema."},
 						"catalog":{"type":"string","description":"Optional data catalog name. Defaults to AwsDataCatalog, the built-in Glue catalog."},
 						"region":{"type":"string","description":"Optional AWS region holding the workgroup and catalog (e.g. 'us-east-1'). Defaults to the deployment's signing region."},
-						"output_location":{"type":"string","description":"Optional s3://bucket/prefix/ for results. Rarely needed — omit it so the workgroup's own result location is used."},
 						"max_rows":{"type":"integer","description":"Maximum rows to return (1-5000). Defaults to 500. Raise it only when the rows are genuinely needed — prefer aggregating in SQL."}
 					},
 					"required":["sql","workgroup","database"]
@@ -2184,12 +1729,9 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// databricks_query: read-only SQL against a Databricks SQL warehouse.
-	// Access is gated by the per-agent integration allowlist in helpers.go
-	// (restrictedIntegrations) — currently ovad only — AND by the client
-	// having completed its first OAuth token exchange, so the tool never
-	// advertises itself when the warehouse is unreachable.
-	if h.canUseIntegration(integrationDatabricks) && h.databricksClient != nil && h.databricksClient.Ready() {
+	// databricks_query is offered once the client completed its first OAuth
+	// token exchange, so it never advertises itself while the warehouse is unreachable.
+	if h.databricksClient != nil && h.databricksClient.Ready() {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -2222,12 +1764,9 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// clickhouse_usage_cost: ClickHouse Cloud organization billing report.
-	// Gated by the per-agent integration allowlist in helpers.go
-	// (restrictedIntegrations) — currently ovad only — AND by the client having
-	// authenticated at least once, so the tool never advertises itself when the
-	// credentials are unusable.
-	if h.canUseIntegration(integrationClickHouse) && h.clickhouseClient != nil && h.clickhouseClient.Ready() {
+	// clickhouse_usage_cost is offered once the client authenticated at least
+	// once, so it never advertises itself while the credentials are unusable.
+	if h.clickhouseClient != nil && h.clickhouseClient.Ready() {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -2246,13 +1785,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// clickhouse_query: read-only SQL against the ClickHouse service endpoint.
-	// A separate surface from clickhouse_usage_cost — it runs SELECT / SHOW /
-	// DESCRIBE / EXISTS against the actual databases and tables. Gated by the
-	// per-agent allowlist (ovad only) AND by the query interface having
-	// completed its first successful call, so it never advertises itself when
-	// the endpoint is unreachable or unconfigured.
-	if h.canUseIntegration(integrationClickHouse) && h.clickhouseClient != nil && h.clickhouseClient.QueryReady() {
+	if h.clickhouseClient != nil && h.clickhouseClient.QueryReady() {
 		tools = append(tools, llm.Tool{
 			Type: "function",
 			Function: llm.ToolFunction{
@@ -2270,11 +1803,8 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// Freshworks suite — gated to the customer-success and product-management
-	// agents (restrictedIntegrations: pulse, seihin) and per-product on the
-	// sub-client being configured, so only the products with credentials
-	// advertise their tools.
-	if h.canUseIntegration(integrationFreshworks) && h.freshworksClient != nil {
+	// Each Freshworks product advertises its tools only when its own sub-client is configured.
+	if h.freshworksClient != nil {
 		if h.freshworksClient.Desk.Ready() {
 			tools = append(tools,
 				llm.Tool{
@@ -2460,10 +1990,9 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		}
 	}
 
-	// Document360 (read-only) — gated to the customer-success agent
-	// (restrictedIntegrations: pulse) and to the key having been accepted, so
-	// the tools never advertise themselves while the project is unresolved.
-	if h.canUseIntegration(integrationDocument360) && h.document360Client != nil && h.document360Client.Ready() {
+	// Document360 (read-only) is offered once the key was accepted, so the
+	// tools never advertise themselves while the project is unresolved.
+	if h.document360Client != nil && h.document360Client.Ready() {
 		tools = append(tools,
 			llm.Tool{
 				Type: "function",
@@ -2542,7 +2071,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		)
 	}
 
-	if h.canUseIntegration(integrationGrafana) && h.grafanaClient != nil && h.grafanaClient.Ready() {
+	if h.grafanaClient != nil && h.grafanaClient.Ready() {
 		tools = append(tools,
 			llm.Tool{
 				Type: "function",
@@ -2777,16 +2306,14 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		)
 	}
 
-	// Google Drive / Sheets — gated to the customer-success agent
-	// (restrictedIntegrations: pulse) AND to the service account having
-	// authenticated at least once, so the tools never advertise themselves when
-	// the key is unusable.
+	// Google Drive / Sheets are offered once the service account authenticated
+	// at least once, so the tools never advertise themselves when the key is unusable.
 	//
 	// Scope is whatever has been shared with the service account: the client
 	// discovers those folders and shared drives itself, so a newly shared folder
 	// becomes usable with no redeploy. Anything not shared is refused before the
 	// call is sent.
-	if h.canUseIntegration(integrationGoogle) && h.googleClient != nil && h.googleClient.Ready() {
+	if h.googleClient != nil && h.googleClient.Ready() {
 		tools = append(tools,
 			llm.Tool{
 				Type: "function",
@@ -2934,12 +2461,13 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		},
 	})
 
+	tools = append(tools, pullRequestTools()...)
 	tools = append(tools, h.dashboardTools()...)
 	tools = append(tools, h.workflowTools()...)
 
 	if h.mcp != nil {
-		h.mcpTools = map[string]mcp.AgentTool{}
-		for _, t := range h.mcp.ToolsFor(h.agentID) {
+		h.mcpTools = map[string]mcp.ConnectorTool{}
+		for _, t := range h.mcp.Tools() {
 			h.mcpTools[t.LLMName] = t
 			tools = append(tools, llm.Tool{
 				Type:     "function",
@@ -2948,6 +2476,47 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		}
 	}
 	return tools
+}
+
+func pullRequestTools() []llm.Tool {
+	return []llm.Tool{
+		{
+			Type: "function",
+			Function: llm.ToolFunction{
+				Name:        ToolOpenPullRequest,
+				Description: "Open a pull request for a branch you have already pushed. It creates no commits and no branches: commit and push from the checkout first. When the branch already has an open pull request, that one is returned and no second one is opened.",
+				Parameters: json.RawMessage(`{
+					"type":"object",
+					"properties":{
+						"repo":{"type":"string","description":"Repository name (without owner)"},
+						"head":{"type":"string","description":"The pushed branch that holds the change"},
+						"base":{"type":"string","description":"Branch to merge into. Defaults to the repository's default branch."},
+						"title":{"type":"string","description":"Pull request title"},
+						"body":{"type":"string","description":"Description for the reviewer: what changed and why. A line naming who asked is added for you."},
+						"draft":{"type":"boolean","description":"Open as a draft. Default false."}
+					},
+					"required":["repo","head","title"]
+				}`),
+			},
+		},
+		{
+			Type: "function",
+			Function: llm.ToolFunction{
+				Name:        ToolCommentOnPullRequest,
+				Description: "Post a comment in a pull request's conversation, for example to answer a reviewer or to report what a later push changed. It does not comment on a line of the diff.",
+				Parameters: json.RawMessage(`{
+					"type":"object",
+					"properties":{
+						"repo":{"type":"string","description":"Repository name (without owner)"},
+						"number":{"type":"integer","description":"Pull request number"},
+						"url":{"type":"string","description":"Full GitHub PR URL (alternative to repo+number)."},
+						"body":{"type":"string","description":"The comment, in GitHub Markdown"}
+					},
+					"required":["body"]
+				}`),
+			},
+		},
+	}
 }
 
 // resolveJiraReporterByEmail resolves an email address to a Jira accountId for
@@ -2977,7 +2546,7 @@ func (h *GeneralHandler) resolveJiraReporterByEmail(email string) (accountID, di
 // a confident display-name match).
 //
 // It returns empty strings when the requester cannot be confidently resolved —
-// no Slack user id (e.g. a scheduled workflow tick), a profile with no email
+// no Slack user id (an unattended run), a profile with no email
 // and no unique name match, or no matching Jira account — in which case callers
 // leave the reporter unset so Jira defaults it to the bot/service account. The
 // requester's email is never logged (CWE-312); only non-sensitive identifiers
@@ -3027,18 +2596,12 @@ func (h *GeneralHandler) slackUserName(userID string) string {
 	return h.requesterName
 }
 
-func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, auditTS, name, argsJSON string) string {
+func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, name, argsJSON string) string {
 	if out, handled := h.executeDashboardTool(ctx, userID, channelID, name, argsJSON); handled {
 		return out
 	}
 	if out, handled := h.executeWorkflowTool(ctx, userID, channelID, name, argsJSON); handled {
 		return out
-	}
-	// Defense in depth: integration-specific tools are only advertised to the
-	// agents allowed by restrictedIntegrations, but reject the call outright if
-	// another agent's model fabricates one it was never offered.
-	if h.toolDenied(name) {
-		return preconditionErrf("Error: %s is not available to the %s agent.", name, h.agentID)
 	}
 	switch name {
 	case ToolListOrgRepos:
@@ -3339,50 +2902,50 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		if errMsg != "" {
 			return errMsg
 		}
-		targetBranch, errMsg := resolveWriteBranch(ctx, h.ghClient, h.branchMgr, owner, args.Repo, args.BranchName, args.PRNumber, args.PRURL)
+		target, errMsg := h.writeTarget(ctx, owner, args.Repo, baseBranch, args.BranchName, args.PRNumber, args.PRURL)
 		if errMsg != "" {
 			return errMsg
 		}
 
-		readBranch := h.branchMgr.ReadBranch(ctx, owner, args.Repo, baseBranch, targetBranch)
+		readBranch := target.ReadFrom()
 		fullContent, fileSHA, err := h.ghClient.GetFileContent(ctx, owner, args.Repo, args.Path, readBranch)
 		if err != nil {
-			return preconditionErrf("Error reading current file: %v", err)
+			return fmt.Sprintf("Error reading current file: %v", err)
 		}
 		if !strings.Contains(fullContent, args.OldContent) {
-			return preconditionErrf("Error: old_content not found in the file. Make sure old_content is an exact substring of the current file (including whitespace and indentation). Re-read the file with get_file_content and try again.")
+			return "Error: old_content not found in the file. Make sure old_content is an exact substring of the current file (including whitespace and indentation). Re-read the file with get_file_content and try again."
 		}
 		occurrences := strings.Count(fullContent, args.OldContent)
 		if occurrences > 1 {
-			return preconditionErrf("Error: old_content matches %d locations in the file. Include more surrounding context lines to make it unique.", occurrences)
+			return fmt.Sprintf("Error: old_content matches %d locations in the file. Include more surrounding context lines to make it unique.", occurrences)
 		}
 		updatedContent := strings.Replace(fullContent, args.OldContent, args.NewContent, 1)
 		if updatedContent == fullContent {
-			return preconditionErrf("Error: old_content and new_content produce identical file content. The replacement is a no-op — double-check that new_content differs from old_content.")
+			return "Error: old_content and new_content produce identical file content. The replacement is a no-op — double-check that new_content differs from old_content."
 		}
 		// Reject changes whose only effect is whitespace (trailing newline, spaces,
 		// blank lines). A scheduled auto-fix workflow that submits a whitespace-only
 		// PR is almost always the model giving up after its real replacement
 		// failed, and it pollutes the repo with useless PRs.
 		if stripWhitespace(updatedContent) == stripWhitespace(fullContent) {
-			return preconditionErrf("Error: the only effective change is whitespace (trailing newline / spaces / blank lines). " +
+			return "Error: the only effective change is whitespace (trailing newline / spaces / blank lines). " +
 				"This is rejected because it is not a real code change. " +
-				"Re-read the file with get_file_content, then submit a modify_file with a substantive content difference.")
+				"Re-read the file with get_file_content, then submit a modify_file with a substantive content difference."
 		}
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated change requested via %s.\n\nChange: %s", h.attribution(userID, userName).Phrase(), args.Description))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, baseBranch, userID, args.Description, prBody, targetBranch, args.PRTitle, []string{args.Path},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{args.Path},
 			func(branch string) error {
-				commitMsg := fmt.Sprintf("%s: %s", h.agentID, args.Description)
+				commitMsg := args.Description
 				return h.ghClient.UpdateFile(ctx, owner, args.Repo, args.Path, branch, commitMsg, []byte(updatedContent), fileSHA)
 			})
 		if err != nil {
-			return commitErrResult(err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		log.Printf("[user=%s channel=%s] modify_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
 		if result.IsNew {
-			return fmt.Sprintf("Pull request created: %s", result.PrURL)
+			return fmt.Sprintf("Pull request created: %s", result.PrURL) + intoNote(result)
 		}
 		return fmt.Sprintf("Changes committed to existing PR: %s", result.PrURL)
 
@@ -3409,24 +2972,24 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		if errMsg != "" {
 			return errMsg
 		}
-		targetBranch, errMsg := resolveWriteBranch(ctx, h.ghClient, h.branchMgr, owner, args.Repo, args.BranchName, args.PRNumber, args.PRURL)
+		target, errMsg := h.writeTarget(ctx, owner, args.Repo, baseBranch, args.BranchName, args.PRNumber, args.PRURL)
 		if errMsg != "" {
 			return errMsg
 		}
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file creation requested via %s.\n\nChange: %s\nNew file: `%s`", h.attribution(userID, userName).Phrase(), args.Description, args.Path))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, baseBranch, userID, args.Description, prBody, targetBranch, args.PRTitle, []string{args.Path},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{args.Path},
 			func(branch string) error {
-				commitMsg := fmt.Sprintf("%s: %s", h.agentID, args.Description)
+				commitMsg := args.Description
 				return h.ghClient.CreateFile(ctx, owner, args.Repo, args.Path, branch, commitMsg, []byte(args.Content))
 			})
 		if err != nil {
-			return commitErrResult(err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		log.Printf("[user=%s channel=%s] create_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
 		if result.IsNew {
-			return fmt.Sprintf("File created and pull request opened: %s", result.PrURL)
+			return fmt.Sprintf("File created and pull request opened: %s", result.PrURL) + intoNote(result)
 		}
 		return fmt.Sprintf("File created and committed to existing PR: %s", result.PrURL)
 
@@ -3452,30 +3015,30 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		if errMsg != "" {
 			return errMsg
 		}
-		targetBranch, errMsg := resolveWriteBranch(ctx, h.ghClient, h.branchMgr, owner, args.Repo, args.BranchName, args.PRNumber, args.PRURL)
+		target, errMsg := h.writeTarget(ctx, owner, args.Repo, baseBranch, args.BranchName, args.PRNumber, args.PRURL)
 		if errMsg != "" {
 			return errMsg
 		}
 
-		readBranch := h.branchMgr.ReadBranch(ctx, owner, args.Repo, baseBranch, targetBranch)
+		readBranch := target.ReadFrom()
 		_, fileSHA, err := h.ghClient.GetFileContent(ctx, owner, args.Repo, args.Path, readBranch)
 		if err != nil {
-			return preconditionErrf("Error reading file to delete: %v", err)
+			return fmt.Sprintf("Error reading file to delete: %v", err)
 		}
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file deletion requested via %s.\n\nChange: %s\nDeleted file: `%s`", h.attribution(userID, userName).Phrase(), args.Description, args.Path))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, baseBranch, userID, args.Description, prBody, targetBranch, args.PRTitle, []string{args.Path},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{args.Path},
 			func(branch string) error {
-				commitMsg := fmt.Sprintf("%s: %s", h.agentID, args.Description)
+				commitMsg := args.Description
 				return h.ghClient.DeleteFile(ctx, owner, args.Repo, args.Path, branch, commitMsg, fileSHA)
 			})
 		if err != nil {
-			return commitErrResult(err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		log.Printf("[user=%s channel=%s] delete_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
 		if result.IsNew {
-			return fmt.Sprintf("File deleted and pull request opened: %s", result.PrURL)
+			return fmt.Sprintf("File deleted and pull request opened: %s", result.PrURL) + intoNote(result)
 		}
 		return fmt.Sprintf("File deleted and committed to existing PR: %s", result.PrURL)
 
@@ -3501,41 +3064,41 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		fromPath := strings.Trim(args.Path, "/")
 		toPath := strings.Trim(args.NewPath, "/")
 		if fromPath == "" || toPath == "" {
-			return preconditionErrf("Error: path and new_path are both required.")
+			return "Error: path and new_path are both required."
 		}
 		if fromPath == toPath {
-			return preconditionErrf("Error: new_path is the same as path; nothing to move.")
+			return "Error: new_path is the same as path; nothing to move."
 		}
 		owner, baseBranch, errMsg := resolveRepoBranch(ctx, h.ghClient, args.Repo, args.Branch)
 		if errMsg != "" {
 			return errMsg
 		}
-		targetBranch, errMsg := resolveWriteBranch(ctx, h.ghClient, h.branchMgr, owner, args.Repo, args.BranchName, args.PRNumber, args.PRURL)
+		target, errMsg := h.writeTarget(ctx, owner, args.Repo, baseBranch, args.BranchName, args.PRNumber, args.PRURL)
 		if errMsg != "" {
 			return errMsg
 		}
 
-		readBranch := h.branchMgr.ReadBranch(ctx, owner, args.Repo, baseBranch, targetBranch)
+		readBranch := target.ReadFrom()
 		if _, _, err := h.ghClient.GetFileContent(ctx, owner, args.Repo, fromPath, readBranch); err != nil {
-			return preconditionErrf("Error reading file to move: %v", err)
+			return fmt.Sprintf("Error reading file to move: %v", err)
 		}
 		if _, _, err := h.ghClient.GetFileContent(ctx, owner, args.Repo, toPath, readBranch); err == nil {
-			return preconditionErrf("Error: %s already exists; move_file will not overwrite it.", toPath)
+			return fmt.Sprintf("Error: %s already exists; move_file will not overwrite it.", toPath)
 		}
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file rename requested via %s.\n\nChange: %s\nRenamed: `%s` → `%s`", h.attribution(userID, userName).Phrase(), args.Description, fromPath, toPath))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, baseBranch, userID, args.Description, prBody, targetBranch, args.PRTitle, []string{fromPath, toPath},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{fromPath, toPath},
 			func(branch string) error {
-				commitMsg := fmt.Sprintf("%s: %s", h.agentID, args.Description)
+				commitMsg := args.Description
 				return h.ghClient.MoveFile(ctx, owner, args.Repo, branch, fromPath, toPath, commitMsg)
 			})
 		if err != nil {
-			return commitErrResult(err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		log.Printf("[user=%s channel=%s] move_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
 		if result.IsNew {
-			return fmt.Sprintf("File moved to %s and pull request opened: %s", toPath, result.PrURL)
+			return fmt.Sprintf("File moved to %s and pull request opened: %s", toPath, result.PrURL) + intoNote(result)
 		}
 		return fmt.Sprintf("File moved to %s and committed to existing PR: %s", toPath, result.PrURL)
 
@@ -3561,26 +3124,26 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		}
 		re, err := regexp.Compile(args.Pattern)
 		if err != nil {
-			return preconditionErrf("Error compiling regex pattern: %v", err)
+			return fmt.Sprintf("Error compiling regex pattern: %v", err)
 		}
 		owner, baseBranch, errMsg := resolveRepoBranch(ctx, h.ghClient, args.Repo, args.Branch)
 		if errMsg != "" {
 			return errMsg
 		}
-		targetBranch, errMsg := resolveWriteBranch(ctx, h.ghClient, h.branchMgr, owner, args.Repo, args.BranchName, args.PRNumber, args.PRURL)
+		target, errMsg := h.writeTarget(ctx, owner, args.Repo, baseBranch, args.BranchName, args.PRNumber, args.PRURL)
 		if errMsg != "" {
 			return errMsg
 		}
 
-		readBranch := h.branchMgr.ReadBranch(ctx, owner, args.Repo, baseBranch, targetBranch)
+		readBranch := target.ReadFrom()
 		fullContent, fileSHA, err := h.ghClient.GetFileContent(ctx, owner, args.Repo, args.Path, readBranch)
 		if err != nil {
-			return preconditionErrf("Error reading current file: %v", err)
+			return fmt.Sprintf("Error reading current file: %v", err)
 		}
 
 		updatedContent := re.ReplaceAllString(fullContent, args.Replacement)
 		if updatedContent == fullContent {
-			return preconditionErrf("Error: regex pattern matched nothing in the file. Double-check the pattern and try again.")
+			return "Error: regex pattern matched nothing in the file. Double-check the pattern and try again."
 		}
 		matches := len(re.FindAllStringIndex(fullContent, -1))
 		log.Printf("[user=%s channel=%s] regex_replace_file: %d matches of %q in %s/%s",
@@ -3588,17 +3151,17 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated regex replacement requested via %s.\n\nChange: %s\nPattern: `%s` → `%s`\nMatches replaced: %d", h.attribution(userID, userName).Phrase(), args.Description, args.Pattern, args.Replacement, matches))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, baseBranch, userID, args.Description, prBody, targetBranch, args.PRTitle, []string{args.Path},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{args.Path},
 			func(branch string) error {
-				commitMsg := fmt.Sprintf("%s: %s", h.agentID, args.Description)
+				commitMsg := args.Description
 				return h.ghClient.UpdateFile(ctx, owner, args.Repo, args.Path, branch, commitMsg, []byte(updatedContent), fileSHA)
 			})
 		if err != nil {
-			return commitErrResult(err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		log.Printf("[user=%s channel=%s] regex_replace_file: PR %s (new=%t, matches=%d)", userID, channelID, result.PrURL, result.IsNew, matches)
 		if result.IsNew {
-			return fmt.Sprintf("Replaced %d matches. Pull request created: %s", matches, result.PrURL)
+			return fmt.Sprintf("Replaced %d matches. Pull request created: %s", matches, result.PrURL) + intoNote(result)
 		}
 		return fmt.Sprintf("Replaced %d matches. Changes committed to existing PR: %s", matches, result.PrURL)
 
@@ -4078,12 +3641,12 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		if args.URL != "" {
 			prOwner, prRepo, prNum, parseErr := github.ParsePRURL(args.URL)
 			if parseErr != nil {
-				return preconditionErrf("Error parsing PR URL: %v", parseErr)
+				return fmt.Sprintf("Error parsing PR URL: %v", parseErr)
 			}
 			owner, args.Repo, args.Number = prOwner, prRepo, prNum
 		}
 		if args.Repo == "" || args.Number <= 0 {
-			return preconditionErrf("Error: pass repo and number, or url.")
+			return "Error: pass repo and number, or url."
 		}
 		pr, err := h.ghClient.GetPullRequestRefs(ctx, owner, args.Repo, args.Number)
 		if err != nil {
@@ -4094,7 +3657,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return fmt.Sprintf("Error checking who opened PR #%d: %v", args.Number, err)
 		}
 		if !own {
-			return preconditionErrf("Error: PR #%d in %s/%s (author %s) was not opened by you, so it was left as it is. Only pull requests you opened, whose description carries your marker, can be closed.", args.Number, owner, args.Repo, pr.Author)
+			return fmt.Sprintf("Error: PR #%d in %s/%s (author %s) was not opened by you, so it was left as it is. Only pull requests you opened, whose description carries your marker, can be closed.", args.Number, owner, args.Repo, pr.Author)
 		}
 
 		var sb strings.Builder
@@ -4143,7 +3706,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		}
 		branch := strings.TrimPrefix(strings.TrimSpace(args.Branch), "refs/heads/")
 		if args.Repo == "" || branch == "" {
-			return preconditionErrf("Error: repo and branch are required.")
+			return "Error: repo and branch are required."
 		}
 		owner, err := h.ghClient.ResolveOwner(ctx)
 		if err != nil {
@@ -4154,11 +3717,100 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return fmt.Sprintf("Error deleting branch %s: %v", branch, err)
 		}
 		if kept != "" {
-			return preconditionErrf("Error: branch %s in %s/%s was not deleted: %s.", branch, owner, args.Repo, kept)
+			return fmt.Sprintf("Error: branch %s in %s/%s was not deleted: %s.", branch, owner, args.Repo, kept)
 		}
 		h.branchMgr.Release(owner, args.Repo, branch)
 		log.Printf("[user=%s channel=%s] deleted branch %s in %s/%s", userID, channelID, branch, owner, args.Repo)
 		return fmt.Sprintf("Deleted branch %s in %s/%s.", branch, owner, args.Repo)
+
+	case ToolOpenPullRequest:
+		args, errMsg := parseToolArgs[struct {
+			Repo  string `json:"repo"`
+			Head  string `json:"head"`
+			Base  string `json:"base"`
+			Title string `json:"title"`
+			Body  string `json:"body"`
+			Draft bool   `json:"draft"`
+		}](argsJSON)
+		if errMsg != "" {
+			return errMsg
+		}
+		head := strings.TrimPrefix(strings.TrimSpace(args.Head), "refs/heads/")
+		title := strings.TrimSpace(args.Title)
+		if args.Repo == "" || head == "" || title == "" {
+			return "Error: repo, head and title are required."
+		}
+		owner, err := h.ghClient.ResolveOwner(ctx)
+		if err != nil {
+			return fmt.Sprintf("Error resolving owner: %v", err)
+		}
+		base := strings.TrimPrefix(strings.TrimSpace(args.Base), "refs/heads/")
+		if base == "" {
+			if base, err = h.ghClient.GetDefaultBranch(ctx, owner, args.Repo); err != nil {
+				return fmt.Sprintf("Error resolving the default branch: %v", err)
+			}
+		}
+		if strings.EqualFold(head, base) {
+			return fmt.Sprintf("Error: head and base are both %s; push the change to its own branch first.", base)
+		}
+		pushed, err := h.ghClient.BranchExists(ctx, owner, args.Repo, head)
+		if err != nil {
+			return fmt.Sprintf("Error checking branch %s: %v", head, err)
+		}
+		if !pushed {
+			return fmt.Sprintf("Error: branch %s does not exist in %s/%s. Push it first, then open the pull request.", head, owner, args.Repo)
+		}
+		existing, err := h.ghClient.FindOpenPullRequestByHead(ctx, owner, args.Repo, head)
+		if err != nil {
+			return fmt.Sprintf("Error checking for an open pull request on %s: %v", head, err)
+		}
+		if existing != nil {
+			return fmt.Sprintf("Branch %s already has an open pull request: %s. Later pushes to the branch update it.", head, existing.URL)
+		}
+		userName := h.slackUserName(userID)
+		body := h.buildPRBody(userID, userName, args.Body, fmt.Sprintf("Automated change requested via %s.\n\nChange: %s", h.attribution(userID, userName).Phrase(), title))
+		open := h.ghClient.CreatePullRequest
+		if args.Draft {
+			open = h.ghClient.CreateDraftPullRequest
+		}
+		prURL, err := open(ctx, owner, args.Repo, base, head, title, body)
+		if err != nil {
+			return fmt.Sprintf("Error opening the pull request: %v", err)
+		}
+		log.Printf("[user=%s channel=%s] open_pull_request: %s (head=%s base=%s draft=%t)", userID, channelID, prURL, head, base, args.Draft)
+		return fmt.Sprintf("Pull request created: %s", prURL)
+
+	case ToolCommentOnPullRequest:
+		args, errMsg := parseToolArgs[struct {
+			Repo   string `json:"repo"`
+			Number int    `json:"number"`
+			URL    string `json:"url"`
+			Body   string `json:"body"`
+		}](argsJSON)
+		if errMsg != "" {
+			return errMsg
+		}
+		owner, err := h.ghClient.ResolveOwner(ctx)
+		if err != nil {
+			return fmt.Sprintf("Error resolving owner: %v", err)
+		}
+		if args.URL != "" {
+			prOwner, prRepo, prNum, parseErr := github.ParsePRURL(args.URL)
+			if parseErr != nil {
+				return fmt.Sprintf("Error parsing PR URL: %v", parseErr)
+			}
+			owner, args.Repo, args.Number = prOwner, prRepo, prNum
+		}
+		body := strings.TrimSpace(args.Body)
+		if args.Repo == "" || args.Number <= 0 || body == "" {
+			return "Error: pass body with repo and number, or with url."
+		}
+		commentURL, err := h.ghClient.CommentOnPullRequest(ctx, owner, args.Repo, args.Number, body)
+		if err != nil {
+			return fmt.Sprintf("Error commenting on PR #%d: %v", args.Number, err)
+		}
+		log.Printf("[user=%s channel=%s] commented on PR #%d in %s/%s", userID, channelID, args.Number, owner, args.Repo)
+		return fmt.Sprintf("Comment posted on PR #%d in %s/%s: %s", args.Number, owner, args.Repo, commentURL)
 
 	case ToolReplyInThread:
 		args, errMsg := parseToolArgs[struct {
@@ -4185,41 +3837,19 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.ChannelID) == "" || strings.TrimSpace(args.Text) == "" {
-			return preconditionErrf("Error: 'channel_id' and 'text' are required.")
-		}
-		// Headless safety net: a scheduled tick has no interactive/requesting
-		// user. When the model cannot resolve the real person behind a piece of
-		// output it sometimes falls back to the workflow creator's identity
-		// (injected only for operator logging) and emits an active <@creator>
-		// ping — e.g. mis-attributing a Jira label to the creator. Strip the
-		// creator's own self-mention so a scheduled summary can never ping the
-		// creator merely because attribution failed. Correct attribution
-		// (get_jira_label_author) is the real fix; this is the backstop.
-		if h.headless {
-			text, textChanged := neutralizeUserPing(args.Text, userID)
-			rawBlocks, blocksChanged := neutralizeUserPing(string(args.Blocks), userID)
-			if textChanged || blocksChanged {
-				log.Printf("[user=%s channel=%s] post_slack_message: stripped creator self-mention <@%s> from headless output (likely failed-attribution fallback)", userID, channelID, userID)
-				args.Text, args.Blocks = text, json.RawMessage(rawBlocks)
-			}
+			return "Error: 'channel_id' and 'text' are required."
 		}
 		blocks, err := parseSlackBlocks(args.Blocks)
 		if err != nil {
-			return preconditionErrf("Error: %v", err)
+			return fmt.Sprintf("Error: %v", err)
 		}
-		// In a headless workflow tick, guard against the LLM posting the exact
-		// same message twice in one run — a known tool-loop slip that produces
-		// duplicate top-level reports in the channel. Identical (channel,
-		// thread_ts, text, blocks) posts are deduplicated: the first does the real
-		// Slack post; any repeat returns the original message's ts WITHOUT
-		// posting again, so the model still gets a valid thread parent for its
-		// follow-up reply.
+		// An exact repeat answers with the first message's ts, so a reply threaded under it still has a parent.
 		sig := args.ChannelID + "\x00" + strings.TrimSpace(args.ThreadTS) + "\x00" + args.Text
 		for _, b := range blocks {
 			sig += "\x00" + string(b)
 		}
-		if h.headless {
-			if prevTS, ok := h.postedSlackSigs[sig]; ok {
+		if h.guardsDuplicatePosts() {
+			if prevTS, ok := h.postedTS(sig); ok {
 				log.Printf("[user=%s channel=%s] post_slack_message dedup: identical message already posted to %s (ts=%s); skipping duplicate", userID, channelID, args.ChannelID, prevTS)
 				if strings.TrimSpace(args.ThreadTS) != "" {
 					return fmt.Sprintf("Already posted this exact threaded reply to channel %s under thread_ts=%s (ts=%s). Did not post a duplicate.", args.ChannelID, args.ThreadTS, prevTS)
@@ -4238,16 +3868,13 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			ts, err = h.slackClient.PostMessageInThread(args.ChannelID, args.ThreadTS, pieces[0])
 		}
 		if errors.Is(err, slack.ErrBlocksRejected) {
-			return preconditionErrf("Error: %v. Nothing was posted; fix 'blocks' and call again.", err)
+			return fmt.Sprintf("Error: %v. Nothing was posted; fix 'blocks' and call again.", err)
 		}
 		if err != nil {
 			return fmt.Sprintf("Error posting to channel %s: %v", args.ChannelID, err)
 		}
-		if h.headless {
-			if h.postedSlackSigs == nil {
-				h.postedSlackSigs = make(map[string]string)
-			}
-			h.postedSlackSigs[sig] = ts
+		if h.guardsDuplicatePosts() {
+			h.notePosted(sig, ts)
 		}
 		if len(pieces) > 1 {
 			for i, piece := range pieces[1:] {
@@ -4337,17 +3964,17 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.Content) == "" {
-			return preconditionErrf("Error: the 'content' argument is empty. You must pass the FULL file content as a string in the 'content' field of the same upload_snippet call (it is not generated for you). Re-issue the call with 'content' populated.")
+			return "Error: the 'content' argument is empty. You must pass the FULL file content as a string in the 'content' field of the same upload_snippet call (it is not generated for you). Re-issue the call with 'content' populated."
 		}
 		if args.Filename == "" {
-			return preconditionErrf("Error: the 'filename' argument is required (e.g. 'report.csv').")
+			return "Error: the 'filename' argument is required (e.g. 'report.csv')."
 		}
 		if args.Filetype == "" {
 			args.Filetype = "text"
 		}
 		targetChannel := h.resolveUploadChannel(channelID, args.ChannelID)
 		if targetChannel == "" {
-			return preconditionErrf("Error: no Slack channel to upload to. In a scheduled workflow there is no current channel — pass an explicit 'channel_id' (the same channel you post the report to).")
+			return "Error: no Slack channel to upload to. This session was not started from a Slack thread, so there is no current channel: pass an explicit 'channel_id' (the same channel you post the report to)."
 		}
 		threadTS := h.resolveUploadThread(args.ThreadTS)
 		fileID, err := h.slackClient.UploadFileSnippet(targetChannel, threadTS, args.Filename, args.Title, args.Content, args.Filetype)
@@ -4371,18 +3998,18 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if len(args.AggregateIDs) == 0 {
-			return preconditionErrf("Error: 'aggregate_ids' is required — pass the ids returned by your datadog_logs_aggregate calls (e.g. [\"agg_1\",\"agg_2\"]).")
+			return "Error: 'aggregate_ids' is required — pass the ids returned by your datadog_logs_aggregate calls (e.g. [\"agg_1\",\"agg_2\"])."
 		}
 		if args.Filename == "" {
-			return preconditionErrf("Error: 'filename' is required (e.g. 'report.csv').")
+			return "Error: 'filename' is required (e.g. 'report.csv')."
 		}
 		targetChannel := h.resolveUploadChannel(channelID, args.ChannelID)
 		if targetChannel == "" {
-			return preconditionErrf("Error: no Slack channel to upload to. In a scheduled workflow there is no current channel — pass an explicit 'channel_id' (the same channel you post the report to).")
+			return "Error: no Slack channel to upload to. This session was not started from a Slack thread, so there is no current channel: pass an explicit 'channel_id' (the same channel you post the report to)."
 		}
 		buildErr, content := h.buildAggregateCSV(args.AggregateIDs)
 		if buildErr != "" {
-			return preconditionErrf("%s", buildErr)
+			return buildErr
 		}
 		threadTS := h.resolveUploadThread(args.ThreadTS)
 		title := args.Title
@@ -4401,8 +4028,8 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		// tool, since the file is already in Slack by this point.
 		if s3Bucket := strings.TrimSpace(args.S3Bucket); s3Bucket != "" {
 			switch {
-			case !h.canUseIntegration(integrationAWS) || h.awsClient == nil:
-				result += " (S3 archive skipped: the AWS integration is not available to this agent.)"
+			case h.awsClient == nil:
+				result += " (S3 archive skipped: the AWS integration is not configured.)"
 			default:
 				putRes, putErr := h.awsClient.S3PutObject(ctx, s3Bucket, args.S3Key, []byte(content), "text/csv")
 				if putErr != nil {
@@ -4461,15 +4088,14 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if args.UseActiveSprint && args.UseNextSprint {
-			return preconditionErrf("Error: set use_active_sprint or use_next_sprint, not both.")
+			return "Error: set use_active_sprint or use_next_sprint, not both."
 		}
-		// Append agent stamp to the description.
-		stamp := fmt.Sprintf("\n\n---\nCreated by **%s** via Arbetern", h.agentID)
+		stamp := "\n\n---\nCreated via Arbetern"
 		if h.appURL != "" {
 			stamp += fmt.Sprintf(" | %s/ui/", strings.TrimRight(h.appURL, "/"))
 		}
-		if h.currentChannelID != "" && h.currentAuditTS != "" {
-			if permalink, err := h.slackClient.GetPermalink(h.currentChannelID, h.currentAuditTS); err == nil && permalink != "" {
+		if h.currentChannelID != "" && h.currentThreadTS != "" {
+			if permalink, err := h.slackClient.GetPermalink(h.currentChannelID, h.currentThreadTS); err == nil && permalink != "" {
 				stamp += fmt.Sprintf(" | [Slack message](%s)", permalink)
 			}
 		}
@@ -4515,19 +4141,11 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			}
 		}
 
-		// Attribute the Reporter to the human who made the request: an
-		// interactive Slack command resolves via the Slack user id; a web-chat
-		// turn behind the OAuth proxy resolves via the verified email. Headless
-		// automation (scheduled workflows) has no requester, so the reporter is
-		// left unset and Jira defaults it to the Arbetern service account.
+		// The reporter is the person who asked. An unattended run has nobody, so
+		// Jira defaults the reporter to the Arbetern service account.
 		var reporterID, reporterName string
-		switch {
-		case !h.headless:
+		if !h.unattended {
 			reporterID, reporterName = h.resolveRequesterReporter(userID)
-		case h.requesterEmail != "":
-			reporterID, reporterName = h.resolveJiraReporterByEmail(h.requesterEmail)
-		}
-		if !h.headless || h.requesterEmail != "" {
 			if reporterID != "" {
 				log.Printf("[user=%s channel=%s] setting Jira reporter to requester %s (%s)", userID, channelID, reporterName, reporterID)
 			} else {
@@ -4788,11 +4406,11 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		given(args.AccountID != "", "assignee", atlassian.EditSet, args.AccountID)
 		edits = append(edits, jiraFieldEdits(args.Fields)...)
 		if len(edits) == 0 {
-			return preconditionErrf("Error: nothing to change; pass summary, description, labels, remove_labels, priority, account_id or fields.")
+			return "Error: nothing to change; pass summary, description, labels, remove_labels, priority, account_id or fields."
 		}
 		res, err := h.jiraClient.UpdateIssue(args.IssueKey, edits)
 		if rejected, ok := errors.AsType[*atlassian.EditRejected](err); ok {
-			return preconditionErrf("Error: %s was not changed: %v", cmp.Or(args.IssueKey, "the issue"), rejected)
+			return fmt.Sprintf("Error: %s was not changed: %v", cmp.Or(args.IssueKey, "the issue"), rejected)
 		}
 		if err != nil {
 			return fmt.Sprintf("Error updating %s: %v", args.IssueKey, err)
@@ -4818,7 +4436,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		}
 		issueKey, status, resolution := strings.TrimSpace(args.IssueKey), strings.TrimSpace(args.Status), strings.TrimSpace(args.Resolution)
 		if issueKey == "" || status == "" {
-			return preconditionErrf("Error: issue_key and status are both required.")
+			return "Error: issue_key and status are both required."
 		}
 		current, transitions, err := h.jiraClient.IssueTransitions(issueKey)
 		if err != nil {
@@ -4830,11 +4448,11 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		matches := jiraTransitionsTo(transitions, status)
 		switch {
 		case len(transitions) == 0:
-			return preconditionErrf("Error: %s has no transition from %s that the Jira account can take. The status may be final, or the account may lack the Transition Issues permission in this project.", issueKey, current.Name)
+			return fmt.Sprintf("Error: %s has no transition from %s that the Jira account can take. The status may be final, or the account may lack the Transition Issues permission in this project.", issueKey, current.Name)
 		case len(matches) == 0:
-			return preconditionErrf("Error: %s has no transition to %q from %s. Available: %s.", issueKey, status, current.Name, jiraTransitionList(transitions))
+			return fmt.Sprintf("Error: %s has no transition to %q from %s. Available: %s.", issueKey, status, current.Name, jiraTransitionList(transitions))
 		case len(matches) > 1:
-			return preconditionErrf("Error: several transitions from %s match %q: %s. Call again with the name of the one to take.", current.Name, status, jiraTransitionList(matches))
+			return fmt.Sprintf("Error: several transitions from %s match %q: %s. Call again with the name of the one to take.", current.Name, status, jiraTransitionList(matches))
 		}
 		t := matches[0]
 		if err := h.jiraClient.TransitionIssue(issueKey, t.ID, resolution); err != nil {
@@ -6105,25 +5723,23 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return "Error: AWS integration is not configured. Set AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (or AWS_PROFILE, or EKS IRSA via AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN) to enable the Athena tools."
 		}
 		args, errMsg := parseToolArgs[struct {
-			SQL            string `json:"sql"`
-			Workgroup      string `json:"workgroup"`
-			Database       string `json:"database"`
-			Catalog        string `json:"catalog"`
-			Region         string `json:"region"`
-			OutputLocation string `json:"output_location"`
-			MaxRows        int    `json:"max_rows"`
+			SQL       string `json:"sql"`
+			Workgroup string `json:"workgroup"`
+			Database  string `json:"database"`
+			Catalog   string `json:"catalog"`
+			Region    string `json:"region"`
+			MaxRows   int    `json:"max_rows"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
 		}
 		res, err := h.awsClient.AthenaQuery(ctx, aws.AthenaQueryOpts{
-			SQL:            args.SQL,
-			Workgroup:      args.Workgroup,
-			Database:       args.Database,
-			Catalog:        args.Catalog,
-			Region:         args.Region,
-			OutputLocation: args.OutputLocation,
-			MaxRows:        args.MaxRows,
+			SQL:       args.SQL,
+			Workgroup: args.Workgroup,
+			Database:  args.Database,
+			Catalog:   args.Catalog,
+			Region:    args.Region,
+			MaxRows:   args.MaxRows,
 		})
 		if err != nil {
 			return fmt.Sprintf("Error running Athena query: %v", err)
@@ -6265,7 +5881,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			userID, channelID, res.Dimension, len(res.Values))
 		return azure.FormatDimensionValues(res)
 
-	// ---- Databricks SQL (ovad only) ----
+	// ---- Databricks SQL ----
 
 	case ToolDatabricksQuery:
 		if errMsg := requireReady("Databricks", h.databricksClient); errMsg != "" {
@@ -6286,12 +5902,12 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.SQL) == "" {
-			return preconditionErrf("Error: sql is required (one or more read-only statements).")
+			return "Error: sql is required (one or more read-only statements)."
 		}
 		params := make([]databricks.QueryParam, 0, len(args.Parameters))
 		for _, p := range args.Parameters {
 			if strings.TrimSpace(p.Name) == "" {
-				return preconditionErrf("Error: each parameter needs a non-empty name matching a :marker in the SQL.")
+				return "Error: each parameter needs a non-empty name matching a :marker in the SQL."
 			}
 			params = append(params, databricks.QueryParam{Name: p.Name, Value: p.Value, Type: p.Type})
 		}
@@ -6307,7 +5923,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			userID, channelID, res.Host, res.WarehouseID, res.StatementID, res.RowCount, res.Truncated)
 		return databricks.FormatQueryResult(res)
 
-	// ---- ClickHouse Cloud billing (ovad only) ----
+	// ---- ClickHouse Cloud billing ----
 
 	case ToolClickHouseUsageCost:
 		if errMsg := requireReady("ClickHouse", h.clickhouseClient); errMsg != "" {
@@ -6322,7 +5938,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.FromDate) == "" || strings.TrimSpace(args.ToDate) == "" {
-			return preconditionErrf("Error: from_date and to_date are required (YYYY-MM-DD).")
+			return "Error: from_date and to_date are required (YYYY-MM-DD)."
 		}
 		res, err := h.clickhouseClient.GetUsageCost(ctx, args.FromDate, args.ToDate, args.Filters)
 		if err != nil {
@@ -6334,7 +5950,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolClickHouseQuery:
 		if h.clickhouseClient == nil || !h.clickhouseClient.QueryReady() {
-			return preconditionErrf("Error: ClickHouse SQL query interface is not connected.")
+			return "Error: ClickHouse SQL query interface is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			SQL      string `json:"sql"`
@@ -6344,7 +5960,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.SQL) == "" {
-			return preconditionErrf("Error: sql is required (a read-only ClickHouse statement).")
+			return "Error: sql is required (a read-only ClickHouse statement)."
 		}
 		res, err := h.clickhouseClient.Query(ctx, args.SQL, args.RowLimit)
 		if err != nil {
@@ -6356,7 +5972,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshdeskListTickets:
 		if h.freshworksClient == nil || !h.freshworksClient.Desk.Ready() {
-			return preconditionErrf("Error: Freshdesk integration is not connected.")
+			return "Error: Freshdesk integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			UpdatedSince   string `json:"updated_since"`
@@ -6376,7 +5992,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshdeskGetTicket:
 		if h.freshworksClient == nil || !h.freshworksClient.Desk.Ready() {
-			return preconditionErrf("Error: Freshdesk integration is not connected.")
+			return "Error: Freshdesk integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			TicketID             int64 `json:"ticket_id"`
@@ -6386,7 +6002,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if args.TicketID <= 0 {
-			return preconditionErrf("Error: ticket_id is required.")
+			return "Error: ticket_id is required."
 		}
 		include := true
 		if args.IncludeConversations != nil {
@@ -6401,7 +6017,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshdeskSearchTickets:
 		if h.freshworksClient == nil || !h.freshworksClient.Desk.Ready() {
-			return preconditionErrf("Error: Freshdesk integration is not connected.")
+			return "Error: Freshdesk integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			Query       string   `json:"query"`
@@ -6412,7 +6028,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.Query) == "" {
-			return preconditionErrf("Error: query is required.")
+			return "Error: query is required."
 		}
 		opts := freshworks.TicketSearchOpts{Page: args.Page, ExcludeTags: args.ExcludeTags}
 		tickets, total, err := h.freshworksClient.Desk.SearchTickets(ctx, args.Query, opts)
@@ -6430,7 +6046,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshdeskFindAgent:
 		if h.freshworksClient == nil || !h.freshworksClient.Desk.Ready() {
-			return preconditionErrf("Error: Freshdesk integration is not connected.")
+			return "Error: Freshdesk integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			Email string `json:"email"`
@@ -6440,7 +6056,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.Email) == "" && strings.TrimSpace(args.Name) == "" {
-			return preconditionErrf("Error: email or name is required.")
+			return "Error: email or name is required."
 		}
 		agents, err := h.freshworksClient.Desk.FindAgents(ctx, args.Email, args.Name)
 		if err != nil {
@@ -6451,7 +6067,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshdeskListTicketFields:
 		if h.freshworksClient == nil || !h.freshworksClient.Desk.Ready() {
-			return preconditionErrf("Error: Freshdesk integration is not connected.")
+			return "Error: Freshdesk integration is not connected."
 		}
 		fields, err := h.freshworksClient.Desk.ListTicketFields(ctx)
 		if err != nil {
@@ -6462,7 +6078,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshdeskAddNote:
 		if h.freshworksClient == nil || !h.freshworksClient.Desk.Ready() {
-			return preconditionErrf("Error: Freshdesk integration is not connected.")
+			return "Error: Freshdesk integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			TicketID int64  `json:"ticket_id"`
@@ -6472,10 +6088,10 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if args.TicketID <= 0 {
-			return preconditionErrf("Error: ticket_id is required. Nothing was written.")
+			return "Error: ticket_id is required. Nothing was written."
 		}
 		if strings.TrimSpace(args.Body) == "" {
-			return preconditionErrf("Error: body is required. Nothing was written.")
+			return "Error: body is required. Nothing was written."
 		}
 		note, err := h.freshworksClient.Desk.AddPrivateNote(ctx, args.TicketID, args.Body)
 		if err != nil {
@@ -6486,7 +6102,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshdeskAddTags:
 		if h.freshworksClient == nil || !h.freshworksClient.Desk.Ready() {
-			return preconditionErrf("Error: Freshdesk integration is not connected.")
+			return "Error: Freshdesk integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			TicketID int64    `json:"ticket_id"`
@@ -6496,10 +6112,10 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if args.TicketID <= 0 {
-			return preconditionErrf("Error: ticket_id is required. Nothing was written.")
+			return "Error: ticket_id is required. Nothing was written."
 		}
 		if len(args.Tags) == 0 {
-			return preconditionErrf("Error: tags is required. Nothing was written.")
+			return "Error: tags is required. Nothing was written."
 		}
 		tags, changed, err := h.freshworksClient.Desk.AddTags(ctx, args.TicketID, args.Tags)
 		if err != nil {
@@ -6510,7 +6126,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshchatGetConversation:
 		if h.freshworksClient == nil || !h.freshworksClient.Chat.Ready() {
-			return preconditionErrf("Error: Freshchat integration is not connected.")
+			return "Error: Freshchat integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			ConversationID string `json:"conversation_id"`
@@ -6519,7 +6135,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.ConversationID) == "" {
-			return preconditionErrf("Error: conversation_id is required.")
+			return "Error: conversation_id is required."
 		}
 		conv, err := h.freshworksClient.Chat.GetConversation(ctx, args.ConversationID)
 		if err != nil {
@@ -6530,7 +6146,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshchatGetConversationMessages:
 		if h.freshworksClient == nil || !h.freshworksClient.Chat.Ready() {
-			return preconditionErrf("Error: Freshchat integration is not connected.")
+			return "Error: Freshchat integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			ConversationID string `json:"conversation_id"`
@@ -6540,7 +6156,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.ConversationID) == "" {
-			return preconditionErrf("Error: conversation_id is required.")
+			return "Error: conversation_id is required."
 		}
 		msgs, err := h.freshworksClient.Chat.GetConversationMessages(ctx, args.ConversationID, args.Page)
 		if err != nil {
@@ -6551,7 +6167,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshworksCRMSearch:
 		if h.freshworksClient == nil || !h.freshworksClient.CRM.Ready() {
-			return preconditionErrf("Error: Freshworks CRM integration is not connected.")
+			return "Error: Freshworks CRM integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			Query    string   `json:"query"`
@@ -6561,7 +6177,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.Query) == "" {
-			return preconditionErrf("Error: query is required.")
+			return "Error: query is required."
 		}
 		results, err := h.freshworksClient.CRM.Search(ctx, args.Query, args.Entities)
 		if err != nil {
@@ -6572,7 +6188,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshworksCRMGetContact:
 		if h.freshworksClient == nil || !h.freshworksClient.CRM.Ready() {
-			return preconditionErrf("Error: Freshworks CRM integration is not connected.")
+			return "Error: Freshworks CRM integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			ContactID int64 `json:"contact_id"`
@@ -6581,7 +6197,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if args.ContactID <= 0 {
-			return preconditionErrf("Error: contact_id is required.")
+			return "Error: contact_id is required."
 		}
 		contact, err := h.freshworksClient.CRM.GetContact(ctx, args.ContactID)
 		if err != nil {
@@ -6592,7 +6208,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 
 	case ToolFreshworksCRMGetDeal:
 		if h.freshworksClient == nil || !h.freshworksClient.CRM.Ready() {
-			return preconditionErrf("Error: Freshworks CRM integration is not connected.")
+			return "Error: Freshworks CRM integration is not connected."
 		}
 		args, errMsg := parseToolArgs[struct {
 			DealID int64 `json:"deal_id"`
@@ -6601,7 +6217,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if args.DealID <= 0 {
-			return preconditionErrf("Error: deal_id is required.")
+			return "Error: deal_id is required."
 		}
 		deal, err := h.freshworksClient.CRM.GetDeal(ctx, args.DealID)
 		if err != nil {
@@ -6610,7 +6226,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		log.Printf("[user=%s channel=%s] freshworks_crm_get_deal (id=%d)", userID, channelID, args.DealID)
 		return freshworks.FormatCRMDeal(deal)
 
-	// ---- Document360 (pulse only, read-only) ----
+	// ---- Document360 (read-only) ----
 
 	case ToolDocument360ListWorkspaces:
 		if errMsg := requireReady("Document360", h.document360Client); errMsg != "" {
@@ -6645,7 +6261,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			queries = append(queries, args.Query)
 		}
 		if len(queries) == 0 {
-			return preconditionErrf("Error: pass queries (up to 3 phrasings) or query.")
+			return "Error: pass queries (up to 3 phrasings) or query."
 		}
 		res, err := h.document360Client.Search(ctx, document360.SearchOptions{
 			WorkspaceRef:   args.WorkspaceID,
@@ -6720,7 +6336,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			ids = append(ids, args.ArticleID)
 		}
 		if len(ids) == 0 {
-			return preconditionErrf("Error: pass article_ids (up to 5) or article_id.")
+			return "Error: pass article_ids (up to 5) or article_id."
 		}
 		results, err := h.document360Client.GetArticles(ctx, ids, args.LangCode)
 		if err != nil {
@@ -6803,7 +6419,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.UID) == "" {
-			return preconditionErrf("Error: uid is required (from grafana_search_dashboards or the /d/<uid>/ part of a dashboard link).")
+			return "Error: uid is required (from grafana_search_dashboards or the /d/<uid>/ part of a dashboard link)."
 		}
 		d, err := h.grafanaClient.GetDashboard(ctx, args.UID)
 		if err != nil {
@@ -6817,11 +6433,11 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return grafana.FormatPanelQueries(d, args.PanelID)
 		}
 		if strings.TrimSpace(args.JSONPath) == "" {
-			return preconditionErrf("Error: json_path is required, e.g. '$.panels[*].title'.")
+			return "Error: json_path is required, e.g. '$.panels[*].title'."
 		}
 		v, err := d.Property(args.JSONPath)
 		if err != nil {
-			return preconditionErrf("Error applying JSONPath %q: %v", args.JSONPath, err)
+			return fmt.Sprintf("Error applying JSONPath %q: %v", args.JSONPath, err)
 		}
 		return grafana.FormatProperty(d, args.JSONPath, v)
 
@@ -6859,7 +6475,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.DashboardUID) == "" || len(args.PanelIDs) == 0 {
-			return preconditionErrf("Error: dashboard_uid and panel_ids are required (panel ids come from grafana_get_dashboard_summary).")
+			return "Error: dashboard_uid and panel_ids are required (panel ids come from grafana_get_dashboard_summary)."
 		}
 		res, err := h.grafanaClient.RunPanels(ctx, grafana.RunOptions{
 			DashboardUID: args.DashboardUID,
@@ -6907,11 +6523,11 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		now := time.Now()
 		from, err := grafana.ParseTime(args.Start, now, false)
 		if err != nil {
-			return preconditionErrf("Error: %v", err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		to, err := grafana.ParseTime(args.End, now, true)
 		if err != nil {
-			return preconditionErrf("Error: %v", err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		if !from.IsZero() && to.IsZero() {
 			to = now
@@ -6975,7 +6591,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			MaxRows:     args.MaxRows,
 		})
 		if err != nil {
-			return preconditionErrf("Error: %v", err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		logGrafanaRuns(userID, channelID, name, res.Runs)
 		return grafana.FormatSQL(res)
@@ -7097,7 +6713,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		logGrafanaRuns(userID, channelID, name, res.Runs)
 		return grafana.FormatTraces(res)
 
-	// ---- Google Drive / Sheets (pulse only) ----
+	// ---- Google Drive / Sheets ----
 
 	case ToolDriveListFolders:
 		if errMsg := requireReady("Google Drive", h.googleClient); errMsg != "" {
@@ -7159,7 +6775,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.FileID) == "" {
-			return preconditionErrf("Error: file_id is required. Resolve it with drive_find_file first.")
+			return "Error: file_id is required. Resolve it with drive_find_file first."
 		}
 		res, err := h.googleClient.ReadFile(ctx, args.FileID, google.ReadFileOptions{
 			MaxBytes:    int(args.MaxBytes),
@@ -7187,7 +6803,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.Source) == "" || strings.TrimSpace(args.NewName) == "" {
-			return preconditionErrf("Error: 'source' (the name of the file to copy) and 'new_name' are both required. Nothing was copied.")
+			return "Error: 'source' (the name of the file to copy) and 'new_name' are both required. Nothing was copied."
 		}
 		res, err := h.googleClient.CopyFile(ctx, google.CopyFileOptions{
 			SourceName:     args.Source,
@@ -7197,13 +6813,12 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 		})
 		if err != nil {
 			// A name already taken in the destination is the expected outcome of
-			// re-running a provisioning job, so it is logged as a skip and
-			// reported as a precondition rather than a failed mutation.
+			// re-running a provisioning job, so it is logged as a skip.
 			var taken *google.ErrNameTaken
 			if errors.As(err, &taken) {
 				log.Printf("[user=%s channel=%s] drive_copy_file skipped (folder=%s, existing=%s)",
 					userID, channelID, taken.FolderID, taken.FileID)
-				return preconditionErrf("Error: %v", err)
+				return fmt.Sprintf("Error: %v", err)
 			}
 			return googleToolErr("copying the Drive file", userID, channelID, err)
 		}
@@ -7222,7 +6837,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.SpreadsheetID) == "" {
-			return preconditionErrf("Error: spreadsheet_id is required. Resolve it with drive_find_file first.")
+			return "Error: spreadsheet_id is required. Resolve it with drive_find_file first."
 		}
 		info, err := h.googleClient.GetSpreadsheetInfo(ctx, args.SpreadsheetID)
 		if err != nil {
@@ -7246,14 +6861,14 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			return errMsg
 		}
 		if strings.TrimSpace(args.SpreadsheetID) == "" {
-			return preconditionErrf("Error: spreadsheet_id is required. Resolve it with drive_find_file first.")
+			return "Error: spreadsheet_id is required. Resolve it with drive_find_file first."
 		}
 		ranges := args.Ranges
 		if r := strings.TrimSpace(args.Range); r != "" {
 			ranges = append(ranges, r)
 		}
 		if len(ranges) == 0 {
-			return preconditionErrf("Error: pass 'range' (a single A1 range or a bare tab name) or 'ranges' (several).")
+			return "Error: pass 'range' (a single A1 range or a bare tab name) or 'ranges' (several)."
 		}
 		res, err := h.googleClient.BatchRead(ctx, args.SpreadsheetID, ranges, args.Formatted)
 		if err != nil {
@@ -7293,13 +6908,13 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, aud
 			})
 		}
 		if len(targets) == 0 {
-			return preconditionErrf("Error: nothing to append. Pass spreadsheet_id + tab + rows for one destination, or 'targets' for several. Nothing was written.")
+			return "Error: nothing to append. Pass spreadsheet_id + tab + rows for one destination, or 'targets' for several. Nothing was written."
 		}
 		res, err := h.googleClient.BatchAppend(ctx, targets, args.Raw)
 		if err != nil {
 			// BatchAppend only returns a top-level error for malformed input,
 			// before any write is attempted.
-			return preconditionErrf("Error: %v", err)
+			return fmt.Sprintf("Error: %v", err)
 		}
 		log.Printf("[user=%s channel=%s] sheets_append_row (targets=%d, requests=%d, rows=%d, failed=%d)",
 			userID, channelID, len(res.Outcomes), res.Requests, res.RowsAppended, res.Failed)
@@ -7351,18 +6966,9 @@ func mcpResultNote(source origin.Source) string {
 // therefore the Slack channel: raw API text like "Invalid field selection
 // sharedWithMe" tells a user nothing, reads as a broken product, and invites the
 // model to editorialise about internals it cannot fix.
-//
-// An out-of-scope target is reported as a precondition rejection: the call was
-// refused before it left the process, so the workflow tick loop treats it as a
-// recoverable argument mistake (resolve the ID with drive_find_file and retry)
-// rather than a failed mutation.
 func googleToolErr(action, userID, channelID string, err error) string {
 	if detail := google.ErrorDetail(err); detail != "" {
 		log.Printf("[user=%s channel=%s] google error while %s: %s", userID, channelID, action, detail)
-	}
-	var scope *google.ErrOutOfScope
-	if errors.As(err, &scope) {
-		return preconditionErrf("Error %s: %v", action, err)
 	}
 	return fmt.Sprintf("Error %s: %v", action, err)
 }
@@ -7438,157 +7044,6 @@ func grafanaVariables(in map[string]any) map[string]string {
 		}
 	}
 	return out
-}
-
-func (h *GeneralHandler) fetchWorkflowLogs(ctx context.Context, text, userID, channelID string) string {
-	return fetchWorkflowLogsBulk(ctx, h.ghClient, text, userID, channelID)
-}
-
-func (h *GeneralHandler) replyDefault(channelID, responseURL, auditTS, text string) {
-	replyOrThread(h.slackClient, channelID, responseURL, auditTS, text)
-}
-
-// isCodeIntent returns true when the user's message suggests code modification,
-// code review, file reading, or any GitHub interaction — tasks that benefit from the specialised CODE_MODEL.
-//
-// Intentionally strict: bare nouns like "secret", "config", "permission",
-// "deploy" are NOT code signals on their own — they appear frequently in ops
-// / troubleshooting questions ("permission denied fetching secret X") where
-// the lighter general model is more appropriate and the user usually just
-// needs a clarifying question, not a multi-round repo expedition. Require
-// an explicit code action verb, a GitHub noun (repo / branch / PR / commit),
-// or a recognised programming-language file extension.
-func isCodeIntent(text string) bool {
-	codeKeywords := []string{
-		// Code modification — explicit action verbs.
-		"modify", "change the code", "change code", "edit the file", "edit file",
-		"update the file", "update file", "fix the code", "fix code", "fix the bug",
-		"create pr", "create a pr", "open pr", "open a pr", "pull request",
-		"refactor", "implement", "add feature", "write code", "patch",
-		"change all", "update all", "set all", "replace all",
-		"change tag", "change version", "tag version",
-		"send me pr", "send pr",
-		// Code review & reading — require an explicit code reference.
-		"check the code", "check code", "read the code", "read code",
-		"show me the code", "show the code", "show code", "code review",
-		"analyze the code", "analyze code", "analyse the code", "analyse code",
-		"explain the code", "explain code",
-		"search code", "search the code", "find in code",
-		// Security code-audit signals (kept narrow).
-		"vulnerability", "cve",
-		// Org-wide / cross-repo search.
-		"every repo", "all repo", "across repo", "across the org",
-		"which service", "which repo", "which project",
-		"find usages", "find usage",
-		// GitHub interactions — unambiguous code/repo nouns only.
-		"repo", "repository", "branch", "commit", "merge",
-		"github", "workflow", "pipeline",
-		// Dashboards & workflows — structured JSON + tool-composition tasks
-		// benefit from the sharper CODE_MODEL reasoning.
-		"dashboard", "dashboards",
-	}
-	for _, kw := range codeKeywords {
-		if strings.Contains(text, kw) {
-			return true
-		}
-	}
-	// Check for known programming-language file extensions in the text
-	// (sourced from github-linguist — 1400+ extensions).
-	for _, match := range extensionRe.FindAllString(text, -1) {
-		if knownExtensions[strings.ToLower(match)] {
-			return true
-		}
-	}
-	return false
-}
-
-var narratedToolRe = regexp.MustCompile(`^\W{0,4}([a-z][a-z0-9_]{2,})\W{0,4}(?:→|->|=>|\(|:)`)
-
-// narratedToolCall returns the known tool a text-only turn describes invoking
-// (e.g. "**fetch_thread_context** → <url>") rather than calling; "" otherwise.
-func narratedToolCall(content string, tools []llm.Tool) string {
-	first := ""
-	for _, line := range strings.Split(strings.TrimSpace(content), "\n") {
-		if l := strings.TrimSpace(line); l != "" {
-			first = l
-			break
-		}
-	}
-	m := narratedToolRe.FindStringSubmatch(first)
-	if m == nil {
-		return ""
-	}
-	for _, t := range tools {
-		if t.Function.Name == m[1] {
-			return m[1]
-		}
-	}
-	return ""
-}
-
-func narrationNudge(tool string) string {
-	return fmt.Sprintf("You wrote a %s call as text instead of invoking the tool. Never describe tool calls in your reply: call %s now and continue with the request, or answer directly if the tool is not needed.", tool, tool)
-}
-
-var preActionAckRe = regexp.MustCompile(`(?i)\b(on it|i(?:'|’)m\s+(checking|looking|working|updating|investigating)|i\s+will|i(?:'|’)ll|we\s+will|will\s+return|let me check|let me take a look)\b`)
-
-func isPreActionAck(text string) bool {
-	return preActionAckRe.MatchString(strings.TrimSpace(text))
-}
-
-// isTruncatedFinish reports whether a completion stopped because it hit the
-// output-token ceiling rather than finishing normally: Anthropic/Bedrock
-// "max_tokens", Chat Completions/Responses "length"/"max_output_tokens". Such a
-// turn often has no usable text or tool call, so callers handle it separately
-// from a spurious empty reply.
-func isTruncatedFinish(reason string) bool {
-	switch strings.ToLower(strings.TrimSpace(reason)) {
-	case "max_tokens", "length", "max_output_tokens":
-		return true
-	default:
-		return false
-	}
-}
-
-// emptyTurnPlaceholder stands in for an assistant turn that produced nothing,
-// keeping user/assistant alternation intact while the loop nudges for a real
-// response. It must not be the empty string: the Anthropic Messages API rejects
-// any non-final message whose content is empty, so an empty placeholder makes
-// the very next request fail with a 400 and converts a recoverable empty turn
-// into a dead run.
-const emptyTurnPlaceholder = "(no output — previous turn produced nothing)"
-
-// maxTruncatedToolRounds bounds how many rounds of a single run may end with a
-// discarded truncated tool call. Each discard costs a full round, so a model
-// that keeps emitting one oversized call would otherwise burn every remaining
-// round re-trying it.
-const maxTruncatedToolRounds = 3
-
-// truncatedToolCallResult is the tool_result fed back for a tool call the model
-// was still writing when it hit the output-token ceiling.
-//
-// A truncated turn is not always empty: the provider returns the unfinished
-// tool_use block with whatever arguments it managed to emit, and a cut-off
-// tool_use is NOT schema-validated — so the trailing arguments arrive as empty
-// strings even when the schema marks them required. For the write tools those
-// trailing arguments are exactly description / pr_body / pr_title, which is how
-// a long session ends up committing a real diff behind a PR titled
-// "<agent>:" with a body that stops at "Change:". Dropping the call and
-// reporting this instead keeps the side effect from happening at all.
-const truncatedToolCallResult = "Error: this call was DISCARDED and never executed — the response hit the output-token limit while the call was still being written, so its arguments were incomplete (the arguments declared last, e.g. description / pr_body / pr_title, arrived empty). Nothing was committed and no pull request was opened. Re-issue this single call on its own with every required argument filled in, keeping the large arguments (old_content / new_content / content) as small as possible."
-
-// splitTruncatedToolCalls separates the tool calls of a turn that stopped at
-// the output ceiling into the ones that are safe to run and the one that may be
-// half-written. Content blocks are generated sequentially, so only the final
-// block of a truncated turn can be cut off — the calls before it are complete
-// and still worth executing. A normal finish returns the calls unchanged and a
-// nil truncated call.
-func splitTruncatedToolCalls(finishReason string, calls []llm.ToolCall) ([]llm.ToolCall, *llm.ToolCall) {
-	if len(calls) == 0 || !isTruncatedFinish(finishReason) {
-		return calls, nil
-	}
-	last := calls[len(calls)-1]
-	return calls[:len(calls)-1], &last
 }
 
 func jiraFieldLine(f atlassian.FieldValue) string {

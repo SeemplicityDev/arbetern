@@ -1,5 +1,5 @@
 // Package catalog indexes workflow and dashboard descriptors in the vector
-// index so agents and the console can find them by meaning.
+// index so sessions and the console can find them by meaning.
 package catalog
 
 import (
@@ -52,7 +52,7 @@ type Index struct {
 // Hit is one search result.
 type Hit struct {
 	Kind        string  `json:"kind"`
-	Agent       string  `json:"agent"`
+	Label       string  `json:"label"`
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
 	ShortName   string  `json:"short_name,omitempty"`
@@ -85,7 +85,7 @@ func (c *Index) SetIndex(ix *vectors.Index) {
 // Enabled reports whether searches can be answered.
 func (c *Index) Enabled() bool { return c != nil && c.ix.Load() != nil }
 
-func itemKey(kind, agent, id string) string { return keyPrefix + kind + "/" + agent + "/" + id }
+func itemKey(kind, label, id string) string { return keyPrefix + kind + "/" + label + "/" + id }
 
 func clip(s string) string { return text.TruncatePlain(s, maxText) }
 
@@ -102,8 +102,8 @@ func (c *Index) desired() map[string]item {
 		} else {
 			b.WriteString(w.Prompt)
 		}
-		k := itemKey(KindWorkflow, w.Agent, w.ID)
-		out[k] = item{key: k, text: clip(b.String()), meta: map[string]any{"kind": KindWorkflow, "agent": w.Agent, "name": clip(w.Name)}}
+		k := itemKey(KindWorkflow, w.Label, w.ID)
+		out[k] = item{key: k, text: clip(b.String()), meta: map[string]any{"kind": KindWorkflow, "label": w.Label, "name": clip(w.Name)}}
 	}
 	for _, d := range c.db.List("") {
 		var b strings.Builder
@@ -116,8 +116,8 @@ func (c *Index) desired() map[string]item {
 				fmt.Fprintf(&b, "%s %s\n", src.Type, src.Name)
 			}
 		}
-		k := itemKey(KindDashboard, d.Agent, d.ID)
-		out[k] = item{key: k, text: clip(b.String()), meta: map[string]any{"kind": KindDashboard, "agent": d.Agent, "name": clip(d.Name)}}
+		k := itemKey(KindDashboard, d.Label, d.ID)
+		out[k] = item{key: k, text: clip(b.String()), meta: map[string]any{"kind": KindDashboard, "label": d.Label, "name": clip(d.Name)}}
 	}
 	return out
 }
@@ -204,25 +204,30 @@ func (c *Index) StartSync(ctx context.Context, interval time.Duration) {
 	})
 }
 
-// Search returns the descriptors closest to query. kind and agent narrow the
+// Vectors embedded before the field was renamed carry the label as "agent" until their text next changes.
+func labelFilter(label string) map[string]any {
+	return map[string]any{"$or": []any{
+		map[string]any{"label": map[string]any{"$eq": label}},
+		map[string]any{"agent": map[string]any{"$eq": label}},
+	}}
+}
+
+// Search returns the descriptors closest to query. kind and label narrow the
 // search when set.
-func (c *Index) Search(ctx context.Context, kind, agent, query string, k int) ([]Hit, error) {
+func (c *Index) Search(ctx context.Context, kind, label, query string, k int) ([]Hit, error) {
 	ix := c.ix.Load()
 	if ix == nil {
 		return nil, ErrDisabled
 	}
 	k = max(1, min(k, MaxResults))
-	fields := map[string]any{}
+	var clauses []any
 	if kind != "" {
-		fields["kind"] = kind
+		clauses = append(clauses, vectors.Eq(map[string]any{"kind": kind}))
 	}
-	if agent != "" {
-		fields["agent"] = agent
+	if label != "" {
+		clauses = append(clauses, labelFilter(label))
 	}
-	var filter map[string]any
-	if len(fields) > 0 {
-		filter = vectors.Eq(fields)
-	}
+	filter := vectors.And(clauses...)
 	matches, err := ix.Query(ctx, query, k*2, filter)
 	if err != nil {
 		return nil, err
@@ -237,16 +242,16 @@ func (c *Index) Search(ctx context.Context, kind, agent, query string, k int) ([
 		if d > maxDistance {
 			continue
 		}
-		hit := Hit{Kind: parts[0], Agent: parts[1], ID: parts[2], Distance: d}
+		hit := Hit{Kind: parts[0], Label: parts[1], ID: parts[2], Distance: d}
 		switch hit.Kind {
 		case KindWorkflow:
-			w, ok := c.wf.Get(hit.Agent, hit.ID)
+			w, ok := c.wf.Get(hit.Label, hit.ID)
 			if !ok {
 				continue
 			}
 			hit.Name, hit.ShortName, hit.Description = w.Name, w.ShortName, w.Description
 		case KindDashboard:
-			dsh, ok := c.db.Get(hit.Agent, hit.ID)
+			dsh, ok := c.db.Get(hit.Label, hit.ID)
 			if !ok {
 				continue
 			}

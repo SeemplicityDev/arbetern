@@ -1,0 +1,181 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/billing"
+	"github.com/justmike1/arbetern/commands"
+	"github.com/justmike1/arbetern/config"
+	"github.com/justmike1/arbetern/entry"
+	"github.com/justmike1/arbetern/gateway"
+	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/harness"
+	"github.com/justmike1/arbetern/internal/kube"
+	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/metrics"
+	"github.com/justmike1/arbetern/planner"
+	"github.com/justmike1/arbetern/sessions"
+	"github.com/justmike1/arbetern/sessions/kuberun"
+	"github.com/justmike1/arbetern/sessions/supervisor"
+	"github.com/justmike1/arbetern/skills"
+	"github.com/justmike1/arbetern/slack"
+)
+
+const (
+	sessionsUserAgent   = "arbetern/sessions"
+	gatewayInstructions = "These are the integration tools of this deployment. Each call is checked against what the person asking may do; a refusal says why."
+	policyRefresh       = 30 * time.Second
+	auditFlush          = 10 * time.Second
+)
+
+type runtime struct {
+	access    *access.Engine
+	audit     *access.Audit
+	auditDone <-chan struct{}
+	directory *slack.Directory
+	planner   *planner.Client
+	compiler  *harness.Compiler
+	catalog   sessionCatalog
+	ctrl      *sessions.Controller
+	gateway   http.Handler
+	entry     *entry.Entry
+	listener  *slack.Listener
+	local     *supervisor.LocalRunner
+}
+
+type runtimeDeps struct {
+	cfg     *config.Config
+	backend *store.Backend
+	slack   *slack.Client
+	github  *github.Client
+	tools   *commands.Router
+	skills  *skills.Registry
+	memory  entry.Memory
+	usage   func(billing.Event)
+	turns   func(metrics.Turn)
+	calls   func(metrics.Call)
+}
+
+func newRunner(cfg *config.Config) (sessions.Runner, *supervisor.LocalRunner, error) {
+	r := cfg.Runtime
+	if r.SessionsRunner == config.RunnerLocal {
+		engine := r.SessionsOpencodeBin
+		if engine == "" {
+			engine = "opencode"
+		}
+		local := supervisor.NewLocalRunner(supervisor.LocalConfig{Gateway: "http://127.0.0.1:" + r.SessionsGatewayPort, Engine: []string{engine}, Root: r.SessionsLocalRoot})
+		return local, local, nil
+	}
+	kc, err := kube.InCluster(kube.ServiceAccountDir, sessionsUserAgent)
+	if err != nil {
+		return nil, nil, fmt.Errorf("session Jobs need arbetern's service account token: %w", err)
+	}
+	templates := map[sessions.Size]string{sessions.SizeLight: r.SessionsTemplateLight}
+	if r.SessionsTemplateCode != "" {
+		templates[sessions.SizeCode] = r.SessionsTemplateCode
+	}
+	runner, err := kuberun.New(kuberun.Config{Kube: kc, Namespace: r.SessionsNamespace, Templates: templates, GatewayURL: r.SessionsGatewayURL})
+	return runner, nil, err
+}
+
+func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
+	cfg := d.cfg.Runtime
+	botID, teamID, err := d.slack.Identify()
+	if err != nil {
+		return nil, fmt.Errorf("slack identity: %w", err)
+	}
+	rt := &runtime{directory: slack.NewDirectory(d.slack, teamID), audit: access.NewAudit(d.backend)}
+	if rt.access, err = access.New(ctx, d.backend, rt.directory, access.Options{BootstrapAdmins: cfg.AccessAdmins, Audit: rt.audit}); err != nil {
+		return nil, fmt.Errorf("access policy: %w", err)
+	}
+	if len(cfg.AccessAdmins) == 0 {
+		log.Printf("WARNING: ACCESS_ADMINS is empty, so nobody can edit the access policy from the console")
+	}
+
+	box := d.tools.Toolbox()
+	rt.catalog = sessionCatalog{box: box, skills: d.skills}
+	rt.planner = planner.New(planner.Config{
+		URL: cfg.PlannerURL, Model: cfg.PlannerModel, Slots: cfg.PlannerSlots,
+		PlanTimeout: cfg.PlannerPlanTimeout, RewriteTimeout: cfg.PlannerRewriteTimeout,
+	})
+	rt.compiler = harness.NewCompiler(rt.planner, harness.Models{Fast: cfg.ModelFast, General: cfg.ModelGeneral, Code: cfg.ModelCode, Heavy: cfg.ModelHeavy})
+	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
+	if !rt.planner.Enabled() {
+		log.Printf("Planner: PLANNER_URL is not set, so requests go through unrewritten with the default harness")
+	}
+
+	runner, local, err := newRunner(d.cfg)
+	if err != nil {
+		return nil, err
+	}
+	rt.local = local
+	rt.ctrl = sessions.NewController(d.backend, runner, sessions.Config{
+		IdleTimeout: cfg.SessionsIdleTimeout, MaxLifetime: cfg.SessionsMaxLifetime,
+		StartDeadline: cfg.SessionsStartDeadline, StartGrace: cfg.SessionsStartGrace,
+		MaxOpen: cfg.SessionsMaxOpen, MaxPerPerson: cfg.SessionsMaxPerPerson, MaxSteps: cfg.SessionsMaxSteps,
+	})
+	opts := gateway.Options{
+		Controller: rt.ctrl, Toolbox: sessionTools{box: box, ctrl: rt.ctrl}, Access: rt.access, Audit: rt.audit, Usage: d.usage, Turns: d.turns, Calls: d.calls,
+		APIKey: d.cfg.AnthropicAPIKey, ModelURL: cfg.AnthropicBaseURL, MaxSessionTokens: cfg.SessionsMaxTokens, Instructions: gatewayInstructions,
+	}
+	if d.github != nil {
+		opts.GitToken, opts.GitAuthor = d.github.Token, d.github.CommitAuthor
+	}
+	rt.gateway = gateway.New(opts)
+
+	rt.entry = entry.New(entry.Options{
+		BotUserID: botID, Slack: d.slack, Sessions: rt.ctrl, Access: rt.access, Compiler: rt.compiler, Catalog: rt.catalog,
+		Memory: d.memory, Person: rt.person, CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
+		RewriteWait: cfg.PlannerRewriteTimeout + time.Second,
+	})
+	rt.listener = slack.NewListener(d.cfg.SlackAppToken, d.cfg.SlackBotToken, cfg.SlackAPIURL, slack.Handlers{
+		OnMessage: func(ctx context.Context, m slack.Inbound) error {
+			return rt.entry.HandleMessage(ctx, entry.Message{
+				Channel: m.Channel, ChannelType: m.ChannelType, User: m.User, Text: m.Text, TS: m.TS, ThreadTS: m.ThreadTS,
+				BotID: m.BotID, SubType: m.SubType, Mention: m.Mention, DeletedTS: m.DeletedTS,
+			})
+		},
+		OnClick: func(ctx context.Context, c slack.Click) {
+			rt.entry.HandleAction(ctx, entry.Action{ID: c.ActionID, Value: c.Value, User: c.User, Channel: c.Channel, MessageTS: c.MessageTS})
+		},
+	})
+	return rt, nil
+}
+
+func (rt *runtime) person(ctx context.Context, slackID string) harness.Person {
+	who, err := rt.directory.User(ctx, slackID)
+	if err != nil {
+		return harness.Person{}
+	}
+	return harness.Person{ID: who.ID, Name: who.Name, Email: who.Email, Title: who.Title, Timezone: who.Timezone}
+}
+
+func (rt *runtime) start(ctx context.Context) {
+	rt.access.StartRefresh(ctx, policyRefresh)
+	rt.auditDone = rt.audit.Start(ctx, auditFlush)
+}
+
+// drain ends what would hold a shutdown open: local sessions stop while the gateway can still record it, and waiting polls answer at once.
+func (rt *runtime) drain() {
+	if rt.local != nil {
+		rt.local.Close()
+	}
+	rt.ctrl.Drain()
+}
+
+func (rt *runtime) stop(ctx context.Context) {
+	if rt.auditDone != nil {
+		select {
+		case <-rt.auditDone:
+		case <-ctx.Done():
+		}
+	}
+	if err := rt.audit.Close(ctx); err != nil {
+		log.Printf("[access] final audit flush: %v", err)
+	}
+}

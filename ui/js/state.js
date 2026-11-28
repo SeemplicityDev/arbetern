@@ -1,0 +1,45 @@
+/** What the whole console knows about the caller and the deployment. */
+export const state = {
+  me: null,
+  settings: { header: 'arbetern', projects: false },
+  days: 30,
+};
+
+export const WINDOWS = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All time']];
+
+export const windowLabel = () => (state.days ? `last ${state.days} days` : 'all time');
+
+export function hasRole(role) {
+  return !!(state.me && Array.isArray(state.me.roles) && state.me.roles.includes(role));
+}
+
+/** Whether the person may start runs of a workflow or dashboard: automation admins, and whoever its service lists under trigger. */
+export function mayStart(item) {
+  if (hasRole('automation_admin')) return true;
+  const service = item && (item.run_as || item.label);
+  return !!(service && state.me && Array.isArray(state.me.start) && state.me.start.includes(service));
+}
+
+export function mayRead(integration) {
+  const a = (state.me && state.me.access) || {};
+  return (a.read || []).includes(integration) || (a.write || []).includes(integration);
+}
+
+export function mayWrite(integration) {
+  const a = (state.me && state.me.access) || {};
+  return (a.write || []).includes(integration);
+}
+
+export const ROLE_LABELS = {
+  access_admin: ['Access admin', 'Edits the access policy and reads the audit log.'],
+  project_admin: ['Project admin', 'Creates, edits and runs projects.'],
+  connector_admin: ['Connector admin', 'Adds, edits and tests connectors.'],
+  state_viewer: ['State viewer', 'Sees every session and browses the stored state.'],
+  automation_admin: ['Automation admin', 'Manages workflows, dashboards and stored skills.'],
+};
+
+// The catalogue shows Jira and Confluence as two cards over one policy integration; the model provider is not one.
+const POLICY_IDS = { jira: 'atlassian', confluence: 'atlassian', anthropic: '' };
+
+/** The access-policy integration id behind a catalogue card id; '' when the policy does not govern it. */
+export const policyIdOf = id => (Object.hasOwn(POLICY_IDS, id) ? POLICY_IDS[id] : id);

@@ -1,0 +1,81 @@
+# The namespace this chart creates for session pods. It must differ from orchestrator.namespace
+# and from the namespace the release itself is installed in.
+namespace: arbetern-sessions
+
+# The arbetern release that creates session Jobs and serves their gateway.
+orchestrator:
+  namespace: arbetern
+  serviceAccount: arbetern
+  # Labels of the arbetern pods; session pods may reach only these, on gatewayPort.
+  podSelector:
+    app.kubernetes.io/name: arbetern
+  gatewayPort: 8081
+
+# The session image. Admission accepts exactly <repository>@<digest>, so a tag never runs.
+# The namespace admits no pull Secret, so the nodes themselves must be able to pull it.
+image:
+  repository: ""           # e.g. registry.example.com/arbetern/session
+  digest: ""               # sha256:<64 hex characters>
+  pullPolicy: IfNotPresent
+
+sizes:
+  light:
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+      limits:
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+    scratchSize: 256Mi     # size limit of /home/runner and of /tmp, each
+    terminationGracePeriodSeconds: 30
+  code:
+    # The quota counts ephemeral storage, so every size has to request it.
+    resources:
+      requests:
+        cpu: "2"
+        memory: 4Gi
+        ephemeral-storage: 4Gi
+      limits:
+        memory: 4Gi
+        ephemeral-storage: 24Gi
+    workspaceSize: 20Gi
+    scratchSize: 2Gi
+    terminationGracePeriodSeconds: 30
+
+ttlSecondsAfterFinished: 300
+
+# Hard caps on the namespace, whatever arbetern asks for. An empty entry is left out.
+quota:
+  pods: "20"
+  requestsCpu: "16"
+  requestsMemory: 32Gi
+  limitsMemory: 32Gi
+  ephemeralStorage: 100Gi  # requests.ephemeral-storage
+
+# Scheduling of session pods. A non-empty nodeSelector is also enforced by admission:
+# a session Job must carry exactly it.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+# Extra plain environment for the session container; never secrets.
+env: {}
+
+egress:
+  # NetworkPolicy peers that serve cluster DNS.
+  dns:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  # TCP 443 destinations beyond the gateway, such as a package mirror.
+  extraCIDRs: []
+
+# The identity the cluster's Job controller creates pods as. Clusters whose controller
+# manager does not use per-controller service accounts need system:kube-controller-manager.
+jobControllerUser: system:serviceaccount:kube-system:job-controller

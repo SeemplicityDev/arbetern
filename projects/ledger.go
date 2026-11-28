@@ -159,36 +159,33 @@ type Outcome struct {
 
 // Task is one dispatched attempt at one group.
 type Task struct {
-	ID             string       `json:"id"`
-	Fingerprint    string       `json:"fingerprint"`
-	Group          Group        `json:"group"`
-	Status         Status       `json:"status"`
-	Attempt        int          `json:"attempt"`
-	SessionID      string       `json:"session_id,omitempty"`
-	Branch         string       `json:"branch,omitempty"`
-	Repo           string       `json:"repo,omitempty"`        // organization scope: the repository the branch and pull request live in
-	BaseBranch     string       `json:"base_branch,omitempty"` // that repository's base branch
-	Ticket         string       `json:"ticket,omitempty"`      // issue key filed with the pull request
-	TicketURL      string       `json:"ticket_url,omitempty"`
-	TicketDone     string       `json:"ticket_done,omitempty"` // when the issue was found or moved to Done after the merge
-	PR             *PR          `json:"pr,omitempty"`
-	Outcome        *Outcome     `json:"outcome,omitempty"`
-	ExitReason     string       `json:"exit_reason,omitempty"` // how the session process ended
-	Recurrence     string       `json:"recurrence,omitempty"`  // "" | resolved | recurred (merged tasks only)
-	Learnings      int          `json:"learnings,omitempty"`
-	OpenAttempts   int          `json:"open_attempts,omitempty"`
-	Opening        string       `json:"opening,omitempty"`        // guard while a PR is being opened; stale after 2m
-	Bound          bool         `json:"bound,omitempty"`          // a session binding may still exist
-	Review         *ReviewState `json:"review,omitempty"`         // follow-through of the pull request
-	ClaudeSession  string       `json:"claude_session,omitempty"` // the Claude Code session id every round resumes
-	Transcript     string       `json:"transcript,omitempty"`     // when the session transcript was last stored
-	TranscriptSize int          `json:"transcript_size,omitempty"`
-	Turns          int          `json:"turns,omitempty"`
-	Error          string       `json:"error,omitempty"`
-	CreatedAt      string       `json:"created_at"`
-	DispatchedAt   string       `json:"dispatched_at,omitempty"`
-	UpdatedAt      string       `json:"updated_at"`
-	FinishedAt     string       `json:"finished_at,omitempty"`
+	ID           string       `json:"id"`
+	Fingerprint  string       `json:"fingerprint"`
+	Group        Group        `json:"group"`
+	Status       Status       `json:"status"`
+	Attempt      int          `json:"attempt"`
+	SessionID    string       `json:"session_id,omitempty"`
+	Branch       string       `json:"branch,omitempty"`
+	Repo         string       `json:"repo,omitempty"`        // organization scope: the repository the branch and pull request live in
+	BaseBranch   string       `json:"base_branch,omitempty"` // that repository's base branch
+	Ticket       string       `json:"ticket,omitempty"`      // issue key filed with the pull request
+	TicketURL    string       `json:"ticket_url,omitempty"`
+	TicketDone   string       `json:"ticket_done,omitempty"` // when the issue was found or moved to Done after the merge
+	PR           *PR          `json:"pr,omitempty"`
+	Outcome      *Outcome     `json:"outcome,omitempty"`
+	ExitReason   string       `json:"exit_reason,omitempty"` // how the session process ended
+	Recurrence   string       `json:"recurrence,omitempty"`  // "" | resolved | recurred (merged tasks only)
+	Learnings    int          `json:"learnings,omitempty"`
+	OpenAttempts int          `json:"open_attempts,omitempty"`
+	Opening      string       `json:"opening,omitempty"` // guard while a PR is being opened; stale after 2m
+	Bound        bool         `json:"bound,omitempty"`   // the session may still be open
+	Review       *ReviewState `json:"review,omitempty"`  // follow-through of the pull request
+	Turns        int          `json:"turns,omitempty"`   // prompts the session ran
+	Error        string       `json:"error,omitempty"`
+	CreatedAt    string       `json:"created_at"`
+	DispatchedAt string       `json:"dispatched_at,omitempty"`
+	UpdatedAt    string       `json:"updated_at"`
+	FinishedAt   string       `json:"finished_at,omitempty"`
 }
 
 // Candidate is a group waiting for a session.
@@ -234,7 +231,6 @@ type Ledger struct {
 	Tracks      map[string]*Track `json:"tracks,omitempty"`
 	Totals      Totals            `json:"totals"`
 	Daily       map[string]*Day   `json:"daily,omitempty"`
-	Swept       string            `json:"swept,omitempty"` // UTC day the transcripts of dropped tasks were last cleared; empty while some may be left
 }
 
 // Note is one entry of project memory.
@@ -252,21 +248,9 @@ type Memory struct {
 	Notes []Note `json:"notes"` // newest first
 }
 
-type binding struct {
-	Project       string `json:"project"`
-	Task          string `json:"task"`
-	Round         int    `json:"round,omitempty"`
-	TokenHash     string `json:"token_hash"` // SHA-256 of the token arbetern issued; the token itself is never stored
-	ClaudeSession string `json:"claude_session,omitempty"`
-	Branch        string `json:"branch,omitempty"`
-	CreatedAt     string `json:"created_at"`
-}
-
 func ledgerKey(id string) string { return StatePrefix + id + "/ledger.json" }
 
 func memoryKey(id string) string { return StatePrefix + id + "/memory.json" }
-
-func bindingKey(session string) string { return SessionPrefix + session + ".json" }
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
@@ -543,7 +527,6 @@ func (l *Ledger) markRunning(id string, st *started, now time.Time) bool {
 	}
 	t.Status = StatusRunning
 	t.SessionID = st.SessionID
-	t.ClaudeSession = st.ClaudeSession
 	if t.Branch == "" {
 		t.Branch = st.Branch
 	}
@@ -834,39 +817,6 @@ func (l *Ledger) reconcile(limits Limits, now time.Time) bool {
 	return len(lost)+len(ended)+len(expired) > 0 || rounds
 }
 
-// reconcileJobs fails the running sessions whose Job finished, or has been gone for a while, without an end report.
-func (l *Ledger) reconcileJobs(present, finished map[string]bool, now time.Time) bool {
-	gone := func(id, since string) bool {
-		return finished[id] || (!present[id] && now.Sub(parseTime(since)) > jobGoneAfter)
-	}
-	type ref struct {
-		task string
-		n    int
-	}
-	var tasks []string
-	var rounds []ref
-	for _, t := range l.Tasks {
-		if t.Status == StatusRunning && t.Outcome == nil && t.ExitReason == "" && t.SessionID != "" && !openingFresh(&t, now) && gone(t.SessionID, cmp.Or(t.DispatchedAt, t.CreatedAt)) {
-			tasks = append(tasks, t.ID)
-		}
-		if t.Status != StatusPROpen || t.Review == nil {
-			continue
-		}
-		for _, rd := range t.Review.Rounds {
-			if rd.Status == StatusRunning && rd.Outcome == nil && rd.ExitReason == "" && rd.SessionID != "" && !roundReportFresh(&rd, now) && gone(rd.SessionID, cmp.Or(rd.DispatchedAt, rd.CreatedAt)) {
-				rounds = append(rounds, ref{t.ID, rd.N})
-			}
-		}
-	}
-	for _, id := range tasks {
-		l.failTask(id, []Status{StatusRunning}, jobFinished, now)
-	}
-	for _, r := range rounds {
-		l.failRound(r.task, r.n, []Status{StatusRunning}, jobFinished, now)
-	}
-	return len(tasks)+len(rounds) > 0
-}
-
 func (l *Ledger) unbind(ids []string) bool {
 	changed := false
 	for _, id := range ids {
@@ -903,16 +853,7 @@ func sessionFinished(t *Task, round int) (finishedAt string, running bool) {
 	return ended, false
 }
 
-// sessionDone reports whether a session's binding may go: its work order ended, and the pod reported its end or the wrap-up window passed.
-func sessionDone(t *Task, round int, exitReason string, now time.Time) bool {
-	finished, running := sessionFinished(t, round)
-	if running {
-		return false
-	}
-	return exitReason != "" || now.Sub(parseTime(finished)) > sessionWrapUp
-}
-
-func (l *Ledger) sessionEnded(id, reason, branch string, turns int, now time.Time) bool {
+func (l *Ledger) sessionEnded(id, reason string, turns int, now time.Time) bool {
 	t := l.task(id)
 	if t == nil {
 		return false
@@ -927,10 +868,6 @@ func (l *Ledger) sessionEnded(id, reason, branch string, turns int, now time.Tim
 		changed = true
 	}
 	if t.Status == StatusRunning && t.Outcome == nil && !openingFresh(t, now) {
-		// The work a session left behind is on the branch it was on, which the gateway checked is its own or derived from it.
-		if branch != "" {
-			t.Branch = branch
-		}
 		l.failTask(id, []Status{StatusRunning}, "session ended without a report (exit: "+cmp.Or(reason, "unknown")+")", now)
 		changed = true
 	}
@@ -956,13 +893,84 @@ func (l *Ledger) setLearnings(id string, round, n int) bool {
 	return true
 }
 
-func (l *Ledger) setTranscript(id string, size int, now time.Time) bool {
+func (l *Ledger) taskInterrupted(id, reason, detail string, unstarted bool, now time.Time) bool {
 	t := l.task(id)
 	if t == nil {
 		return false
 	}
-	t.Transcript, t.TranscriptSize = stamp(now), size
+	changed := false
+	if t.ExitReason == "" && reason != "" {
+		t.ExitReason = reason
+		changed = true
+	}
+	if t.Status != StatusRunning || t.Outcome != nil || openingFresh(t, now) {
+		return changed
+	}
+	l.requeue(t, interruptedError(reason, detail), now)
+	tr := l.track(t.Fingerprint)
+	tr.Attempts = max(tr.Attempts-1, 0)
+	// A pod that never started spent nothing, so it does not count against the day either.
+	if d := l.Daily[parseTime(t.DispatchedAt).UTC().Format(time.DateOnly)]; unstarted && d != nil && d.Sessions > 0 {
+		d.Sessions--
+	}
 	return true
+}
+
+func (l *Ledger) requeue(t *Task, reason string, now time.Time) {
+	group := t.Group
+	t.Error = reason
+	l.finish(t, StatusFailed, now)
+	l.track(t.Fingerprint).CooldownUntil = stamp(now.Add(interruptedRetry))
+	// A log signal lists a group again only when it recurs, so the group goes back by hand.
+	if group.Fingerprint == t.Fingerprint && l.candidate(t.Fingerprint) < 0 {
+		l.Candidates = append(l.Candidates, Candidate{Group: group})
+	}
+}
+
+func (l *Ledger) postponeTask(id, reason string, now time.Time) bool {
+	t := l.task(id)
+	if t == nil || t.Status != StatusDispatching {
+		return false
+	}
+	l.requeue(t, reason, now)
+	return true
+}
+
+// ResetInFlight requeues every task and follow-up round a session was still working, without counting the attempt, and returns how many it reset.
+func (l *Ledger) ResetInFlight(reason string, now time.Time) int {
+	msg := interruptedError(reason, "")
+	n := 0
+	for i := range l.Tasks {
+		t := &l.Tasks[i]
+		switch {
+		case isActive(t.Status) && t.Outcome == nil:
+			started := t.Status == StatusRunning
+			l.requeue(t, msg, now)
+			if started {
+				tr := l.track(t.Fingerprint)
+				tr.Attempts = max(tr.Attempts-1, 0)
+			}
+			n++
+		case t.Status == StatusPROpen && t.Review != nil:
+			for _, rd := range t.Review.Rounds {
+				if isActive(rd.Status) && rd.Outcome == nil && l.postponeRound(t.ID, rd.N, []Status{StatusDispatching, StatusRunning}, msg, now) {
+					n++
+				}
+			}
+		}
+	}
+	return n
+}
+
+func interruptedError(reason, detail string) string {
+	if _, cause, ok := strings.Cut(reason, ":"); ok {
+		reason = cause
+	}
+	msg := "session interrupted (" + cmp.Or(reason, "unknown") + ")"
+	if detail != "" {
+		msg += ": " + oneLine(detail, 200)
+	}
+	return msg + "; the attempt is not counted"
 }
 
 func (l *Ledger) inFlight(exclude string) []Task {
@@ -1129,7 +1137,7 @@ func (l *Ledger) exhausted(fp string, limits Limits) bool {
 	return tr != nil && tr.MergedAt == "" && tr.Attempts >= limits.MaxAttempts
 }
 
-// expireTasks drops finished tasks older than keep once nothing waits on them: a session binding, a ticket still to close, or a merged fix's verdict.
+// expireTasks drops finished tasks older than keep once nothing waits on them: an open session, a ticket still to close, or a merged fix's verdict.
 func (l *Ledger) expireTasks(keep time.Duration, now time.Time) int {
 	n := len(l.Tasks)
 	l.Tasks = slices.DeleteFunc(l.Tasks, func(t Task) bool { return l.expired(&t, keep, now) })

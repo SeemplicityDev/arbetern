@@ -1,10 +1,17 @@
 # Salesforce Integration
 
-Arbetern reads from Salesforce via the SOQL Query API, primarily to power the
-**Pulse** agent's Customer Success workflows (account summaries, opportunity
-tracking, renewal-signal surfacing). Authentication uses the
+arbetern reads from Salesforce through the SOQL Query API (account summaries,
+opportunity tracking, renewal signals). Authentication uses the
 **OAuth 2.0 client credentials** flow against a Connected App — no user
 interaction, no refresh tokens, no password.
+
+## Access
+
+The integration id is `salesforce`. Both tools are reads: a person reaches them
+when the access policy lists them under `integrations.salesforce.read`, and a
+service principal when `salesforce` is in its `read` list. Every query runs as
+the Connected App's Run-As user, so the policy decides who may ask and that
+user's permissions decide what can be read. See [ACCESS.md](ACCESS.md).
 
 ## Required Credentials
 
@@ -14,9 +21,8 @@ interaction, no refresh tokens, no password.
 | `SF_CONSUMER_SECRET` | yes | Connected App **Consumer Secret** (client secret) |
 | `SF_LOGIN_URL` | no | Salesforce login URL. Default `https://login.salesforce.com`. Use `https://test.salesforce.com` for sandbox orgs, or your My Domain URL (`https://<mydomain>.my.salesforce.com`) if My Domain is enforced |
 
-> When all three vars are unset the Salesforce client stays uninitialized and
-> the related tools (`salesforce_query`, `salesforce_describe`) and the
-> account-dashboard fan-out simply skip Salesforce.
+> When the key or the secret is unset, `salesforce_query` and
+> `salesforce_describe` are not offered and dashboards skip Salesforce sources.
 
 ## Creating the Connected App
 
@@ -41,7 +47,7 @@ interaction, no refresh tokens, no password.
 
 ### Bind a Run-As User to the Connected App
 
-Client-credentials flow always runs as a single Salesforce user — Arbetern's
+Client-credentials flow always runs as a single Salesforce user — arbetern's
 queries inherit that user's profile, permission sets, sharing rules, and field-
 level security. Pick a dedicated Integration User (not a real human's account):
 
@@ -51,7 +57,7 @@ level security. Pick a dedicated Integration User (not a real human's account):
 
 The integration user needs:
 - API access enabled on its profile.
-- Read access to every SObject Arbetern queries (Account, Opportunity, Contact,
+- Read access to every SObject arbetern queries (Account, Opportunity, Contact,
   Case, plus any custom objects you reference in workflow prompts).
 - Field-Level Security read access to every field referenced in your SOQL.
 
@@ -61,7 +67,7 @@ The integration user needs:
 secretValues:
   sf-consumer-key: "3MVG9..."
   sf-consumer-secret: "your-consumer-secret"
-  # sf-login-url: "https://yourorg.my.salesforce.com"  # only if not the default
+  # sf-login-url: "https://acme.my.salesforce.com"  # only if not the default
 ```
 
 Or create the secret manually:
@@ -99,7 +105,7 @@ errors:
 | `unsupported_grant_type` | "Enable Client Credentials Flow" checkbox is off |
 | `invalid_grant` | Run-As user is missing, deactivated, locked, or has no API access |
 
-## Tools Exposed to the LLM
+## Tools
 
 | Tool | Purpose |
 |---|---|
@@ -111,15 +117,16 @@ REST endpoints.
 
 ## Where Salesforce Data Surfaces
 
-- **Source dashboards** (any agent): include `salesforce_query` as a source
-  when creating a dashboard via `/<agent> create dashboard …`.
-- **Prompt dashboards / workflows**: a prompt-driven dashboard or a scheduled
-  workflow can call `salesforce_query` directly inside its tool-loop.
+- **Source dashboards**: a dashboard can name `salesforce_query` as a source.
+- **Prompt dashboards and workflows**: a prompt-driven dashboard or a scheduled
+  workflow can call `salesforce_query` in its session. Its service principal
+  needs `salesforce` in its `read` list.
 
 ## Troubleshooting
 
-- **Tool returns "salesforce client not configured"** — one of
-  `SF_CONSUMER_KEY` / `SF_CONSUMER_SECRET` is empty. Check the pod env vars.
+- **The Salesforce tools are not offered** — one of `SF_CONSUMER_KEY` /
+  `SF_CONSUMER_SECRET` is empty (check the pod env vars), or the person is not
+  listed under `integrations.salesforce.read` in the policy.
 - **`401 INVALID_SESSION_ID`** — the cached access token expired and the
   refresh failed. Restart the pod or wait for the next automatic retry; the
   client retries on 401 by re-running `client_credentials` once per request.

@@ -1,0 +1,12 @@
+Session pods run in namespace {{ .Values.namespace }}, and only {{ include "sessions.orchestratorUser" . }} may create their Jobs.
+
+Give the arbetern release in namespace {{ .Values.orchestrator.namespace }}:
+
+  ConfigMap with the Job templates:  {{ include "sessions.jobTemplatesName" . }}
+  template for light sessions:       light.json
+  template for code sessions:        code.json
+  namespace for session Jobs:        {{ .Values.namespace }}
+
+Session pods carry the label app.kubernetes.io/component=session and may reach only cluster DNS and
+port {{ .Values.orchestrator.gatewayPort }} of the pods labelled {{ range $k, $v := .Values.orchestrator.podSelector }}{{ $k }}={{ $v }} {{ end }}in {{ .Values.orchestrator.namespace }}.
+Admission accepts only the image {{ include "sessions.image" . }}.

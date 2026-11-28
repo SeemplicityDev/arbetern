@@ -578,8 +578,12 @@ func (c *Client) graphql(ctx context.Context, query string, vars map[string]any,
 	return json.Unmarshal(body, out)
 }
 
-func GenerateBranchName(agentName string) string {
-	return fmt.Sprintf("%s/patch-%d", agentName, time.Now().Unix())
+// BranchPrefix starts every branch name arbetern generates.
+const BranchPrefix = "arbetern/"
+
+// GenerateBranchName returns a new branch name under BranchPrefix.
+func GenerateBranchName() string {
+	return fmt.Sprintf("%spatch-%d", BranchPrefix, time.Now().UnixMilli())
 }
 
 func (c *Client) SearchFiles(ctx context.Context, owner, repo, branch, pattern string) ([]string, error) {
@@ -1680,10 +1684,6 @@ func ParseWorkflowRunURL(rawURL string) (owner, repo string, runID int64, err er
 		return "", "", 0, fmt.Errorf("invalid run ID in URL: %w", err)
 	}
 	return matches[1], matches[2], runID, nil
-}
-
-func ExtractWorkflowRunURLs(text string) []string {
-	return workflowRunURLPattern.FindAllString(text, -1)
 }
 
 type WorkflowRunSummary struct {

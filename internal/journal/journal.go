@@ -11,8 +11,9 @@
 // Resuming is bounded on four axes, because the work behind an entry calls
 // models, opens pull requests and posts to Slack:
 //
-//   - Side effects. The first mutating tool call marks the entry before it
-//     runs, so a partly-applied run is reported rather than replayed.
+//   - Side effects. A kind's work can ask whether it is a resumed attempt
+//     (see Resumed) and report instead of replaying what already changed
+//     something.
 //   - Attempts. Each resume increments the count; past the kind's budget the
 //     entry is abandoned.
 //   - Age. Work older than the kind's window is abandoned rather than
@@ -78,9 +79,6 @@ type Entry struct {
 	StartedAt time.Time `json:"started_at"`
 	Heartbeat time.Time `json:"heartbeat"`
 	Attempt   int       `json:"attempt"`
-	// SideEffects marks work that reached a mutating tool call. Such an entry
-	// is never replayed.
-	SideEffects bool `json:"side_effects,omitempty"`
 }
 
 // Age is how long the work has been outstanding across all of its attempts.
@@ -242,9 +240,9 @@ func (j *Journal) Begin(ctx context.Context, kind, target, detail string) (conte
 }
 
 // Handle is the live record of one piece of work. Its mutex is held across the
-// store call of every write, so the heartbeat, a side-effect mark and the final
-// delete cannot race each other onto the same ETag — a lost race there would
-// stop the heartbeat, or leave a finished entry behind to be resumed.
+// store call of every write, so the heartbeat and the final delete cannot race
+// each other onto the same ETag — a lost race there would stop the heartbeat,
+// or leave a finished entry behind to be resumed.
 type Handle struct {
 	j   *Journal
 	key string
@@ -258,27 +256,15 @@ type Handle struct {
 	closed bool
 }
 
-// NoteSideEffect records, durably and before the fact, that the work is about
-// to change something outside this process. Only the first call writes.
-func (h *Handle) NoteSideEffect() {
+// Resumed reports when the work running under ctx first started, if this is not its first attempt.
+func Resumed(ctx context.Context) (since time.Time, ok bool) {
+	h, _ := ctx.Value(ctxKey{}).(*Handle)
 	if h == nil {
-		return
+		return time.Time{}, false
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed || h.entry.SideEffects {
-		return
-	}
-	h.entry.SideEffects = true
-	h.write(time.Now().UTC())
-}
-
-// NoteSideEffect marks the work running under ctx as having made a change. It
-// is a no-op when ctx carries no handle.
-func NoteSideEffect(ctx context.Context) {
-	if h, ok := ctx.Value(ctxKey{}).(*Handle); ok {
-		h.NoteSideEffect()
-	}
+	return h.entry.FirstSeen, h.entry.Attempt > 1
 }
 
 // Done removes the entry: the work finished, whether it succeeded or failed on
@@ -468,8 +454,6 @@ func (j *Journal) recoverOne(ctx context.Context, key string, h Handler) bool {
 // refuse names the safeguard that stops an entry from being resumed, or "".
 func refuse(e Entry, now time.Time, h Handler) string {
 	switch {
-	case e.SideEffects:
-		return "it was interrupted after it had already made changes"
 	case e.Attempt >= h.MaxAttempts:
 		return fmt.Sprintf("it was interrupted on every one of its %d attempts", h.MaxAttempts)
 	case e.Age(now) > h.MaxAge:

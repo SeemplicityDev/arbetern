@@ -35,7 +35,6 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(*http.Re
 	apiMux.HandleFunc("POST /api/projects/{id}/run", api.run)
 	apiMux.HandleFunc("POST /api/projects/{id}/memory", api.addNote)
 	apiMux.HandleFunc("DELETE /api/projects/{id}/memory/{note}", api.deleteNote)
-	apiMux.HandleFunc("GET /api/projects/{id}/transcripts/{task}", api.transcript)
 }
 
 // RegisterDisabledRoutes answers the projects API with 503 on deployments without the feature.
@@ -49,11 +48,6 @@ func RegisterDisabledRoutes(apiMux *http.ServeMux) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	httpx.WriteJSON(w, status, map[string]string{"error": msg})
-}
-
-func methodNotAllowed(w http.ResponseWriter, allow string) {
-	w.Header().Set("Allow", allow)
-	writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 }
 
 func decodeBody(w http.ResponseWriter, req *http.Request, v any) (int, error) {
@@ -168,6 +162,7 @@ type createRequest struct {
 	Instructions string      `json:"instructions"`
 	Skills       []string    `json:"skills"`
 	Connectors   []string    `json:"connectors"`
+	RunAs        string      `json:"run_as"`
 	Conventions  Conventions `json:"conventions"`
 	Repo         Repo        `json:"repo"`
 	Signal       Signal      `json:"signal"`
@@ -195,6 +190,7 @@ func (a *consoleAPI) create(w http.ResponseWriter, req *http.Request) {
 		Instructions: body.Instructions,
 		Skills:       body.Skills,
 		Connectors:   body.Connectors,
+		RunAs:        body.RunAs,
 		Conventions:  body.Conventions,
 		Repo:         body.Repo,
 		Signal:       body.Signal,
@@ -253,6 +249,8 @@ func (a *consoleAPI) update(w http.ResponseWriter, req *http.Request) {
 			pt.Instructions, err = text(v)
 		case "interval":
 			pt.Interval, err = text(v)
+		case "run_as":
+			pt.RunAs, err = text(v)
 		case "skills":
 			pt.Skills = new([]string)
 			if json.Unmarshal(v, pt.Skills) != nil {
@@ -407,17 +405,4 @@ func (a *consoleAPI) deleteNote(w http.ResponseWriter, req *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-func (a *consoleAPI) transcript(w http.ResponseWriter, req *http.Request) {
-	id, ok := projectID(w, req)
-	if !ok {
-		return
-	}
-	task := req.PathValue("task")
-	if !store.IDRe.MatchString(task) {
-		writeError(w, http.StatusBadRequest, "invalid task id")
-		return
-	}
-	a.r.serveTranscriptView(w, req, id, task)
 }

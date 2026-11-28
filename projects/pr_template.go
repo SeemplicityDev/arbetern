@@ -60,11 +60,11 @@ func isPRTemplate(file string) bool {
 	return stem == "pull_request_template" && (ext == "" || ext == "md" || ext == "txt")
 }
 
-func (g *gateway) placeholderProblem(ctx context.Context, p *Project, repo Repo, field, text string) string {
+func (r *Registry) placeholderProblem(ctx context.Context, p *Project, repo Repo, field, text string) string {
 	if p.Conventions.Description != descriptionSession || repo.Name == "" {
 		return ""
 	}
-	tmpl, err := g.r.prTemplates.Get(ctx, strings.ToLower(repo.Owner+"/"+repo.Name))
+	tmpl, err := r.prTemplates.Get(ctx, strings.ToLower(repo.Owner+"/"+repo.Name))
 	if err != nil {
 		log.Printf("[projects] %s: reading the pull request template of %s/%s: %v", p.ID, repo.Owner, repo.Name, err)
 		return ""

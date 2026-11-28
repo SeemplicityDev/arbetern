@@ -1,0 +1,88 @@
+package store
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type memObject struct {
+	body     []byte
+	etag     string
+	modified time.Time
+}
+
+type memory struct {
+	mu      sync.Mutex
+	objects map[string]memObject
+	version uint64
+}
+
+// NewMemory returns a backend that keeps its objects in process memory, for tests and local runs.
+func NewMemory() *Backend {
+	return &Backend{bucket: "memory", mem: &memory{objects: map[string]memObject{}}}
+}
+
+// ReadOnly returns a view of the same objects whose writes fail with ErrReadOnly.
+func (b *Backend) ReadOnly() *Backend {
+	c := *b
+	c.readOnly = true
+	return &c
+}
+
+func (m *memory) get(key string) ([]byte, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.objects[key]
+	if !ok {
+		return nil, "", ErrNotFound
+	}
+	return append([]byte(nil), o.body...), o.etag, nil
+}
+
+func (m *memory) put(key string, body []byte, cond Condition) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, exists := m.objects[key]
+	switch {
+	case cond.IfNoneMatch && exists:
+		return "", ErrConflict
+	case cond.IfMatch != "" && !exists:
+		return "", ErrNotFound
+	case cond.IfMatch != "" && cur.etag != cond.IfMatch:
+		return "", ErrConflict
+	}
+	m.version++
+	tag := strconv.FormatUint(m.version, 16)
+	m.objects[key] = memObject{body: append([]byte(nil), body...), etag: tag, modified: time.Now().UTC()}
+	return tag, nil
+}
+
+func (m *memory) delete(key, ifMatch string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, exists := m.objects[key]
+	if !exists {
+		return nil
+	}
+	if ifMatch != "" && cur.etag != ifMatch {
+		return ErrConflict
+	}
+	delete(m.objects, key)
+	return nil
+}
+
+func (m *memory) list(base, prefix string) []Object {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Object
+	for key, o := range m.objects {
+		if strings.HasPrefix(key, base+prefix) {
+			out = append(out, Object{Key: strings.TrimPrefix(key, base), ETag: o.etag, Size: int64(len(o.body)), LastModified: o.modified})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}

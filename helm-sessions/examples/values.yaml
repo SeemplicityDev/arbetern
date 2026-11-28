@@ -1,0 +1,10 @@
+namespace: acme-sessions
+orchestrator:
+  namespace: acme-system
+  serviceAccount: arbetern
+  podSelector:
+    app.kubernetes.io/name: arbetern
+    app.kubernetes.io/instance: arbetern
+image:
+  repository: registry.example.com/arbetern/session
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

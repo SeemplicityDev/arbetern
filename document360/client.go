@@ -1,5 +1,5 @@
 // Package document360 wraps the read-only subset of the Document360 v3 API
-// (https://apidocs.document360.com) an agent needs to answer questions from a
+// (https://apidocs.document360.com) a session needs to answer questions from a
 // knowledge base: workspaces, the category tree, article listings, keyword
 // search and article content.
 //
@@ -47,8 +47,8 @@ const (
 	// workspacesTTL is how long the workspace list is served from memory.
 	workspacesTTL = 10 * time.Minute
 	// contentTTL is how long article bodies and workspace article listings are
-	// served from memory. A knowledge base changes far more slowly than an
-	// agent re-reads it, so this collapses the repeat fetches a multi-step
+	// served from memory. A knowledge base changes far more slowly than
+	// sessions re-read it, so this collapses the repeat fetches a multi-step
 	// answer (and every workflow tick) would otherwise make.
 	contentTTL = 5 * time.Minute
 	// maxCachedArticles bounds the article-body cache.

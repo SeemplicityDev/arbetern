@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "arbetern.sessions.gatewayName" . }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sessions-gateway
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.sessions.gateway.port }}
+      targetPort: gateway
+      protocol: TCP
+      name: gateway
+  selector:
+    {{- include "arbetern.selectorLabels" . | nindent 4 }}

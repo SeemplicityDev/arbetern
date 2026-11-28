@@ -1,0 +1,163 @@
+{{- $ns := .Values.namespace }}
+{{- $creator := include "sessions.orchestratorUser" . }}
+{{- $policies := list "session-jobs" "session-job-updates" "session-secrets" "session-pods" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-session-jobs
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["*"]
+        operations: ["CREATE"]
+        resources: ["jobs"]
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+  validations:
+    - expression: >-
+        request.userInfo.username == {{ $creator | quote }}
+      message: "only arbetern's service account may create Jobs in this namespace"
+      reason: Forbidden
+    - expression: >-
+        has(object.metadata.name) && object.metadata.name.startsWith("arbetern-session-")
+      message: "session Jobs must be named arbetern-session-<session>"
+    - expression: >-
+        has(variables.pod.serviceAccountName) &&
+        variables.pod.serviceAccountName == {{ include "sessions.serviceAccount" . | quote }}
+      message: "session Jobs must use the session ServiceAccount"
+    - expression: >-
+        has(variables.pod.automountServiceAccountToken) &&
+        variables.pod.automountServiceAccountToken == false
+      message: "session Jobs must set automountServiceAccountToken: false"
+    - expression: >-
+        !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork) &&
+        !(has(variables.pod.hostPID) && variables.pod.hostPID) &&
+        !(has(variables.pod.hostIPC) && variables.pod.hostIPC)
+      message: "session Jobs must not use host namespaces"
+    - expression: >-
+        (!has(variables.pod.initContainers) || size(variables.pod.initContainers) == 0) &&
+        (!has(variables.pod.ephemeralContainers) || size(variables.pod.ephemeralContainers) == 0)
+      message: "session Jobs must not have init or ephemeral containers"
+    - expression: >-
+        size(variables.pod.containers) == 1 &&
+        variables.pod.containers.all(c, has(c.image) && c.image == {{ include "sessions.image" . | quote }})
+      message: {{ printf "session Jobs must run exactly one container, with the image %s" (include "sessions.image" .) | quote }}
+    - expression: >-
+        variables.pod.containers.all(c, has(c.securityContext) &&
+        has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false &&
+        !(has(c.securityContext.privileged) && c.securityContext.privileged))
+      message: "session containers must set allowPrivilegeEscalation: false and must not be privileged"
+    - expression: >-
+        !has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) ||
+        (has(v.secret) && has(v.secret.secretName) && v.secret.secretName == object.metadata.name))
+      message: "session Jobs may mount only emptyDir volumes and the Secret named after the Job"
+    - expression: >-
+        variables.pod.containers.all(c,
+        (!has(c.envFrom) || size(c.envFrom) == 0) &&
+        (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef))))
+      message: "session containers must not use envFrom or read Secrets through env"
+    {{- with .Values.nodeSelector }}
+    - expression: >-
+        has(variables.pod.nodeSelector) && variables.pod.nodeSelector == {{ toJson . }}
+      message: "session Jobs must carry exactly the configured nodeSelector"
+    {{- end }}
+---
+{{- /* Controllers finish a Job's deletion with an update (the garbage collector clears its finalizer), so updates stay open to every requester and are held to an unchanged pod template instead. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-session-job-updates
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["jobs"]
+  validations:
+    - expression: >-
+        object.spec.template == oldObject.spec.template
+      message: "the pod template of a session Job cannot change"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-session-secrets
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
+  validations:
+    - expression: >-
+        request.userInfo.username == {{ $creator | quote }}
+      message: "only arbetern's service account may write Secrets in this namespace"
+      reason: Forbidden
+    - expression: >-
+        has(object.metadata.name) && object.metadata.name.startsWith("arbetern-session-")
+      message: "session Secrets must be named arbetern-session-<session>"
+    - expression: >-
+        has(object.type) && object.type == "Opaque"
+      message: "session Secrets must be of type Opaque"
+    - expression: >-
+        has(object.metadata.ownerReferences) &&
+        object.metadata.ownerReferences.exists(o, o.apiVersion == "batch/v1" && o.kind == "Job" && o.name == object.metadata.name)
+      message: "session Secrets must be owned by the Job of the same name"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-session-pods
+  labels:
+    {{- include "sessions.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        request.userInfo.username == {{ .Values.jobControllerUser | quote }}
+      message: "pods in this namespace are created only by the Job controller, for session Jobs"
+      reason: Forbidden
+{{- range $policies }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $ns }}-{{ . }}
+  labels:
+    {{- include "sessions.labels" $ | nindent 4 }}
+spec:
+  policyName: {{ $ns }}-{{ . }}
+  validationActions:
+    - Deny
+{{- end }}

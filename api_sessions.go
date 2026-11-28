@@ -1,0 +1,382 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/entry"
+	"github.com/justmike1/arbetern/instructions"
+	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/sessions"
+)
+
+const (
+	maxComposerBytes = 64 << 10
+	maxPolicyBytes   = 1 << 20
+	auditPageSize    = 500
+)
+
+func apiError(w http.ResponseWriter, status int, msg string) {
+	httpx.WriteJSON(w, status, map[string]string{"error": msg})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil || json.Unmarshal(body, v) != nil {
+		apiError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func (rt *runtime) caller(w http.ResponseWriter, r *http.Request) (access.Principal, bool) {
+	p, ok := rt.principalOf(r)
+	if !ok {
+		apiError(w, http.StatusUnauthorized, "sign in to use this")
+	}
+	return p, ok
+}
+
+func (rt *runtime) writer(w http.ResponseWriter, r *http.Request) (access.Principal, bool) {
+	if err := httpx.CheckSameOrigin(r); err != nil {
+		apiError(w, http.StatusForbidden, err.Error())
+		return access.Principal{}, false
+	}
+	return rt.caller(w, r)
+}
+
+func (rt *runtime) maySee(r *http.Request, p access.Principal, s *sessions.Session) bool {
+	ctx := r.Context()
+	if s.Opener.ID == p.ID || rt.access.HasRole(ctx, p, access.RoleStateViewer) {
+		return true
+	}
+	if !rt.access.Grant(ctx, p).Covers(s.Used) {
+		return false
+	}
+	switch s.Kind {
+	case sessions.KindThread:
+		in, err := rt.directory.InChannel(ctx, p.ID, s.Channel)
+		return err == nil && in && !strings.HasPrefix(s.Channel, "D")
+	case sessions.KindWorkflow, sessions.KindDashboard, sessions.KindProject:
+		return true
+	}
+	return false
+}
+
+type sessionView struct {
+	*sessions.Session
+	TokenHash string `json:"token_hash,omitempty"`
+}
+
+func (rt *runtime) session(w http.ResponseWriter, r *http.Request) (access.Principal, *sessions.Session, bool) {
+	p, ok := rt.caller(w, r)
+	if !ok {
+		return p, nil, false
+	}
+	s, err := rt.ctrl.Get(r.Context(), r.PathValue("id"))
+	if errors.Is(err, sessions.ErrNotFound) || (err == nil && !rt.maySee(r, p, s)) {
+		apiError(w, http.StatusNotFound, "no such session")
+		return p, nil, false
+	}
+	if err != nil {
+		log.Printf("[api] session %s: %v", r.PathValue("id"), err)
+		apiError(w, http.StatusBadGateway, "could not read the session")
+		return p, nil, false
+	}
+	return p, s, true
+}
+
+func (rt *runtime) registerAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/me", rt.handleMe)
+	mux.HandleFunc("GET /api/sessions", rt.handleSessions)
+	mux.HandleFunc("POST /api/sessions", rt.handleCompose)
+	mux.HandleFunc("GET /api/sessions/{id}", rt.handleSession)
+	mux.HandleFunc("GET /api/sessions/{id}/events", rt.handleSessionEvents)
+	mux.HandleFunc("POST /api/sessions/{id}/prompts", rt.handleCompose)
+	mux.HandleFunc("POST /api/sessions/{id}/stop", rt.handleSessionStop)
+	mux.HandleFunc("GET /api/sessions/{id}/confirmations", rt.handleConfirmations)
+	mux.HandleFunc("POST /api/sessions/{id}/confirmations/{confirmation}", rt.handleConfirmation)
+	mux.HandleFunc("GET /api/instructions", rt.handleInstructions)
+	mux.HandleFunc("GET /api/access/policy", rt.handlePolicy)
+	mux.HandleFunc("PUT /api/access/policy", rt.handleSetPolicy)
+	mux.HandleFunc("GET /api/access/audit", rt.handleAudit)
+}
+
+func (rt *runtime) handleMe(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	p, ok := rt.principalOf(r)
+	if !ok {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"anonymous": true})
+		return
+	}
+	ctx := r.Context()
+	var roles []string
+	for _, role := range []string{access.RoleAccessAdmin, access.RoleProjectAdmin, access.RoleConnectorAdmin, access.RoleStateViewer, access.RoleAutomationAdmin} {
+		if rt.access.HasRole(ctx, p, role) {
+			roles = append(roles, role)
+		}
+	}
+	use := rt.access.MayUse(ctx, p)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"anonymous": false, "id": p.ID, "email": p.Email, "name": p.Name, "groups": p.Groups,
+		"may_use": use.Allow, "reason": use.Reason, "roles": roles, "access": rt.access.Grant(ctx, p),
+		"start": rt.access.Startable(ctx, p),
+	})
+}
+
+func (rt *runtime) handleSessions(w http.ResponseWriter, r *http.Request) {
+	p, ok := rt.caller(w, r)
+	if !ok {
+		return
+	}
+	var list []sessions.Summary
+	var err error
+	if day := r.URL.Query().Get("day"); day != "" {
+		list, err = rt.ctrl.ListEnded(r.Context(), day)
+	} else {
+		list, err = rt.ctrl.ListOpen(r.Context())
+	}
+	if err != nil {
+		apiError(w, http.StatusBadRequest, "could not list sessions")
+		return
+	}
+	all := rt.access.HasRole(r.Context(), p, access.RoleStateViewer)
+	out := []sessions.Summary{}
+	for _, s := range list {
+		if all || s.Opener == p.ID {
+			out = append(out, s)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sessions": out})
+}
+
+func (rt *runtime) handleSession(w http.ResponseWriter, r *http.Request) {
+	if _, s, ok := rt.session(w, r); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, sessionView{Session: s})
+	}
+}
+
+func (rt *runtime) handleSessionEvents(w http.ResponseWriter, r *http.Request) {
+	_, s, ok := rt.session(w, r)
+	if !ok {
+		return
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	events, err := rt.ctrl.Events(r.Context(), s.ID, max(after, 0))
+	if err != nil {
+		apiError(w, http.StatusBadGateway, "could not read the session's events")
+		return
+	}
+	if events == nil {
+		events = []sessions.Event{}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": s.State, "events": events})
+}
+
+func (rt *runtime) handleCompose(w http.ResponseWriter, r *http.Request) {
+	p, ok := rt.writer(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, maxComposerBytes, &in) {
+		return
+	}
+	text := strings.TrimSpace(in.Text)
+	if text == "" {
+		apiError(w, http.StatusBadRequest, "text is required")
+		return
+	}
+	turn, err := store.NewID()
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, "could not start the request")
+		return
+	}
+	key := "console:" + p.ID + ":" + turn
+	if id := r.PathValue("id"); id != "" {
+		s, err := rt.ctrl.Get(r.Context(), id)
+		if err != nil || s.Opener.ID != p.ID || s.Kind != sessions.KindConsole {
+			apiError(w, http.StatusNotFound, "no such session")
+			return
+		}
+		key = s.Key
+	}
+	out, err := rt.entry.Submit(r.Context(), entry.Ask{
+		Kind: sessions.KindConsole, Source: origin.Chat, Key: key, PromptKey: "console:" + turn, Speaker: p, Text: text,
+		Title: text[:min(len(text), 80)],
+	})
+	switch {
+	case errors.Is(err, sessions.ErrCapacity):
+		apiError(w, http.StatusTooManyRequests, err.Error())
+	case err != nil && out.Session == nil && strings.Contains(err.Error(), "not allowed"):
+		apiError(w, http.StatusForbidden, err.Error())
+	case err != nil:
+		log.Printf("[api] compose for %s: %v", p.ID, err)
+		apiError(w, http.StatusBadGateway, "could not start the request")
+	default:
+		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"session": out.Session.ID, "prompt": "console:" + turn, "opened": out.Opened})
+	}
+}
+
+func (rt *runtime) handleSessionStop(w http.ResponseWriter, r *http.Request) {
+	if err := httpx.CheckSameOrigin(r); err != nil {
+		apiError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	p, s, ok := rt.session(w, r)
+	if !ok {
+		return
+	}
+	if p.ID != s.Opener.ID && (s.Turn == nil || s.Turn.Speaker.ID != p.ID) {
+		apiError(w, http.StatusForbidden, "only the person who asked can stop this")
+		return
+	}
+	stopping, err := rt.ctrl.Stop(r.Context(), s.ID)
+	if err != nil {
+		apiError(w, http.StatusBadGateway, "could not stop the session")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"stopping": stopping})
+}
+
+func (rt *runtime) handleConfirmations(w http.ResponseWriter, r *http.Request) {
+	_, s, ok := rt.session(w, r)
+	if !ok {
+		return
+	}
+	pending, err := rt.ctrl.Pending(r.Context(), s.ID)
+	if err != nil {
+		apiError(w, http.StatusBadGateway, "could not read the session's confirmations")
+		return
+	}
+	if pending == nil {
+		pending = []sessions.Confirmation{}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"confirmations": pending})
+}
+
+func (rt *runtime) handleConfirmation(w http.ResponseWriter, r *http.Request) {
+	p, ok := rt.writer(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Approve bool `json:"approve"`
+	}
+	if !readJSON(w, r, 1024, &in) {
+		return
+	}
+	q, err := rt.ctrl.Answer(r.Context(), r.PathValue("id"), r.PathValue("confirmation"), p, in.Approve)
+	switch {
+	case errors.Is(err, sessions.ErrNotFound):
+		apiError(w, http.StatusNotFound, "no such confirmation")
+	case errors.Is(err, sessions.ErrNotYours):
+		apiError(w, http.StatusForbidden, "only the person who asked may answer")
+	case err != nil:
+		apiError(w, http.StatusBadGateway, "could not record the answer")
+	default:
+		httpx.WriteJSON(w, http.StatusOK, q)
+	}
+}
+
+func (rt *runtime) handleInstructions(w http.ResponseWriter, _ *http.Request) {
+	type block struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}
+	out := struct {
+		Blocks []block           `json:"blocks"`
+		Output map[string]string `json:"output"`
+	}{Output: map[string]string{}}
+	for _, b := range instructions.Blocks() {
+		out.Blocks = append(out.Blocks, block{ID: b.ID, Title: b.Title, Body: b.Body})
+	}
+	for _, dest := range []origin.Source{origin.Slack, origin.Chat, origin.Workflow, origin.Dashboard, origin.Project} {
+		out.Output[string(dest)] = instructions.Output(dest)
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (rt *runtime) admin(w http.ResponseWriter, r *http.Request) (access.Principal, bool) {
+	p, ok := rt.caller(w, r)
+	if ok && !rt.access.HasRole(r.Context(), p, access.RoleAccessAdmin) {
+		apiError(w, http.StatusForbidden, "access admins only")
+		return p, false
+	}
+	return p, ok
+}
+
+func (rt *runtime) handlePolicy(w http.ResponseWriter, r *http.Request) {
+	if _, ok := rt.admin(w, r); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, rt.access.Policy())
+	}
+}
+
+func (rt *runtime) handleSetPolicy(w http.ResponseWriter, r *http.Request) {
+	if err := httpx.CheckSameOrigin(r); err != nil {
+		apiError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	p, ok := rt.admin(w, r)
+	if !ok {
+		return
+	}
+	var next access.Policy
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPolicyBytes))
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.DisallowUnknownFields()
+	if err != nil || dec.Decode(&next) != nil {
+		apiError(w, http.StatusBadRequest, "the policy is not valid JSON, or names a field that does not exist")
+		return
+	}
+	saved, err := rt.access.SetPolicy(r.Context(), next, p)
+	switch {
+	case errors.Is(err, access.ErrConflict):
+		apiError(w, http.StatusConflict, "the policy changed since you loaded it; reload and apply your edit again")
+	case errors.Is(err, access.ErrInvalid):
+		apiError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, access.ErrForbidden):
+		apiError(w, http.StatusForbidden, "access admins only")
+	case err != nil:
+		log.Printf("[api] policy save by %s: %v", p.ID, err)
+		apiError(w, http.StatusBadGateway, "could not save the policy")
+	default:
+		httpx.WriteJSON(w, http.StatusOK, saved)
+	}
+}
+
+func (rt *runtime) handleAudit(w http.ResponseWriter, r *http.Request) {
+	if _, ok := rt.admin(w, r); !ok {
+		return
+	}
+	day := r.URL.Query().Get("day")
+	if day == "" {
+		day = time.Now().UTC().Format(time.DateOnly)
+	}
+	list, err := rt.audit.Read(r.Context(), day, auditPageSize)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, "could not read the audit log for that day")
+		return
+	}
+	if list == nil {
+		list = []access.Entry{}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"day": day, "entries": list})
+}

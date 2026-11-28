@@ -2,7 +2,7 @@
 //
 // An unrecovered panic outside an HTTP handler kills the whole process (Go exit
 // status 2). net/http recovers panics in handlers, but this app does its real
-// work elsewhere — Slack commands, workflow ticks and dashboard refreshes all
+// work elsewhere — Slack events, workflow ticks and dashboard refreshes all
 // run on bare goroutines — so one bad tool argument can restart the pod.
 //
 // Granularity matters: guarding a dispatch goroutine at its boundary is right,

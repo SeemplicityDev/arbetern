@@ -1,6 +1,5 @@
 // Package gitopssync wires the workflows registry into the shared
-// internal/gitopssync reconcile loop. The descriptor layout in the remote
-// repo is `<basePath>/<agent>/<id>.json` with the same fields as a
+// internal/gitopssync reconcile loop. A descriptor has the same fields as a
 // workflow registry entry; runtime fields are ignored on read.
 package gitopssync
 
@@ -40,18 +39,20 @@ func (b *backend) ListManaged() []core.ManagedItem {
 	managed := b.reg.ListBySource(SourceMarker)
 	out := make([]core.ManagedItem, 0, len(managed))
 	for _, w := range managed {
-		out = append(out, core.ManagedItem{Agent: w.Agent, ID: w.ID, Name: w.Name})
+		_, from, _ := strings.Cut(w.SourceRef, ":")
+		out = append(out, core.ManagedItem{Label: w.Label, ID: w.ID, Name: w.Name, Path: from})
 	}
 	return out
 }
 
-func (b *backend) Delete(agent, id string) error { return b.reg.Delete(agent, id) }
+func (b *backend) Delete(label, id string) error { return b.reg.Delete(label, id) }
 
 // fileSpec is the declarative on-disk shape. Runtime fields on
 // workflows.Workflow are absent so contributors can paste registry
 // exports unchanged.
 type fileSpec struct {
 	ID          string `json:"id"`
+	Label       string `json:"label"`
 	Agent       string `json:"agent"`
 	Name        string `json:"name"`
 	ShortName   string `json:"short_name"`
@@ -64,23 +65,23 @@ type fileSpec struct {
 	Tasks      []workflows.Task  `json:"tasks"`
 	Model      string            `json:"model"`
 	Trigger    workflows.Trigger `json:"trigger"`
+	RunAs      string            `json:"run_as"`
+	Skills     []string          `json:"skills"`
 	CreatedBy  string            `json:"created_by"`
 	Enabled    *bool             `json:"enabled"`
 }
 
-func (b *backend) Parse(ctx context.Context, dirAgent, repoPath string, body []byte, fetch core.FetchFunc) (string, string, core.UpsertFunc, error) {
+func (b *backend) Parse(ctx context.Context, dirLabel, repoPath string, body []byte, fetch core.FetchFunc) (string, string, core.UpsertFunc, error) {
 	var spec fileSpec
 	if err := json.Unmarshal(body, &spec); err != nil {
 		return "", "", nil, fmt.Errorf("parse: %w", err)
 	}
-	if spec.Agent != "" && spec.Agent != dirAgent {
-		// Directory name is authoritative.
-		spec.Agent = dirAgent
-	} else {
-		spec.Agent = dirAgent
-	}
 	if strings.TrimSpace(spec.ID) == "" {
 		return "", "", nil, nil
+	}
+	label, err := core.ResolveLabel(dirLabel, spec.Label, spec.Agent, spec.RunAs)
+	if err != nil {
+		return "", spec.ID, nil, err
 	}
 	if pp := strings.TrimSpace(spec.PromptPath); pp != "" {
 		if strings.TrimSpace(spec.Prompt) != "" {
@@ -88,11 +89,11 @@ func (b *backend) Parse(ctx context.Context, dirAgent, repoPath string, body []b
 		}
 		content, err := fetch(ctx, pp)
 		if err != nil {
-			return "", "", nil, fmt.Errorf("resolve prompt_path %q: %w", pp, err)
+			return "", spec.ID, nil, fmt.Errorf("resolve prompt_path %q: %w", pp, err)
 		}
 		spec.Prompt = content
 	}
-	upsert := func(ctx context.Context, sourceRef string) (bool, error) {
+	upsert := func(ctx context.Context, sourceRef string) (bool, string, error) {
 		// Preserve a UI-driven pause across reconciles: when the descriptor
 		// doesn't pin `enabled` explicitly, fall back to the current registry
 		// state (default true for first-time creates) instead of forcing
@@ -100,12 +101,12 @@ func (b *backend) Parse(ctx context.Context, dirAgent, repoPath string, body []b
 		effective := true
 		if spec.Enabled != nil {
 			effective = *spec.Enabled
-		} else if existing, ok := b.reg.Get(spec.Agent, spec.ID); ok {
+		} else if existing, ok := b.reg.Get(label, spec.ID); ok {
 			effective = existing.Enabled
 		}
-		_, changed, err := b.reg.Upsert(ctx, workflows.UpsertSpec{
+		w, changed, err := b.reg.Upsert(ctx, workflows.UpsertSpec{
 			ID:          spec.ID,
-			Agent:       spec.Agent,
+			Label:       label,
 			Name:        spec.Name,
 			ShortName:   spec.ShortName,
 			Description: spec.Description,
@@ -114,12 +115,21 @@ func (b *backend) Parse(ctx context.Context, dirAgent, repoPath string, body []b
 			Tasks:       spec.Tasks,
 			Model:       spec.Model,
 			Trigger:     spec.Trigger,
+			RunAs:       spec.RunAs,
+			Skills:      spec.Skills,
 			CreatedBy:   spec.CreatedBy,
 			Enabled:     effective,
 			Source:      SourceMarker,
 			SourceRef:   sourceRef,
 		})
-		return changed, err
+		if err != nil {
+			return false, "", err
+		}
+		warning := ""
+		if cerr := b.reg.CheckService(w.ServiceName()); cerr != nil {
+			warning = cerr.Error()
+		}
+		return changed, warning, nil
 	}
-	return spec.ID, spec.Name, upsert, nil
+	return label, spec.ID, upsert, nil
 }

@@ -2,7 +2,7 @@
 // signed in us-east-1), S3 is genuinely regional: every object must be
 // addressed through a client signed for the bucket's own region, or S3
 // answers with a 301 PermanentRedirect. To keep the tool surface
-// zero-config — the agent only ever names a bucket and key — the bucket's
+// zero-config — a caller only ever names a bucket and key — the bucket's
 // region is auto-detected once (via HeadBucket) and cached, and one S3
 // client is built per region on demand. Credentials come from the same
 // default SDK chain as the rest of the aws package (env / profile / IRSA).
@@ -220,6 +220,9 @@ func (c *Client) S3ListObjects(ctx context.Context, bucket, prefix string, maxKe
 // s3ClientForBucket returns an S3 client signed for bucket's region (and the
 // region itself), detecting and caching the region on first use.
 func (c *Client) s3ClientForBucket(ctx context.Context, bucket string) (*s3.Client, string, error) {
+	if err := c.refused(bucket); err != nil {
+		return nil, "", err
+	}
 	c.s3mu.Lock()
 	defer c.s3mu.Unlock()
 	region, err := c.bucketRegionLocked(ctx, bucket)

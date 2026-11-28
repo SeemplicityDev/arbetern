@@ -56,7 +56,7 @@ type Summary struct {
 	// retained month with activity in the window, which is exact for the
 	// common full-window cases and generous for a sub-month one.
 	Turns     TurnRow    `json:"turns"`
-	ByAgent   []TurnRow  `json:"by_agent"`
+	ByLabel   []TurnRow  `json:"by_agent"`
 	BySource  []TurnRow  `json:"by_source"`
 	ByModel   []TurnRow  `json:"by_model"`
 	ByOutcome []CountRow `json:"by_outcome"`
@@ -77,7 +77,7 @@ type Summary struct {
 func (s *Store) Summarize(days int) Summary {
 	// Taken before the lock: reading the memory stats stops the world briefly.
 	rt := snapshotRuntime(s.startAt)
-	// The two hooks reach into the queue and the LLM client, which hold locks
+	// The two hooks reach into the queue and the breakers, which hold locks
 	// of their own. Calling them while this store is locked would tie three
 	// lock orders together for no reason, so they are resolved here and
 	// invoked once the aggregation has let go.
@@ -109,7 +109,7 @@ func (s *Store) aggregate(days int, rt Runtime) Summary {
 	}
 
 	total := &TurnStat{}
-	agents := map[string]*TurnStat{}
+	labels := map[string]*TurnStat{}
 	sources := map[string]*TurnStat{}
 	models := map[string]*TurnStat{}
 	calls := map[string]*CallStat{}
@@ -125,7 +125,7 @@ func (s *Store) aggregate(days int, rt Runtime) Summary {
 			total.merge(t)
 			turnBucket(daily, d).merge(t)
 		}
-		mergeTurns(agents, m.Agents)
+		mergeTurns(labels, m.Labels)
 		mergeTurns(sources, m.Sources)
 		mergeTurns(models, m.Models)
 		for k, c := range m.Calls {
@@ -148,7 +148,7 @@ func (s *Store) aggregate(days int, rt Runtime) Summary {
 	sort.Strings(out.Months)
 
 	out.Turns = turnRow("all", total, true)
-	out.ByAgent = turnRows(agents)
+	out.ByLabel = turnRows(labels)
 	out.BySource = turnRows(sources)
 	out.ByModel = turnRows(models)
 	out.ByOutcome = outcomeRows(total)

@@ -1,0 +1,135 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "planner.fullname" . }}
+  labels:
+    {{- include "planner.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  # Two copies of the model never have to fit the node at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "planner.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "planner.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "planner.fullname" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: planner
+          image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Docker Hub ships the model as a ModelPack artifact, which llama-server
+          # cannot pull itself, so the weights layer is fetched by digest first.
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              f="/models/${MODEL_DIGEST#sha256:}.gguf"
+              if [ ! -s "$f" ]; then
+                echo "fetching $MODEL_REPOSITORY@$MODEL_DIGEST from Docker Hub"
+                token=$(curl -fsS --retry 3 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$MODEL_REPOSITORY:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+                [ -n "$token" ] || { echo "no pull token from auth.docker.io" >&2; exit 1; }
+                rm -f "$f.part"
+                curl -fsSL --retry 5 -H "Authorization: Bearer $token" -o "$f.part" "https://registry-1.docker.io/v2/$MODEL_REPOSITORY/blobs/$MODEL_DIGEST"
+                echo "${MODEL_DIGEST#sha256:}  $f.part" | sha256sum -c - || { rm -f "$f.part"; exit 1; }
+                mv "$f.part" "$f"
+              fi
+              exec /app/llama-server --model "$f" "$@"
+            - llama-server
+          args:
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - {{ .Values.port | quote }}
+            - "--alias"
+            - {{ .Values.model.alias | quote }}
+            - "--ctx-size"
+            - {{ .Values.contextSize | quote }}
+            - "--parallel"
+            - {{ .Values.parallel | quote }}
+            - "--threads"
+            - {{ .Values.threads | quote }}
+            - "--reasoning"
+            - "off"
+            - "--no-webui"
+            - "--metrics"
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: LLAMA_CACHE
+              value: /models
+            - name: MODEL_REPOSITORY
+              value: {{ .Values.model.repository | quote }}
+            - name: MODEL_DIGEST
+              value: {{ .Values.model.digest | quote }}
+            {{- range $key, $value := .Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+          {{- with .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: models
+              mountPath: /models
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: models
+          emptyDir:
+            sizeLimit: {{ .Values.model.cacheSize }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

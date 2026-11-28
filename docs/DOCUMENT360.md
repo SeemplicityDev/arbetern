@@ -1,7 +1,7 @@
 # Document360 Integration
 
-Arbetern integrates with **Document360** so the **pulse** (customer-success)
-agent can answer questions from the knowledge base directly in Slack: search
+arbetern integrates with **Document360** so sessions can answer questions from
+the knowledge base: search
 published articles, browse the category tree, list articles and read an
 article's content. It uses the Document360 **v3 customer API**.
 
@@ -9,13 +9,12 @@ The integration is **read-only**. The connector only ever issues `GET`
 requests; nothing creates, edits, publishes or deletes content, and there is no
 tool that could.
 
-> **Scope: this integration is restricted to the `pulse` agent.**
-> The Document360 tools are advertised exclusively to pulse and the dispatch
-> layer rejects the call from any other agent, even if its model fabricates a
-> tool name. The allowlist lives in one place — `restrictedIntegrations` in
-> [`commands/helpers.go`](../commands/helpers.go) (`"document360": {"pulse"}`).
-> To expose Document360 to additional agents, add their IDs there; both tool
-> registration and dispatch read the same map.
+## Access
+
+The integration id is `document360`. Every tool is a read: a person reaches
+them when the access policy lists them under `integrations.document360.read`,
+and a service principal when `document360` is in its `read` list. See
+[ACCESS.md](ACCESS.md).
 
 ## Tools
 
@@ -70,7 +69,7 @@ been accepted.
 1. In Document360 go to **Settings → Knowledge base portal → API keys** and
    click **Create API key**.
 2. Give it a **read-only content role** and scope its content access to the
-   workspaces (and, if you like, languages or categories) the agent may read. A
+   workspaces (and, if you like, languages or categories) arbetern may read. A
    key cannot exceed the creator's own access.
 3. Copy the secret once it is shown — it cannot be recovered later — and set it
    as `DOCUMENT360_API_KEY`.
@@ -95,15 +94,6 @@ secretValues:
 
 The chart wires them into the matching environment variables on the app
 container only when `document360-api-key` is present.
-
-Because the tools are gated to `pulse` in code, prefer mounting the key under
-`customCredentials.pulse` so the secret never reaches other agents' pods:
-
-```yaml
-customCredentials:
-  pulse:
-    document360-api-key: "d360_sk_…"
-```
 
 ## Reliability and cost
 
@@ -136,9 +126,9 @@ customCredentials:
 - The API host is chosen from a fixed region allowlist — the key is never sent
   to a configurable host.
 - The key is supplied via an environment variable (a Kubernetes Secret in the
-  Helm chart) and is never logged. Search terms are redacted from tool-call
-  logs and never appear in request logging.
+  Helm chart) and is never logged. Search terms never appear in the pod log,
+  and the audit log records them as a length only.
 - Error text shown to the model is sanitized (no request internals); the API's
   own message and request ID go to the pod log only.
-- Access is restricted to the `pulse` agent via the central allowlist; the
-  dispatch layer refuses the tools for any other agent.
+- Who may use the tools is decided by the access policy, per person; the
+  gateway refuses a call the policy does not allow.

@@ -1,6 +1,10 @@
 # Chorus / ZoomInfo Integration
 
-Arbetern integrates with the Chorus (ZoomInfo) API to bring call intelligence, conversation analytics, and deal momentum data directly into Slack via the **Pulse** agent.
+arbetern reads call intelligence, conversation analytics and deal data from the Chorus (ZoomInfo) API.
+
+## Access
+
+The integration id is `chorus`. A person reaches the read tools when the access policy lists them under `integrations.chorus.read`, and `chorus_create_sales_qualification` and `chorus_writeback_crm` when it lists them under `integrations.chorus.write`; a service principal needs `chorus` in its own `read` or `write` list. See [ACCESS.md](ACCESS.md).
 
 ## Required Credentials
 
@@ -44,7 +48,7 @@ go run .
 
 ## API Endpoints Used
 
-Arbetern uses two Chorus API versions:
+arbetern uses two Chorus API versions:
 
 **v3** — primary, used for listing/searching conversations (engagements):
 
@@ -65,7 +69,7 @@ Arbetern uses two Chorus API versions:
 
 ## Available Tools
 
-Once configured, the Pulse agent exposes the following Chorus tools:
+Once configured, sessions are offered these tools, each only to a person the policy allows:
 
 | Tool | Description |
 |---|---|
@@ -75,31 +79,27 @@ Once configured, the Pulse agent exposes the following Chorus tools:
 | **chorus_get_sales_qualification** | Retrieve a previously extracted Sales Qualification analysis by recording ID |
 | **chorus_writeback_crm** | Write qualification-derived field updates back to CRM (e.g. Salesforce Opportunity) |
 
-## Example Slack Commands
+## Example Requests
 
 ```
-/pulse show me meetings from last week
-/pulse what conversations happened with Acme in the last month
-/pulse get conversation details for ID abc123
-/pulse give me all deals from the last 30 days
-/pulse which deals are closing this quarter
-/pulse summarize call activity for the Acme account
-/pulse show me calls with john@acme.com
-/pulse run MEDDIC analysis on recording abc123
-/pulse get the sales qualification for my last call with Acme
-/pulse write back MEDDIC fields to the Salesforce opportunity
+@Arbetern show me meetings from last week
+@Arbetern what conversations happened with Acme in the last month
+@Arbetern which deals are closing this quarter
+@Arbetern show me calls with john@example.com
+@Arbetern run MEDDIC analysis on recording abc123
+@Arbetern write back MEDDIC fields to the Salesforce opportunity
 ```
 
-> When users ask about "deals", Pulse lists Chorus conversations and extracts embedded deal/opportunity data from engagements that have linked CRM deals.
+> A question about "deals" is answered from Chorus conversations: deal and opportunity data is read from the engagements that have linked CRM deals.
 
 ## Combining with Salesforce
 
-Chorus works best alongside Salesforce. When both integrations are configured, Pulse can cross-reference data:
+Chorus works best alongside Salesforce. A person who holds both `chorus` and `salesforce` in the policy can ask questions that cross them:
 
 ```
-/pulse give me all deals closing this month with their call activity
-/pulse which renewals have no recent meetings
-/pulse prepare a QBR summary for the Acme account with call insights and pipeline data
+@Arbetern give me all deals closing this month with their call activity
+@Arbetern which renewals have no recent meetings
+@Arbetern prepare a QBR summary for the Acme account with call insights and pipeline data
 ```
 
-The LLM uses `chorus_list_conversations` to find calls with embedded deal data, then `salesforce_query` for CRM opportunity details, and presents a unified view.
+The session uses `chorus_list_conversations` to find calls with embedded deal data, then `salesforce_query` for the CRM opportunity details.

@@ -132,3 +132,34 @@ func Statements(sql string) [][]string {
 	flushStmt()
 	return stmts
 }
+
+var generic = Rules{
+	Lead: map[string]bool{
+		"SELECT": true, "WITH": true, "SHOW": true, "DESCRIBE": true, "DESC": true, "EXPLAIN": true, "VALUES": true,
+	},
+	Mutating: map[string]bool{
+		"INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true, "UPSERT": true, "REPLACE": true, "INTO": true,
+		"ALTER": true, "CREATE": true, "DROP": true, "TRUNCATE": true, "RENAME": true, "GRANT": true, "REVOKE": true,
+		"CALL": true, "EXEC": true, "EXECUTE": true, "DO": true, "COPY": true, "LOAD": true, "SET": true, "LOCK": true,
+		"VACUUM": true, "REINDEX": true, "REFRESH": true, "ANALYZE": true,
+	},
+	AllowedDesc:   "SELECT / WITH / SHOW / DESCRIBE / EXPLAIN",
+	ForbiddenDesc: "INSERT / UPDATE / DELETE / ALTER / CREATE / DROP / SET",
+}
+
+// ValidateSQL rejects SQL of an unnamed dialect unless it is one clearly read-only statement.
+func ValidateSQL(sql string) error {
+	if err := generic.Validate(sql); err != nil {
+		return err
+	}
+	n := 0
+	for _, toks := range Statements(sql) {
+		if len(toks) > 0 {
+			n++
+		}
+	}
+	if n > 1 {
+		return fmt.Errorf("send one statement, not %d", n)
+	}
+	return nil
+}

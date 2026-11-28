@@ -16,20 +16,15 @@ const (
 var (
 	prMarkerRe       = regexp.MustCompile(`<!-- arbetern((?: [a-z]+=[^\s>]+)*) -->`)
 	requesterRe      = regexp.MustCompile(`(?:Automated|requested) via [A-Za-z][A-Za-z ]{0,40}? by (.+?)[._]*(?:\r?\n|$)`)
-	workflowPhraseRe = regexp.MustCompile(`via the "([^"\n]{1,200})" workflow`)
+	itemPhraseRe     = regexp.MustCompile(`via the "([^"\n]{1,200})" (?:workflow|dashboard)`)
 	slackMentionRe   = regexp.MustCompile(`\s*\(?<@([A-Z0-9]+)(?:\|[^>]*)?>\)?`)
 	workflowNameRepl = strings.NewReplacer(`"`, "'", "\n", " ", "\r", " ")
 )
 
-// entryPhrases names the entry paths a person asks through; any other source reads as Slack.
-var entryPhrases = map[origin.Source]string{
-	origin.Chat:      "the web chat",
-	origin.Dashboard: "a dashboard render",
-}
-
-// Attribution says what is behind a pull request arbetern opened: the agent, the entry path, and the person, workflow or project it acted for.
+// Attribution says what is behind a pull request arbetern opened: the entry path, and the person, workflow or project it acted for.
 type Attribution struct {
-	Agent        string
+	// Label is the label a workflow is filed under; the marker spells it "agent".
+	Label        string
 	Source       origin.Source
 	UserID       string // Slack member id of the person who asked
 	UserName     string
@@ -44,7 +39,7 @@ func (a Attribution) Marker() string {
 	var b strings.Builder
 	b.WriteString(prMarkerPrefix)
 	for _, kv := range [][2]string{
-		{"agent", a.Agent}, {"source", string(a.Source)}, {"user", a.UserID},
+		{"agent", a.Label}, {"source", string(a.Source)}, {"user", a.UserID},
 		{"workflow", markerValue(a.WorkflowID)}, {"project", markerValue(a.ProjectID)}, {"task", markerValue(a.TaskID)},
 	} {
 		if v := strings.TrimSpace(kv[1]); v != "" {
@@ -57,18 +52,24 @@ func (a Attribution) Marker() string {
 
 // Phrase names the entry path and who asked, as it reads after "via" in the visible attribution: a workflow is named itself, never its owner.
 func (a Attribution) Phrase() string {
-	if a.Source == origin.Workflow {
-		name := strings.TrimSpace(workflowNameRepl.Replace(a.WorkflowName))
-		if name == "" {
-			return "a workflow"
-		}
-		return `the "` + name + `" workflow`
+	kind := ""
+	switch a.Source {
+	case origin.Workflow:
+		kind = "workflow"
+	case origin.Dashboard:
+		kind = "dashboard"
+	case origin.Project:
+		return "a project"
+	case origin.Chat:
+		return "the console by " + a.requester()
+	default:
+		return "Slack by " + a.requester()
 	}
-	entry, ok := entryPhrases[a.Source]
-	if !ok {
-		entry = "Slack"
+	name := strings.TrimSpace(workflowNameRepl.Replace(a.WorkflowName))
+	if name == "" {
+		return "a " + kind
 	}
-	return entry + " by " + a.requester()
+	return `the "` + name + `" ` + kind
 }
 
 // GitHub does not render <@U…>, so the name leads and the mention stays as the key back to the Slack profile.
@@ -89,7 +90,7 @@ func (a Attribution) requester() string {
 func ParseAttribution(body string) Attribution {
 	attrs := markerAttrs(body)
 	a := Attribution{
-		Agent:      attrs["agent"],
+		Label:      attrs["agent"],
 		Source:     origin.Source(attrs["source"]),
 		WorkflowID: attrs["workflow"],
 		ProjectID:  attrs["project"],
@@ -97,8 +98,8 @@ func ParseAttribution(body string) Attribution {
 	}
 	switch a.Source {
 	case origin.Project:
-	case origin.Workflow:
-		if m := workflowPhraseRe.FindStringSubmatch(body); m != nil {
+	case origin.Workflow, origin.Dashboard:
+		if m := itemPhraseRe.FindStringSubmatch(body); m != nil {
 			a.WorkflowName = strings.TrimSpace(m[1])
 		}
 	default:
@@ -149,12 +150,13 @@ func IsAutomatedPRBody(body string) bool {
 type OriginKind string
 
 const (
-	OriginUser     OriginKind = "user"
-	OriginWorkflow OriginKind = "workflow"
-	OriginProject  OriginKind = "project"
+	OriginUser      OriginKind = "user"
+	OriginWorkflow  OriginKind = "workflow"
+	OriginDashboard OriginKind = "dashboard"
+	OriginProject   OriginKind = "project"
 )
 
-// Origin is the person, workflow or project a pull request was opened for; Name is filled where the body carries it.
+// Origin is the person, workflow, dashboard or project a pull request was opened for; Name is filled where the body carries it.
 type Origin struct {
 	Kind OriginKind `json:"kind"`
 	ID   string     `json:"id,omitempty"`
@@ -168,6 +170,8 @@ func (a Attribution) Origin() *Origin {
 		return &Origin{Kind: OriginProject, ID: a.ProjectID}
 	case a.Source == origin.Workflow:
 		return &Origin{Kind: OriginWorkflow, ID: a.WorkflowID, Name: a.WorkflowName}
+	case a.Source == origin.Dashboard:
+		return &Origin{Kind: OriginDashboard, ID: a.WorkflowID, Name: a.WorkflowName}
 	case a.UserID != "" || a.UserName != "":
 		return &Origin{Kind: OriginUser, ID: a.UserID, Name: a.UserName}
 	}

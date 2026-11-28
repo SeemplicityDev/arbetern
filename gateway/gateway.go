@@ -1,0 +1,292 @@
+// Package gateway is the only door a session pod has into arbetern: its prompts and events, the model, git and the tools.
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/justmike1/arbetern/billing"
+	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/metrics"
+	"github.com/justmike1/arbetern/sessions"
+)
+
+const (
+	requestTimeout     = 45 * time.Second
+	transferTimeout    = 30 * time.Minute
+	pollGrace          = 15 * time.Second
+	toolGrace          = 16 * time.Minute
+	defaultConfirmWait = 10 * time.Minute
+	maxTokenLength     = 256
+	maxBodyBytes       = 2 << 20
+	defaultModelURL    = "https://api.anthropic.com"
+	defaultGitURL      = "https://github.com"
+)
+
+var browserHeaders = []string{"Origin", "Sec-Fetch-Site", "Cookie"}
+
+// Options configures the gateway.
+type Options struct {
+	Controller *sessions.Controller
+	Toolbox    sessions.Toolbox
+	Access     sessions.Authorizer
+	Audit      sessions.Auditor
+	Usage      func(billing.Event)
+	// Turns and Calls feed the performance series each finished turn and each messages round-trip to the model API; nil records none.
+	Turns            func(metrics.Turn)
+	Calls            func(metrics.Call)
+	APIKey           string
+	ModelURL, GitURL string
+	GitToken         func(context.Context) (string, error)
+	// GitAuthor is the commit identity sessions are told to use; nil leaves it to the pod.
+	GitAuthor        func(context.Context) (name, email string, err error)
+	Models           []string
+	MaxSessionTokens int64
+	ConfirmWait      time.Duration
+	Instructions     string
+}
+
+type gateway struct {
+	o       Options
+	c       *sessions.Controller
+	models  *httputil.ReverseProxy
+	git     *httputil.ReverseProxy
+	gitUp   *url.URL
+	gitRefs *http.Client
+	limits  *limiter
+	bodies  *reservoir
+}
+
+type caller struct {
+	s     *sessions.Session
+	model string
+}
+
+type callerKey struct{}
+
+func callerFrom(req *http.Request) *caller {
+	c, _ := req.Context().Value(callerKey{}).(*caller)
+	return c
+}
+
+// New returns the API session pods call; every route authenticates with the session's token.
+func New(o Options) http.Handler {
+	if o.Controller == nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		})
+	}
+	if o.ConfirmWait <= 0 {
+		o.ConfirmWait = defaultConfirmWait
+	}
+	g := &gateway{o: o, c: o.Controller, limits: newLimiter(), bodies: newReservoir(maxBufferedBodies)}
+	if o.APIKey != "" {
+		if u := upstream(o.ModelURL, defaultModelURL); u != nil {
+			g.models = g.newModelProxy(u)
+		}
+	}
+	if o.GitToken != nil {
+		if u := upstream(o.GitURL, defaultGitURL); u != nil {
+			auth := gitAuth{token: o.GitToken, next: upstreamTransport()}
+			g.git, g.gitUp = newGitProxy(u, auth), u
+			g.gitRefs = &http.Client{Transport: auth, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+sessions.PathCheckIn, g.handleCheckIn)
+	mux.HandleFunc("POST "+sessions.PathPoll, g.handlePoll)
+	mux.HandleFunc("POST "+sessions.PathEvents, g.handleEvents)
+	mux.HandleFunc("POST "+sessions.PathEnded, g.handleEnded)
+	mux.HandleFunc("POST "+sessions.PathMCP, g.handleMCP)
+	mux.HandleFunc("GET "+sessions.PathMCP, mcpOnlyPost)
+	mux.HandleFunc("DELETE "+sessions.PathMCP, mcpOnlyPost)
+	mux.HandleFunc("POST "+sessions.PathModel+"/v1/messages", g.handleModel)
+	mux.HandleFunc("POST "+sessions.PathModel+"/v1/messages/count_tokens", g.handleModel)
+	mux.HandleFunc("GET "+sessions.PathModel+"/v1/models", g.handleModel)
+	mux.HandleFunc("GET "+sessions.PathModel+"/v1/models/{model}", g.handleModel)
+	mux.HandleFunc("GET "+sessions.PathGit+"/{owner}/{repo}/info/refs", g.handleGit)
+	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-upload-pack", g.handleGit)
+	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-receive-pack", g.handleGit)
+	return g.authenticate(mux)
+}
+
+func upstream(raw, fallback string) *url.URL {
+	if strings.TrimSpace(raw) == "" {
+		raw = fallback
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		log.Printf("[gateway] an upstream URL is not an http(s) URL, so its proxy is off")
+		return nil
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host, Path: strings.TrimSuffix(u.Path, "/")}
+}
+
+func mcpOnlyPost(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", http.MethodPost)
+	writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	httpx.WriteJSON(w, status, map[string]string{"error": msg})
+}
+
+func bearer(h http.Header) (string, bool) {
+	vals := h.Values("Authorization")
+	if len(vals) != 1 {
+		return "", false
+	}
+	scheme, token, ok := strings.Cut(strings.TrimSpace(vals[0]), " ")
+	token = strings.TrimSpace(token)
+	return token, ok && strings.EqualFold(scheme, "Bearer") && token != ""
+}
+
+func apiKey(h http.Header) (string, bool) {
+	vals := h.Values("X-Api-Key")
+	if len(vals) != 1 {
+		return "", false
+	}
+	token := strings.TrimSpace(vals[0])
+	return token, token != ""
+}
+
+func sessionToken(h http.Header) (string, bool) {
+	a, hasA := bearer(h)
+	b, hasB := apiKey(h)
+	switch {
+	case hasA && hasB && a != b:
+		return "", false
+	case hasA:
+		return a, len(a) <= maxTokenLength
+	case hasB:
+		return b, len(b) <= maxTokenLength
+	}
+	return "", false
+}
+
+func proxied(path string) bool {
+	return strings.HasPrefix(path, sessions.PathModel+"/") || strings.HasPrefix(path, sessions.PathGit+"/")
+}
+
+// deadline replaces the listener's short timeouts with the one the route needs; only short calls outlive a client that left.
+func (g *gateway) deadline(w http.ResponseWriter, req *http.Request) (context.Context, context.CancelFunc) {
+	var d time.Duration
+	switch path := req.URL.Path; {
+	case path == sessions.PathPoll:
+		d = g.c.Config().PollWait + pollGrace
+	case path == sessions.PathMCP:
+		d = g.o.ConfirmWait + toolGrace
+	case proxied(path):
+		d = transferTimeout
+	default:
+		return context.WithTimeout(context.WithoutCancel(req.Context()), requestTimeout)
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(d))
+	_ = rc.SetWriteDeadline(time.Now().Add(d))
+	return context.WithTimeout(req.Context(), d)
+}
+
+func (g *gateway) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		for _, h := range browserHeaders {
+			if _, browser := req.Header[h]; browser {
+				writeError(w, http.StatusForbidden, "forbidden")
+				return
+			}
+		}
+		token, ok := sessionToken(req.Header)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if len(req.Header.Values("Upgrade")) > 0 {
+			writeError(w, http.StatusBadRequest, "protocol upgrades are not supported")
+			return
+		}
+		// Taken before the bucket is read, so a flood costs a map lookup a request; keyed by the whole token, so one
+		// session cannot use up another's.
+		leave, ok := g.limits.enter(sessions.HashToken(token), classOf(req.URL.Path))
+		if !ok {
+			w.Header().Set("Retry-After", "2")
+			writeError(w, http.StatusTooManyRequests, "too many requests of this kind are open for this session")
+			return
+		}
+		defer leave()
+		ctx, cancel := g.deadline(w, req)
+		defer cancel()
+		c, status := g.resolve(ctx, token)
+		if c == nil {
+			msg := "unauthorized"
+			if status != http.StatusUnauthorized {
+				msg = "temporarily unavailable"
+			}
+			writeError(w, status, msg)
+			return
+		}
+		next.ServeHTTP(w, req.WithContext(context.WithValue(ctx, callerKey{}, c)))
+	})
+}
+
+func (g *gateway) resolve(ctx context.Context, token string) (*caller, int) {
+	s, err := g.c.Authenticate(ctx, token)
+	switch {
+	case errors.Is(err, sessions.ErrToken):
+		return nil, http.StatusUnauthorized
+	case err != nil:
+		log.Printf("[gateway] authenticating a session: %v", err)
+		return nil, http.StatusServiceUnavailable
+	}
+	return &caller{s: s}, http.StatusOK
+}
+
+func readBody(w http.ResponseWriter, req *http.Request, limit int64) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, limit))
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return nil, false
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "could not read the request body")
+		return nil, false
+	}
+	return body, true
+}
+
+func decode(w http.ResponseWriter, req *http.Request, v any) bool {
+	body, ok := readBody(w, req, maxBodyBytes)
+	if !ok {
+		return false
+	}
+	if len(bytes.TrimSpace(body)) > 0 && json.Unmarshal(body, v) != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func clean(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || r == unicode.ReplacementChar {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		return string(r[:max])
+	}
+	return s
+}

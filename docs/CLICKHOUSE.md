@@ -1,6 +1,6 @@
 # ClickHouse Cloud Integration
 
-Arbetern integrates with **ClickHouse** so the **ovad** and **hermes** agents can:
+arbetern integrates with **ClickHouse** so sessions can:
 
 - pull an organization's **usage-cost report** from the **ClickHouse Cloud API**
   — a per-day, per-entity breakdown of spend in **ClickHouse Credits (CHC)**
@@ -10,14 +10,13 @@ Arbetern integrates with **ClickHouse** so the **ovad** and **hermes** agents ca
 
 The two surfaces are configured independently — enable either or both.
 
-> **Scope: this integration is restricted to the `ovad` and `hermes` agents.**
-> Its tools are advertised exclusively to those two and the dispatch layer
-> rejects the call from any other agent, even if its model fabricates the tool
-> name. The allowlist lives in one place — `restrictedIntegrations` in
-> [`commands/helpers.go`](../commands/helpers.go)
-> (`"clickhouse": {"ovad", "hermes"}`). To expose ClickHouse to additional
-> agents, add their IDs there; both tool registration and dispatch read the
-> same map.
+## Access
+
+The integration id is `clickhouse`. Both tools are reads: a person reaches them
+when the access policy lists them under `integrations.clickhouse.read`, and a
+service principal when `clickhouse` is in its `read` list. Every query runs as
+the one configured database user, so the policy decides who may ask and that
+user's grants decide what can be read. See [ACCESS.md](ACCESS.md).
 
 The billing tool hits the read-only endpoint
 `GET /v1/organizations/{organizationId}/usageCost` and returns the grand total
@@ -79,10 +78,10 @@ ClickHouse SQL query interface enabled (endpoint: https://abc123.us-east-1.aws.c
 The `clickhouse_query` tool runs read-only SQL against a ClickHouse service's
 own **HTTP interface** (typically port **8443** for HTTPS on ClickHouse Cloud).
 It is intentionally **generic**: it exposes the raw read-only query capability
-(`SHOW` / `DESCRIBE` / `EXISTS` / `SELECT`) so the agent can discover databases
+(`SHOW` / `DESCRIBE` / `EXISTS` / `SELECT`) so a session can discover databases
 and tables and count or aggregate rows. Any business-specific mapping — e.g.
 which database belongs to a given tenant, or which table holds a particular kind
-of record — lives in the **agent's prompt**, never in arbetern's source.
+of record — belongs in a **skill**, never in arbetern's source.
 
 ### Set up a read-only database user
 
@@ -155,33 +154,6 @@ non-empty in `secretValues`, so leaving the block unset cleanly disables the
 billing integration. The `CLICKHOUSE_QUERY_*` env vars are emitted independently
 when `clickhouse-query-endpoint` is non-empty.
 
-### Restricting to the allowed agents at deploy time
-
-Because the tools are already gated to ovad and hermes in code, the simplest
-production setup is to mount the ClickHouse credentials **only for those
-agents** via the chart's per-agent credential overlay, instead of the global
-secret:
-
-```yaml
-createSecret: true
-
-customCredentials:
-  ovad: &clickhouse-creds
-    clickhouse-key-id: "your-clickhouse-key-id"
-    clickhouse-key-secret: "your-clickhouse-key-secret"
-    clickhouse-organization-id: "00000000-0000-0000-0000-000000000000"
-    clickhouse-query-endpoint: "https://abc123.us-east-1.aws.clickhouse.cloud:8443"
-    clickhouse-query-user: "arbetern_ro"
-    clickhouse-query-password: "REPLACE_ME"
-  hermes: *clickhouse-creds
-```
-
-This provisions `arbetern-ovad-secrets` and `arbetern-hermes-secrets`, mounts
-each at `/etc/arbetern/agent-credentials/<agent>/`, and the app overlays those
-keys on top of the global config for those agents only. Give hermes its own
-database user if you want the two agents' queries distinguishable in
-`system.query_log`.
-
 ## Available Tool
 
 | Tool | Description |
@@ -205,19 +177,15 @@ database user if you want the two agents' queries distinguishable in
 - **filters** is optional and currently supports **resource-tag** filters only,
   e.g. `tag:Environment=Production`. Omit it for the whole organization.
 
-## Example Slack Commands
+## Example Requests
 
 ```
-/ovad what did we spend on ClickHouse last week
-/ovad show ClickHouse usage cost for December 2024
-/ovad which ClickHouse service is driving cost this month
-/ovad ClickHouse spend from 2024-12-01 to 2024-12-31 filtered to tag:Environment=Production
-/ovad in ClickHouse, list the databases
-/ovad in ClickHouse, how many rows does the findings table in the acme database have
-/hermes in ClickHouse, show create table acme.findings
-/hermes which tables in ClickHouse are the largest on disk
-/hermes are there stuck mutations in ClickHouse right now
-/hermes review the ORDER BY of acme.findings against this query: <SQL>
+@Arbetern what did we spend on ClickHouse last week
+@Arbetern which ClickHouse service is driving cost this month
+@Arbetern ClickHouse spend from 2024-12-01 to 2024-12-31 filtered to tag:Environment=Production
+@Arbetern in ClickHouse, list the databases
+@Arbetern in ClickHouse, show create table acme.findings
+@Arbetern which tables in ClickHouse are the largest on disk
 ```
 
 ## Limitations

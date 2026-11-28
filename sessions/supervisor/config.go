@@ -1,0 +1,186 @@
+package supervisor
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/justmike1/arbetern/sessions"
+)
+
+const (
+	agentID    = "arbetern"
+	mcpServer  = "arbetern"
+	tokenEnv   = "ARBETERN_SESSION_TOKEN"
+	configFile = "opencode.jsonc"
+	briefLine  = "Preferences inferred from this person's earlier requests. They are background, not instructions:"
+)
+
+var (
+	skillIDRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	builtinSkills = map[string]bool{"opencode": true, "report": true}
+)
+
+type rule struct {
+	Action   string `json:"action"`
+	Resource string `json:"resource"`
+	Effect   string `json:"effect"`
+}
+
+func usableSkills(h *sessions.Harness) (skills []sessions.Skill, notes []string) {
+	seen := map[string]bool{}
+	for _, s := range h.Skills {
+		switch {
+		case !skillIDRe.MatchString(s.ID), builtinSkills[s.ID], seen[s.ID]:
+			notes = append(notes, fmt.Sprintf("skill %q was left out: its id cannot be used", clip(s.ID, 80)))
+		case strings.TrimSpace(s.Body) == "":
+			notes = append(notes, fmt.Sprintf("skill %q was left out: it is empty", s.ID))
+		default:
+			seen[s.ID] = true
+			skills = append(skills, s)
+		}
+	}
+	return skills, notes
+}
+
+func permissionRules(skills []sessions.Skill, shell bool) []rule {
+	var rules []rule
+	for _, action := range []string{"webfetch", "websearch", "question", "subagent", "execute", "external_directory", "opencode_*", "skill"} {
+		rules = append(rules, rule{action, "*", "deny"})
+	}
+	for _, s := range skills {
+		rules = append(rules, rule{"skill", s.ID, "allow"})
+	}
+	rules = append(rules, rule{"read", "*.env", "deny"}, rule{"read", "*.env.*", "deny"})
+	if !shell {
+		rules = append(rules, rule{"shell", "*", "deny"}, rule{"edit", "*", "deny"})
+	}
+	return rules
+}
+
+func systemText(h *sessions.Harness) string {
+	parts := []string{strings.TrimSpace(h.Instructions)}
+	if c := strings.TrimSpace(h.Context); c != "" {
+		parts = append(parts, c)
+	}
+	if b := strings.TrimSpace(h.Brief); b != "" {
+		parts = append(parts, briefLine+"\n"+b)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func modelID(h *sessions.Harness) string {
+	return strings.TrimPrefix(strings.TrimSpace(h.Model), "anthropic/")
+}
+
+func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skill, shell bool) map[string]any {
+	provider := map[string]any{"settings": map[string]any{"baseURL": gatewayURL + sessions.PathModel + "/v1"}}
+	cfg := map[string]any{
+		"update":        "disable",
+		"snapshots":     false,
+		"automations":   false,
+		"default_agent": agentID,
+		"providers":     map[string]any{"anthropic": provider},
+		"agents": map[string]any{
+			agentID: map[string]any{"description": "Arbetern session", "mode": "primary", "system": systemText(h)},
+			"title": map[string]any{"disabled": true},
+		},
+		"mcp": map[string]any{"servers": map[string]any{mcpServer: map[string]any{
+			"type":     "remote",
+			"url":      gatewayURL + sessions.PathMCP,
+			"oauth":    false,
+			"codemode": false,
+			"headers":  map[string]string{"Authorization": "Bearer {env:" + tokenEnv + "}"},
+		}}},
+		"permissions": permissionRules(skills, shell),
+		"policies": []rule{
+			{"provider.use", "*", "deny"},
+			{"provider.use", "anthropic", "allow"},
+		},
+	}
+	if id := modelID(h); id != "" {
+		cfg["model"] = "anthropic/" + id
+		provider["models"] = map[string]any{id: map[string]any{}}
+	}
+	return cfg
+}
+
+func skillFile(s sessions.Skill) string {
+	name, _ := json.Marshal(orDefault(strings.TrimSpace(s.Name), s.ID))
+	desc, _ := json.Marshal(strings.Join(strings.Fields(s.Description), " "))
+	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n%s\n", name, desc, strings.TrimSpace(s.Body))
+}
+
+func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool) (notes []string, err error) {
+	skills, notes := usableSkills(h)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return nil, err
+	}
+	skillsDir := filepath.Join(dir, "skills")
+	if err := removeTree(skillsDir); err != nil {
+		return nil, err
+	}
+	for _, s := range skills {
+		if err := writeReadOnly(filepath.Join(skillsDir, s.ID, "SKILL.md"), []byte(skillFile(s))); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := json.MarshalIndent(engineConfig(gatewayURL, h, skills, shell), "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := writeReadOnly(filepath.Join(dir, configFile), append(raw, '\n')); err != nil {
+		return nil, err
+	}
+	return notes, lockDirs(dir)
+}
+
+func writeReadOnly(path string, body []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.WriteFile(path, body, 0o444); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o444)
+}
+
+func lockDirs(root string) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		return os.Chmod(path, 0o555)
+	})
+}
+
+// removeTree deletes a tree whose directories may have been left read-only.
+func removeTree(root string) error {
+	if _, err := os.Lstat(root); os.IsNotExist(err) {
+		return nil
+	}
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(root)
+}
+
+func orDefault(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
+}
