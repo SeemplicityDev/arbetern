@@ -120,9 +120,6 @@ func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool) (
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		return nil, err
-	}
 	skillsDir := filepath.Join(dir, "skills")
 	if err := removeTree(skillsDir); err != nil {
 		return nil, err
@@ -155,9 +152,10 @@ func writeReadOnly(path string, body []byte) error {
 	return os.Chmod(path, 0o444)
 }
 
+// lockDirs leaves root itself alone: in a pod it is a volume's mount point, owned by root.
 func lockDirs(root string) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
+		if err != nil || !d.IsDir() || path == root {
 			return err
 		}
 		return os.Chmod(path, 0o555)
