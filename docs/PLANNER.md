@@ -12,7 +12,7 @@ For a new session of a person (a Slack thread or a console conversation) the pla
 | Skills | Which of the skills the person may use are worth loading. | 4 |
 | Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; otherwise the session is offered every tool the person may use. Slack and arbetern's own tools are always offered. | |
 | Model tier | `fast`, `general`, `code` or `heavy`, which map to `MODEL_FAST`, `MODEL_GENERAL`, `MODEL_CODE` and `MODEL_HEAVY`. | |
-| Pod size | `light` or `code`. | |
+| Pod size | `light` or `code`. The pod is already starting when the plan arrives, sized from the request (`code` when it mentions repository work), so a different pick only adds a note to the harness. | |
 
 What the planner reads for a plan, and why so little: on a CPU every token it reads or writes is time the person waits for.
 
@@ -44,7 +44,7 @@ The replica holding the scheduling lease writes profiles once an hour. For each 
 
 ## When it is down or slow
 
-Planning runs beside the pod start, so a healthy planner adds no wait.
+Planning runs beside the pod start, so a plan that is ready before the pod checks in adds no wait. A slower one holds the pod at check-in, up to the plan timeout plus 15 seconds.
 
 | Situation | What happens |
 |---|---|

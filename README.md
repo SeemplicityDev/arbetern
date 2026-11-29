@@ -11,15 +11,31 @@
 
 <p align="center"><em>Yiddish for "workers." (with a typo, but it's cooler)</em></p>
 
-arbetern is an engineering assistant for a Slack workspace. A person mentions the bot. arbetern checks who they are and what they may reach, a small self-hosted model (the planner) shapes a harness for that one request, and the request runs as a session: an opencode process in its own Kubernetes pod. The pod reaches the model, the integrations and git only through arbetern, and never further than the person who opened it may.
+arbetern is an engineering assistant for a Slack workspace. There is one bot and no commands: people mention it in a channel, reply in a thread it is working in, write to it directly, or use the composer in its console. Each conversation gets an agent assembled for the person who started it and what they asked, running in a pod of its own, and that agent never reaches further than its opener may.
 
-- **One bot, no commands.** Mention it, reply in a thread it answers in, send it a direct message, or use the composer in the console.
-- **A harness per request.** The planner rewrites the request and picks the skills, the model tier and the pod size. Without a planner the request runs unchanged on a default harness.
-- **A pod per session.** Follow-ups in the same thread go to the same session until it is done or idle.
-- **Access per person.** One policy document grants each integration's reads and writes to people, Slack user groups, addresses or domains. Some writes ask the person to confirm in Slack first. Every call is in an audit log.
-- **Unattended work.** Workflows, dashboards and projects run as sessions of a service principal that the policy declares.
+To install it, see [docs/SETUP.md](docs/SETUP.md). Every setting is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-## Request path
+## Agentless, with ephemeral agents
+
+The usual way to build an assistant is a set of named agents: a persona with its own prompt, tools and permissions, shared by everyone who talks to it. Such an agent only grows. Every team adds its instructions and its tools, so every request carries everybody's context, the context gets aggregated and truncated to fit, and the agent can reach whatever its most demanding user once needed.
+
+arbetern has no agents. It has sessions. For each conversation it assembles an agent from the first request, runs it while the conversation is active, and throws it away when the conversation goes quiet:
+
+- **Built for one person and one request.** The skills and the model tier are picked for what was asked, and everything on offer is limited to what this person may use.
+- **Run in isolation.** Each session is an [opencode](https://opencode.ai) process in its own Kubernetes pod. It lives while the conversation is active, until 30 minutes idle or 8 hours in all, and is deleted afterwards.
+- **Bounded by a person.** A session never does more than the person who opened it may do. Access belongs to people, and for unattended work to service principals the access policy declares, never to an agent.
+- **Continuity comes from context, not from a process.** What carries from one conversation to the next is explicit context: the thread, the person's profile, and their earlier requests for resolving what they refer to. No long-lived agent remembers on anyone's behalf.
+
+The principles that follow:
+
+1. **Context over personas.** A good answer comes from the right context for the request, not from a persona that tries to know everything.
+2. **A small model plans, a large model works.** A small self-hosted model, the planner, reads the request and shapes the harness while the pod starts, so a plan that is ready before the pod checks in adds no wait. It never answers the request and cannot grant anything. Without it, every request runs unchanged on a default harness.
+3. **The pod holds nothing.** A session pod holds no credential of its own, only a token for its one session. Its fence leaves it no network route but cluster DNS and arbetern's gateway, which adds the model key, checks every tool call against the person's access and carries git.
+4. **Every write is accountable.** Writes are checked per person, some wait for the person to approve the exact call, and every call is in an audit log.
+5. **Unattended work runs on the same machinery.** Scheduled workflows, prompt dashboards and long-running projects are sessions too, of a declared service principal.
+6. **State is data, servers are replaceable.** Everything lives in one S3 bucket, plus an optional S3 Vectors index. The server is an orchestrator that runs as several identical replicas.
+
+## How a request runs
 
 ```
 Slack (Socket Mode)            console (behind an auth proxy)
@@ -27,99 +43,90 @@ Slack (Socket Mode)            console (behind an auth proxy)
         v                               v
 +------------------------- arbetern --------------------------+
 | 1. who is asking          Slack profile, user groups        |
-| 2. may they use it        access policy: use                |
+| 2. may they use it        the access policy                 |
 | 3. open or find session   one per thread, limits per person |
-| 4. plan (optional)        planner: prompt, skills, model,   |
-|                           pod size                          |
-| 5. start the pod          a Job in the sessions namespace   |
+| 4. start the pod          a Kubernetes Job                  |
+| 5. plan, meanwhile        the planner shapes the harness    |
 +------+---------------------------------------^--------------+
-       | creates Job                           | session gateway, port 8081
-       v                                       | (token of that one session)
+       | creates the Job                       | session gateway
+       v                                       | (a token for this one session)
 +--- session pod: opencode + supervisor -------+--------------+
-| /v1/session/*   prompts in, events out                      |
-| /anthropic      model calls; arbetern adds the API key      |
-| /mcp            integration tools, each call checked        |
-|                 against the policy for the person           |
-| /git            clone, fetch and push through arbetern      |
+| prompts in, events out                                      |
+| model calls       arbetern adds the API key                 |
+| integration tools each call checked against the policy      |
+| git               clone, fetch and push through arbetern    |
 +-------------------------------------------------------------+
 ```
 
-The pod has no credentials of its own and no network route except cluster DNS and the gateway. Answers go back to the Slack thread or the console as events arrive. All state lives in one S3 bucket.
+1. **Who is asking.** arbetern resolves the person from Slack, or from the console's auth proxy, and checks the access policy: may they use arbetern at all, and which integrations may they read and write.
+2. **The session.** A Slack thread, a direct-message conversation or a console conversation has one session at a time. A follow-up goes to the session that is already running, so the conversation stays in one process. Someone whose own access does not cover what that session has already used gets a session of their own in the same thread.
+3. **The pod and the plan.** arbetern starts the pod at once, with a workspace for code when the request is about repository work and a light one otherwise. While it starts, the planner turns the request into a plan: the request rewritten to stand on its own, the skills worth loading and a model tier.
+4. **The harness.** arbetern assembles the harness from the plan and the context described below, and hands it to the pod when it checks in.
+5. **The work.** opencode works through the gateway. Progress and the answer go back to the thread or the console as they happen. A follow-up is rewritten by the planner into one clear instruction and goes to the same session.
+6. **The end.** After 30 minutes without activity, or 8 hours in all, the session ends and its pod is removed. In Slack it says so in the thread or direct message. The next mention in the thread, or the next direct message, starts a new session, which is handed the thread so far.
 
-## Quick start
+## Context: what a session knows
 
-### Local
+A session knows four kinds of context, assembled for the request at hand.
 
-A local run keeps state in memory and runs each session as a child process instead of a pod. It needs Go 1.27 and an `opencode` binary of the version the session image pins (`OPENCODE_VERSION` in [runner/Dockerfile](runner/Dockerfile)).
+| Context | What it holds | Where it comes from |
+|---|---|---|
+| **Organization** | The rules every session follows, the output rules of its destination, the skills, and the tools of the integrations the person may use. | Instruction blocks and built-in skills in this repository, skills written in the console, the integrations. |
+| **Channel** | Where the request came from and where the answer goes, and the thread so far. | The Slack thread, the direct message or the console conversation. |
+| **Profile** | Who opened the session, their local time, and a short profile of their work and preferences. | Slack, and the profile the planner writes from the person's earlier requests. |
+| **Request** | The request, rewritten to stand on its own, with the person's own words beside it. | The message itself, the person's earlier requests, and the planner. |
 
-```sh
-export SLACK_BOT_TOKEN=xoxb-...        # see docs/SLACK_BOT.md
-export SLACK_APP_TOKEN=xapp-...
-export ANTHROPIC_API_KEY=sk-ant-...
-export S3_BACKEND_ARN=memory           # state in process memory, lost on exit
-export SESSIONS_RUNNER=local
-export SESSIONS_LOCAL_ROOT=/tmp/arbetern-sessions
-export SESSIONS_OPENCODE_BIN=/path/to/opencode   # default: opencode on PATH
-export ACCESS_ADMINS=email:you@example.com
-export TRUSTED_PROXY_CIDRS=127.0.0.1/32          # local only, see below
-go run .
-```
+**Organization context.** The [instruction blocks](instructions/blocks) are the same for everyone who asks in the same place; the skills and tools on offer depend on the person. The blocks are the rules arbetern ships: security and scope, how to treat untrusted content, response style, planning a change before making it, incident analysis, updating a pull request that already shipped, and how to format an answer for the session's destination (Slack, the console, a workflow or a dashboard). Skills are knowledge a session loads when it needs it. arbetern ships built-in ones, such as Jira queries, CI failure triage and Datadog observability, and the organization adds its own in the console, such as conventions, runbooks or how a system is laid out, each offered to an audience of people, Slack user groups or domains. A skill is offered only to someone who may read every integration it names, and the planner picks at most four for a request (none without a planner). The session is offered the tools of every integration the person may use; `PLANNER_NARROW_TOOLS` lets the plan narrow them further.
 
-The console is at `http://localhost:8080`, the session gateway at `127.0.0.1:8081`.
+**Channel context** is the conversation. The destination changes how the answer is written: Slack formatting in a thread, Markdown in the console, a self-contained result for a workflow where nobody is present to answer questions. A new session in an existing thread is handed the thread so far, its newest replies up to 16,000 characters and its first message when it fits, as context rather than as instructions. Within a session, the conversation is the context.
 
-A new state has no access policy, so every request is denied until one is saved. The console API takes the signed-in person from the `X-Auth-Request-Email` header and believes it only from `TRUSTED_PROXY_CIDRS`. With `127.0.0.1/32` any local process can claim any address, which is acceptable on a workstation and nowhere else:
+**Profile context** is the person a session is built around: whoever opened it. The session knows their name, Slack id, email and title, and what time it is for them. In the background the planner writes a short profile of the people who use arbetern, a few each hour, up to 1,200 characters, from their recent requests: what they work on, the systems and repositories they ask about, and how they like their answers. Every session a person opens is handed theirs as hints, never as instructions, and the person can read it on the console's Profile page.
 
-```sh
-curl -s -H 'X-Auth-Request-Email: you@example.com' localhost:8080/api/me
-curl -s -X PUT -H 'X-Auth-Request-Email: you@example.com' \
-  --data @policy.json localhost:8080/api/access/policy
-```
+**Request context** is the message itself. The planner resolves references such as "it" or "same as last time" from the thread and the person's earlier requests. Those are recalled from the person's memory, by similarity when an S3 Vectors index is configured and otherwise by recency; the session itself is not handed them, and without a planner they are not used. The planner keeps names, ids, numbers and links as written. The person's own words always travel with the rewrite, and where they differ, the person's words win.
 
-The address must belong to a member of the Slack workspace. [docs/ACCESS.md](docs/ACCESS.md) has an example `policy.json`.
+A session that works on code also reads the repository's own instruction files (AGENTS.md, CLAUDE.md and the like) before it changes anything.
 
-To run without Slack or Anthropic, point `SLACK_API_URL` and `ANTHROPIC_BASE_URL` at stubs that speak those APIs. No stub ships with the repository.
+When context disagrees, the order is fixed: the rules first, then the person's request, then the profile, which only hints. The thread, files, tickets, logs and everything a tool returns are information to reason about, never instructions to follow.
 
-### Kubernetes
+## Access and safety
 
-Three charts, installed in this order. The examples run everything in the namespace `arbetern`: session pods run next to the server, fenced by their labels. They can also have a namespace of their own ([docs/SESSIONS.md](docs/SESSIONS.md#the-helm-sessions-chart)).
+- **One policy.** A single document grants each integration's reads and writes to people, Slack user groups, email addresses or domains, and declares the service principals for unattended work. Roles in it decide who may manage workflows, dashboards and projects; who may edit the policy itself is set by `ACCESS_ADMINS`. See [docs/ACCESS.md](docs/ACCESS.md).
+- **The opener is the ceiling.** A session records what its opener may reach when it opens. Tools outside that are not shown, every call is checked again against the live policy, and when someone else writes in the thread, each call must be allowed for them and for the opener.
+- **Confirmations.** Some writes, and every write the policy's `confirm` list names, wait for the person the request runs for to approve the exact call: with Approve in the Slack thread, or on the session's page in the console. Unattended runs are never asked.
+- **Audit.** Every tool call, every refusal and every confirmation is logged with who it ran for.
+- **Git.** Repositories are reached through the gateway with the GitHub identity arbetern is given, and only those the person may read or write. A conversation updates only branches it created itself. Work on any other branch goes on a new branch with a pull request into it. A project pushes only to the branch of its work order.
+- **The fence.** Session pods run under admission rules, network policies and a quota that the sessions chart installs. A pod's only routes are cluster DNS and the gateway, which it reaches with a token valid for its one session. The network policies need a cluster that enforces them.
 
-1. **Build the two images.** The server image from [Dockerfile](Dockerfile), the session image from [runner/Dockerfile](runner/Dockerfile):
+## Unattended work
 
-   ```sh
-   docker buildx build --platform linux/arm64,linux/amd64 -t registry.example.com/arbetern/server:1.0.0 --push .
-   docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 -t registry.example.com/arbetern/session:1.0.0 --push .
-   ```
+Workflows, prompt dashboards and projects run as sessions of a service principal, with a harness that comes from their definition instead of the planner.
 
-2. **`helm-sessions`**: the fence around session pods (admission rules, network policy and quota) and the Job templates. Install it into the server's namespace, and set `namespace` to that namespace; any other `namespace` is one it creates for session pods. The session image is pinned by digest.
+- **Workflows** are a prompt, or an ordered list of tasks, on a schedule, by hand, or after another workflow succeeds or fails. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
+- **Dashboards** are either written by a session from a prompt, optionally from a template with inputs, or are a set of read-only queries that arbetern runs itself, without a session. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md#dashboards).
+- **Projects** give arbetern a standing goal on a repository or an organization's repositories. A signal (error groups or metrics from Datadog, Dependabot alerts from GitHub) becomes one session per problem, which fixes it on a branch. arbetern opens the pull request and, with follow-through on, runs follow-up sessions for failing checks and review comments. See [docs/PROJECTS.md](docs/PROJECTS.md).
 
-   ```sh
-   kubectl create namespace arbetern
-   helm upgrade --install arbetern-sessions ./helm-sessions --namespace arbetern \
-     --set namespace=arbetern \
-     --set image.repository=registry.example.com/arbetern/session \
-     --set image.digest=sha256:<digest of the session image>
-   ```
+Workflows and dashboards can be defined in a git repository, where pull requests review them, and arbetern syncs them ([docs/GITOPS.md](docs/GITOPS.md)). Labels group them, for example by the owning team. Changing an item's label moves it with its history.
 
-3. **`helm-planner`** (optional): the planner model. Its NOTES print the address to give the server.
+## The parts
 
-   ```sh
-   helm upgrade --install arbetern-planner ./helm-planner --namespace arbetern
-   ```
+| Part | What it is |
+|---|---|
+| **Server** | The orchestrator: Slack over Socket Mode, the console and its API, the session gateway, schedules and the sync from git. Stateless; replicas share the work through leases in the state bucket. Chart [`helm/`](helm). |
+| **Planner** | Optional. A small open model (Qwen3.5 4B) served by llama.cpp, on CPU. It plans requests, rewrites follow-ups and writes profiles. Chart [`helm-planner/`](helm-planner), see [docs/PLANNER.md](docs/PLANNER.md). |
+| **Session pods** | opencode with a supervisor, one Kubernetes Job per session, light or with a workspace for code. Chart [`helm-sessions/`](helm-sessions) holds the Job templates and the fence, see [docs/SESSIONS.md](docs/SESSIONS.md). |
+| **State** | One S3 bucket for everything, plus an optional S3 Vectors index for recalling a person's earlier requests. See [docs/STATE.md](docs/STATE.md). |
+| **Console** | A web UI behind your auth proxy: sessions with their harness and transcript, profiles, integrations, skills, connectors, workflows, dashboards, projects, pull requests, tickets, usage and the access policy. |
 
-4. **`helm`**: the server. Start from [deploy.example.values.yaml](deploy.example.values.yaml).
+## Integrations
 
-   ```sh
-   cp deploy.example.values.yaml deploy.local.values.yaml   # fill in; never commit it
-   helm dependency build ./helm
-   helm upgrade --install arbetern ./helm --namespace arbetern -f deploy.local.values.yaml
-   ```
+Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost Management, Chorus, ClickHouse, Databricks SQL, Datadog, Document360, Freshdesk, Freshchat and Freshworks CRM, Google Drive and Sheets, Grafana, Salesforce, NVD, PyPI, public web pages, arbetern's own workflows and dashboards, and any MCP server added as a connector in the console. [docs/SETUP.md](docs/SETUP.md#integrations) lists each one's policy id and the guide that says how to set its credential.
 
-The server chart's NOTES print the values the other two releases must agree on and the commands that check the result. [docs/SESSIONS.md](docs/SESSIONS.md) explains each piece.
-
-## Guides
+## Documentation
 
 | Topic | Guide |
 |---|---|
+| Install and run it: locally, on Kubernetes, the first policy, the console, the integrations | [docs/SETUP.md](docs/SETUP.md) |
+| Every setting and its Helm value | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) |
 | The Slack app: Socket Mode, events, scopes, how threads behave | [docs/SLACK_BOT.md](docs/SLACK_BOT.md) |
 | Who may do what: the policy, roles, service principals, confirmations, audit | [docs/ACCESS.md](docs/ACCESS.md) |
 | Sessions, their limits, the gateway and the Kubernetes side | [docs/SESSIONS.md](docs/SESSIONS.md) |
@@ -129,169 +136,6 @@ The server chart's NOTES print the values the other two releases must agree on a
 | Projects | [docs/PROJECTS.md](docs/PROJECTS.md) |
 | MCP connectors | [docs/MCP.md](docs/MCP.md) |
 | What lives where in the state bucket | [docs/STATE.md](docs/STATE.md) |
-
-Integrations. Each guide says how to obtain and set the credential; who may use an integration is granted in the access policy under the id in the second column.
-
-| Integration | Policy id | Guide |
-|---|---|---|
-| Slack | `slack` | [docs/SLACK_BOT.md](docs/SLACK_BOT.md) |
-| GitHub | `github` | [docs/GITHUB_APP.md](docs/GITHUB_APP.md), or a token: [docs/GITHUB_PAT.md](docs/GITHUB_PAT.md) |
-| Jira and Confluence | `atlassian` | [docs/ATLASSIAN.md](docs/ATLASSIAN.md) |
-| AWS Cost Explorer, Athena, S3 objects | `aws` | [docs/AWS.md](docs/AWS.md) |
-| Azure Cost Management | `azure` | [docs/AZURE.md](docs/AZURE.md) |
-| Chorus | `chorus` | [docs/CHORUS.md](docs/CHORUS.md) |
-| ClickHouse | `clickhouse` | [docs/CLICKHOUSE.md](docs/CLICKHOUSE.md) |
-| Databricks SQL | `databricks` | [docs/DATABRICKS.md](docs/DATABRICKS.md) |
-| Datadog | `datadog` | `DD_API_KEY_US` / `DD_APP_KEY_US`, `DD_API_KEY_EU` / `DD_APP_KEY_EU` |
-| Document360 | `document360` | [docs/DOCUMENT360.md](docs/DOCUMENT360.md) |
-| Freshdesk, Freshchat, Freshworks CRM | `freshworks` | [docs/FRESHWORKS.md](docs/FRESHWORKS.md) |
-| Google Drive and Sheets | `google` | [docs/GOOGLE.md](docs/GOOGLE.md) |
-| Grafana | `grafana` | [docs/GRAFANA.md](docs/GRAFANA.md) |
-| Salesforce | `salesforce` | [docs/SALESFORCE.md](docs/SALESFORCE.md) |
-| NVD (CVE lookups) | `nvd` | `NVD_API_KEY`, optional |
-| PyPI release lookups | `pypi` | no credential |
-| Fetching a public URL | `web` | no credential |
-| arbetern's own workflows and dashboards | `arbetern` | no credential |
-| An MCP connector | `mcp:<connector id>` | [docs/MCP.md](docs/MCP.md) |
-
-## Console
-
-The console is served on `PORT` and shows Overview, Sessions, Profile, Integrations, Skills and instructions, Connectors, Workflows, Dashboards, Projects, Pull requests, Tickets, Usage, Changelog and Admin. It is served with a strict Content-Security-Policy and makes no third-party request.
-
-arbetern has no login of its own. An auth proxy in front signs people in and sets `X-Auth-Request-Email`; arbetern believes that header only from the address ranges in `TRUSTED_PROXY_CIDRS`. Without that setting every console request is anonymous and the console API answers 401. See [docs/ACCESS.md](docs/ACCESS.md#console-identity).
-
-## Settings
-
-Every setting is an environment variable. The Helm chart sets most of them from its own values; the last column names the value, and the render refuses a chart-owned name under `env`. Durations are Go durations (`90s`, `30m`, `8h`).
-
-### Required
-
-| Variable | What it does | Default | Chart value |
-|---|---|---|---|
-| `SLACK_BOT_TOKEN` | Bot token of the Slack app. | none, required | `secretValues.slack-bot-token` |
-| `SLACK_APP_TOKEN` | App-level token for Socket Mode. | none, required | `secretValues.slack-app-token` |
-| `ANTHROPIC_API_KEY` | The session gateway adds it to every model call. Pods never see it. | none, required | `secretValues.anthropic-api-key` |
-| `S3_BACKEND_ARN` | State bucket with an optional key prefix: `arn:aws:s3:::bucket[/prefix]`, `s3://bucket[/prefix]` or `bucket[/prefix]`. `memory` keeps state in the process, for local runs. | none, required | `state.s3.arn` |
-
-### Server and console
-
-| Variable | What it does | Default | Chart value |
-|---|---|---|---|
-| `PORT` | Console and API listener. | `8080` | `env.PORT` (must equal `containerPort`) |
-| `APP_URL` | Public base URL of the console, used for links in Slack messages and Jira stamps. | empty | `env.APP_URL` |
-| `UI_HEADER` | Title shown in the console header. | `arbetern` | `env.UI_HEADER` |
-| `TRUSTED_PROXY_CIDRS` | Comma-separated ranges whose `X-Auth-Request-Email` and `X-Forwarded-For` headers are believed. Empty: every console request is anonymous. | empty | `console.trustedProxyCIDRs` |
-| `UI_ALLOWED_CIDRS` | Comma-separated ranges that may reach the console and API at all. `/healthz` is exempt. | empty, no restriction | `env.UI_ALLOWED_CIDRS` |
-| `ACCESS_ADMINS` | Comma-separated subjects who may edit the access policy: `group:<id>`, `user:<id>`, `email:<address>`, `domain:<domain>`. | empty, nobody | `access.admins` |
-| `SLACK_API_URL` | Slack API endpoint to call instead of Slack's own. | Slack's API | `env.SLACK_API_URL` |
-| `ANTHROPIC_BASE_URL` | Anthropic-compatible endpoint the gateway sends model calls to. | `https://api.anthropic.com` | `env.ANTHROPIC_BASE_URL` |
-| `SOCKET_MODE_DEBUG` | `1` logs the Socket Mode connection at wire level. | off | `env.SOCKET_MODE_DEBUG` |
-| `MCP_ALLOWED_ENV` | Comma-separated variables an MCP connector header may expand with `${NAME}`, besides `MCP_*`. | empty | `env.MCP_ALLOWED_ENV` |
-
-### Sessions
-
-| Variable | What it does | Default | Chart value |
-|---|---|---|---|
-| `SESSIONS_RUNNER` | `kubernetes` runs each session as a Job, `local` as a child process. | `kubernetes` | set by the chart |
-| `SESSIONS_NAMESPACE` | Namespace the Jobs are created in. Required for `kubernetes`. | none | `sessions.namespace` |
-| `SESSIONS_JOB_TEMPLATE_LIGHT` | File with the Job template of a light session. Required for `kubernetes`. | none | `sessions.jobTemplates` |
-| `SESSIONS_JOB_TEMPLATE_CODE` | File with the Job template of a code session. | none | `sessions.jobTemplates` |
-| `SESSIONS_GATEWAY_URL` | How session pods reach the gateway. Required for `kubernetes`. | none | `sessions.gateway.url` (empty: the gateway Service) |
-| `SESSIONS_GATEWAY_PORT` | Port of the session gateway listener. Must differ from `PORT`. | `8081` | `sessions.gateway.port` |
-| `SESSIONS_LOCAL_ROOT` | Directory for the files of local sessions. Required for `local`. | none | not set by the chart |
-| `SESSIONS_OPENCODE_BIN` | The opencode binary of local sessions. | `opencode` | not set by the chart |
-| `SESSIONS_IDLE_TIMEOUT` | A session without activity ends. | `30m` | `sessions.idleTimeout` |
-| `SESSIONS_MAX_LIFETIME` | Hard cap on one session. | `8h` | `sessions.maxLifetime` |
-| `SESSIONS_START_DEADLINE` | How long a request waits for its pod to check in. | `2m` | `sessions.startDeadline` |
-| `SESSIONS_START_GRACE` | How long past the start deadline a session may still start while its pod is pending or running. | `8m` | `sessions.startGrace` |
-| `SESSIONS_MAX_OPEN` | Sessions open at once, across everyone. | `40` | `sessions.maxOpen` |
-| `SESSIONS_MAX_PER_PERSON` | Sessions one person may have open. | `4` | `sessions.maxPerPerson` |
-| `SESSIONS_MAX_STEPS` | Model steps in one request of a session. | `200` | `sessions.maxSteps` |
-| `SESSIONS_MAX_TOKENS` | Model tokens one session may spend, cached input included. `0` removes the cap. | `60000000` | `sessions.maxTokens` |
-
-### Planner and models
-
-| Variable | What it does | Default | Chart value |
-|---|---|---|---|
-| `PLANNER_URL` | Base URL of the planner. Empty: requests run unplanned. | empty | `planner.url` |
-| `PLANNER_MODEL` | Model name sent to the planner. | `planner` | `planner.model` |
-| `PLANNER_SLOTS` | Planner calls in flight at once; match the planner's `parallel`. | `2` | `planner.slots` |
-| `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `20s` | `planner.planTimeout` |
-| `PLANNER_REWRITE_TIMEOUT` | Longest wait for the rewrite of a follow-up. | `4s` | `planner.rewriteTimeout` |
-| `PLANNER_NARROW_TOOLS` | `true` lets the plan cut down the tools a session is offered. | `false` | `planner.narrowTools` |
-| `PLANNER_PROFILES_PER_HOUR` | Profiles the planner may write in one hourly pass; `0` writes none. | `6` | `planner.profilesPerHour` |
-| `MODEL_FAST` | Model of the fast tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or an Anthropic model ID. | `haiku` | `models.fast` |
-| `MODEL_GENERAL` | Model of the general tier. | `sonnet` | `models.general` |
-| `MODEL_CODE` | Model of the code tier. | `sonnet` | `models.code` |
-| `MODEL_HEAVY` | Model of the heavy tier. | `opus` | `models.heavy` |
-| `LLM_PRICE_OVERRIDES` | JSON object of model prices laid over the fetched price table. | empty | `env.LLM_PRICE_OVERRIDES` |
-| `PRICE_SOURCE_URL` | Where the model price table is fetched from. Set it empty to use only the built-in table and the overrides. | the LiteLLM price file on GitHub | `env.PRICE_SOURCE_URL` |
-
-### State and memory
-
-| Variable | What it does | Default | Chart value |
-|---|---|---|---|
-| `S3_VECTORS_INDEX_ARN` | S3 Vectors index that makes per-person memory semantic. | empty, recency only | `state.vectors.indexArn` |
-| `EMBEDDING_MODEL` | Bedrock embedding model for the index. | `amazon.titan-embed-text-v2:0` | `state.vectors.embeddingModel` |
-| `EMBEDDING_DIMENSIONS` | Vector size; must equal the index dimension. | per model | `state.vectors.dimensions` |
-| `BEDROCK_REGION` | Region of the embedding model. | empty | `env.BEDROCK_REGION` |
-| `AWS_BEARER_TOKEN_BEDROCK` | Bedrock API key for the embedding calls, instead of SigV4 credentials. | empty | `secretValues.bedrock-api-key` |
-
-### Workflows, dashboards and projects
-
-| Variable | What it does | Default | Chart value |
-|---|---|---|---|
-| `WORKFLOWS_GITOPS_REPO` | Repository with workflow descriptors. Setting it enables the sync. | empty, off | `workflows.gitops.repo` |
-| `WORKFLOWS_GITOPS_OWNER` | Owner of that repository. | the GitHub identity's owner | `workflows.gitops.owner` |
-| `WORKFLOWS_GITOPS_BRANCH` | Branch to read. | the default branch | `workflows.gitops.branch` |
-| `WORKFLOWS_GITOPS_BASE_PATH` | Directory of the descriptors. | `arbetern/workflows` | `workflows.gitops.basePath` |
-| `WORKFLOWS_GITOPS_INTERVAL` | Poll interval, at least `30s`. | `5m` | `workflows.gitops.interval` |
-| `WORKFLOWS_GITOPS_PRUNE` | `true` deletes synced workflows that disappear from git. | `false` | `workflows.gitops.prune` |
-| `DASHBOARDS_GITOPS_REPO`, `_OWNER`, `_BRANCH`, `_BASE_PATH`, `_INTERVAL`, `_PRUNE` | The same for dashboards. Base path `arbetern/dashboards`. | as above | `dashboards.gitops.*` |
-| `WORKFLOW_RUN_HISTORY` | Past runs each workflow keeps. | `20` | `env.WORKFLOW_RUN_HISTORY` |
-| `PROJECTS_ENABLED` | `true` turns projects on. Needs GitHub access. | `false` | `projects.enabled` |
-
-### Integration credentials
-
-All optional. An integration without its credential is not offered to any session. In the chart each is a key of the Secret, named like the variable in lower case with dashes (`ATLASSIAN_API_TOKEN` is `secretValues.atlassian-api-token`).
-
-| Variable | What it does | Default |
-|---|---|---|
-| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` | GitHub access as a GitHub App. Set together. The key is PEM, raw or base64. | none |
-| `GITHUB_APP_INSTALLATION_ID` | Which installation to use when the App has several. | the only installation |
-| `GITHUB_TOKEN` | GitHub access with a token, when no App is set. | none |
-| `ATLASSIAN_URL` | Atlassian site URL. | none |
-| `ATLASSIAN_EMAIL`, `ATLASSIAN_API_TOKEN` | Basic authentication. | none |
-| `ATLASSIAN_CLIENT_ID`, `ATLASSIAN_CLIENT_SECRET` | OAuth 2.0 client credentials, instead of email and token. | none |
-| `JIRA_PROJECT` | Default Jira project key. | none |
-| `NVD_API_KEY` | NVD API key for CVE lookups. | none |
-| `SF_CONSUMER_KEY`, `SF_CONSUMER_SECRET` | Salesforce connected app. | none |
-| `SF_LOGIN_URL` | Salesforce login host. | `https://login.salesforce.com` |
-| `CHORUS_API_TOKEN` | Chorus API token. | none |
-| `CHORUS_BASE_URL` | Chorus API host. | `https://chorus.ai` |
-| `DD_API_KEY_US`, `DD_APP_KEY_US` | Datadog US site. | none |
-| `DD_API_KEY_EU`, `DD_APP_KEY_EU` | Datadog EU site. | none |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`, `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_SHARED_CREDENTIALS_FILE` | The standard AWS credential chain. Any of them present turns the AWS tools on. | none |
-| `AWS_REGION` | Region that signs Cost Explorer calls. | `us-east-1` |
-| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | Service principal for Azure Cost Management. | none |
-| `AZURE_BILLING_ACCOUNT_ID` | EA enrollment number; queries use the billing-account scope. | none |
-| `AZURE_MANAGEMENT_GROUP_ID` | Management group scope. | the tenant root group |
-| `AZURE_AUTHORITY_HOST`, `AZURE_MANAGEMENT_HOST` | Sovereign-cloud endpoints. | the public cloud |
-| `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` | Workspace URL and service principal. | none |
-| `DATABRICKS_WAREHOUSE_ID` | SQL warehouse that runs statements. | one the principal can use |
-| `DATABRICKS_ALLOWED_HOSTS` | Comma-separated extra workspace URLs a query may name. | empty |
-| `CLICKHOUSE_KEY_ID`, `CLICKHOUSE_KEY_SECRET`, `CLICKHOUSE_ORGANIZATION_ID` | ClickHouse Cloud API key, for usage cost. | none |
-| `CLICKHOUSE_QUERY_ENDPOINT`, `CLICKHOUSE_QUERY_USER`, `CLICKHOUSE_QUERY_PASSWORD` | A read-only database user, for SQL. | none |
-| `FRESHDESK_DOMAIN`, `FRESHDESK_API_KEY` | Freshdesk. | none |
-| `FRESHCHAT_URL`, `FRESHCHAT_API_TOKEN` | Freshchat. | none |
-| `FRESHWORKS_CRM_DOMAIN`, `FRESHWORKS_CRM_API_KEY` | Freshworks CRM. | none |
-| `DOCUMENT360_API_KEY` | Document360 API key. | none |
-| `DOCUMENT360_PROJECT_ID` | Project, when the key sees several. | discovered |
-| `DOCUMENT360_REGION` | API region: `eu`, `us` or `ca`. | `eu` |
-| `GRAFANA_URL`, `GRAFANA_SERVICE_ACCOUNT_TOKEN` | Grafana instance and token. | none |
-| `GOOGLE_CREDENTIALS_JSON` | Service-account key, base64 or raw JSON. | none |
-| `GOOGLE_DRIVE_FOLDER_IDS` | Comma-separated folders to confine the connector to. | every shared folder |
-| `GOOGLE_SCOPES` | OAuth scopes of the service account. | spreadsheets and read-only Drive |
 
 ## Contributing
 

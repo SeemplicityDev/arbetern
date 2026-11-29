@@ -1,7 +1,7 @@
-# Where session pods run. orchestrator.namespace runs them next to arbetern, fenced by their
-# labels ("shared"). Any other name is a namespace of its own that this chart creates
-# ("separate"); it must then differ from the namespace the release is installed in.
-namespace: arbetern-sessions
+# Where session pods run. The default equals orchestrator.namespace: session pods run next to
+# arbetern, fenced by their labels ("shared"). Any other name is a namespace of its own that
+# this chart creates ("separate"); it must then differ from the namespace the release is installed in.
+namespace: arbetern
 
 # The arbetern release that creates session Jobs and serves their gateway.
 orchestrator:

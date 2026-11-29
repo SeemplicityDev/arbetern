@@ -2,8 +2,8 @@
 # Copy this file to deploy.local.values.yaml and fill in your own values:
 # deploy.local.values.yaml is gitignored and must never be committed.
 #
-# Install order (see README.md and docs/SESSIONS.md):
-#   1. helm-sessions   into the same namespace as this release, with namespace set to it
+# Install order (see docs/SETUP.md and docs/SESSIONS.md):
+#   1. helm-sessions   into the same namespace as this release
 #   2. helm-planner    optional
 #   3. this chart:     helm upgrade --install arbetern ./helm --namespace arbetern -f deploy.local.values.yaml
 #

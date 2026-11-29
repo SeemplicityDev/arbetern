@@ -98,7 +98,7 @@ GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 With the Helm chart, set `secretValues.github-token`, or put the key `github-token` in the Secret you create yourself and list it in `secretValues` with any non-empty value.
 
-See the [README](../README.md#settings) for every setting.
+See [CONFIGURATION.md](CONFIGURATION.md) for every setting.
 
 ---
 

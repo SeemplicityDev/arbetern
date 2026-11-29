@@ -19,7 +19,6 @@ arbetern
 # ...
 .DS_Store
 *.local.values.yaml
-/migration.local.json
 *.png
 !assets/*.png
 !ui/logo.png

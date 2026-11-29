@@ -1,0 +1,142 @@
+# Configuration
+
+Every setting is an environment variable. The Helm chart sets most of them from its own values; the last column names the value, and the render refuses a chart-owned name under `env`. Durations are Go durations (`90s`, `30m`, `8h`).
+
+How to install arbetern is in [SETUP.md](SETUP.md); the guide of each subject explains its settings in context.
+
+## Required
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `SLACK_BOT_TOKEN` | Bot token of the Slack app. | none, required | `secretValues.slack-bot-token` |
+| `SLACK_APP_TOKEN` | App-level token for Socket Mode. | none, required | `secretValues.slack-app-token` |
+| `ANTHROPIC_API_KEY` | The session gateway adds it to every model call. Pods never see it. | none, required | `secretValues.anthropic-api-key` |
+| `S3_BACKEND_ARN` | State bucket with an optional key prefix: `arn:aws:s3:::bucket[/prefix]`, `s3://bucket[/prefix]` or `bucket[/prefix]`. `memory` keeps state in the process, for local runs. | none, required | `state.s3.arn` |
+
+## Server and console
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `PORT` | Console and API listener. | `8080` | `env.PORT` (must equal `containerPort`) |
+| `APP_URL` | Public base URL of the console, used for links in Slack messages and Jira stamps. | empty | `env.APP_URL` |
+| `UI_HEADER` | Title shown in the console header. | `arbetern` | `env.UI_HEADER` |
+| `TRUSTED_PROXY_CIDRS` | Comma-separated ranges whose `X-Auth-Request-Email` and `X-Forwarded-For` headers are believed. Empty: every console request is anonymous. | empty | `console.trustedProxyCIDRs` |
+| `UI_ALLOWED_CIDRS` | Comma-separated ranges that may reach the console and API at all. `/healthz` is exempt. | empty, no restriction | `env.UI_ALLOWED_CIDRS` |
+| `ACCESS_ADMINS` | Comma-separated subjects who may edit the access policy: `group:<id>`, `user:<id>`, `email:<address>`, `domain:<domain>`. | empty, nobody | `access.admins` |
+| `SLACK_API_URL` | Slack API endpoint to call instead of Slack's own. | Slack's API | `env.SLACK_API_URL` |
+| `ANTHROPIC_BASE_URL` | Anthropic-compatible endpoint the gateway sends model calls to. | `https://api.anthropic.com` | `env.ANTHROPIC_BASE_URL` |
+| `SOCKET_MODE_DEBUG` | `1` logs the Socket Mode connection at wire level. | off | `env.SOCKET_MODE_DEBUG` |
+| `MCP_ALLOWED_ENV` | Comma-separated variables an MCP connector header may expand with `${NAME}`, besides `MCP_*`. | empty | `env.MCP_ALLOWED_ENV` |
+
+## Sessions
+
+See [SESSIONS.md](SESSIONS.md).
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `SESSIONS_RUNNER` | `kubernetes` runs each session as a Job, `local` as a child process. | `kubernetes` | set by the chart |
+| `SESSIONS_NAMESPACE` | Namespace the Jobs are created in. Required for `kubernetes`. | none | `sessions.namespace` |
+| `SESSIONS_JOB_TEMPLATE_LIGHT` | File with the Job template of a light session. Required for `kubernetes`. | none | `sessions.jobTemplates` |
+| `SESSIONS_JOB_TEMPLATE_CODE` | File with the Job template of a code session. | none | `sessions.jobTemplates` |
+| `SESSIONS_GATEWAY_URL` | How session pods reach the gateway. Required for `kubernetes`. | none | `sessions.gateway.url` (empty: the gateway Service) |
+| `SESSIONS_GATEWAY_PORT` | Port of the session gateway listener. Must differ from `PORT`. | `8081` | `sessions.gateway.port` |
+| `SESSIONS_LOCAL_ROOT` | Directory for the files of local sessions. Required for `local`. | none | not set by the chart |
+| `SESSIONS_OPENCODE_BIN` | The opencode binary of local sessions. | `opencode` | not set by the chart |
+| `SESSIONS_IDLE_TIMEOUT` | A session without activity ends, and says so in its Slack thread or direct message. | `30m` | `sessions.idleTimeout` |
+| `SESSIONS_MAX_LIFETIME` | Hard cap on one session. | `8h` | `sessions.maxLifetime` |
+| `SESSIONS_START_DEADLINE` | How long a request waits for its pod to check in. | `2m` | `sessions.startDeadline` |
+| `SESSIONS_START_GRACE` | How long past the start deadline a session may still start while its pod is pending or running. | `8m` | `sessions.startGrace` |
+| `SESSIONS_MAX_OPEN` | Sessions open at once, across everyone. | `40` | `sessions.maxOpen` |
+| `SESSIONS_MAX_PER_PERSON` | Sessions one person may have open. | `4` | `sessions.maxPerPerson` |
+| `SESSIONS_MAX_STEPS` | Model steps in one request of a session. | `200` | `sessions.maxSteps` |
+| `SESSIONS_MAX_TOKENS` | Model tokens one session may spend, cached input included. `0` removes the cap. | `60000000` | `sessions.maxTokens` |
+
+## Planner and models
+
+See [PLANNER.md](PLANNER.md).
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `PLANNER_URL` | Base URL of the planner. Empty: requests run unplanned. | empty | `planner.url` |
+| `PLANNER_MODEL` | Model name sent to the planner. | `planner` | `planner.model` |
+| `PLANNER_SLOTS` | Planner calls in flight at once; match the planner's `parallel`. | `2` | `planner.slots` |
+| `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `20s` | `planner.planTimeout` |
+| `PLANNER_REWRITE_TIMEOUT` | Longest wait for the rewrite of a follow-up. | `4s` | `planner.rewriteTimeout` |
+| `PLANNER_NARROW_TOOLS` | `true` lets the plan cut down the tools a session is offered. | `false` | `planner.narrowTools` |
+| `PLANNER_PROFILES_PER_HOUR` | Profiles the planner may write in one hourly pass; `0` writes none. | `6` | `planner.profilesPerHour` |
+| `MODEL_FAST` | Model of the fast tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or an Anthropic model ID. | `haiku` | `models.fast` |
+| `MODEL_GENERAL` | Model of the general tier. | `sonnet` | `models.general` |
+| `MODEL_CODE` | Model of the code tier. | `sonnet` | `models.code` |
+| `MODEL_HEAVY` | Model of the heavy tier. | `opus` | `models.heavy` |
+| `LLM_PRICE_OVERRIDES` | JSON object of model prices laid over the fetched price table. | empty | `env.LLM_PRICE_OVERRIDES` |
+| `PRICE_SOURCE_URL` | Where the model price table is fetched from. Set it empty to use only the built-in table and the overrides. | the LiteLLM price file on GitHub | `env.PRICE_SOURCE_URL` |
+
+## State and memory
+
+See [STATE.md](STATE.md).
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `S3_VECTORS_INDEX_ARN` | S3 Vectors index that makes per-person memory semantic. | empty, recency only | `state.vectors.indexArn` |
+| `EMBEDDING_MODEL` | Bedrock embedding model for the index. | `amazon.titan-embed-text-v2:0` | `state.vectors.embeddingModel` |
+| `EMBEDDING_DIMENSIONS` | Vector size; must equal the index dimension. | per model | `state.vectors.dimensions` |
+| `BEDROCK_REGION` | Region of the embedding model. | empty | `env.BEDROCK_REGION` |
+| `AWS_BEARER_TOKEN_BEDROCK` | Bedrock API key for the embedding calls, instead of SigV4 credentials. | empty | `secretValues.bedrock-api-key` |
+
+## Workflows, dashboards and projects
+
+See [WORKFLOWS.md](WORKFLOWS.md), [GITOPS.md](GITOPS.md) and [PROJECTS.md](PROJECTS.md).
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `WORKFLOWS_GITOPS_REPO` | Repository with workflow descriptors. Setting it enables the sync. | empty, off | `workflows.gitops.repo` |
+| `WORKFLOWS_GITOPS_OWNER` | Owner of that repository. | the GitHub identity's owner | `workflows.gitops.owner` |
+| `WORKFLOWS_GITOPS_BRANCH` | Branch to read. | the default branch | `workflows.gitops.branch` |
+| `WORKFLOWS_GITOPS_BASE_PATH` | Directory of the descriptors. | `arbetern/workflows` | `workflows.gitops.basePath` |
+| `WORKFLOWS_GITOPS_INTERVAL` | Poll interval, at least `30s`. | `5m` | `workflows.gitops.interval` |
+| `WORKFLOWS_GITOPS_PRUNE` | `true` deletes synced workflows that disappear from git. | `false` | `workflows.gitops.prune` |
+| `DASHBOARDS_GITOPS_REPO`, `_OWNER`, `_BRANCH`, `_BASE_PATH`, `_INTERVAL`, `_PRUNE` | The same for dashboards. Base path `arbetern/dashboards`. | as above | `dashboards.gitops.*` |
+| `WORKFLOW_RUN_HISTORY` | Past runs each workflow keeps. | `20` | `env.WORKFLOW_RUN_HISTORY` |
+| `PROJECTS_ENABLED` | `true` turns projects on. Needs GitHub access. | `false` | `projects.enabled` |
+
+## Integration credentials
+
+All optional. An integration without its credential is not offered to any session. In the chart each is a key of the Secret, named like the variable in lower case with dashes (`ATLASSIAN_API_TOKEN` is `secretValues.atlassian-api-token`). Which guide covers each integration, and its policy id, is listed in [SETUP.md](SETUP.md#integrations).
+
+| Variable | What it does | Default |
+|---|---|---|
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` | GitHub access as a GitHub App. Set together. The key is PEM, raw or base64. | none |
+| `GITHUB_APP_INSTALLATION_ID` | Which installation to use when the App has several. | the only installation |
+| `GITHUB_TOKEN` | GitHub access with a token, when no App is set. | none |
+| `ATLASSIAN_URL` | Atlassian site URL. | none |
+| `ATLASSIAN_EMAIL`, `ATLASSIAN_API_TOKEN` | Basic authentication. | none |
+| `ATLASSIAN_CLIENT_ID`, `ATLASSIAN_CLIENT_SECRET` | OAuth 2.0 client credentials, instead of email and token. | none |
+| `JIRA_PROJECT` | Default Jira project key. | none |
+| `NVD_API_KEY` | NVD API key for CVE lookups. | none |
+| `SF_CONSUMER_KEY`, `SF_CONSUMER_SECRET` | Salesforce connected app. | none |
+| `SF_LOGIN_URL` | Salesforce login host. | `https://login.salesforce.com` |
+| `CHORUS_API_TOKEN` | Chorus API token. | none |
+| `CHORUS_BASE_URL` | Chorus API host. | `https://chorus.ai` |
+| `DD_API_KEY_US`, `DD_APP_KEY_US` | Datadog US site. | none |
+| `DD_API_KEY_EU`, `DD_APP_KEY_EU` | Datadog EU site. | none |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`, `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_SHARED_CREDENTIALS_FILE` | The standard AWS credential chain. Any of them present turns the AWS tools on. | none |
+| `AWS_REGION` | Region that signs Cost Explorer calls. | `us-east-1` |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | Service principal for Azure Cost Management. | none |
+| `AZURE_BILLING_ACCOUNT_ID` | EA enrollment number; queries use the billing-account scope. | none |
+| `AZURE_MANAGEMENT_GROUP_ID` | Management group scope. | the tenant root group |
+| `AZURE_AUTHORITY_HOST`, `AZURE_MANAGEMENT_HOST` | Sovereign-cloud endpoints. | the public cloud |
+| `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` | Workspace URL and service principal. | none |
+| `DATABRICKS_WAREHOUSE_ID` | SQL warehouse that runs statements. | one the principal can use |
+| `DATABRICKS_ALLOWED_HOSTS` | Comma-separated extra workspace URLs a query may name. | empty |
+| `CLICKHOUSE_KEY_ID`, `CLICKHOUSE_KEY_SECRET`, `CLICKHOUSE_ORGANIZATION_ID` | ClickHouse Cloud API key, for usage cost. | none |
+| `CLICKHOUSE_QUERY_ENDPOINT`, `CLICKHOUSE_QUERY_USER`, `CLICKHOUSE_QUERY_PASSWORD` | A read-only database user, for SQL. | none |
+| `FRESHDESK_DOMAIN`, `FRESHDESK_API_KEY` | Freshdesk. | none |
+| `FRESHCHAT_URL`, `FRESHCHAT_API_TOKEN` | Freshchat. | none |
+| `FRESHWORKS_CRM_DOMAIN`, `FRESHWORKS_CRM_API_KEY` | Freshworks CRM. | none |
+| `DOCUMENT360_API_KEY` | Document360 API key. | none |
+| `DOCUMENT360_PROJECT_ID` | Project, when the key sees several. | discovered |
+| `DOCUMENT360_REGION` | API region: `eu`, `us` or `ca`. | `eu` |
+| `GRAFANA_URL`, `GRAFANA_SERVICE_ACCOUNT_TOKEN` | Grafana instance and token. | none |
+| `GOOGLE_CREDENTIALS_JSON` | Service-account key, base64 or raw JSON. | none |
+| `GOOGLE_DRIVE_FOLDER_IDS` | Comma-separated folders to confine the connector to. | every shared folder |
+| `GOOGLE_SCOPES` | OAuth scopes of the service account. | spreadsheets and read-only Drive |

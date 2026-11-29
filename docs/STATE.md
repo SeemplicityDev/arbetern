@@ -85,14 +85,16 @@ signed in as, so anyone can read their own remembered turns and nobody else's.
 ## Per-person memory
 
 Every finished turn of a person's request is appended to
-`user-context/assistant/<user>.json`. When the person opens a session, the
-[planner](PLANNER.md) is given their written profile and their earlier requests
-that matter to the new one: with an S3 Vectors index, the ones closest to the
-question plus the latest two; without one, the latest ten. Only the questions
-are passed on, not the answers. A follow-up in a running session is rewritten
-with the profile alone. Nothing else reads the memory, so a deployment without
-a planner records it and shows it on the Profile page but does not use it.
-Memory belongs to one person and is never shown to another.
+`user-context/assistant/<user>.json`. When the person opens a session, arbetern
+recalls their earlier requests that matter to the new one: with an S3 Vectors
+index, the ones closest to the question plus the latest two; without one, the
+latest ten. The [planner](PLANNER.md) reads the newest three of them, questions
+only, to resolve what the new request refers to; the session is not handed
+them, and a follow-up in a running session is rewritten from the message and
+the last exchange alone. The written profile below goes to every session the
+person opens, with or without a planner. Without a planner the earlier requests
+are recorded and shown on the Profile page but not used. Memory belongs to one
+person and is never shown to another.
 
 Limits: a document keeps 50 entries (200 with a vector index), questions are cut
 at 800 characters and answers at 1,200, and a document that has had no new turn
@@ -112,9 +114,11 @@ last turn, active days. It is built in three layers:
 
 The written profile is up to 1,200 characters of plain text on what the person
 works on and how they like their answers. The planner writes it from the one it
-wrote before and up to 60 of the person's newest turns. One rebuild asks for at
-most 25 of them, rewrites one only when the person has had new turns and it is
-at least six hours old, and stops asking after three failures in a row. Without
+wrote before and up to 20 of the person's newest requests, each cut to 160
+characters and without the answers. One rebuild asks for at most
+`PLANNER_PROFILES_PER_HOUR` of them (6), rewrites one only when the person has
+had new turns and it is at least six hours old, and stops asking after three
+failures in a row. Without
 a planner, or while the planner does not answer, none is written and the ones
 already stored stay as they are. See [PLANNER.md](PLANNER.md#the-profile-of-a-person).
 

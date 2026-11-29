@@ -99,9 +99,10 @@ env:
 # only through the session gateway. Install helm-sessions before this chart.
 sessions:
   # Namespace the Jobs are created in: `namespace` of the helm-sessions release.
-  # This release's own namespace runs session pods next to arbetern; any other
-  # is a namespace of their own, which helm-sessions creates.
-  namespace: arbetern-sessions
+  # This release's own namespace (the default assumes `arbetern`) runs session
+  # pods next to arbetern; any other is a namespace of their own, which
+  # helm-sessions creates.
+  namespace: arbetern
   # The ConfigMap helm-sessions creates in this release's namespace,
   # "<helm-sessions release name>-job-templates", and its two keys. The pod
   # does not start while the ConfigMap is missing.
