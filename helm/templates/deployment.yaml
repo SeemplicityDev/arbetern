@@ -430,6 +430,13 @@ spec:
             - name: TRUSTED_PROXY_CIDRS
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- if include "arbetern.proxySecret.enabled" . }}
+            - name: TRUSTED_PROXY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "arbetern.proxySecret.name" . }}
+                  key: proxy-secret
+            {{- end }}
             {{- with .Values.access.admins }}
             - name: ACCESS_ADMINS
               value: {{ join "," . | quote }}

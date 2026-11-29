@@ -118,8 +118,8 @@ A thread the bot answers in belongs to one session while that session is open.
 - **A reply in that thread needs no mention.** It becomes the next request of the same session. If a request is still running the bot reacts with :hourglass_flowing_sand: and takes the new one when the current one ends.
 - **A reply that mentions other people and not the bot is left alone**, so people can talk to each other in the thread.
 - **A reply that is only thanks is left alone** ("thanks!", "ty, perfect"). It does not start work.
-- **After the session has ended** (idle for 30 minutes by default, or stopped by a limit) a plain reply is not picked up any more. Mention the bot in the thread to continue: a new session opens and is given the thread so far as context: its first message and its latest replies, up to 200 messages and 16,000 characters.
-- **Another person can join.** Their replies run with their own access, and never with more than the opener's. If their access does not cover what the session has already used, their message opens a session of their own in the same thread. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
+- **After the session has ended** (idle for 30 minutes by default, or stopped by a limit) a plain reply is not picked up any more. Mention the bot in the thread to continue: a new session opens and is given the thread so far as context: its first message and its latest replies, up to 200 messages and 16,000 characters, with a note where replies in between were left out.
+- **Another person can join.** Their replies run with their own access, and never with more than the opener's. Each reaches the session with a line naming its writer, so "assign it to me" means the person who wrote it. If their access does not cover what the session has already used, their message opens a session of their own in the same thread. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
 - **Deleting the first message of the thread** closes its session.
 - Edited messages are not read again. Messages from bots, guests and people from other workspaces are ignored.
 
@@ -154,8 +154,8 @@ Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
 | "I can't start another session right now" | A limit on open sessions. See [SESSIONS.md](SESSIONS.md#limits). |
 | ":warning: I couldn't start a session for this." | The pod did not start. See [SESSIONS.md](SESSIONS.md#when-a-session-does-not-start). |
 | "I stopped here because this request reached its step limit. Reply to continue." | `SESSIONS_MAX_STEPS`. |
-| "This session reached its time limit." | `SESSIONS_MAX_LIFETIME`. Mention the bot in the thread to continue in a new session. |
-| ":warning: The session behind this thread ended unexpectedly." | The pod was lost or failed. Mention the bot in the thread to start a new session. |
+| "This session reached its time limit." | `SESSIONS_MAX_LIFETIME`. The message says how to continue in a new session: mention the bot in a channel thread, reply in a thread of a direct message, or just write in the direct message. |
+| ":warning: The session behind this thread ended unexpectedly." | The pod was lost or failed. The message says how to continue in a new session, as above. |
 
 ## Checking the setup
 

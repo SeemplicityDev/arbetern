@@ -74,12 +74,12 @@ func envDuration(name string, fallback time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
-func envInt(name string, fallback int64) (int64, error) {
+func envInt(name string, fallback int) (int, error) {
 	s := strings.TrimSpace(os.Getenv(name))
 	if s == "" {
 		return fallback, nil
 	}
-	n, err := strconv.ParseInt(s, 10, 64)
+	n, err := strconv.Atoi(s)
 	if err != nil || n < 0 {
 		return 0, fmt.Errorf("invalid %s %q: must be a whole number, zero or more", name, s)
 	}
@@ -144,7 +144,7 @@ func loadRuntime() (Runtime, error) {
 	ints := []struct {
 		name     string
 		into     *int
-		fallback int64
+		fallback int
 	}{
 		{"SESSIONS_MAX_OPEN", &r.SessionsMaxOpen, 40},
 		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, 4},
@@ -153,15 +153,15 @@ func loadRuntime() (Runtime, error) {
 		{"PLANNER_PROFILES_PER_HOUR", &r.PlannerProfilesPerHour, 6},
 	}
 	for _, i := range ints {
-		n, err := envInt(i.name, i.fallback)
-		if err != nil {
+		if *i.into, err = envInt(i.name, i.fallback); err != nil {
 			return r, err
 		}
-		*i.into = int(n)
 	}
-	if r.SessionsMaxTokens, err = envInt("SESSIONS_MAX_TOKENS", defaultSessionTokens); err != nil {
+	maxTokens, err := envInt("SESSIONS_MAX_TOKENS", defaultSessionTokens)
+	if err != nil {
 		return r, err
 	}
+	r.SessionsMaxTokens = int64(maxTokens)
 	models := []struct {
 		name     string
 		into     *string

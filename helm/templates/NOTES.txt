@@ -83,12 +83,20 @@ arbetern runs as the Deployment {{ $full }} in {{ $ns }}. Every request becomes 
 {{- else }}
    It is EMPTY: every console request is anonymous and the console API answers 401.
 {{- end }}
-{{- if and .Values.networkPolicy.enabled (or .Values.networkPolicy.consoleFrom (include "arbetern.oauth2Proxy.enabled" .)) }}
-   A CIDR cannot tell the proxy from other pods of the same network, so the NetworkPolicy also admits the console port only
-   from {{ if .Values.networkPolicy.consoleFrom }}networkPolicy.consoleFrom{{ else }}the oauth2-proxy pods of this release{{ end }}.
+{{- if include "arbetern.proxySecret.enabled" . }}
+   A CIDR cannot tell the proxy from other pods of the same network, so the proxy also sends a secret in
+   X-Arbetern-Proxy-Secret (the Secret {{ include "arbetern.proxySecret.name" . }}, key proxy-secret), and arbetern believes the identity
+   and X-Forwarded-For only from requests that carry it (TRUSTED_PROXY_SECRET).
 {{- else }}
-   Nothing limits which pods may connect to the console port, so any pod inside those ranges can claim any identity.
-   Set networkPolicy.consoleFrom to the proxy's pods (the bundled oauth2-proxy is admitted automatically).
+   No proxy secret is set (console.proxySecret), so any pod inside those ranges that reaches the console port can claim
+   any identity.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (or .Values.networkPolicy.consoleFrom (include "arbetern.oauth2Proxy.enabled" .)) }}
+   The NetworkPolicy also admits the console port only from {{ if .Values.networkPolicy.consoleFrom }}networkPolicy.consoleFrom{{ else }}the oauth2-proxy pods of this release{{ end }}, where the
+   CNI enforces NetworkPolicy.
+{{- else }}
+   Nothing limits which pods may connect to the console port. Set networkPolicy.consoleFrom to the proxy's pods (the
+   bundled oauth2-proxy is admitted automatically).
 {{- end }}
 
 5. Check
@@ -96,9 +104,9 @@ arbetern runs as the Deployment {{ $full }} in {{ $ns }}. Every request becomes 
    kubectl --namespace {{ $ns }} rollout status deployment/{{ $full }}
    kubectl --namespace {{ $ns }} get configmap {{ .Values.sessions.jobTemplates.configMap }}
    kubectl auth can-i create jobs.batch --namespace {{ .Values.sessions.namespace }} --as system:serviceaccount:{{ $ns }}:{{ $sa }}
-   kubectl --namespace {{ $ns }} logs deployment/{{ $full }} | grep -E 'session gateway listening|listener connected|Identity headers|TRUSTED_PROXY_CIDRS'
+   kubectl --namespace {{ $ns }} logs deployment/{{ $full }} | grep -E 'session gateway listening|listener connected|Identity headers|TRUSTED_PROXY_'
    helm test {{ .Release.Name }} --namespace {{ $ns }}
 
-   The log shows "session gateway listening on :{{ .Values.sessions.gateway.port }}", "[slack] listener connected" and "Identity headers trusted only from ...".
+   The log shows "session gateway listening on :{{ .Values.sessions.gateway.port }}", "[slack] listener connected" and "Identity headers trusted only from ...{{ if include "arbetern.proxySecret.enabled" . }}, with the proxy secret in X-Arbetern-Proxy-Secret{{ end }}".
    Then mention the bot in Slack: a Job named arbetern-session-... appears in {{ .Values.sessions.namespace }}
    (kubectl --namespace {{ .Values.sessions.namespace }} get jobs,pods) and the answer arrives in the thread.

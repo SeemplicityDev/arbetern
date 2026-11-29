@@ -29,7 +29,7 @@ go run .
 
 The console is at `http://localhost:8080`, the session gateway at `127.0.0.1:8081`.
 
-A new state has no access policy, so every request is denied until one is saved. The console API takes the signed-in person from the `X-Auth-Request-Email` header and believes it only from `TRUSTED_PROXY_CIDRS`. With `127.0.0.1/32` any local process can claim any address, which is acceptable on a workstation and nowhere else:
+A new state has no access policy, so every request is denied until one is saved. The console API takes the signed-in person from the `X-Auth-Request-Email` header and believes it only from `TRUSTED_PROXY_CIDRS`. With `127.0.0.1/32` and no `TRUSTED_PROXY_SECRET` any local process can claim any address, which is acceptable on a workstation and nowhere else (startup warns about it):
 
 ```sh
 curl -s -H 'X-Auth-Request-Email: you@example.com' localhost:8080/api/me
@@ -85,7 +85,9 @@ Until a policy is saved, everyone is denied. Set `ACCESS_ADMINS` (chart value `a
 
 The console is served on `PORT` and shows Overview, Sessions, Profile, Integrations, Skills and instructions, Connectors, Workflows, Dashboards, Projects, Pull requests, Tickets, Usage, Changelog and Admin. It is served with a strict Content-Security-Policy and makes no third-party request.
 
-arbetern has no login of its own. An auth proxy in front signs people in and sets `X-Auth-Request-Email`; arbetern believes that header only from the address ranges in `TRUSTED_PROXY_CIDRS`. Without that setting every console request is anonymous and the console API answers 401. The server chart can run oauth2-proxy for you. See [ACCESS.md](ACCESS.md#console-identity).
+arbetern has no login of its own. An auth proxy in front signs people in and sets `X-Auth-Request-Email`; arbetern believes that header only from the address ranges in `TRUSTED_PROXY_CIDRS`, and only from requests that also carry the proxy secret `TRUSTED_PROXY_SECRET` in `X-Arbetern-Proxy-Secret`. Without the ranges every console request is anonymous and the console API answers 401. Without the secret any pod in those ranges can claim any identity, so startup warns.
+
+The server chart can run oauth2-proxy for you (`oauth2-proxy.enabled`, with `console.trustedProxyCIDRs` set to the pod network). It then generates the proxy secret on the first install, keeps it in the Secret `<release>-proxy-secret` across upgrades, and gives it to both the proxy and arbetern; nothing needs to be set. See [ACCESS.md](ACCESS.md#console-identity), which also covers an auth proxy of your own and rotating the secret.
 
 ## Integrations
 

@@ -112,13 +112,22 @@ It is a deployment setting on purpose: a policy that could appoint its own edito
 
 ## Console identity
 
-arbetern has no login. An auth proxy in front of the console signs people in and sets the header `X-Auth-Request-Email` on each request. arbetern believes that header only when the direct peer of the request is inside `TRUSTED_PROXY_CIDRS` (chart value `console.trustedProxyCIDRs`), and only when the header appears exactly once.
+arbetern has no login. An auth proxy in front of the console signs people in and sets the header `X-Auth-Request-Email` on each request. arbetern believes that header, and `X-Forwarded-For`, only from the auth proxy: a request whose direct peer is inside `TRUSTED_PROXY_CIDRS` (chart value `console.trustedProxyCIDRs`) and that carries the proxy secret, `TRUSTED_PROXY_SECRET` (chart value `console.proxySecret`), in the header `X-Arbetern-Proxy-Secret`. The identity header must appear exactly once, and so must the secret.
 
 Without `TRUSTED_PROXY_CIDRS` no request carries an identity. Every console API call except `/api/me` and `/api/settings` answers 401, and the console shows that nobody is signed in. This is why the console is closed by default: a header from an unknown peer is a claim anyone can make, and every allow-list in the policy would hang on it.
 
-Set it to the address range the auth proxy connects from. For a proxy that runs as pods this is the pod network. A CIDR cannot tell the proxy's pods from other pods in the same network, so the server chart also installs a NetworkPolicy that admits only the proxy to the console port.
+Set it to the address range the auth proxy connects from. For a proxy that runs as pods this is the pod network. A CIDR cannot tell the proxy's pods from other pods in the same network: without more, any pod there, a session pod included, could reach the console port, claim to be anyone, an access admin too, and name its own client address in `X-Forwarded-For` to pass `UI_ALLOWED_CIDRS`. Two things close that:
 
-The chart bundles oauth2-proxy for this. It runs on its alpha configuration, which is the only form that sends the header to the upstream and removes a copy the client sent:
+- **The proxy secret.** A request from inside the range that does not carry it is anonymous, and its `X-Forwarded-For` is ignored, so `UI_ALLOWED_CIDRS` judges it by its own address. The value is compared in constant time, a request with two copies counts as having none, and arbetern never logs it. When `TRUSTED_PROXY_SECRET` is empty, the range alone is trusted as before, and startup logs a warning that any peer in it can claim an identity.
+- **A NetworkPolicy** that admits only the proxy to the console port, which the server chart installs. It holds only where the cluster's network plugin enforces NetworkPolicy.
+
+The signed-in address is then matched to a Slack member by email, which is what the `users:read.email` scope is for. An address no member has is treated as anonymous.
+
+State-changing console calls are also refused when a browser reports them as cross-site.
+
+### The bundled oauth2-proxy
+
+The chart bundles oauth2-proxy. It runs on its alpha configuration, which is the only form that sends both headers to the upstream and removes the copies a client sent:
 
 ```yaml
 oauth2-proxy:
@@ -129,13 +138,29 @@ oauth2-proxy:
           values:
             - claimSource:
                 claim: email
+        - name: X-Arbetern-Proxy-Secret
+          values:
+            - secretSource:
+                fromEnv: ARBETERN_PROXY_SECRET
+  extraEnv:
+    - name: ARBETERN_PROXY_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: "{{ .Release.Name }}-proxy-secret"
+          key: proxy-secret
 ```
 
-The render fails when this block is missing, when `preserveRequestValue` is set on it, or when `oauth2-proxy.config.configFile` sets options that belong in `alphaConfig` (`upstreams`, `set_xauthrequest`, `provider` and the like).
+The chart generates the secret on the first install and keeps it across upgrades in the Secret `<release>-proxy-secret`, key `proxy-secret`. Both the proxy (`ARBETERN_PROXY_SECRET`) and arbetern (`TRUSTED_PROXY_SECRET`) read that one key. The value is in no ConfigMap and not in the proxy's configuration, which names only the variable. Session pods cannot read it: they run without a service account token, and the admission rules of helm-sessions refuse a session pod that mounts or reads any Secret but its own. The proxy does not start without the variable.
 
-The signed-in address is then matched to a Slack member by email, which is what the `users:read.email` scope is for. An address no member has is treated as anonymous.
+Set `console.proxySecret` only where the chart is rendered without access to the cluster, as Argo CD does: there a generated value would change with every render. It takes 32 or more printable characters without spaces, for example the output of `openssl rand -hex 32`. Once set, the value stays in the Secret even after the setting is removed. Setting or changing it on a running release replaces the value in the Secret, so restart both Deployments afterwards, as for a rotation.
 
-State-changing console calls are also refused when a browser reports them as cross-site.
+To rotate the secret, delete the Secret, run `helm upgrade`, then restart both Deployments: `kubectl rollout restart deployment/<release>-oauth2-proxy deployment/<server Deployment>`. Each reads the value only when its pods start, so until both have restarted, requests that pass an old proxy pod to a new arbetern pod, or the reverse, are anonymous; where `UI_ALLOWED_CIDRS` is set, it judges them by the proxy pod's own address and refuses them with 403 on every page.
+
+The render fails when either header entry or the `extraEnv` entry is missing, when `preserveRequestValue` is set on either header, when `oauth2-proxy.config.configFile` sets options that belong in `alphaConfig` (`upstreams`, `set_xauthrequest`, `provider` and the like), and when `console.authProxy.bypass` sends the console around the bundled proxy without a `console.proxySecret` for the load balancer to send.
+
+### An auth proxy of your own
+
+Point `console.authProxy.service` at it, or set `console.authProxy.bypass` for a load balancer that signs people in itself. It must set `X-Auth-Request-Email` and remove a copy the client sent. Set `console.proxySecret` and have the proxy send that value in `X-Arbetern-Proxy-Secret`, removing a client's copy as well. arbetern reads the value only when its pods start, so after setting or changing it on a running release, restart the server Deployment. A proxy that cannot send it leaves only the NetworkPolicy (`networkPolicy.consoleFrom`) between other pods and the console port.
 
 ## Service principals and run_as
 

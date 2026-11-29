@@ -168,18 +168,34 @@ access:
 
 # Console sign-in. arbetern does no login of its own: it reads the signed-in
 # address from the X-Auth-Request-Email header and believes it only when the
-# request's direct peer is inside trustedProxyCIDRs. Without that list every
-# console request is anonymous and the console API answers 401. Slack and the
-# session gateway do not depend on it.
+# request's direct peer is inside trustedProxyCIDRs and, when there is a proxy
+# secret, the request carries it. Without that list every console request is
+# anonymous and the console API answers 401. Slack and the session gateway do
+# not depend on it.
 console:
   # Address ranges the auth proxy connects from. The bundled oauth2-proxy runs
   # as pods, so this is the cluster's pod network (or the subnets pods take
   # their addresses from). Required as soon as ingress, httpRoute or
   # oauth2-proxy is enabled.
-  # A CIDR cannot tell the proxy's pods from other pods in the same network:
-  # networkPolicy below is what keeps those away from the console port.
+  # A CIDR cannot tell the proxy's pods from other pods in the same network;
+  # proxySecret below does, and networkPolicy keeps those pods away from the
+  # console port where the CNI enforces it.
   trustedProxyCIDRs: []
   # - 10.0.0.0/8
+  # The secret the auth proxy proves itself with: it sends it in the
+  # X-Arbetern-Proxy-Secret header, and arbetern believes X-Auth-Request-Email
+  # and X-Forwarded-For only from a peer in trustedProxyCIDRs that sends it.
+  # With the bundled oauth2-proxy the chart generates it on the first install
+  # and keeps it across upgrades in the Secret "<release>-proxy-secret" (key
+  # proxy-secret), which both the proxy and arbetern read; it never appears in
+  # a ConfigMap or in the proxy's configuration. Set a value here (32 or more
+  # printable characters, no spaces) only where the chart is rendered without
+  # access to the cluster, as Argo CD does: there a generated value would
+  # change with every render. With an auth proxy of your own, a value here
+  # turns the check on, and that proxy must send it. Setting or changing it on
+  # a running release replaces the stored value; restart both the proxy and the
+  # arbetern Deployments afterwards.
+  proxySecret: ""
   authProxy:
     # Where the Ingress and the HTTPRoute send console traffic. Empty name:
     # the bundled oauth2-proxy, which needs oauth2-proxy.enabled. Name the
@@ -433,7 +449,8 @@ secretValues:
 # sends X-Auth-Request-Email to the upstream: the header is taken from the
 # signed-in session, and a copy the client sent is removed. The
 # set_xauthrequest option only sets the header on responses and lets a client's
-# own copy through, so the render refuses it.
+# own copy through, so the render refuses it. The same configuration adds the
+# proxy secret (console.proxySecret) to every request it forwards.
 oauth2-proxy:
   enabled: false
   image:
@@ -485,19 +502,35 @@ oauth2-proxy:
             # Matches the console listener's write timeout; the 30s default
             # aborts long requests with a 502.
             timeout: 360s
-      # The one header arbetern takes the signed-in person from. The proxy
-      # replaces any copy the client sent. oauth2-proxy 7.15 refuses the
-      # older short form (`- claim: email`) at start-up.
+      # The one header arbetern takes the signed-in person from, and the
+      # secret that shows arbetern the request came through this proxy. The
+      # proxy replaces any copy of either the client sent. oauth2-proxy 7.15
+      # refuses the older short form (`- claim: email`) at start-up. The
+      # secret is read from the environment (extraEnv below), so this
+      # configuration holds only the variable's name. If you override this
+      # list, keep both entries: the render checks them.
       injectRequestHeaders:
         - name: X-Auth-Request-Email
           values:
             - claimSource:
                 claim: email
+        - name: X-Arbetern-Proxy-Secret
+          values:
+            - secretSource:
+                fromEnv: ARBETERN_PROXY_SECRET
       providers:
         - id: google
           provider: google
           clientID: ${OAUTH2_PROXY_CLIENT_ID}
           clientSecret: ${OAUTH2_PROXY_CLIENT_SECRET}
+  # The proxy secret, from the Secret this chart keeps (console.proxySecret).
+  # If you override extraEnv, keep this entry: the render checks it.
+  extraEnv:
+    - name: ARBETERN_PROXY_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: "{{ .Release.Name }}-proxy-secret"
+          key: proxy-secret
   # Prometheus metrics endpoint is enabled by default upstream.
   metrics:
     enabled: false

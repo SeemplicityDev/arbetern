@@ -113,7 +113,8 @@ func (g *gateway) handlePoll(w http.ResponseWriter, req *http.Request) {
 	}
 	out := sessions.PollResponse{Control: res.Control}
 	if res.Prompt != nil {
-		out.Prompt = &sessions.WirePrompt{Key: res.Prompt.Key, Text: res.Prompt.Text}
+		wire := c.s.Wire(*res.Prompt)
+		out.Prompt = &wire
 	}
 	writeJSON(w, out)
 }

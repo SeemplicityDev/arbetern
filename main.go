@@ -1711,16 +1711,22 @@ func main() {
 
 	trusted := parseCIDRs(cfg.TrustedProxyCIDRs)
 	setTrustedProxies(trusted)
-	if len(trusted) == 0 {
+	setProxySecret(cfg.TrustedProxySecret)
+	switch {
+	case len(trusted) == 0:
 		log.Printf("WARNING: TRUSTED_PROXY_CIDRS is not set, so no console request carries an identity and the console API answers 401. " +
 			"Set it to the address range your auth proxy connects from.")
-		if strings.TrimSpace(cfg.UIAllowedCIDRs) != "" {
+		if strings.TrimSpace(cfg.UIAllowedCIDRs) != "" && cfg.TrustedProxySecret == "" {
 			log.Printf("WARNING: TRUSTED_PROXY_CIDRS is not set, so the UI_ALLOWED_CIDRS gate reads the first " +
 				"X-Forwarded-For entry, which a client can set. Set TRUSTED_PROXY_CIDRS to your load balancer's " +
 				"address range to take the real client from the rightmost untrusted hop instead.")
 		}
-	} else {
+	case cfg.TrustedProxySecret == "":
 		log.Printf("Identity headers trusted only from %s", cfg.TrustedProxyCIDRs)
+		log.Printf("WARNING: TRUSTED_PROXY_SECRET is not set, so any peer in %s can claim any identity and any client address. "+
+			"Set it, and have the auth proxy send it in %s.", cfg.TrustedProxyCIDRs, proxySecretHeader)
+	default:
+		log.Printf("Identity headers trusted only from %s, with the proxy secret in %s", cfg.TrustedProxyCIDRs, proxySecretHeader)
 	}
 
 	uiCIDRs := parseCIDRs(cfg.UIAllowedCIDRs)

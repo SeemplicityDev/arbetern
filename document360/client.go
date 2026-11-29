@@ -580,7 +580,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (*SearchResult,
 	})
 
 	out := &SearchResult{Queries: queries, Workspace: ws, LangCode: lang}
-	seen := make(map[string]int, pageSize*len(queries))
+	seen := make(map[string]int)
 	var firstErr error
 	for i, r := range results {
 		if r.err != nil {

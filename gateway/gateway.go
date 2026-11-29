@@ -141,28 +141,25 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	httpx.WriteJSON(w, status, map[string]string{"error": msg})
 }
 
-func bearer(h http.Header) (string, bool) {
-	vals := h.Values("Authorization")
+func oneHeader(h http.Header, name string) (string, bool) {
+	vals := h.Values(name)
 	if len(vals) != 1 {
 		return "", false
 	}
-	scheme, token, ok := strings.Cut(strings.TrimSpace(vals[0]), " ")
-	token = strings.TrimSpace(token)
-	return token, ok && strings.EqualFold(scheme, "Bearer") && token != ""
+	v := strings.TrimSpace(vals[0])
+	return v, v != ""
 }
 
-func apiKey(h http.Header) (string, bool) {
-	vals := h.Values("X-Api-Key")
-	if len(vals) != 1 {
-		return "", false
-	}
-	token := strings.TrimSpace(vals[0])
-	return token, token != ""
+func bearer(h http.Header) (string, bool) {
+	v, ok := oneHeader(h, "Authorization")
+	scheme, token, cut := strings.Cut(v, " ")
+	token = strings.TrimSpace(token)
+	return token, ok && cut && strings.EqualFold(scheme, "Bearer") && token != ""
 }
 
 func sessionToken(h http.Header) (string, bool) {
 	a, hasA := bearer(h)
-	b, hasB := apiKey(h)
+	b, hasB := oneHeader(h, "X-Api-Key")
 	switch {
 	case hasA && hasB && a != b:
 		return "", false
@@ -245,10 +242,20 @@ func (g *gateway) resolve(ctx context.Context, token string) (*caller, int) {
 	case errors.Is(err, sessions.ErrToken):
 		return nil, http.StatusUnauthorized
 	case err != nil:
-		log.Printf("[gateway] authenticating a session: %v", err)
+		log.Printf("[gateway] authenticating a session: %s", redactToken(err.Error(), token))
 		return nil, http.StatusServiceUnavailable
 	}
 	return &caller{s: s}, http.StatusOK
+}
+
+func redactToken(msg, token string) string {
+	id, _ := sessions.TokenID(token)
+	for _, s := range []string{token, id} {
+		if s != "" {
+			msg = strings.ReplaceAll(msg, s, "<redacted>")
+		}
+	}
+	return msg
 }
 
 func readBody(w http.ResponseWriter, req *http.Request, limit int64) ([]byte, bool) {

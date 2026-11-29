@@ -36,7 +36,7 @@ func TokenID(token string) (string, bool) {
 	return id, true
 }
 
-// HashToken is how a token is kept at rest.
+// HashToken is how a token is kept at rest; its secret is 32 random bytes, so a fast hash is enough.
 func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])

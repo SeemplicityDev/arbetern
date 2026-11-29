@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"log"
 	"net"
 	"net/http"
@@ -38,11 +39,17 @@ func parseCIDRs(raw string) []*net.IPNet {
 
 // trustedProxies are the peers whose X-Forwarded-For and identity headers are
 // believed. Set once at startup from TRUSTED_PROXY_CIDRS; empty means no peer
-// is trusted and forwarded headers are ignored for IP decisions.
+// is trusted.
 var trustedProxies []*net.IPNet
+
+var proxySecret []byte
+
+const proxySecretHeader = "X-Arbetern-Proxy-Secret"
 
 // setTrustedProxies installs the trusted-proxy list. Call before serving.
 func setTrustedProxies(nets []*net.IPNet) { trustedProxies = nets }
+
+func setProxySecret(secret string) { proxySecret = []byte(secret) }
 
 func ipInAny(ip net.IP, nets []*net.IPNet) bool {
 	if ip == nil {
@@ -65,30 +72,36 @@ func directPeerIP(r *http.Request) string {
 	return host
 }
 
-// fromTrustedProxy reports whether the immediate peer is an allowed proxy.
-// With no list configured nothing is trusted.
+// fromTrustedProxy reports whether the immediate peer is an allowed proxy that,
+// when TRUSTED_PROXY_SECRET is set, sent it exactly once. With no list
+// configured nothing is trusted.
 func fromTrustedProxy(r *http.Request) bool {
-	if len(trustedProxies) == 0 {
+	if len(trustedProxies) == 0 || !ipInAny(net.ParseIP(directPeerIP(r)), trustedProxies) {
 		return false
 	}
-	return ipInAny(net.ParseIP(directPeerIP(r)), trustedProxies)
+	if len(proxySecret) == 0 {
+		return true
+	}
+	vals := r.Header.Values(proxySecretHeader)
+	return len(vals) == 1 && subtle.ConstantTimeCompare([]byte(vals[0]), proxySecret) == 1
 }
 
 // clientIP returns the address to make access decisions on.
 //
-// With TRUSTED_PROXY_CIDRS configured, X-Forwarded-For is read only from those
-// peers and walked from the right, skipping trusted hops — a client-supplied
-// prefix cannot reach the front of that walk, so the header cannot be spoofed
-// past the gate.
+// With TRUSTED_PROXY_CIDRS configured, X-Forwarded-For is read only from a
+// trusted proxy and walked from the right, skipping trusted hops — a
+// client-supplied prefix cannot reach the front of that walk, so the header
+// cannot be spoofed past the gate.
 //
-// With it unset the leftmost hop is used, which is spoofable. That is the
-// reason TRUSTED_PROXY_CIDRS exists, but a load balancer in front is the normal
-// deployment: refusing the header here would resolve every real client to the
-// balancer's own address and deny everyone the UI_ALLOWED_CIDRS gate is meant
-// to admit. Startup warns when the gate is on and no proxy is trusted.
+// With neither TRUSTED_PROXY_CIDRS nor TRUSTED_PROXY_SECRET set the leftmost
+// hop is used, which is spoofable. That is the reason TRUSTED_PROXY_CIDRS
+// exists, but a load balancer in front is the normal deployment: refusing the
+// header here would resolve every real client to the balancer's own address
+// and deny everyone the UI_ALLOWED_CIDRS gate is meant to admit. Startup warns
+// when the gate is on and no proxy is trusted.
 func clientIP(r *http.Request) string {
 	peer := directPeerIP(r)
-	if len(trustedProxies) == 0 {
+	if len(trustedProxies) == 0 && len(proxySecret) == 0 {
 		xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
 		if xff == "" {
 			return peer
@@ -148,7 +161,11 @@ func globalIPGate(cidrs []*net.IPNet, exempt []string, next http.Handler) http.H
 				}
 			}
 		}
-		log.Printf("access denied for IP %s path=%s", clientIP(r), r.URL.Path)
+		if len(proxySecret) > 0 && ipInAny(net.ParseIP(directPeerIP(r)), trustedProxies) && !fromTrustedProxy(r) {
+			log.Printf("access denied for IP %s path=%s: the peer is in TRUSTED_PROXY_CIDRS but sent no valid %s", clientIP(r), r.URL.Path, proxySecretHeader)
+		} else {
+			log.Printf("access denied for IP %s path=%s", clientIP(r), r.URL.Path)
+		}
 		http.Error(w, "Forbidden", http.StatusForbidden)
 	})
 }

@@ -119,6 +119,17 @@ Mirrors the subchart's own fullname, which a parent chart cannot include with th
 {{- printf "%s:%d" (include "arbetern.oauth2Proxy.fullname" .) (int (((index .Values "oauth2-proxy").service | default dict).portNumber | default 80)) }}
 {{- end }}
 
+{{- define "arbetern.proxySecret.enabled" -}}
+{{- if or .Values.console.proxySecret (include "arbetern.oauth2Proxy.enabled" .) }}true{{ end }}
+{{- end }}
+
+{{/*
+Only the release name, because oauth2-proxy's extraEnv names this Secret from inside the subchart, where the parent's helpers do not apply.
+*/}}
+{{- define "arbetern.proxySecret.name" -}}
+{{- printf "%s-proxy-secret" .Release.Name }}
+{{- end }}
+
 {{/*
 The Service that Ingress and HTTPRoute send console traffic to, as "<name>:<port>".
 */}}
@@ -140,7 +151,7 @@ Fails the render on values arbetern would reject at startup and on a console exp
 */}}
 {{- define "arbetern.validate" -}}
 {{- $env := .Values.env | default dict }}
-{{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_FAST" "models.fast" "MODEL_GENERAL" "models.general" "MODEL_CODE" "models.code" "MODEL_HEAVY" "models.heavy" }}
+{{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "TRUSTED_PROXY_SECRET" "console.proxySecret" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_FAST" "models.fast" "MODEL_GENERAL" "models.general" "MODEL_CODE" "models.code" "MODEL_HEAVY" "models.heavy" }}
 {{- range $name, $value := $env }}
 {{- if or (hasKey $owned $name) (regexMatch "^(SESSIONS_|PLANNER_|WORKFLOWS_GITOPS_|DASHBOARDS_GITOPS_)" $name) }}
 {{- fail (printf "env.%s is set by the chart from %s; set it there, not under env" $name (get $owned $name | default "its own block (sessions, planner, workflows.gitops or dashboards.gitops)")) }}
@@ -191,6 +202,14 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- fail "console.trustedProxyCIDRs is required when ingress, httpRoute or oauth2-proxy is enabled: list the address range the auth proxy connects from (for the bundled oauth2-proxy, the pod network). Without it every console request is anonymous and the console API answers 401." }}
 {{- end }}
 {{- end }}
+{{- with .Values.console.proxySecret }}
+{{- if not (regexMatch "^[!-~]{32,}$" (toString .)) }}
+{{- fail "console.proxySecret must be 32 or more printable ASCII characters without spaces, for example: openssl rand -hex 32" }}
+{{- end }}
+{{- end }}
+{{- if and (include "arbetern.oauth2Proxy.enabled" .) .Values.console.authProxy.bypass (not .Values.console.proxySecret) }}
+{{- fail "console.authProxy.bypass routes the console around the bundled oauth2-proxy, but with oauth2-proxy enabled arbetern accepts identities only with the secret that proxy sends: disable oauth2-proxy, or set console.proxySecret and have your load balancer send it in X-Arbetern-Proxy-Secret" }}
+{{- end }}
 {{- if include "arbetern.oauth2Proxy.enabled" . }}
 {{- $o := index .Values "oauth2-proxy" }}
 {{- $alpha := $o.alphaConfig | default dict }}
@@ -213,6 +232,28 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- end }}
 {{- if not $injected }}
 {{- fail "oauth2-proxy.alphaConfig.configData.injectRequestHeaders must set X-Auth-Request-Email from the email claim (values: [{claimSource: {claim: email}}]) without preserveRequestValue: it is the header arbetern takes the signed-in person from, and a copy sent by the client has to be dropped" }}
+{{- end }}
+{{- $secretHeader := false }}
+{{- range ($data.injectRequestHeaders | default list) }}
+{{- $values := .values | default list }}
+{{- if and (eq (toString .name) "X-Arbetern-Proxy-Secret") (not .preserveRequestValue) (eq (len $values) 1) }}
+{{- if eq (toString (((first $values).secretSource | default dict).fromEnv)) "ARBETERN_PROXY_SECRET" }}
+{{- $secretHeader = true }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $secretHeader }}
+{{- fail "oauth2-proxy.alphaConfig.configData.injectRequestHeaders must set X-Arbetern-Proxy-Secret from the environment (values: [{secretSource: {fromEnv: ARBETERN_PROXY_SECRET}}]) without preserveRequestValue: arbetern believes the identity headers only from requests that carry the proxy secret" }}
+{{- end }}
+{{- $secretEnv := false }}
+{{- range ($o.extraEnv | default list) }}
+{{- $ref := (.valueFrom | default dict).secretKeyRef | default dict }}
+{{- if and (eq (toString .name) "ARBETERN_PROXY_SECRET") (eq (tpl (toString $ref.name) $) (include "arbetern.proxySecret.name" $)) (eq (toString $ref.key) "proxy-secret") }}
+{{- $secretEnv = true }}
+{{- end }}
+{{- end }}
+{{- if not $secretEnv }}
+{{- fail (printf "oauth2-proxy.extraEnv must set ARBETERN_PROXY_SECRET from the Secret %s, key proxy-secret, as this chart's values.yaml does: it is the value the proxy sends in X-Arbetern-Proxy-Secret" (include "arbetern.proxySecret.name" .)) }}
 {{- end }}
 {{- $upstream := false }}
 {{- range (($data.upstreamConfig | default dict).upstreams | default list) }}

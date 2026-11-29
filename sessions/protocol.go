@@ -1,5 +1,13 @@
 package sessions
 
+import (
+	"cmp"
+	"strings"
+	"unicode"
+
+	"github.com/justmike1/arbetern/access"
+)
+
 // Paths of the gateway API a session pod speaks.
 const (
 	PathCheckIn = "/v1/session/checkin"
@@ -57,6 +65,36 @@ type PollRequest struct {
 type WirePrompt struct {
 	Key  string `json:"key"`
 	Text string `json:"text"`
+}
+
+const maxWriterField = 120
+
+// Wire is p as the session's pod receives it: a message from anyone but the opener starts with a line naming its writer.
+func (s *Session) Wire(p Prompt) WirePrompt {
+	text := p.Text
+	if w := p.Speaker; !w.IsZero() && w.ID != s.Opener.ID {
+		text = writtenBy(w) + "\n\n" + text
+	}
+	return WirePrompt{Key: p.Key, Text: text}
+}
+
+func writtenBy(p access.Principal) string {
+	id := "id " + oneLine(p.ID)
+	if p.Kind == access.Person {
+		id = "Slack id " + oneLine(p.ID)
+	}
+	if email := oneLine(p.Email); email != "" {
+		id += ", " + email
+	}
+	return "Written by " + cmp.Or(oneLine(p.Name), "unknown") + " (" + id + "), not by the person in the request context."
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	if r := []rune(s); len(r) > maxWriterField {
+		return string(r[:maxWriterField])
+	}
+	return s
 }
 
 // PollResponse carries a prompt, a control, or nothing when the wait ran out.

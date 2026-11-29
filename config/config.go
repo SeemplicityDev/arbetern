@@ -129,7 +129,9 @@ type Config struct {
 	// X-Auth-Request-Email headers are believed. Leave empty only where
 	// nothing but a trusted proxy can reach the pod.
 	TrustedProxyCIDRs string
-	AppURL            string
+	// TrustedProxySecret, when set, must also arrive in X-Arbetern-Proxy-Secret before those headers are believed.
+	TrustedProxySecret string
+	AppURL             string
 
 	// AWSRegion controls where Cost Explorer SigV4 calls are signed. Empty
 	// falls back to the aws package default (us-east-1, where the CE
@@ -408,6 +410,7 @@ func Load() (*Config, error) {
 		Port:                os.Getenv("PORT"),
 		UIAllowedCIDRs:      os.Getenv("UI_ALLOWED_CIDRS"),
 		TrustedProxyCIDRs:   os.Getenv("TRUSTED_PROXY_CIDRS"),
+		TrustedProxySecret:  strings.TrimSpace(os.Getenv("TRUSTED_PROXY_SECRET")),
 		AppURL:              os.Getenv("APP_URL"),
 		AWSRegion:           os.Getenv("AWS_REGION"),
 		BedrockRegion:       strings.TrimSpace(os.Getenv("BEDROCK_REGION")),

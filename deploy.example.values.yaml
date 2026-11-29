@@ -73,10 +73,14 @@ access:
     - email:admin@example.com
 
 # Console sign-in. The auth proxy below runs as pods, so the trusted range is
-# the cluster's pod network.
+# the cluster's pod network. The proxy also proves itself with a secret the
+# chart generates and keeps in the Secret "<release>-proxy-secret".
 console:
   trustedProxyCIDRs:
     - 10.0.0.0/8
+  # Only where the chart is rendered without cluster access (Argo CD): a value
+  # of your own, at least 32 characters, e.g. from `openssl rand -hex 32`.
+  # proxySecret: ""
 
 state:
   s3:
@@ -190,8 +194,9 @@ secretValues:
   # google-credentials-json: "REPLACE-base64-of-the-key-file"
 
 # The bundled auth proxy in front of the console. The chart's defaults already
-# send X-Auth-Request-Email to arbetern in the one form oauth2-proxy accepts
-# (alphaConfig); only the credentials and the allowed domain are set here.
+# send X-Auth-Request-Email and the proxy secret to arbetern in the one form
+# oauth2-proxy accepts (alphaConfig, extraEnv); only the credentials and the
+# allowed domain are set here.
 oauth2-proxy:
   enabled: true
   config:
