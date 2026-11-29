@@ -188,6 +188,20 @@ func (e *Entry) relayEnded(_ context.Context, s *sessions.Session) {
 		e.say(s.Channel, s.ThreadTS, msg+" Mention me here to start a new one.")
 	case sessions.ReasonLifetime:
 		e.say(s.Channel, s.ThreadTS, "_This session reached its time limit. Mention me here to continue in a new one._")
+	case sessions.ReasonIdle:
+		e.say(s.Channel, s.ThreadTS, idleNotice(s))
+	}
+}
+
+func idleNotice(s *sessions.Session) string {
+	head := "_:hourglass: This session expired after " + elapsed(time.Duration(s.IdleSeconds)*time.Second) + " of inactivity. "
+	switch {
+	case !strings.HasPrefix(s.Channel, "D"): // Slack's direct-message channel ids start with D; only there a reply needs no mention.
+		return head + "Mention me here to continue: the new session reads this thread._"
+	case s.ThreadTS != "":
+		return head + "Reply here to continue: the new session reads this thread._"
+	default:
+		return head + "Your next message starts a new one, without the earlier messages._"
 	}
 }
 
