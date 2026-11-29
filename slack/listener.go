@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	slacklib "github.com/slack-go/slack"
@@ -45,17 +46,26 @@ type Handlers struct {
 	OnClick   func(ctx context.Context, c Click)
 }
 
+const commandsGone = "Slash commands are gone. Mention me in a channel or a thread, or send me a direct message, with what you need."
+
+type acker interface {
+	Ack(req socketmode.Request, payload ...any) error
+}
+
 // Listener holds one Socket Mode connection and hands mentions, messages and button clicks to its handlers.
 type Listener struct {
-	sm *socketmode.Client
-	h  Handlers
+	sm       *socketmode.Client
+	acks     acker
+	h        Handlers
+	commands sync.Map
 }
 
 // NewListener connects with the app-level token, to Slack's own API unless apiURL names another endpoint; set SOCKET_MODE_DEBUG=1 for wire logging.
 func NewListener(appToken, botToken, apiURL string, h Handlers) *Listener {
 	debug := os.Getenv("SOCKET_MODE_DEBUG") == "1"
 	api := slacklib.New(botToken, slacklib.OptionAppLevelToken(appToken), slacklib.OptionDebug(debug), slacklib.OptionAPIURL(APIURL(apiURL)))
-	return &Listener{sm: socketmode.New(api, socketmode.OptionDebug(debug)), h: h}
+	sm := socketmode.New(api, socketmode.OptionDebug(debug))
+	return &Listener{sm: sm, acks: sm, h: h}
 }
 
 // Start runs until the connection is closed for good; it reconnects by itself.
@@ -68,9 +78,9 @@ func (l *Listener) Start() {
 	log.Printf("[slack] listener stopped: %v", l.sm.Run())
 }
 
-func (l *Listener) ack(evt socketmode.Event) {
+func (l *Listener) ack(evt socketmode.Event, payload ...any) {
 	if evt.Request != nil {
-		if err := l.sm.Ack(*evt.Request); err != nil {
+		if err := l.acks.Ack(*evt.Request, payload...); err != nil {
 			log.Printf("[slack] acknowledge %s: %v", evt.Type, err)
 		}
 	}
@@ -100,6 +110,13 @@ func (l *Listener) dispatch(evt socketmode.Event) {
 			c := Click{ActionID: a.ActionID, Value: a.Value, User: cb.User.ID, Channel: cb.Channel.ID, MessageTS: cb.Container.MessageTs}
 			safego.Go("slack: click "+a.ActionID, func() { l.h.OnClick(context.Background(), c) })
 		}
+	case socketmode.EventTypeSlashCommand:
+		if cmd, ok := evt.Data.(slacklib.SlashCommand); ok {
+			if _, seen := l.commands.LoadOrStore(cmd.Command, true); !seen {
+				log.Printf("[slack] answered slash command %s with how to ask instead; arbetern has none, so remove it from the Slack app", cmd.Command)
+			}
+		}
+		l.ack(evt, map[string]string{"response_type": "ephemeral", "text": commandsGone})
 	case socketmode.EventTypeConnected:
 		log.Printf("[slack] listener connected")
 	case socketmode.EventTypeConnectionError:

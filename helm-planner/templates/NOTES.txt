@@ -5,3 +5,9 @@ The planner is served inside the cluster at
 under the model name {{ .Values.model.alias | quote }} with {{ .Values.parallel }} slots. Give that address to the arbetern release.
 The first start fetches {{ .Values.model.repository }}@{{ .Values.model.digest }}; the pod is ready when /health answers 200.
 Only pods matching clients.podSelector in namespaces matching clients.namespaceSelector can reach it.
+{{- with include "planner.clusterDNS" . }}
+It may reach cluster DNS at {{ . }} and TCP 443 for the weights.
+{{- else }}
+No cluster DNS address was set or found, so DNS is admitted only to the egress.dns peers. Where no pod serves DNS,
+as on EKS Auto Mode, the weights fetch cannot resolve the registry once NetworkPolicy is enforced: set egress.clusterDNS.
+{{- end }}

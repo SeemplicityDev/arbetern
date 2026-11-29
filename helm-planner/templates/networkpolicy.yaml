@@ -26,7 +26,7 @@ spec:
           port: {{ .Values.port }}
   egress:
     - to:
-        {{- toYaml .Values.egress.dns | nindent 8 }}
+        {{- include "planner.dnsPeers" . | trim | nindent 8 }}
       ports:
         - protocol: UDP
           port: 53

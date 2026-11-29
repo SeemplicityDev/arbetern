@@ -18,7 +18,6 @@ const (
 	maxSkills       = 4
 	requestViewMax  = 1200
 	threadViewMax   = 500
-	recentViewMax   = 3
 	followUpMax     = 1000
 	lastExchangeMax = 300
 	profileTurnsMax = 20
@@ -28,6 +27,9 @@ const (
 	rewriteMaxTokens = 160
 	profileMaxTokens = 600
 )
+
+// MaxRecent is how many of a person's earlier requests a plan reads.
+const MaxRecent = 3
 
 // Option is one choice the planner may pick, with the description it picks by.
 type Option struct {
@@ -40,7 +42,6 @@ type Catalog struct {
 	Skills     []Option
 	ToolGroups []Option
 	Models     []Option
-	Sizes      []Option
 }
 
 // PlanInput is one request with the context that resolves it; Recent holds earlier requests, newest last.
@@ -57,7 +58,6 @@ type Plan struct {
 	Skills     []string
 	ToolGroups []string
 	Model      string
-	Size       string
 }
 
 // RewriteInput is a follow-up message with the exchange it follows.
@@ -83,10 +83,9 @@ type planAnswer struct {
 	Skills     []string `json:"skills"`
 	ToolGroups []string `json:"tool_groups"`
 	Model      string   `json:"model"`
-	Size       string   `json:"size"`
 }
 
-// Plan resolves a request's references and picks skills, tool groups, model tier and size from the catalogue.
+// Plan resolves a request's references and picks skills, tool groups and a model tier from the catalogue.
 func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Stats, error) {
 	if !c.Enabled() {
 		return Plan{}, Stats{}, ErrDisabled
@@ -121,7 +120,6 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Stats, error) {
 		Skills:     known(answer.Skills, catalog.Skills),
 		ToolGroups: known(answer.ToolGroups, catalog.ToolGroups),
 		Model:      first(known([]string{answer.Model}, catalog.Models)),
-		Size:       first(known([]string{answer.Size}, catalog.Sizes)),
 	}
 	// A rewrite of half a request would read as the whole of it.
 	if cut {
@@ -198,7 +196,7 @@ func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Stats, e
 
 func newest(items []string) []string {
 	var out []string
-	for i := len(items) - 1; i >= 0 && len(out) < recentViewMax; i-- {
+	for i := len(items) - 1; i >= 0 && len(out) < MaxRecent; i-- {
 		if line := oneLine(items[i], recentItemMax); line != "" {
 			out = append(out, line)
 		}

@@ -1,8 +1,7 @@
 // Package gitopssync is the shared core for the workflows and dashboards
 // GitOps reconcilers. On a fixed interval it reads the JSON descriptors
-// directly under `<basePath>` and in its label directories
-// (`<basePath>/<label>/`) of a remote GitHub repository, and delegates the
-// kind-specific parsing and upsert to a Backend implementation.
+// directly under `<basePath>` of a remote GitHub repository, and delegates
+// the kind-specific parsing and upsert to a Backend implementation.
 //
 // One Syncer reconciles one Backend. The two existing callers
 // (workflows/gitopssync and dashboards/gitopssync) are thin adapters that
@@ -73,11 +72,10 @@ type Backend interface {
 	// DefaultBasePath is used when Config.BasePath is empty
 	// (e.g. "arbetern/workflows", "arbetern/dashboards").
 	DefaultBasePath() string
-	// Parse decodes the descriptor at repoPath, found in the label directory
-	// dirLabel ("" directly under the base path), into its label (see
+	// Parse decodes the descriptor at repoPath into its label (see
 	// ResolveLabel), its id and the closure that writes it to the registry.
 	// An empty id skips the file; an error comes with the id when the file names one.
-	Parse(ctx context.Context, dirLabel, repoPath string, body []byte, fetch FetchFunc) (label, id string, upsert UpsertFunc, err error)
+	Parse(ctx context.Context, repoPath string, body []byte, fetch FetchFunc) (label, id string, upsert UpsertFunc, err error)
 	// ListManaged returns the current set of items managed by this Backend
 	// (Source field == SourceMarker). Used for prune diffs.
 	ListManaged() []ManagedItem
@@ -95,11 +93,8 @@ type Backend interface {
 // the sync status and never fails the reconcile.
 type UpsertFunc func(ctx context.Context, sourceRef string) (changed bool, warning string, err error)
 
-// ResolveLabel is the label a descriptor syncs under: its label directory, else its "label" or "run_as" field.
-func ResolveLabel(dirLabel, label, runAs string) (string, error) {
-	if dirLabel != "" {
-		return dirLabel, nil
-	}
+// ResolveLabel is the label a descriptor syncs under: its "label" field, else its "run_as".
+func ResolveLabel(label, runAs string) (string, error) {
 	for _, f := range [...]struct{ name, value string }{{"label", label}, {"run_as", runAs}} {
 		v := strings.TrimSpace(f.value)
 		if v == "" {
@@ -110,7 +105,7 @@ func ResolveLabel(dirLabel, label, runAs string) (string, error) {
 		}
 		return v, nil
 	}
-	return "", errors.New(`no label: a descriptor directly under the base path needs "label" or "run_as"`)
+	return "", errors.New(`no label: a descriptor needs "label" or "run_as"`)
 }
 
 // Syncer is the long-lived reconcile loop.
@@ -134,7 +129,7 @@ type Syncer struct {
 	moved    map[string]string // old label/id -> new label/id, from the last sync that moved anything
 	movedAt  time.Time
 	owner    string // resolved repo owner (cached for SyncNow)
-	running  bool              // a reconcile is currently in progress
+	running  bool   // a reconcile is currently in progress
 	onStatus func(Status)
 }
 
@@ -387,32 +382,16 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 	}
 
 	want := make(map[string]desired, 16)
-	missed := unread{labels: map[string]bool{}, paths: map[string]bool{}, ids: map[string]bool{}}
-
-	var labelDirs []string
+	missed := unread{paths: map[string]bool{}, ids: map[string]bool{}}
 	for _, entry := range entries {
 		switch {
 		case strings.HasSuffix(entry, "/"):
-			labelDirs = append(labelDirs, entry)
+			missed.subdirs = append(missed.subdirs, entry)
 		case strings.HasSuffix(entry, ".json"):
-			s.collect(ctx, owner, branch, "", entry, want, missed)
+			s.collect(ctx, owner, branch, entry, want, missed)
 		}
 	}
-	for _, entry := range labelDirs {
-		label := path.Base(strings.TrimSuffix(entry, "/"))
-		labelPath := path.Join(s.cfg.BasePath, label)
-		files, err := s.gh.GetDirectoryContents(ctx, owner, s.cfg.Repo, labelPath, branch)
-		if err != nil {
-			log.Printf("%s list %s: %v (skipping label)", s.prefix, labelPath, err)
-			missed.labels[label] = true
-			continue
-		}
-		for _, f := range files {
-			if strings.HasSuffix(f, ".json") {
-				s.collect(ctx, owner, branch, label, f, want, missed)
-			}
-		}
-	}
+	slices.Sort(missed.subdirs)
 
 	moves, failed := s.relabel(ctx, want, missed)
 	arrived := make(map[string]bool, len(moves))
@@ -453,7 +432,7 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 	}
 	for _, m := range s.backend.ListManaged() {
 		k := m.Label + "/" + m.ID
-		if _, ok := want[k]; !ok && missed.covers(m) {
+		if _, ok := want[k]; !ok && (missed.covers(m) || len(missed.subdirs) > 0) {
 			newManaged[k] = m.Path
 		}
 	}
@@ -463,6 +442,7 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 	} else {
 		s.warnMissing(want, missed)
 	}
+	s.logSubdirs(want, missed)
 
 	s.mu.Lock()
 	s.managed = newManaged
@@ -537,14 +517,14 @@ func (s *Syncer) warningOf(k string) string {
 	return s.warnings[k]
 }
 
-func (s *Syncer) collect(ctx context.Context, owner, branch, dirLabel, filePath string, want map[string]desired, missed unread) {
+func (s *Syncer) collect(ctx context.Context, owner, branch, filePath string, want map[string]desired, missed unread) {
 	content, _, err := s.gh.GetFileContent(ctx, owner, s.cfg.Repo, filePath, branch)
 	if err != nil {
 		log.Printf("%s read %s: %v (skipping file)", s.prefix, filePath, err)
 		missed.paths[filePath] = true
 		return
 	}
-	label, id, upsert, err := s.backend.Parse(ctx, dirLabel, filePath, []byte(content), s.makeFetcher(owner, branch, filePath))
+	label, id, upsert, err := s.backend.Parse(ctx, filePath, []byte(content), s.makeFetcher(owner, branch, filePath))
 	if err != nil {
 		log.Printf("%s parse %s: %v (skipping file)", s.prefix, filePath, err)
 		missed.paths[filePath] = true
@@ -568,18 +548,37 @@ func (s *Syncer) collect(ctx context.Context, owner, branch, dirLabel, filePath 
 
 // unread is what one reconcile could not use; an item that may come from there is neither pruned nor reported missing.
 type unread struct {
-	labels map[string]bool
-	paths  map[string]bool
-	ids    map[string]bool // named by a file that could not be used, which the item may have just moved into
+	paths   map[string]bool
+	ids     map[string]bool // named by a file that could not be used, which the item may have just moved into
+	subdirs []string        // never read, so any item git no longer names may be described in one
 }
 
 func (u unread) covers(m ManagedItem) bool {
-	return u.labels[m.Label] || (m.Path != "" && u.paths[m.Path]) || u.ids[m.ID]
+	return (m.Path != "" && u.paths[m.Path]) || u.ids[m.ID]
+}
+
+func (s *Syncer) logSubdirs(want map[string]desired, missed unread) {
+	if len(missed.subdirs) == 0 {
+		return
+	}
+	var kept []string
+	for _, m := range s.backend.ListManaged() {
+		k := m.Label + "/" + m.ID
+		if _, ok := want[k]; !ok && !missed.covers(m) {
+			kept = append(kept, k)
+		}
+	}
+	line := fmt.Sprintf("%s ignored %s: descriptors are read only directly under %s", s.prefix, strings.Join(missed.subdirs, ", "), s.cfg.BasePath)
+	if len(kept) > 0 {
+		slices.Sort(kept)
+		line += "; kept while a subdirectory is there: " + strings.Join(kept, ", ")
+	}
+	log.Print(line)
 }
 
 func (s *Syncer) warnMissing(want map[string]desired, missed unread) {
 	managed := s.backend.ListManaged()
-	if len(managed) == 0 {
+	if len(managed) == 0 || len(missed.subdirs) > 0 {
 		return
 	}
 	missing := make([]string, 0)
@@ -609,6 +608,9 @@ func (s *Syncer) prune(want map[string]desired, missed unread) int {
 		}
 		if missed.covers(m) {
 			log.Printf("%s kept %s: its descriptor could not be read or used on this reconcile", s.prefix, k)
+			continue
+		}
+		if len(missed.subdirs) > 0 {
 			continue
 		}
 		if err := s.backend.Delete(m.Label, m.ID); err != nil {

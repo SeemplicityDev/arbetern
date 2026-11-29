@@ -45,6 +45,37 @@ podSelector: {}
 {{- end }}
 {{- end }}
 
+{{- /* Without kube-dns (EKS Auto Mode runs CoreDNS on every node), the resolver is the .10 address of the Service network, whose .1 the kubernetes Service always holds. */}}
+{{- define "sessions.clusterDNS" -}}
+{{- if .Values.egress.clusterDNS }}
+{{- .Values.egress.clusterDNS }}
+{{- else }}
+{{- $kubeDNS := (lookup "v1" "Service" "kube-system" "kube-dns").spec | default dict }}
+{{- $api := (lookup "v1" "Service" "default" "kubernetes").spec | default dict }}
+{{- if $kubeDNS.clusterIP }}
+{{- $kubeDNS.clusterIP }}
+{{- else if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.1$" ($api.clusterIP | default "") }}
+{{- regexReplaceAll "1$" $api.clusterIP "10" }}
+{{- else if $api.clusterIP }}
+{{- fail (printf "egress.clusterDNS is empty and the cluster has no kube-dns Service to take it from, so session pods could not resolve names: set it to the address pods send DNS queries to (kubelet's clusterDNS, normally the .10 address of the Service network; the kubernetes Service is %s)" $api.clusterIP) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "sessions.dnsPeers" -}}
+{{- $ip := include "sessions.clusterDNS" . }}
+{{- if and (not $ip) (empty .Values.egress.dns) }}
+{{- fail "egress.clusterDNS and egress.dns are both empty, and a DNS rule without peers would let session pods reach port 53 anywhere: set egress.clusterDNS to the cluster DNS address" }}
+{{- end }}
+{{- with $ip }}
+- ipBlock:
+    cidr: {{ printf "%s/%s" . (ternary "128" "32" (contains ":" .)) | quote }}
+{{- end }}
+{{- with .Values.egress.dns }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+
 {{- /* The runner's session hash label counts too: the server lists a session's pods by it. */}}
 {{- define "sessions.cel.labelled" -}}
 {{- $of := . }}

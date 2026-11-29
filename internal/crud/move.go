@@ -31,7 +31,7 @@ func CheckLabel(label string) error {
 
 // GitOpsLabelNote answers a request to change the label of an item managed from git.
 func GitOpsLabelNote(kind string) string {
-	return kind + ` is managed via GitOps, so its label is changed in git: set "label" in its descriptor, or move the file into the label's directory, and the next sync moves it with its history`
+	return kind + ` is managed via GitOps, so its label is changed in git: set "label" in its descriptor and the next sync moves it with its history`
 }
 
 // Relocate stores the document at from under to, changed by relabel, and removes it from from without losing a concurrent write.

@@ -86,10 +86,10 @@ signed in as, so anyone can read their own remembered turns and nobody else's.
 
 Every finished turn of a person's request is appended to
 `user-context/assistant/<user>.json`. When the person opens a session, arbetern
-recalls their earlier requests that matter to the new one: with an S3 Vectors
-index, the ones closest to the question plus the latest two; without one, the
-latest ten. The [planner](PLANNER.md) reads the newest three of them, questions
-only, to resolve what the new request refers to; the session is not handed
+recalls three of their earlier requests to resolve the new one: the latest and,
+with an S3 Vectors index, the two closest to the question; without one, the
+latest three. The [planner](PLANNER.md) reads them, questions only and oldest
+first, to resolve what the new request refers to; the session is not handed
 them, and a follow-up in a running session is rewritten from the message and
 the last exchange alone. The written profile below goes to every session the
 person opens, with or without a planner. Without a planner the earlier requests
@@ -299,13 +299,16 @@ so the index carries no payload.
 On the next request the question is embedded and the eight closest entries of
 that person from the last 90 days are fetched. A match is kept only when it is
 close enough to the question and to the best match, so an unrelated question
-brings no stale context along; the two most recent entries are always added.
-Any failure of the embedding model or the index falls back to the latest ten
-turns for that request.
+brings no stale context along. The latest entry is always recalled, then the
+closest kept matches; a match that repeats a question already recalled is
+skipped, and the newest entries fill what the matches leave. Any failure of the
+embedding model or the index falls back to the latest three turns for that
+request.
 
 The scheduling replica repairs the index every hour: entries whose vector is
 missing, or was stored without the `label` metadata recall filters on, are
-embedded, and vectors whose entry no longer exists are deleted. Only the
+embedded, and vectors whose entry no longer exists are deleted once they are an
+hour old, so a turn whose entry is still being written keeps its vector. Only the
 documents under `user-context/assistant/` count as existing. That needs
 `s3vectors:GetVectors` and `s3vectors:ListVectors` on the index.
 

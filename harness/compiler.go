@@ -46,7 +46,6 @@ type choice struct {
 	skills []string
 	groups []string
 	tier   string
-	size   Size
 }
 
 // Compile builds the harness and prompt for a new interactive session, falling back to the default harness when the planner cannot help.
@@ -63,11 +62,11 @@ func (c *Compiler) Compile(ctx context.Context, r Request) (Harness, Prompt) {
 		Catalog: c.catalog(skills, tools),
 	})
 	if err != nil {
-		h := c.assemble(r, tools, skills, choice{size: defaultSize(r.Text)}, SourceDefault)
+		h := c.assemble(r, tools, skills, choice{}, SourceDefault)
 		h.Notes = append(h.Notes, fallbackNote(err))
 		return h, verbatim(r.Text)
 	}
-	picked := choice{skills: plan.Skills, groups: plan.ToolGroups, tier: plan.Model, size: Size(plan.Size)}
+	picked := choice{skills: plan.Skills, groups: plan.ToolGroups, tier: plan.Model}
 	return c.assemble(r, tools, skills, picked, SourcePlanner), rewritten(plan.Prompt, r.Text)
 }
 
@@ -82,7 +81,7 @@ func (c *Compiler) FollowUp(ctx context.Context, r Request, lastExchange string)
 
 // Static builds a harness without the planner, from the request's pin, for workflows, dashboards and projects.
 func (c *Compiler) Static(r Request) (Harness, Prompt) {
-	h := c.assemble(r, allowedTools(r.Grant, r.Tools), eligibleSkills(r), choice{size: defaultSize(r.Text)}, SourceDefault)
+	h := c.assemble(r, allowedTools(r.Grant, r.Tools), eligibleSkills(r), choice{}, SourceDefault)
 	return h, verbatim(r.Text)
 }
 
@@ -90,14 +89,11 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, 
 	h := Harness{
 		Instructions: r.Instructions,
 		Context:      contextSection(r),
-		Brief:        briefSection(r.Profile),
+		Brief:        clean(r.Profile, maxBriefRunes), // the session's supervisor puts its own heading above it
 		Tools:        toolNames(c.offered(tools, ch.groups)),
 		Model:        c.model(ch.tier),
-		Size:         Light,
+		Size:         defaultSize(r.Text), // the pod starts from Static before any plan exists, so a plan never sizes it
 		Source:       source,
-	}
-	if ch.size == Code {
-		h.Size = Code
 	}
 	ids := ch.skills
 	if r.Pin != nil {
@@ -145,12 +141,7 @@ func (c *Compiler) pinnedModel(pin string) string {
 }
 
 func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
-	cat := planner.Catalog{
-		Sizes: []planner.Option{
-			{ID: string(Light), Description: "questions, lookups and reports answered through tools"},
-			{ID: string(Code), Description: "work inside a repository checkout: reading many files, running or changing code"},
-		},
-	}
+	var cat planner.Catalog
 	for _, s := range skills {
 		desc := s.Description
 		if desc == "" {

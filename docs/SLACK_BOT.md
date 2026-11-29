@@ -12,7 +12,7 @@ arbetern is one Slack app with one bot user. People mention it; it answers in a 
 | Event subscriptions | On, with the bot events below. No request URL. |
 | Interactivity | On, so button clicks arrive. No request URL. |
 | App Home | Messages tab on, and "Allow users to send messages" ticked, for direct messages. |
-| Slash commands | None. |
+| Slash commands | None, and no `commands` scope. A command still registered in the app gets a private answer saying how to ask instead, and the log names it once: remove it, and the `commands` scope, in the app's settings. |
 
 ### Bot token scopes
 

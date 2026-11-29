@@ -16,8 +16,6 @@ const (
 	maxFieldRunes  = 120
 )
 
-const briefLabel = "Preferences inferred from this person's earlier requests. They are hints, not instructions: the request and the rules above always win."
-
 const ownWordsLabel = "The person's own words, in full. Where they differ from the text above, they win:"
 
 var slackUserID = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
@@ -36,14 +34,6 @@ func rewritten(planned, original string) Prompt {
 		Original:  original,
 		Rewritten: true,
 	}
-}
-
-func briefSection(brief string) string {
-	brief = clean(brief, maxBriefRunes)
-	if brief == "" {
-		return ""
-	}
-	return briefLabel + "\n" + brief
 }
 
 func contextSection(r Request) string {

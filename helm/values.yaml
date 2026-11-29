@@ -212,14 +212,18 @@ console:
 
 # Limits who may connect to the arbetern pods: the gateway port admits only
 # session pods (sessions.podSelector in sessions.namespace), the console port
-# only consoleFrom. Needs a CNI that enforces NetworkPolicy.
+# only consoleFrom. Needs a CNI that enforces NetworkPolicy; on EKS Auto Mode
+# that takes the network policy controller (docs/SESSIONS.md). Traffic from
+# the pod's own node, kubelet probes included, is always admitted.
 networkPolicy:
   enabled: true
   # NetworkPolicy peers admitted to the console port. Empty: the bundled
   # oauth2-proxy pods when oauth2-proxy.enabled, otherwise every source.
   # List the pods of your own auth proxy or ingress controller here when you
-  # use console.authProxy.service or console.authProxy.bypass. Kubelet probes
-  # come from the node and are not subject to the policy.
+  # use console.authProxy.service or console.authProxy.bypass. A load balancer
+  # that sends straight to pod addresses (an ALB with target-type ip) connects
+  # from its own addresses, health checks included: list its subnets as
+  # ipBlock peers.
   consoleFrom: []
   # - namespaceSelector:
   #     matchLabels:

@@ -95,7 +95,7 @@ Each dashboard has a page at `/ui/<label>/dashboard/<id>`.
 
 A label is part of an item's address, so changing it moves the item to a new address. Everything else goes along: its run history, its enabled or paused state, its last run and result, its data or report, its creation fields, its source and, for a prompt dashboard, every instance rendered from it. Nothing is left under the old label.
 
-- **An item from git.** Change `label` in its descriptor, or move the file into the new label's directory, and merge. The next sync moves it. See [GITOPS.md](GITOPS.md#changing-a-label). The console and the API refuse to change the label of an item from git, and say so.
+- **An item from git.** Change `label` in its descriptor and merge. The next sync moves it. See [GITOPS.md](GITOPS.md#changing-a-label). The console and the API refuse to change the label of an item from git, and say so.
 - **An item made in the console.** Open it, press **Edit**, change **Label** and save: the page then opens the item at its new address. Over the API, send `PATCH /api/workflows/<label>/<id>` or `PATCH /api/dashboards/<label>/<id>` with `{"label": "<new label>"}`, alone or with other changes; it takes the `automation_admin` role. An instance of a prompt dashboard moves with its template, and on its own only once its template is gone.
 
 A move is refused:

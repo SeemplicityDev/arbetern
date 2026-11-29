@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aws/smithy-go/document"
+
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -76,10 +78,8 @@ const (
 	userContextMaxAnswerLen       = 1200
 	userContextMaxQuestionLen     = 800
 
-	userContextTopK          = 8
-	userContextRecentAnchors = 2
-	userContextRecallTurns   = userContextTopK + userContextRecentAnchors
-	userContextSearchWindow  = 90 * 24 * time.Hour
+	userContextTopK         = 8
+	userContextSearchWindow = 90 * 24 * time.Hour
 	// Cosine distance: a match must be close to the question and not much farther than the best match.
 	userContextMaxDistance    = 0.6
 	userContextDistanceSpread = 0.2
@@ -258,8 +258,8 @@ func (s *UserContextStore) WrittenProfile(ctx context.Context, userID string) st
 	return ""
 }
 
-// Recall returns the person's written profile and their earlier turns closest to question, or their latest turns when there is no vector index to ask.
-func (s *UserContextStore) Recall(ctx context.Context, userID, question string) UserContextRecall {
+// Recall returns the person's written profile and at most n of their earlier requests, oldest first: the latest and those closest to question, or the latest n when there is no vector index to ask.
+func (s *UserContextStore) Recall(ctx context.Context, userID, question string, n int) UserContextRecall {
 	var out UserContextRecall
 	if s == nil {
 		return out
@@ -279,10 +279,10 @@ func (s *UserContextStore) Recall(ctx context.Context, userID, question string) 
 	if err != nil {
 		log.Printf("[user-context] read failed user=%s: %v", userID, err)
 	}
-	turns := mergedTurns(doc, prof, userID)
-	out.Turns = lastTurns(turns, userContextRecallTurns)
-	if index := s.index.Load(); index != nil && len(turns) > 0 && strings.TrimSpace(question) != "" {
-		picked, err := s.relevant(ctx, index, ids, question, turns)
+	turns := slices.DeleteFunc(mergedTurns(doc, prof, userID), func(t UserContextTurn) bool { return strings.TrimSpace(t.Question) == "" })
+	out.Turns = lastTurns(turns, n)
+	if index := s.index.Load(); index != nil && len(out.Turns) > 0 && strings.TrimSpace(question) != "" {
+		picked, err := s.relevant(ctx, index, ids, question, turns, n)
 		if err != nil {
 			log.Printf("[user-context] semantic retrieval failed user=%s: %v", userID, err)
 		} else {
@@ -313,10 +313,7 @@ func mergedTurns(doc userContextDoc, prof *UserContextProfile, userID string) []
 }
 
 func lastTurns(turns []UserContextTurn, n int) []UserContextTurn {
-	if len(turns) > n {
-		return turns[len(turns)-n:]
-	}
-	return turns
+	return turns[len(turns)-min(max(n, 0), len(turns)):]
 }
 
 func idSet(ids []string) map[string]bool {
@@ -350,33 +347,39 @@ func keepClose(index *vectors.Index, matches []vectors.Match) []vectors.Match {
 	return out
 }
 
-func (s *UserContextStore) relevant(ctx context.Context, index *vectors.Index, ids []string, question string, turns []UserContextTurn) ([]UserContextTurn, error) {
+func (s *UserContextStore) relevant(ctx context.Context, index *vectors.Index, ids []string, question string, turns []UserContextTurn, n int) ([]UserContextTurn, error) {
 	matches, err := index.Query(ctx, question, userContextTopK, searchFilter(ids))
 	if err != nil {
 		return nil, err
 	}
+	matches = keepClose(index, matches)
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].Distance < matches[j].Distance })
 	byID := make(map[string]UserContextTurn, len(turns))
 	for _, t := range turns {
 		byID[t.ID] = t
 	}
 	mine := idSet(ids)
-	seen := map[string]bool{}
-	picked := make([]UserContextTurn, 0, userContextRecallTurns)
-	for _, m := range keepClose(index, matches) {
+	asked := map[string]bool{}
+	picked := make([]UserContextTurn, 0, n)
+	take := func(t UserContextTurn) {
+		q := strings.ToLower(strings.Join(strings.Fields(t.Question), " "))
+		if len(picked) < n && !asked[q] {
+			asked[q] = true
+			picked = append(picked, t)
+		}
+	}
+	take(turns[len(turns)-1])
+	for _, m := range matches {
 		parts := strings.Split(m.Key, "/")
 		if len(parts) != 3 || parts[0] != UserContextLabel || !mine[parts[1]] {
 			continue
 		}
-		if t, ok := byID[parts[2]]; ok && !seen[t.ID] {
-			seen[t.ID] = true
-			picked = append(picked, t)
+		if t, ok := byID[parts[2]]; ok {
+			take(t)
 		}
 	}
-	for _, t := range lastTurns(turns, userContextRecentAnchors) {
-		if !seen[t.ID] {
-			seen[t.ID] = true
-			picked = append(picked, t)
-		}
+	for i := len(turns) - 2; i >= 0 && len(picked) < n; i-- {
+		take(turns[i])
 	}
 	sort.SliceStable(picked, func(i, j int) bool { return picked[i].At.Before(picked[j].At) })
 	return picked, nil
@@ -1310,7 +1313,7 @@ func (s *UserContextStore) repair(ctx context.Context) {
 			}
 			return true
 		}
-		if at, ok := meta["at"].(float64); ok && int64(at) > grace {
+		if at, ok := metaSeconds(meta["at"]); ok && at > grace {
 			return true
 		}
 		orphans = append(orphans, key)
@@ -1334,4 +1337,15 @@ func (s *UserContextStore) repair(ctx context.Context) {
 			log.Printf("[user-context] repair re-indexed %d vector(s) stored without the label", len(unfiltered))
 		}
 	}
+}
+
+func metaSeconds(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case document.Number:
+		f, err := n.Float64()
+		return int64(f), err == nil
+	}
+	return 0, false
 }

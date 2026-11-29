@@ -120,7 +120,6 @@ func (c Catalog) normalized() Catalog {
 		Skills:     options(c.Skills),
 		ToolGroups: options(c.ToolGroups),
 		Models:     options(c.Models),
-		Sizes:      options(c.Sizes),
 	}
 }
 
@@ -137,7 +136,6 @@ func (c Catalog) parts() []catalogPart {
 		{"skills", fmt.Sprintf("the skills whose description clearly matches the request, at most %d, most useful first. Most requests need one or none: when in doubt, leave a skill out.", maxSkills), "Skills", c.Skills, maxSkills},
 		{"tool_groups", "only the tool groups the request will clearly use. Leave it empty when unsure: an empty list keeps every group available.", "Tool groups", c.ToolGroups, len(c.ToolGroups)},
 		{"model", "the model tier that fits the request:", "", c.Models, 0},
-		{"size", "the session size that fits the request:", "", c.Sizes, 0},
 	}
 }
 

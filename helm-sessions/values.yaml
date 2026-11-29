@@ -75,7 +75,13 @@ podAnnotations: {}
 env: {}
 
 egress:
-  # NetworkPolicy peers that serve cluster DNS.
+  # The address pods send DNS queries to (kubelet's clusterDNS). Session pods may reach it on
+  # port 53 and on nothing else. Empty: found at install, the kube-dns Service's address or,
+  # without one, the .10 address of the Service network, where EKS Auto Mode's node-local
+  # CoreDNS answers. Set it where the chart is rendered without the cluster, as Argo CD does.
+  clusterDNS: ""
+  # NetworkPolicy peers that serve cluster DNS as pods. Network plugins that apply policy after
+  # Service translation (Calico, Cilium) admit DNS through these rather than through clusterDNS.
   dns:
     - namespaceSelector:
         matchLabels:

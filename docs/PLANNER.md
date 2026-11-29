@@ -12,12 +12,13 @@ For a new session of a person (a Slack thread or a console conversation) the pla
 | Skills | Which of the skills the person may use are worth loading. | 4 |
 | Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; otherwise the session is offered every tool the person may use. Slack and arbetern's own tools are always offered. | |
 | Model tier | `fast`, `general`, `code` or `heavy`, which map to `MODEL_FAST`, `MODEL_GENERAL`, `MODEL_CODE` and `MODEL_HEAVY`. | |
-| Pod size | `light` or `code`. The pod is already starting when the plan arrives, sized from the request (`code` when it mentions repository work), so a different pick only adds a note to the harness. | |
+
+The pod size is not part of the plan. The pod is already starting when the planner is asked, so it is sized from the request alone: `code` when the request mentions repository work (pull requests, a repository, failing tests), `light` otherwise.
 
 What the planner reads for a plan, and why so little: on a CPU every token it reads or writes is time the person waits for.
 
-- **The catalogue**, in the system message: the fixed instructions, then each skill the person may use with the start of its description, the tool groups when narrowing is on, and the tiers and sizes. People with the same access get the same bytes, so llama.cpp serves this part from its prompt cache and reads it only once.
-- **The request** and what resolves it, in the user message: the newest three of the person's earlier requests (120 characters each), the newest 500 characters of the thread (whole lines) and the request itself. A request longer than 1,200 characters is planned from its first 1,200; its prompt is then left out and the person's words go through as written.
+- **The catalogue**, in the system message: the fixed instructions, then each skill the person may use with the start of its description, the tool groups when narrowing is on, and the model tiers. People with the same access get the same bytes, so llama.cpp serves this part from its prompt cache and reads it only once.
+- **The request** and what resolves it, in the user message: three of the person's earlier requests (120 characters each, oldest first), the newest 500 characters of the thread (whole lines) and the request itself. The three are the latest request, for "same as last time", and, with an [S3 Vectors index](STATE.md#semantic-memory-s3-vectors), the two closest to this one; a request that repeats one already chosen is skipped, and the newest requests fill what the matches leave. Without an index they are the newest three. A request longer than 1,200 characters is planned from its first 1,200; its prompt is then left out and the person's words go through as written.
 
 The answer is held to a grammar of one JSON object on one line, so the planner writes nothing but the fields.
 
@@ -55,7 +56,7 @@ Planning runs beside the pod start, so a plan that is ready before the pod check
 | A follow-up rewrite takes longer than `PLANNER_REWRITE_TIMEOUT` (4s) | The follow-up goes through unchanged. A follow-up is held for at most that timeout plus one second. |
 | The answer is not usable | The default harness. |
 
-The default harness offers every tool the person may use and loads no skills, runs on the general tier, and uses a `code` pod when the request mentions repository work (pull requests, a repository, failing tests) and a `light` pod otherwise.
+The default harness offers every tool the person may use, loads no skills and runs on the general tier. Its pod is sized from the request, like every other.
 
 A session that fell back says why in the notes of its harness, for example "The planner did not answer in time. The default harness and the person's own words were used."
 
@@ -139,9 +140,9 @@ On an Apple M4 Pro, llama.cpp of the pinned release in Docker with 8 CPUs and 8 
 
 | | Before | After |
 |---|---|---|
-| Plan system message (catalogue) | 2,146 tokens | 882 tokens |
+| Plan system message (catalogue) | 2,146 tokens | 841 tokens |
 | Plan, read when the catalogue is cached | 512 to 6,413 tokens (thread) | 124 to 259 tokens (thread) |
-| Plan, written | 170 to 287 tokens | 41 to 82 tokens |
+| Plan, written | 170 to 287 tokens | 35 to 71 tokens |
 | Profile call, read | 5,395 tokens | about 1,255 tokens |
 | First plan after a restart, Mac / cluster (estimate) | 32 s / about 85 s | 7.4 s / about 24 s |
 | Later plan, Mac / cluster (estimate) | 12 to 18 s / 28 to 49 s | 1.6 to 1.8 s / 5 to 7 s |

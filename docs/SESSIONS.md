@@ -152,10 +152,35 @@ What it installs:
   - only the cluster's Job controller may create session pods, and only for a session Job (`jobControllerUser`; clusters whose controller manager does not use per-controller service accounts need `system:kube-controller-manager`). In the server's namespace a pod counts as a session pod when it carries either label, the `arbetern.io/session-hash` label by which the server finds a session's pods, or a session Job as its owner. Like its Job, a session pod mounts no Secret but its Job's and reads none through its environment;
   - session pods must pass what Pod Security `restricted` checks: run as non-root, no privilege escalation, no privileged container, all capabilities dropped, a `RuntimeDefault` or `Localhost` seccomp profile, no host namespaces or host ports, only `emptyDir` and Secret volumes, no sysctls, no Unconfined AppArmor profile and no SELinux user or role. In a namespace of their own, Pod Security `restricted` is enforced as well;
   - no pod gains or loses a session label after it is created, not through `pods/status` either, and the spec of a session pod cannot change, ephemeral containers included.
-- **NetworkPolicies**: everything denied by default for session pods; egress allowed to cluster DNS and to the gateway port of the server's pods. `egress.extraCIDRs` adds TCP 443 destinations, such as a package mirror. Nothing may connect to a session pod. In a namespace of their own the policies select every pod there; in the server's namespace they select pods by the two labels.
+- **NetworkPolicies**: everything denied by default for session pods; egress allowed to cluster DNS on port 53 and to the gateway port of the server's pods. `egress.extraCIDRs` adds TCP 443 destinations, such as a package mirror. Nothing may connect to a session pod. In a namespace of their own the policies select every pod there; in the server's namespace they select pods by the two labels. DNS is admitted to one address, `egress.clusterDNS`, and to the `egress.dns` peers (by default the `k8s-app: kube-dns` pods). See [Network policy enforcement](#network-policy-enforcement).
 - **A ResourceQuota** (`quota`). In the server's namespace it is scoped to pods that set `spec.activeDeadlineSeconds` on the pod (`Terminating`). Session pods always do: the template sets `podActiveDeadlineSeconds` and admission requires it. The server, oauth2-proxy, the planner and a Job of your own set no deadline on their pods and are not counted; a pod of yours that sets one is, and must then request CPU and memory and limit memory. Kubernetes does not let a scoped quota count ephemeral storage, so `quota.ephemeralStorage` applies to a namespace of their own only.
 - **RBAC**: a Role in the sessions namespace that lets the server create, read and delete Jobs, create Secrets, and read pods and events. RBAC cannot limit reads by name, so in the server's namespace the server can read every Job and pod there.
 - **Job templates**: a ConfigMap in the server's namespace, named `<release name>-job-templates`, with `light.json` and `code.json`. The server mounts it and fills in the Job name, the Job's deadline, the gateway address and the token Secret for each session.
+
+### Network policy enforcement
+
+The NetworkPolicies of `helm-sessions`, `helm-planner` and the server chart hold only where the cluster enforces NetworkPolicy. On EKS Auto Mode that takes the network policy controller, which a ConfigMap turns on for the whole cluster ([AWS: Use Network Policies with EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/auto-net-pol.html)):
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amazon-vpc-cni
+  namespace: kube-system
+data:
+  enable-network-policy-controller: "true"
+```
+
+The NodeClass field `networkPolicy` decides what happens to pods no policy selects (`DefaultAllow`, the default, or `DefaultDeny`), and `networkPolicyEventLogs: Enabled` makes each node log every verdict.
+
+What the policies rely on:
+
+- **DNS.** Pods send their queries to kubelet's `clusterDNS`, normally the `.10` address of the Service network (for example `10.100.0.10`). EKS Auto Mode answers there with CoreDNS on every node and has no `kube-dns` pods or Service, so a rule that selects `kube-dns` pods admits nothing; only an `ipBlock` of that address does. `egress.clusterDNS` is that address. Left empty, the chart finds it at install: the `kube-dns` Service's address or, without one, the `.10` address next to the `kubernetes` Service. Where the chart is rendered without the cluster, as Argo CD does, set it. The NOTES print the address in use. With neither an address nor `egress.dns` peers the render fails, because a DNS rule without peers would admit port 53 anywhere.
+- **The gateway Service.** Session pods reach the gateway through its Service. The EKS network policy controller admits a Service address only when the Service's selector contains every label of the rule's pod selector, and only when the Service port equals the container port. Keep `orchestrator.podSelector` to the labels the gateway Service selects on (`app.kubernetes.io/name`, `app.kubernetes.io/instance`); the server chart keeps the ports equal.
+- **The node.** The EKS network policy agent admits traffic from the node's address, so kubelet probes pass ([AWS re:Post](https://repost.aws/articles/ARq5x53--OSPihwF3Y8C50wg/troubleshooting-kubernetes-network-policies-enforcing-policies-in-amazon-eks)). Whether a session pod can reach services on its node's address is not documented, so run no unauthenticated service on a `hostPort` or the host network of the nodes session pods use.
+- **The load balancer.** An ALB with `target-type: ip` connects from its own addresses in the VPC, health checks included, not from the node. The bundled oauth2-proxy pods, which it reaches, are selected by no policy; a policy that selects them, or an ALB that skips the proxy (`console.authProxy.bypass`), needs the load balancer's subnets as `ipBlock` peers (`networkPolicy.consoleFrom` for the console port).
+
+After enforcement starts, a session that checks in proves DNS and the gateway (`[gateway] ... checked in` in the server log), and `kubectl --namespace arbetern get policyendpoints` lists one object per policy the controller applied.
 
 `sizes.light` and `sizes.code` set the resources of the two pod sizes. `nodeSelector`, `tolerations` and `affinity` place session pods; a non-empty `nodeSelector` is also enforced by admission. `podActiveDeadlineSeconds` (one day) is each pod's own deadline, a backstop behind the Job's; keep it above the longest session.
 
@@ -174,7 +199,7 @@ The two releases must agree on five values. The server chart's NOTES print them 
 Also:
 
 - `orchestrator.podSelector` must match the server's pods, and `sessions.podSelector` of the server chart must match the labels of session pods (the default does). In the server's namespace it must include `app.kubernetes.io/name: arbetern-session` or `app.kubernetes.io/component: session`, the labels admission keeps to session pods; the render fails otherwise.
-- The server's NetworkPolicy admits the gateway port only from session pods in the sessions namespace, and the console port only from `networkPolicy.consoleFrom`, or from the bundled oauth2-proxy when that is empty. With neither, the console port admits every source. It needs a CNI that enforces NetworkPolicy.
+- The server's NetworkPolicy admits the gateway port only from session pods in the sessions namespace, and the console port only from `networkPolicy.consoleFrom`, or from the bundled oauth2-proxy when that is empty. With neither, the console port admits every source. Traffic from the pod's own node, kubelet probes included, is always admitted. It needs a CNI that enforces NetworkPolicy ([Network policy enforcement](#network-policy-enforcement)).
 - The server pods stay in `ContainerCreating` until the Job-templates ConfigMap exists.
 - A different service account name or namespace on either side makes every session fail to start, because admission accepts Jobs from exactly one account.
 
@@ -232,7 +257,7 @@ Work from the outside in. The commands assume session pods run in `arbetern`, ne
    kubectl --namespace arbetern logs job/arbetern-session-<id>
    ```
 
-   `ARBETERN_GATEWAY_URL is not set` or a connection error means the pod cannot reach the gateway: check `sessions.gateway.url`, the egress NetworkPolicy's `orchestrator.podSelector` and `gatewayPort`, and the server's NetworkPolicy. An `unauthorized` answer means the session had already ended when the pod arrived.
+   `ARBETERN_GATEWAY_URL is not set` or a connection error means the pod cannot reach the gateway: check `sessions.gateway.url`, the egress NetworkPolicy's `orchestrator.podSelector` and `gatewayPort`, and the server's NetworkPolicy. A `lookup ...` error that ends in `i/o timeout` means DNS is blocked: the egress NetworkPolicy's DNS rule must name the address in kubelet's `clusterDNS` (`egress.clusterDNS`, [Network policy enforcement](#network-policy-enforcement)). An `unauthorized` answer means the session had already ended when the pod arrived.
 9. **Does the pod wait at check-in?** It is held while the harness is compiled, at most the plan timeout plus 15 seconds. A planner that is down costs nothing here; a planner that is slow costs up to `PLANNER_PLAN_TIMEOUT`.
 
 Finished Jobs are removed after `ttlSecondsAfterFinished` (300 seconds), so look soon after the failure or raise that value while you debug.

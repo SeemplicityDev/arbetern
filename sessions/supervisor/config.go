@@ -97,6 +97,8 @@ func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skil
 			"headers":  map[string]string{"Authorization": "Bearer {env:" + tokenEnv + "}"},
 		}}},
 		"permissions": permissionRules(skills, shell),
+		// "-" removes a built-in plugin. opencode.tools offers worktree_remove under the edit action, which code sessions allow.
+		"plugins": []string{"-opencode.tools"},
 		"policies": []rule{
 			{"provider.use", "*", "deny"},
 			{"provider.use", "anthropic", "allow"},

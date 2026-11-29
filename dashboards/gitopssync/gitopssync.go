@@ -70,7 +70,7 @@ type fileSpec struct {
 	CreatedBy  string   `json:"created_by"`
 }
 
-func (b *backend) Parse(ctx context.Context, dirLabel, repoPath string, body []byte, fetch core.FetchFunc) (string, string, core.UpsertFunc, error) {
+func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch core.FetchFunc) (string, string, core.UpsertFunc, error) {
 	var spec fileSpec
 	if err := json.Unmarshal(body, &spec); err != nil {
 		return "", "", nil, fmt.Errorf("parse: %w", err)
@@ -78,7 +78,7 @@ func (b *backend) Parse(ctx context.Context, dirLabel, repoPath string, body []b
 	if strings.TrimSpace(spec.ID) == "" {
 		return "", "", nil, nil
 	}
-	label, err := core.ResolveLabel(dirLabel, spec.Label, spec.RunAs)
+	label, err := core.ResolveLabel(spec.Label, spec.RunAs)
 	if err != nil {
 		return "", spec.ID, nil, err
 	}

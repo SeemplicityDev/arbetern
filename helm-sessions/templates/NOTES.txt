@@ -1,4 +1,5 @@
 {{- $shared := include "sessions.shared" . }}
+{{- $dns := include "sessions.clusterDNS" . }}
 {{- if $shared }}
 Session pods run in namespace {{ .Values.namespace }}, next to arbetern, fenced by their labels, and only {{ include "sessions.orchestratorUser" . }} may create their Jobs.
 {{- else }}
@@ -12,8 +13,13 @@ Give the arbetern release in namespace {{ .Values.orchestrator.namespace }}:
   template for code sessions:        code.json
   namespace for session Jobs:        {{ .Values.namespace }}
 
-Session pods carry the labels {{ range $k, $v := include "sessions.fenceLabels" . | fromYaml }}{{ $k }}={{ $v }} {{ end }}and may reach only cluster DNS and
+Session pods carry the labels {{ range $k, $v := include "sessions.fenceLabels" . | fromYaml }}{{ $k }}={{ $v }} {{ end }}and may reach only cluster DNS{{ with $dns }} at {{ . }}{{ end }} and
 port {{ .Values.orchestrator.gatewayPort }} of the pods labelled {{ range $k, $v := .Values.orchestrator.podSelector }}{{ $k }}={{ $v }} {{ end }}in {{ .Values.orchestrator.namespace }}.
+{{- if not $dns }}
+No cluster DNS address was set or found, so DNS is admitted only to the egress.dns peers. Where no pod
+serves DNS, as on EKS Auto Mode, session pods cannot resolve the gateway once NetworkPolicy is enforced:
+set egress.clusterDNS.
+{{- end }}
 Admission accepts only the image {{ include "sessions.image" . }}.
 {{- if $shared }}
 
