@@ -31,7 +31,7 @@ These are the scopes the console's **Integrations** page checks against the inst
 | `groups:read` | The same for the private channels the bot is in. |
 | `users:read` | Read a person's profile: name, title, time zone, whether they are a guest or a bot. |
 | `users:read.email` | Match a console sign-in to its Slack member, and `email:` and `domain:` subjects of the access policy. |
-| `usergroups:read` | Read user-group membership, which the `group:` subjects of the access policy are checked against. |
+| `usergroups:read` | Read user-group membership, which the `group:` subjects of the access policy are checked against, and list the groups the access-policy editor offers. |
 
 One more scope is used but not checked by the Integrations page: `files:write`, for the tools that upload a snippet or a CSV file. Add it if sessions should be able to upload files.
 

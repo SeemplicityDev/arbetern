@@ -18,6 +18,9 @@ arbetern
 
 # ...
 .DS_Store
+.vscode
+.claude
+.cursor
 *.local.values.yaml
 *.png
 !assets/*.png

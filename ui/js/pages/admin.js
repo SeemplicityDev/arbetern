@@ -1,12 +1,9 @@
 import * as api from '../api.js';
-import { byId, escapeHtml, emptyHtml, errorHtml, fmtDateTime, fmtClock, fmtInt, timeAgo, hasTime, utcDay, sessionPath, statusPillHtml } from '../dom.js';
+import { byId, escapeHtml, emptyHtml, errorHtml, fmtDateTime, fmtClock, fmtInt, utcDay, sessionPath, statusPillHtml } from '../dom.js';
 import { hasRole } from '../state.js';
+import { renderPolicy, policyActions } from './admin-policy.js';
 import { renderState, stateActions } from './admin-state.js';
 
-const POLICY_FIELDS = ['use', 'integrations', 'confirm', 'roles', 'services', 'derived'];
-const SERVER_FIELDS = ['version', 'updated_at', 'updated_by'];
-
-const policy = { loaded: null, ctx: null };
 const audit = { day: '', entries: [], query: '', ctx: null };
 
 function sections() {
@@ -15,148 +12,6 @@ function sections() {
   if (hasRole('state_viewer')) out.push(['state', 'State', '/ui/backend']);
   return out;
 }
-
-/* Access policy */
-
-function editable(doc) {
-  const out = {};
-  for (const key of POLICY_FIELDS) if (doc[key] !== undefined) out[key] = doc[key];
-  for (const key of Object.keys(doc)) if (!POLICY_FIELDS.includes(key) && !SERVER_FIELDS.includes(key)) out[key] = doc[key];
-  return JSON.stringify(out, null, 2);
-}
-
-function policyMeta(doc) {
-  const when = hasTime(doc.updated_at) ? `saved ${timeAgo(doc.updated_at)}${doc.updated_by ? ' by ' + doc.updated_by : ''}` : 'never saved from the console';
-  return `Version ${fmtInt(doc.version)} · ${when}`;
-}
-
-function setPolicyNote(kind, html) {
-  const el = byId('policy-note');
-  el.className = 'policy-note' + (kind ? ' ' + kind : '');
-  el.innerHTML = html || '';
-}
-
-function showPolicy(doc) {
-  policy.loaded = doc;
-  byId('policy-text').value = editable(doc);
-  byId('policy-meta').textContent = policyMeta(doc);
-  byId('policy-save').disabled = false;
-}
-
-/** Parses the editor; returns {doc} or {error} with a message a person can act on. */
-function readPolicy() {
-  const text = byId('policy-text').value;
-  let doc;
-  try {
-    doc = JSON.parse(text);
-  } catch (err) {
-    const m = /position (\d+)/.exec(err.message);
-    const line = m ? text.slice(0, Number(m[1])).split('\n').length : 0;
-    return { error: `This is not valid JSON${line ? ` (around line ${line})` : ''}: ${err.message}` };
-  }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { error: 'The policy must be a JSON object.' };
-  const unknown = Object.keys(doc).filter(k => !POLICY_FIELDS.includes(k));
-  if (unknown.length) return { error: `Unknown field${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}. The policy has ${POLICY_FIELDS.join(', ')}.` };
-  return { doc };
-}
-
-async function loadPolicy(ctx) {
-  const r = await api.settle(api.get('/api/access/policy'));
-  if (!ctx.alive()) return false;
-  if (r.error) {
-    byId('admin-body').innerHTML = errorHtml(r.error, r.error.status === 403 ? 'The server refused: the access policy is for access admins.' : 'The access policy could not be read.');
-    return false;
-  }
-  showPolicy(r.data);
-  return true;
-}
-
-function renderPolicy(ctx, root) {
-  policy.ctx = ctx;
-  root.innerHTML = `<div class="policy-grid">
-      <section class="panel">
-        <h2>Access policy <small id="policy-meta"></small></h2>
-        <textarea class="form-textarea policy-text" id="policy-text" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Access policy as JSON"></textarea>
-        <div class="policy-note" id="policy-note"></div>
-        <div class="policy-draft" id="policy-draft" hidden></div>
-        <div class="actions policy-actions">
-          <button type="button" class="btn-mini" data-action="policy-reload">Reload from server</button>
-          <button type="button" class="btn-mini" data-action="policy-format">Check and format</button>
-          <button type="button" class="btn-mini primary" id="policy-save" data-action="policy-save" disabled>Save policy</button>
-        </div>
-      </section>
-      <aside class="panel policy-help">
-        <h2>How it reads</h2>
-        <p>Anything the policy does not list is denied. A save replaces the whole document and takes effect at once on every replica.</p>
-        <dl class="facts">
-          <dt>use</dt><dd>Who may use the assistant at all.</dd>
-          <dt>integrations</dt><dd>Per integration id, the subjects that may <code>read</code> and <code>write</code>. A connector is <code>mcp:&lt;id&gt;</code>.</dd>
-          <dt>confirm</dt><dd>Tools whose writes ask the person to confirm first.</dd>
-          <dt>roles</dt><dd>Console roles: <code>project_admin</code>, <code>connector_admin</code>, <code>state_viewer</code>, <code>automation_admin</code>. <code>access_admin</code> comes from the deployment's settings only.</dd>
-          <dt>services</dt><dd>Service principals for unattended work: what each may <code>read</code> and <code>write</code>, who may <code>trigger</code> it, and its <code>owner</code>.</dd>
-          <dt>derived</dt><dd>Per integration: <code>off</code>, <code>shadow</code> or <code>enforce</code>.</dd>
-        </dl>
-        <h3>Subjects</h3>
-        <div class="tool-chips"><code class="tool-chip">*</code><code class="tool-chip">group:S0123456789</code><code class="tool-chip">user:U0123456789</code><code class="tool-chip">email:a@example.com</code><code class="tool-chip">domain:example.com</code></div>
-      </aside>
-    </div>`;
-  return loadPolicy(ctx);
-}
-
-const policyActions = {
-  'policy-format': () => {
-    const r = readPolicy();
-    if (r.error) { setPolicyNote('error', escapeHtml(r.error)); return; }
-    byId('policy-text').value = JSON.stringify(r.doc, null, 2);
-    setPolicyNote('ok', 'Valid JSON. The server checks subjects, integration ids and roles when you save.');
-  },
-
-  async 'policy-reload'() {
-    const ctx = policy.ctx;
-    const draft = byId('policy-text').value;
-    const changed = policy.loaded && draft !== editable(policy.loaded);
-    if (!(await loadPolicy(ctx))) return;
-    const box = byId('policy-draft');
-    if (changed && draft !== byId('policy-text').value) {
-      box.hidden = false;
-      box.innerHTML = `<details open><summary>Your unsaved edit, kept so you can apply it again</summary><pre class="content">${escapeHtml(draft)}</pre></details>`;
-    } else {
-      box.hidden = true;
-      box.innerHTML = '';
-    }
-    setPolicyNote('ok', `Loaded the stored policy (version ${fmtInt(policy.loaded.version)}).`);
-  },
-
-  async 'policy-save'(el) {
-    const ctx = policy.ctx;
-    const r = readPolicy();
-    if (r.error) { setPolicyNote('error', escapeHtml(r.error)); return; }
-    el.disabled = true;
-    setPolicyNote('', 'Saving…');
-    try {
-      const saved = await api.put('/api/access/policy', { ...r.doc, version: policy.loaded.version });
-      if (!ctx.alive()) return;
-      showPolicy(saved);
-      byId('policy-draft').hidden = true;
-      setPolicyNote('ok', `Saved as version ${fmtInt(saved.version)}.`);
-    } catch (err) {
-      if (!ctx.alive()) return;
-      el.disabled = false;
-      if (err.status === 409) {
-        setPolicyNote('conflict', `<strong>Not saved: someone else changed the policy after you loaded version ${fmtInt(policy.loaded.version)}.</strong>
-          <span>${escapeHtml(err.message)}</span>
-          <span>Reloading shows the stored policy and keeps your text below it so you can apply your edit again.</span>
-          <button type="button" class="btn-mini primary" data-action="policy-reload">Reload the stored policy</button>`);
-      } else if (err.status === 400) {
-        setPolicyNote('error', `<strong>The server refused this policy.</strong><span>${escapeHtml(err.message)}</span>`);
-      } else if (err.status === 403) {
-        setPolicyNote('error', `<strong>Not saved: you may not change the policy.</strong><span>${escapeHtml(err.message)}</span>`);
-      } else {
-        setPolicyNote('error', `<strong>Not saved.</strong><span>${escapeHtml(err.message)}</span>`);
-      }
-    }
-  },
-};
 
 /* Audit log */
 

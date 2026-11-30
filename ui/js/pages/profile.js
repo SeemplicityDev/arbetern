@@ -2,7 +2,7 @@ import * as api from '../api.js';
 import {
   byId, escapeHtml, emptyHtml, errorHtml, avatarHtml, personLabel, fmtInt, fmtBytes, fmtDateTime, timeAgo, plural, hasTime,
 } from '../dom.js';
-import { state, ROLE_LABELS, policyIdOf } from '../state.js';
+import { state, ROLE_LABELS, policyCards } from '../state.js';
 import { renderMarkdownDoc, renderSlackMarkdown } from '../lib/markdown.js';
 import { logoHtml } from '../lib/logos.js';
 
@@ -36,12 +36,8 @@ function rolesHtml(me) {
 function accessHtml(me, integrations) {
   const read = new Set((me.access && me.access.read) || []);
   const write = new Set((me.access && me.access.write) || []);
-  const names = new Map();
-  for (const i of integrations || []) {
-    const id = policyIdOf(i.id);
-    if (id) names.set(id, names.has(id) ? names.get(id) + ' + ' + i.name : i.name);
-  }
-  const ids = [...new Set([...names.keys(), ...read, ...write])].sort((a, b) => {
+  const cards = policyCards(integrations);
+  const ids = [...new Set([...cards.keys(), ...read, ...write])].sort((a, b) => {
     const ha = read.has(a) || write.has(a), hb = read.has(b) || write.has(b);
     return ha === hb ? a.localeCompare(b) : ha ? -1 : 1;
   });
@@ -50,7 +46,7 @@ function accessHtml(me, integrations) {
     const r = read.has(id) || write.has(id), w = write.has(id);
     const connector = id.startsWith('mcp:');
     return `<tr class="${r ? '' : 'dim'}">
-      <td><span class="int-cell">${logoHtml(id)}<span>${escapeHtml(names.get(id) || (connector ? 'Connector' : id))}</span><code>${escapeHtml(id)}</code></span></td>
+      <td><span class="int-cell">${logoHtml(id)}<span>${escapeHtml((cards.get(id) || {}).name || (connector ? 'Connector' : id))}</span><code>${escapeHtml(id)}</code></span></td>
       <td>${r ? YES : NO}</td><td>${w ? YES : NO}</td></tr>`;
   }).join('');
   return `<table class="data-table"><thead><tr><th>Integration</th><th>Read</th><th>Write</th></tr></thead><tbody>${rows}</tbody></table>

@@ -6,9 +6,8 @@ import {
 import { state, hasRole } from '../state.js';
 import { openForm, formField, formValue, uiConfirm, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
-import { detailHeadHtml } from '../lib/automation.js';
+import { detailHeadHtml, PROJECT_RUN_AS } from '../lib/automation.js';
 
-const DEFAULT_RUN_AS = 'projects';
 const DELETE_NOTE = 'This stops the project and removes its tasks, memory and statistics. Sessions still running can no longer report back; pull requests it opened stay on GitHub.';
 
 const view = { ctx: null, list: null, query: '', item: null, timer: 0 };
@@ -63,7 +62,7 @@ function rowHtml(p) {
       <td><a href="${url}">${escapeHtml(p.name || p.id)}</a>
         <span class="sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span></td>
       <td>${statusPillHtml(projStatus(p))}</td>
-      <td><code class="mono small">${escapeHtml(p.run_as || DEFAULT_RUN_AS)}</code></td>
+      <td><code class="mono small">${escapeHtml(p.run_as || PROJECT_RUN_AS)}</code></td>
       <td class="n">${fmtInt(s.prs_open)}</td>
       <td class="n">${fmtInt(s.prs_merged)}</td>
       <td class="n">${projRate(s.merge_rate, (s.prs_merged || 0) + (s.prs_closed || 0))}</td>
@@ -539,7 +538,7 @@ function pjdMetaHtml(p) {
       ${metaItemHtml('Base branch', r.name ? (r.base_branch || '—') : 'each repository’s default')}
       ${kind.source(sig)}
       ${metaItemHtml('Interval', p.interval ? 'every ' + p.interval : '—')}
-      ${metaItemHtml('Runs as', p.run_as || DEFAULT_RUN_AS)}
+      ${metaItemHtml('Runs as', p.run_as || PROJECT_RUN_AS)}
       ${metaItemHtml('Model', se.model || 'deployment default')}
       ${metaItemHtml('Max turns', fmtInt(se.max_turns || 200))}
       ${metaItemHtml('Follow-through', follow)}
@@ -740,7 +739,7 @@ async function projectForm(p) {
       + formField('Instructions', `<textarea class="form-textarea proj-textarea" id="pjf-instructions" maxlength="8000" placeholder="Optional. Conventions the sessions should follow in this repository.">${escapeHtml((p && p.instructions) || '')}</textarea>`)
       + formField('Skills', skillChips, 'Pinned to every session of this project, on top of the built-in skills.')
       + formField('Connectors', connectorChips, 'Sessions may call the tools of these connectors as far as the service principal below is granted them in the access policy.')
-      + formField('Runs as', input('pjf-run-as', p && p.run_as, ` placeholder="${DEFAULT_RUN_AS}"` + code), `The service principal the sessions act as; it must exist under <code>services</code> in the access policy. Empty uses <code>${DEFAULT_RUN_AS}</code>.`)
+      + formField('Runs as', input('pjf-run-as', p && p.run_as, ` placeholder="${PROJECT_RUN_AS}"` + code), `The service principal the sessions act as; it must exist under <code>services</code> in the access policy. Empty uses <code>${PROJECT_RUN_AS}</code>.`)
       + '<div class="form-section">Repository</div>'
       + `<div class="form-grid3">${formField('Owner', input('pjf-owner', r.owner, ' placeholder="owner"' + code))}${formField('Name', input('pjf-repo', r.name, ' placeholder="repo"' + code), 'Empty with repository patterns: the organization’s repositories.')}${formField('Base branch', input('pjf-base', r.base_branch, ' placeholder="main"' + code), isNew ? 'Empty uses the default branch.' : '')}</div>`
       + formField('Repository patterns', input('pjf-include', (r.include || []).join(', '), ' maxlength="1000" placeholder="api-*, *-service"' + code), 'Leave Name and Base branch empty and list name patterns, comma-separated: each session picks the matching repository the problem lives in and works on its default branch.')
@@ -1015,7 +1014,7 @@ export default {
     async 'pjd-run'(el, e, ctx) {
       const p = view.item;
       if (!p) return;
-      const note = `It ${pjSignal((p.signal || {}).type).reads}, syncs the project’s pull requests and starts sessions if the limits allow. Each session runs in its own pod as ${p.run_as || DEFAULT_RUN_AS}, and its model usage is metered on the Usage page.`;
+      const note = `It ${pjSignal((p.signal || {}).type).reads}, syncs the project’s pull requests and starts sessions if the limits allow. Each session runs in its own pod as ${p.run_as || PROJECT_RUN_AS}, and its model usage is metered on the Usage page.`;
       if (!(await uiConfirm(note, { title: 'Run this project now?', okLabel: 'Run now' }))) return;
       el.disabled = true;
       el.textContent = 'Queued…';

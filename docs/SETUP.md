@@ -79,7 +79,7 @@ The server chart's NOTES print the values the other two releases must agree on a
 
 ## The first access policy
 
-Until a policy is saved, everyone is denied. Set `ACCESS_ADMINS` (chart value `access.admins`) to the people who may edit it, sign in to the console as one of them, open **Admin → Access policy**, paste a policy and save. Start small: your own domain in `use`, the integrations you have configured, and the service principals your workflows and projects need. [ACCESS.md](ACCESS.md#installing-the-first-policy) has the details and an example.
+Until a policy is saved, everyone is denied. Set `ACCESS_ADMINS` (chart value `access.admins`) to the people who may edit it, sign in to the console as one of them, open **Admin → Access policy**, add your audiences and services, tick what each may do and save. Start small: your own domain allowed to use the assistant, the integrations you have configured, and the service principals your workflows and projects need. [ACCESS.md](ACCESS.md#installing-the-first-policy) has the details and an example.
 
 ## The console and its auth proxy
 

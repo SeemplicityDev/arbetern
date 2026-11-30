@@ -43,3 +43,17 @@ const POLICY_IDS = { jira: 'atlassian', confluence: 'atlassian', anthropic: '' }
 
 /** The access-policy integration id behind a catalogue card id; '' when the policy does not govern it. */
 export const policyIdOf = id => (Object.hasOwn(POLICY_IDS, id) ? POLICY_IDS[id] : id);
+
+/** Catalogue cards by access-policy integration id; cards sharing an id are merged. */
+export function policyCards(cards) {
+  const out = new Map();
+  for (const c of cards || []) {
+    const id = policyIdOf(c.id);
+    if (!id) continue;
+    const seen = out.get(id);
+    out.set(id, seen
+      ? { name: seen.name + ' + ' + c.name, configured: seen.configured || !!c.configured, tools: [...seen.tools, ...(c.tools || [])] }
+      : { name: c.name, configured: !!c.configured, tools: c.tools || [] });
+  }
+  return out;
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,6 +24,7 @@ const (
 	maxComposerBytes = 64 << 10
 	maxPolicyBytes   = 1 << 20
 	auditPageSize    = 500
+	groupListWait    = 5 * time.Second
 )
 
 func apiError(w http.ResponseWriter, status int, msg string) {
@@ -108,6 +110,7 @@ func (rt *runtime) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/instructions", rt.handleInstructions)
 	mux.HandleFunc("GET /api/access/policy", rt.handlePolicy)
 	mux.HandleFunc("PUT /api/access/policy", rt.handleSetPolicy)
+	mux.HandleFunc("GET /api/access/catalog", rt.handlePolicyCatalog)
 	mux.HandleFunc("GET /api/access/audit", rt.handleAudit)
 }
 
@@ -359,6 +362,32 @@ func (rt *runtime) handleSetPolicy(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteJSON(w, http.StatusOK, saved)
 	}
+}
+
+type catalogTool struct {
+	Name        string `json:"name"`
+	Integration string `json:"integration"`
+	Write       bool   `json:"write,omitempty"`
+	Confirm     bool   `json:"confirm,omitempty"`
+}
+
+func (rt *runtime) handlePolicyCatalog(w http.ResponseWriter, r *http.Request) {
+	if _, ok := rt.admin(w, r); !ok {
+		return
+	}
+	tools := []catalogTool{}
+	for _, t := range rt.catalog.box.Catalog() {
+		tools = append(tools, catalogTool{Name: t.Name, Integration: t.Policy.Integration, Write: t.Policy.Write, Confirm: t.Policy.Confirm})
+	}
+	out := map[string]any{"tools": tools}
+	ctx, cancel := context.WithTimeout(r.Context(), groupListWait)
+	defer cancel()
+	if groups, err := rt.directory.Groups(ctx); err != nil {
+		log.Printf("[api] policy catalog: %v", err)
+	} else {
+		out["groups"] = groups
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (rt *runtime) handleAudit(w http.ResponseWriter, r *http.Request) {

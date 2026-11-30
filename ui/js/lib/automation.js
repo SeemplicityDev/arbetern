@@ -6,6 +6,9 @@ import { uiConfirm, uiError } from './dialog.js';
 const GITOPS_POLL_MS = 3000;
 const GITOPS_POLL_LIMIT = 100;
 
+/** The service a project runs as when it names none. */
+export const PROJECT_RUN_AS = 'projects';
+
 /** Console path and API path of a workflow or dashboard; '' when label or id is not a valid segment. */
 export function itemPath(kind, label, id) {
   return safeId(label) && safeId(id) ? `/ui/${label}/${kind}/${id}` : '';

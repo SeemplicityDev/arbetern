@@ -15,7 +15,15 @@ Profiles and group memberships are cached for five minutes, so a change in Slack
 
 ## The policy document
 
-The policy is one JSON object stored in the state bucket at `policy/guardrail.json`. Access admins edit it in the console under **Admin → Access policy**. Unknown fields are rejected.
+The policy is one JSON object stored in the state bucket at `policy/guardrail.json`. Unknown fields are rejected.
+
+Access admins edit it in the console under **Admin → Access policy**, without writing JSON:
+
+- **People and groups** is a grid of checkboxes with one column per audience (everyone, a domain, a Slack group picked by name, an email address or a Slack user): whether it may use the assistant, its console roles, the services whose runs it may start, and read (R) or write (W) on each integration.
+- **Service principals** has one column per service, with its owner, how many workflows, dashboards and projects run as it, and read or write on each integration. Services that runs name but the policy does not declare are listed with an **Add** button.
+- **Confirm first** lists the write tools this deployment offers, per integration; the tools that always ask are shown apart.
+
+Changes are staged until **Save policy**, and the bar above the grids lists them. A save writes the same document, rebuilding only the parts you changed and keeping the rest exactly as it was stored.
 
 ```json
 {
@@ -76,7 +84,7 @@ The policy is one JSON object stored in the state bucket at `policy/guardrail.js
 | `email:a@example.com` | The person whose Slack profile carries that address. |
 | `domain:example.com` | Full members whose address is in that domain. |
 
-Group and user ids are Slack ids: a group id starts with `S`, a user id with `U` or `W`. To find a group id, open the user group in Slack and copy its link.
+Group and user ids are Slack ids: a group id starts with `S`, a user id with `U` or `W`. The console lists the workspace's groups by name; elsewhere, open the user group in Slack and copy its link to find its id.
 
 ### Integration ids
 
@@ -221,11 +229,11 @@ The log is flushed on shutdown. If the bucket cannot be written for long enough 
 
 A state bucket without `policy/guardrail.json` denies everything, and the server logs `no policy at policy/guardrail.json: everything is denied until one is saved`.
 
-Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Admin → Access policy**, paste a policy and save. Start small: your own domain in `use`, the integrations you have configured, and the service principals your workflows and projects need.
+Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Admin → Access policy**, add your audiences and services, tick what each may do and save. Start small: your own domain allowed to use the assistant, the integrations you have configured, and the service principals your workflows and projects need. A prepared document can be installed with `PUT /api/access/policy` instead.
 
 ## Changing the policy
 
-A save replaces the whole document. The replica that took the save uses it at once; the other replicas re-read the policy every 30 seconds. When two admins edit at the same time the second save is refused with a conflict; reload, apply the edit again and save.
+A save replaces the whole document. The replica that took the save uses it at once; the other replicas re-read the policy every 30 seconds. When two admins edit at the same time the second save is refused with a conflict. The console then reloads the stored policy with your changes on top, lists any it left out because the other admin changed the same permission, and you save again.
 
 A stored document that fails validation is ignored: the server keeps the last valid version it loaded and logs `stored policy rejected`.
 
