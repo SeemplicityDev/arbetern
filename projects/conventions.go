@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/justmike1/arbetern/atlassian"
+	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/internal/store"
 )
 

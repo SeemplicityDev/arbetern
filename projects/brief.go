@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/text"
 )

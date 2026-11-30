@@ -190,6 +190,9 @@ secretValues:
   # grafana-url: "https://acme.grafana.net"
   # grafana-service-account-token: "glsa_REPLACE"
 
+  # Figma (docs/FIGMA.md)
+  # figma-api-token: "REPLACE"
+
   # Google Drive and Sheets (docs/GOOGLE.md)
   # google-credentials-json: "REPLACE-base64-of-the-key-file"
 

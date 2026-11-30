@@ -8,7 +8,7 @@ import (
 	"log"
 	"strings"
 
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 )
 
 // ErrDuplicateOpenPR is returned by CommitAndPR when an equivalent pull request is already open; nothing was created.

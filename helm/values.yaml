@@ -424,6 +424,9 @@ secretValues:
   # Auth is a service-account token; the Viewer role covers every tool. See docs/GRAFANA.md.
   # grafana-url: ""                   # Instance URL, e.g. https://acme.grafana.net
   # grafana-service-account-token: "" # Service-account token, glsa_…
+  # Figma (optional — enables the read-only figma_* design tools).
+  # Auth is a personal access token of a Dev or Full seat, or a plan access token. See docs/FIGMA.md.
+  # figma-api-token: ""
   # Google Drive / Sheets (optional — enables the drive_* and sheets_* tools).
   # Auth is a service-account key (JWT bearer grant — arbetern is headless, so
   # there is no interactive OAuth flow and no domain-wide delegation).

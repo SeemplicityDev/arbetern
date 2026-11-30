@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"

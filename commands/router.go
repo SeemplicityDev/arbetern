@@ -1,25 +1,26 @@
 package commands
 
 import (
-	"github.com/justmike1/arbetern/atlassian"
-	"github.com/justmike1/arbetern/aws"
-	"github.com/justmike1/arbetern/azure"
 	"github.com/justmike1/arbetern/catalog"
-	"github.com/justmike1/arbetern/chorus"
-	"github.com/justmike1/arbetern/clickhouse"
 	"github.com/justmike1/arbetern/dashboards"
-	"github.com/justmike1/arbetern/databricks"
-	"github.com/justmike1/arbetern/datadog"
-	"github.com/justmike1/arbetern/document360"
-	"github.com/justmike1/arbetern/freshworks"
-	"github.com/justmike1/arbetern/github"
-	"github.com/justmike1/arbetern/google"
-	"github.com/justmike1/arbetern/grafana"
+	"github.com/justmike1/arbetern/integrations/atlassian"
+	"github.com/justmike1/arbetern/integrations/aws"
+	"github.com/justmike1/arbetern/integrations/azure"
+	"github.com/justmike1/arbetern/integrations/chorus"
+	"github.com/justmike1/arbetern/integrations/clickhouse"
+	"github.com/justmike1/arbetern/integrations/databricks"
+	"github.com/justmike1/arbetern/integrations/datadog"
+	"github.com/justmike1/arbetern/integrations/document360"
+	"github.com/justmike1/arbetern/integrations/figma"
+	"github.com/justmike1/arbetern/integrations/freshworks"
+	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/integrations/google"
+	"github.com/justmike1/arbetern/integrations/grafana"
+	"github.com/justmike1/arbetern/integrations/nvd"
+	"github.com/justmike1/arbetern/integrations/pypi"
+	"github.com/justmike1/arbetern/integrations/salesforce"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/mcp"
-	"github.com/justmike1/arbetern/nvd"
-	"github.com/justmike1/arbetern/pypi"
-	"github.com/justmike1/arbetern/salesforce"
 	"github.com/justmike1/arbetern/workflows"
 )
 
@@ -40,6 +41,7 @@ type Clients struct {
 	Google      *google.Client
 	Document360 *document360.Client
 	Grafana     *grafana.Client
+	Figma       *figma.Client
 }
 
 // Router holds what the tools run against: the integration clients and the registries some tools manage.
@@ -94,6 +96,7 @@ func (r *Router) newGeneralHandler() *GeneralHandler {
 		freshworksClient:  r.c.Freshworks,
 		document360Client: r.c.Document360,
 		grafanaClient:     r.c.Grafana,
+		figmaClient:       r.c.Figma,
 		googleClient:      r.c.Google,
 		dashboards:        r.dashboards,
 		workflows:         r.workflows,

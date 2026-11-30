@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/justmike1/arbetern/datadog"
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/datadog"
+	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"

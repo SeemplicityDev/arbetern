@@ -408,6 +408,13 @@ spec:
                   name: {{ .Values.secretName }}
                   key: grafana-service-account-token
             {{- end }}
+            {{- if index .Values.secretValues "figma-api-token" }}
+            - name: FIGMA_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: figma-api-token
+            {{- end }}
             - name: GOMEMLIMIT
               value: {{ .Values.goRuntime.goMemLimit | quote }}
             - name: GOGC

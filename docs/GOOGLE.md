@@ -503,8 +503,8 @@ batch of rows per account sheet in a single run. Its service principal needs
 
 The same client and service account can serve **Google Calendar** at no
 additional connector cost — the auth, discovery, scoping and retry machinery in
-[`google/client.go`](../google/client.go) and [`google/drive.go`](../google/drive.go)
-is agnostic to which Google API it talks to. Adding Calendar means a new scope, a `google/calendar.go`, and its
+[`integrations/google/client.go`](../integrations/google/client.go) and [`integrations/google/drive.go`](../integrations/google/drive.go)
+is agnostic to which Google API it talks to. Adding Calendar means a new scope, an `integrations/google/calendar.go`, and its
 tools; nothing about the credential or the folder model has to change.
 
 ## Troubleshooting

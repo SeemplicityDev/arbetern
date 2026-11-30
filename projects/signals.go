@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justmike1/arbetern/datadog"
+	"github.com/justmike1/arbetern/integrations/datadog"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/text"
 )

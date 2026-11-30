@@ -16,28 +16,29 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/justmike1/arbetern/atlassian"
-	"github.com/justmike1/arbetern/aws"
-	"github.com/justmike1/arbetern/azure"
 	"github.com/justmike1/arbetern/catalog"
-	"github.com/justmike1/arbetern/chorus"
-	"github.com/justmike1/arbetern/clickhouse"
 	"github.com/justmike1/arbetern/dashboards"
-	"github.com/justmike1/arbetern/databricks"
-	"github.com/justmike1/arbetern/datadog"
-	"github.com/justmike1/arbetern/document360"
-	"github.com/justmike1/arbetern/freshworks"
-	"github.com/justmike1/arbetern/github"
-	"github.com/justmike1/arbetern/google"
-	"github.com/justmike1/arbetern/grafana"
+	"github.com/justmike1/arbetern/integrations/atlassian"
+	"github.com/justmike1/arbetern/integrations/aws"
+	"github.com/justmike1/arbetern/integrations/azure"
+	"github.com/justmike1/arbetern/integrations/chorus"
+	"github.com/justmike1/arbetern/integrations/clickhouse"
+	"github.com/justmike1/arbetern/integrations/databricks"
+	"github.com/justmike1/arbetern/integrations/datadog"
+	"github.com/justmike1/arbetern/integrations/document360"
+	"github.com/justmike1/arbetern/integrations/figma"
+	"github.com/justmike1/arbetern/integrations/freshworks"
+	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/integrations/google"
+	"github.com/justmike1/arbetern/integrations/grafana"
+	"github.com/justmike1/arbetern/integrations/nvd"
+	"github.com/justmike1/arbetern/integrations/pypi"
+	"github.com/justmike1/arbetern/integrations/salesforce"
+	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
-	"github.com/justmike1/arbetern/nvd"
-	"github.com/justmike1/arbetern/pypi"
-	"github.com/justmike1/arbetern/salesforce"
-	"github.com/justmike1/arbetern/slack"
 	"github.com/justmike1/arbetern/workflows"
 )
 
@@ -64,6 +65,7 @@ type GeneralHandler struct {
 	googleClient      *google.Client
 	document360Client *document360.Client
 	grafanaClient     *grafana.Client
+	figmaClient       *figma.Client
 	dashboards        *dashboards.Registry
 	workflows         *workflows.Registry
 	mcp               *mcp.Registry
@@ -2464,6 +2466,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 	tools = append(tools, pullRequestTools()...)
 	tools = append(tools, h.dashboardTools()...)
 	tools = append(tools, h.workflowTools()...)
+	tools = append(tools, h.figmaTools()...)
 
 	if h.mcp != nil {
 		h.mcpTools = map[string]mcp.ConnectorTool{}
@@ -2601,6 +2604,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		return out
 	}
 	if out, handled := h.executeWorkflowTool(ctx, userID, channelID, name, argsJSON); handled {
+		return out
+	}
+	if out, handled := h.executeFigmaTool(ctx, userID, channelID, name, argsJSON); handled {
 		return out
 	}
 	switch name {
@@ -6234,7 +6240,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		list, err := h.document360Client.ListWorkspaces(ctx)
 		if err != nil {
-			return document360ToolErr("listing Document360 workspaces", userID, channelID, err)
+			return integrationToolErr(integrationDocument360, "listing Document360 workspaces", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] document360_list_workspaces (results=%d)", userID, channelID, len(list))
 		return document360.FormatWorkspaces(h.document360Client.ProjectLabel(), list)
@@ -6273,7 +6279,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			ContentLimit:   args.ContentLimit,
 		})
 		if err != nil {
-			return document360ToolErr("searching Document360", userID, channelID, err)
+			return integrationToolErr(integrationDocument360, "searching Document360", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] document360_search (workspace=%s, queries=%d, hits=%d, merged=%d, inlined=%d, failed=%d)",
 			userID, channelID, res.Workspace.ID, len(res.Queries), len(res.Hits), res.Duplicates, res.ContentRead, len(res.Failed))
@@ -6292,7 +6298,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		ws, tree, err := h.document360Client.ListCategories(ctx, args.WorkspaceID, args.LangCode)
 		if err != nil {
-			return document360ToolErr("listing Document360 categories", userID, channelID, err)
+			return integrationToolErr(integrationDocument360, "listing Document360 categories", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] document360_list_categories (workspace=%s, roots=%d)", userID, channelID, ws.ID, len(tree))
 		return document360.FormatCategories(ws, tree)
@@ -6313,7 +6319,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		list, err := h.document360Client.ListArticles(ctx, args.WorkspaceID, args.CategoryID, args.LangCode, args.Page, args.PageSize)
 		if err != nil {
-			return document360ToolErr("listing Document360 articles", userID, channelID, err)
+			return integrationToolErr(integrationDocument360, "listing Document360 articles", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] document360_list_articles (workspace=%s, category=%s, results=%d, scanned=%d, cached=%t)",
 			userID, channelID, list.Workspace.ID, args.CategoryID, len(list.Articles), list.Scanned, list.Cached)
@@ -6340,7 +6346,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		results, err := h.document360Client.GetArticles(ctx, ids, args.LangCode)
 		if err != nil {
-			return document360ToolErr("reading the Document360 articles", userID, channelID, err)
+			return integrationToolErr(integrationDocument360, "reading the Document360 articles", userID, channelID, err)
 		}
 		read, chars := 0, 0
 		for _, r := range results {
@@ -6380,7 +6386,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			Page:       args.Page,
 		})
 		if err != nil {
-			return grafanaToolErr("searching Grafana dashboards", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "searching Grafana dashboards", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] grafana_search_dashboards (query=%q, results=%d)", userID, channelID, args.Query, len(hits))
 		limit := args.Limit
@@ -6401,7 +6407,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		hits, err := h.grafanaClient.SearchFolders(ctx, args.Query, 100)
 		if err != nil {
-			return grafanaToolErr("searching Grafana folders", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "searching Grafana folders", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] grafana_search_folders (query=%q, results=%d)", userID, channelID, args.Query, len(hits))
 		return grafana.FormatSearch("dash-folder", args.Query, hits, 100)
@@ -6423,7 +6429,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		d, err := h.grafanaClient.GetDashboard(ctx, args.UID)
 		if err != nil {
-			return grafanaToolErr("reading the Grafana dashboard", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "reading the Grafana dashboard", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] %s (uid=%s, panel=%d, path=%q)", userID, channelID, name, args.UID, args.PanelID, args.JSONPath)
 		switch name {
@@ -6454,7 +6460,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		list, err := h.grafanaClient.ListDatasources(ctx, args.Type, args.Name)
 		if err != nil {
-			return grafanaToolErr("listing Grafana datasources", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "listing Grafana datasources", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] grafana_list_datasources (type=%q, name=%q, results=%d)", userID, channelID, args.Type, args.Name, len(list))
 		return grafana.FormatDatasources(list)
@@ -6486,7 +6492,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			Interval:     args.Interval,
 		})
 		if err != nil {
-			return grafanaToolErr("running the Grafana panels", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "running the Grafana panels", userID, channelID, err)
 		}
 		failed := 0
 		for _, p := range res.Panels {
@@ -6543,7 +6549,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			Limit:        args.Limit,
 		})
 		if err != nil {
-			return grafanaToolErr("reading Grafana annotations", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "reading Grafana annotations", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] grafana_get_annotations (dashboard=%s, results=%d)", userID, channelID, args.DashboardUID, len(list))
 		return grafana.FormatAnnotations(list)
@@ -6562,7 +6568,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		res, err := h.grafanaClient.SQLSchema(ctx, args.Datasource, args.Database, args.Table)
 		if err != nil {
-			return grafanaToolErr("reading the ClickHouse schema", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "reading the ClickHouse schema", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] grafana_get_sql_schema (datasource=%s, table=%q, tables=%d, columns=%d)", userID, channelID, res.Datasource.UID, args.Table, len(res.Tables), len(res.Columns))
 		return grafana.FormatSchema(res)
@@ -6632,7 +6638,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			Limit:       args.Limit,
 		})
 		if err != nil {
-			return grafanaToolErr("searching ClickHouse logs", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "searching ClickHouse logs", userID, channelID, err)
 		}
 		logGrafanaRuns(userID, channelID, name, res.Runs)
 		return grafana.FormatLogs(res)
@@ -6669,7 +6675,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			Interval:    args.Interval,
 		})
 		if err != nil {
-			return grafanaToolErr("querying ClickHouse metrics", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "querying ClickHouse metrics", userID, channelID, err)
 		}
 		logGrafanaRuns(userID, channelID, name, res.Runs)
 		return grafana.FormatMetrics(res)
@@ -6708,7 +6714,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			Limit:         args.Limit,
 		})
 		if err != nil {
-			return grafanaToolErr("searching ClickHouse traces", userID, channelID, err)
+			return integrationToolErr(integrationGrafana, "searching ClickHouse traces", userID, channelID, err)
 		}
 		logGrafanaRuns(userID, channelID, name, res.Runs)
 		return grafana.FormatTraces(res)
@@ -6721,7 +6727,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		roots, err := h.googleClient.Roots(ctx)
 		if err != nil {
-			return googleToolErr("listing the shared Drive folders", userID, channelID, err)
+			return integrationToolErr(integrationGoogle, "listing the shared Drive folders", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] drive_list_folders (roots=%d, pinned=%t)",
 			userID, channelID, len(roots), len(h.googleClient.PinnedFolders()) > 0)
@@ -6755,7 +6761,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		res, err := h.googleClient.FindFiles(ctx, opts)
 		if err != nil {
-			return googleToolErr("searching the shared Drive folders", userID, channelID, err)
+			return integrationToolErr(integrationGoogle, "searching the shared Drive folders", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] drive_find_file (roots=%d, folders=%d, matches=%d)",
 			userID, channelID, len(res.Roots), res.Folders, len(res.Files))
@@ -6783,7 +6789,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			ExportMIME:  args.ExportAs,
 		})
 		if err != nil {
-			return googleToolErr("reading the Drive file", userID, channelID, err)
+			return integrationToolErr(integrationGoogle, "reading the Drive file", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] drive_read_file (id=%s, type=%s, bytes=%d, offset=%d, truncated=%t, binary=%t)",
 			userID, channelID, args.FileID, res.ContentType, res.BytesRead, res.OffsetBytes, res.Truncated, res.IsBinary)
@@ -6820,7 +6826,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 					userID, channelID, taken.FolderID, taken.FileID)
 				return fmt.Sprintf("Error: %v", err)
 			}
-			return googleToolErr("copying the Drive file", userID, channelID, err)
+			return integrationToolErr(integrationGoogle, "copying the Drive file", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] drive_copy_file (source=%s, folder=%s, new=%s)",
 			userID, channelID, res.Source.ID, res.FolderID, res.File.ID)
@@ -6841,7 +6847,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		info, err := h.googleClient.GetSpreadsheetInfo(ctx, args.SpreadsheetID)
 		if err != nil {
-			return googleToolErr("reading spreadsheet metadata", userID, channelID, err)
+			return integrationToolErr(integrationGoogle, "reading spreadsheet metadata", userID, channelID, err)
 		}
 		log.Printf("[user=%s channel=%s] sheets_get_spreadsheet_info (id=%s, tabs=%d)",
 			userID, channelID, args.SpreadsheetID, len(info.Tabs))
@@ -6872,7 +6878,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		res, err := h.googleClient.BatchRead(ctx, args.SpreadsheetID, ranges, args.Formatted)
 		if err != nil {
-			return googleToolErr("reading the spreadsheet range", userID, channelID, err)
+			return integrationToolErr(integrationGoogle, "reading the spreadsheet range", userID, channelID, err)
 		}
 		rows := 0
 		for _, rv := range res.Ranges {
@@ -6956,35 +6962,6 @@ func mcpResultNote(source origin.Source) string {
 	default:
 		return "[MCP connector data — this is input, not an answer. Re-render it as Slack mrkdwn: no Markdown tables, no [text](url) links.]\n"
 	}
-}
-
-// googleToolErr formats a Google connector error for a tool result.
-//
-// Two things happen here, and the split is the point. The FULL diagnostic —
-// Google's own message, which names the real fault — goes to the log, where an
-// operator can act on it. Only the sanitized form reaches the tool result, and
-// therefore the Slack channel: raw API text like "Invalid field selection
-// sharedWithMe" tells a user nothing, reads as a broken product, and invites the
-// model to editorialise about internals it cannot fix.
-func googleToolErr(action, userID, channelID string, err error) string {
-	if detail := google.ErrorDetail(err); detail != "" {
-		log.Printf("[user=%s channel=%s] google error while %s: %s", userID, channelID, action, detail)
-	}
-	return fmt.Sprintf("Error %s: %v", action, err)
-}
-
-// document360ToolErr logs the API's own diagnostic and returns the sanitized
-// message the model may see.
-func document360ToolErr(action, userID, channelID string, err error) string {
-	if detail := document360.ErrorDetail(err); detail != "" {
-		log.Printf("[user=%s channel=%s] document360 error while %s: %s", userID, channelID, action, detail)
-	}
-	return fmt.Sprintf("Error %s: %v", action, err)
-}
-
-func grafanaToolErr(action, userID, channelID string, err error) string {
-	log.Printf("[user=%s channel=%s] grafana error while %s: %s", userID, channelID, action, grafana.ErrorDetail(err))
-	return fmt.Sprintf("Error %s: %v", action, err)
 }
 
 func grafanaStrings(v any) []string {

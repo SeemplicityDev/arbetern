@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/justmike1/arbetern/atlassian"
-	"github.com/justmike1/arbetern/chorus"
-	"github.com/justmike1/arbetern/datadog"
-	"github.com/justmike1/arbetern/github"
-	"github.com/justmike1/arbetern/salesforce"
+	"github.com/justmike1/arbetern/integrations/atlassian"
+	"github.com/justmike1/arbetern/integrations/chorus"
+	"github.com/justmike1/arbetern/integrations/datadog"
+	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/integrations/salesforce"
 )
 
 // Clients bundles the integration clients used to execute dashboard data sources.

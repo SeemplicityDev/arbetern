@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 )
 
 type plannedReply struct {

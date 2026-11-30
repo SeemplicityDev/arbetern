@@ -168,6 +168,15 @@ const (
 	ToolGrafanaQueryMetrics             = "grafana_query_metrics"
 	ToolGrafanaSearchTraces             = "grafana_search_traces"
 
+	// Figma (read-only).
+	ToolFigmaGetFile          = "figma_get_file"
+	ToolFigmaGetNodes         = "figma_get_nodes"
+	ToolFigmaRenderNodes      = "figma_render_nodes"
+	ToolFigmaGetComments      = "figma_get_comments"
+	ToolFigmaGetComponents    = "figma_get_components"
+	ToolFigmaListProjects     = "figma_list_projects"
+	ToolFigmaListProjectFiles = "figma_list_project_files"
+
 	// Google Drive / Sheets.
 	ToolSheetsAppendRow  = "sheets_append_row"
 	ToolSheetsReadRange  = "sheets_read_range"
@@ -352,6 +361,15 @@ var toolIntegration = map[string]string{
 	ToolGrafanaSearchLogs:               integrationGrafana,
 	ToolGrafanaQueryMetrics:             integrationGrafana,
 	ToolGrafanaSearchTraces:             integrationGrafana,
+
+	// Figma (read-only).
+	ToolFigmaGetFile:          integrationFigma,
+	ToolFigmaGetNodes:         integrationFigma,
+	ToolFigmaRenderNodes:      integrationFigma,
+	ToolFigmaGetComments:      integrationFigma,
+	ToolFigmaGetComponents:    integrationFigma,
+	ToolFigmaListProjects:     integrationFigma,
+	ToolFigmaListProjectFiles: integrationFigma,
 
 	// Google Drive / Sheets.
 	ToolSheetsAppendRow:  integrationGoogle,

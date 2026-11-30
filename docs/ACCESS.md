@@ -80,7 +80,7 @@ Group and user ids are Slack ids: a group id starts with `S`, a user id with `U`
 
 ### Integration ids
 
-The ids are the ones the tools are filed under: `slack`, `github`, `atlassian`, `datadog`, `aws`, `azure`, `databricks`, `clickhouse`, `grafana`, `salesforce`, `chorus`, `freshworks`, `google`, `document360`, `nvd`, `pypi`, and three that are not external products:
+The ids are the ones the tools are filed under: `slack`, `github`, `atlassian`, `datadog`, `aws`, `azure`, `databricks`, `clickhouse`, `grafana`, `salesforce`, `chorus`, `freshworks`, `google`, `document360`, `figma`, `nvd`, `pypi`, and three that are not external products:
 
 - `web` is fetching a public URL. It reaches no system of yours, but a fetch can carry what a session has read in its address, so it is granted like any other integration.
 - `arbetern` is the tools that act on arbetern itself: listing and finding workflows and dashboards (read), creating a dashboard and deleting a workflow or a dashboard (write).

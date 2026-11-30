@@ -19,24 +19,28 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/access"
-	"github.com/justmike1/arbetern/atlassian"
-	"github.com/justmike1/arbetern/aws"
-	"github.com/justmike1/arbetern/azure"
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/catalog"
-	"github.com/justmike1/arbetern/chorus"
-	"github.com/justmike1/arbetern/clickhouse"
 	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/config"
 	"github.com/justmike1/arbetern/dashboards"
 	dashgitops "github.com/justmike1/arbetern/dashboards/gitopssync"
-	"github.com/justmike1/arbetern/databricks"
-	"github.com/justmike1/arbetern/datadog"
-	"github.com/justmike1/arbetern/document360"
-	"github.com/justmike1/arbetern/freshworks"
-	"github.com/justmike1/arbetern/github"
-	"github.com/justmike1/arbetern/google"
-	"github.com/justmike1/arbetern/grafana"
+	"github.com/justmike1/arbetern/integrations/atlassian"
+	"github.com/justmike1/arbetern/integrations/aws"
+	"github.com/justmike1/arbetern/integrations/azure"
+	"github.com/justmike1/arbetern/integrations/chorus"
+	"github.com/justmike1/arbetern/integrations/clickhouse"
+	"github.com/justmike1/arbetern/integrations/databricks"
+	"github.com/justmike1/arbetern/integrations/datadog"
+	"github.com/justmike1/arbetern/integrations/document360"
+	"github.com/justmike1/arbetern/integrations/figma"
+	"github.com/justmike1/arbetern/integrations/freshworks"
+	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/integrations/google"
+	"github.com/justmike1/arbetern/integrations/grafana"
+	"github.com/justmike1/arbetern/integrations/nvd"
+	"github.com/justmike1/arbetern/integrations/salesforce"
+	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/journal"
@@ -49,13 +53,10 @@ import (
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
 	"github.com/justmike1/arbetern/metrics"
-	"github.com/justmike1/arbetern/nvd"
 	"github.com/justmike1/arbetern/planner"
 	"github.com/justmike1/arbetern/projects"
-	"github.com/justmike1/arbetern/salesforce"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
-	"github.com/justmike1/arbetern/slack"
 	"github.com/justmike1/arbetern/workflows"
 	"github.com/justmike1/arbetern/workflows/gitopssync"
 )
@@ -624,23 +625,7 @@ func hasScope(granted []string, scope string) bool {
 
 // refreshIntegrations queries each configured integration's API for live
 // permissions and stores the result in the in-memory cache.
-func refreshIntegrations(
-	cfg *config.Config,
-	slackClient *slack.Client,
-	ghClient *github.Client,
-	jiraClient *atlassian.Client,
-	sfClient *salesforce.Client,
-	chorusClient *chorus.Client,
-	datadogClients *datadog.MultiClient,
-	awsClient *aws.Client,
-	azureClient *azure.Client,
-	databricksClient *databricks.Client,
-	clickhouseClient *clickhouse.Client,
-	freshworksClient *freshworks.Client,
-	googleClient *google.Client,
-	document360Client *document360.Client,
-	grafanaClient *grafana.Client,
-) {
+func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients commands.Clients) {
 	// --- Slack ---
 	slackEvents := map[string]bool{"app_mention": true, "message.channels": true, "message.groups": true, "message.im": true, "message.mpim": true}
 	slackPerms := []permission{
@@ -691,13 +676,13 @@ func refreshIntegrations(
 	}
 	ghAuthMode := ""
 	switch {
-	case ghClient != nil && ghClient.IsApp():
+	case clients.GitHub != nil && clients.GitHub.IsApp():
 		ghAuthMode = "GitHub App"
-		ghPerms = githubAppPermissions(context.Background(), ghClient)
+		ghPerms = githubAppPermissions(context.Background(), clients.GitHub)
 	case cfg.GitHubToken != "":
 		ghAuthMode = "Personal Access Token"
-		if ghClient != nil {
-			if scopes, err := ghClient.GetGrantedScopes(context.Background()); err == nil && scopes != nil {
+		if clients.GitHub != nil {
+			if scopes, err := clients.GitHub.GetGrantedScopes(context.Background()); err == nil && scopes != nil {
 				known := make(map[string]bool, len(ghPerms))
 				for i := range ghPerms {
 					ghPerms[i].Granted = new(hasScope(scopes, ghPerms[i].Scope))
@@ -728,7 +713,7 @@ func refreshIntegrations(
 		{
 			ID:          "github",
 			Name:        "GitHub",
-			Configured:  ghClient != nil,
+			Configured:  clients.GitHub != nil,
 			AuthMode:    ghAuthMode,
 			Permissions: ghPerms,
 		},
@@ -736,7 +721,7 @@ func refreshIntegrations(
 
 	// --- Jira ---
 	if cfg.AtlassianConfigured() {
-		jiraConnected := jiraClient != nil && jiraClient.Ready()
+		jiraConnected := clients.Jira != nil && clients.Jira.Ready()
 		authMode := "Basic Auth"
 		if cfg.AtlassianUseOAuth() {
 			authMode = "OAuth 2.0"
@@ -764,7 +749,7 @@ func refreshIntegrations(
 			}
 		}
 		if jiraConnected {
-			if grants, err := jiraClient.GetMyPermissions(keys); err == nil {
+			if grants, err := clients.Jira.GetMyPermissions(keys); err == nil {
 				known := make(map[string]bool, len(jiraPerms))
 				for i := range jiraPerms {
 					if g, ok := grants[jiraPerms[i].Scope]; ok {
@@ -870,14 +855,14 @@ func refreshIntegrations(
 
 	// --- Salesforce ---
 	if cfg.SalesforceConfigured() {
-		sfConnected := sfClient != nil && sfClient.Ready()
+		sfConnected := clients.Salesforce != nil && clients.Salesforce.Ready()
 		sfPerms := []permission{
 			{Scope: "query", Description: "Execute SOQL queries (accounts, opportunities, contacts)", Required: true, Granted: new(sfConnected)},
 			{Scope: "describe", Description: "Describe SObject metadata (fields, types)", Required: true, Granted: new(sfConnected)},
 		}
 		// Verify connectivity by checking identity.
 		if sfConnected {
-			if info, err := sfClient.GetIdentity(); err == nil {
+			if info, err := clients.Salesforce.GetIdentity(); err == nil {
 				sfPerms = append(sfPerms, permission{
 					Scope:       "identity",
 					Description: fmt.Sprintf("Authenticated as %s (%s)", info.DisplayName, info.Username),
@@ -907,7 +892,7 @@ func refreshIntegrations(
 
 	// --- Chorus ---
 	if cfg.ChorusConfigured() {
-		chorusConnected := chorusClient != nil && chorusClient.Ready()
+		chorusConnected := clients.Chorus != nil && clients.Chorus.Ready()
 		chorusPerms := []permission{
 			{Scope: "engagements", Description: "List and search Chorus conversations, meetings, and calls via v3 API", Required: true, Granted: new(chorusConnected)},
 			{Scope: "conversations/:id", Description: "Fetch detailed conversation analytics (summary, trackers, action items, deal)", Required: true, Granted: new(chorusConnected)},
@@ -937,7 +922,7 @@ func refreshIntegrations(
 
 	// --- Datadog ---
 	if cfg.DatadogConfigured() {
-		ddConnected := datadogClients != nil
+		ddConnected := clients.Datadog != nil
 		ddPerms := []permission{
 			{Scope: "logs_read_data", Description: "Search and read log entries via Log Search API", Required: true, Granted: new(ddConnected)},
 			{Scope: "monitors_read", Description: "List and get monitor details, status, and configuration", Required: true, Granted: new(ddConnected)},
@@ -945,8 +930,8 @@ func refreshIntegrations(
 			{Scope: "dashboards_read", Description: "List and read dashboard definitions and widgets", Required: true, Granted: new(ddConnected)},
 		}
 		activeSites := make(map[string]string)
-		if datadogClients != nil {
-			activeSites["Sites"] = datadogClients.Sites()
+		if clients.Datadog != nil {
+			activeSites["Sites"] = clients.Datadog.Sites()
 		}
 		result = append(result, integration{
 			ID:           "datadog",
@@ -990,7 +975,7 @@ func refreshIntegrations(
 	}
 
 	{
-		awsConnected := awsClient != nil
+		awsConnected := clients.AWS != nil
 		awsPerms := []permission{
 			{Scope: "ce:GetCostAndUsage", Description: "Query daily / monthly cost and usage aggregates with optional group-by (SERVICE, LINKED_ACCOUNT, …)", Required: true, Granted: new(awsConnected)},
 			{Scope: "ce:GetCostForecast", Description: "Forecast upcoming cost (tomorrow through +30 days by default)", Required: true, Granted: new(awsConnected)},
@@ -1006,7 +991,7 @@ func refreshIntegrations(
 		}
 		active := map[string]string{}
 		if awsConnected {
-			active["Signing region"] = awsClient.Region()
+			active["Signing region"] = clients.AWS.Region()
 		}
 		authMode := ""
 		if cfg.AWSConfigured() {
@@ -1027,15 +1012,15 @@ func refreshIntegrations(
 	}
 
 	{
-		costConnected := azureClient != nil
+		costConnected := clients.Azure != nil
 		activeScope := map[string]string{}
 		if costConnected {
-			if ba := azureClient.BillingAccountID(); ba != "" {
+			if ba := clients.Azure.BillingAccountID(); ba != "" {
 				activeScope["Billing Account"] = ba
 			} else {
-				activeScope["Management Group"] = azureClient.ManagementGroupID()
+				activeScope["Management Group"] = clients.Azure.ManagementGroupID()
 			}
-			activeScope["Tenant"] = azureClient.TenantID()
+			activeScope["Tenant"] = clients.Azure.TenantID()
 		}
 		authMode := ""
 		if cfg.AzureCostConfigured() {
@@ -1057,15 +1042,15 @@ func refreshIntegrations(
 
 	// --- Databricks (SQL Statement Execution) ---
 	{
-		dbConnected := databricksClient != nil && databricksClient.Ready()
+		dbConnected := clients.Databricks != nil && clients.Databricks.Ready()
 		dbPerms := []permission{
 			{Scope: "sql.statement-execution", Description: "Run read-only SQL statements against a SQL warehouse (POST /api/2.0/sql/statements)", Required: true, Granted: new(dbConnected)},
 			{Scope: "sql.warehouse.canuse", Description: "CAN USE on the target SQL warehouse that executes statements", Required: true, Granted: new(dbConnected)},
 		}
 		activeDB := map[string]string{}
-		if databricksClient != nil {
-			activeDB["Host"] = databricksClient.Host()
-			activeDB["Warehouse"] = databricksClient.WarehouseID()
+		if clients.Databricks != nil {
+			activeDB["Host"] = clients.Databricks.Host()
+			activeDB["Warehouse"] = clients.Databricks.WarehouseID()
 		}
 		result = append(result, integration{
 			ID:           "databricks",
@@ -1079,21 +1064,21 @@ func refreshIntegrations(
 
 	// --- ClickHouse Cloud (Billing usage cost) ---
 	{
-		chConnected := clickhouseClient != nil && clickhouseClient.Ready()
+		chConnected := clients.ClickHouse != nil && clients.ClickHouse.Ready()
 		chPerms := []permission{
 			{Scope: "billing.usageCost.read", Description: "Read organization usage-cost reports (GET /v1/organizations/{org}/usageCost)", Required: true, Granted: new(chConnected)},
 		}
 		if cfg.ClickHouseQueryConfigured() {
-			chQueryConnected := clickhouseClient != nil && clickhouseClient.QueryReady()
+			chQueryConnected := clients.ClickHouse != nil && clients.ClickHouse.QueryReady()
 			chPerms = append(chPerms, permission{Scope: "sql.read", Description: "Run read-only SQL against the service endpoint (SELECT / SHOW / DESCRIBE / EXISTS)", Required: false, Granted: new(chQueryConnected)})
 		}
 		activeCH := map[string]string{}
-		if clickhouseClient != nil {
-			if clickhouseClient.OrganizationID() != "" {
-				activeCH["Organization"] = clickhouseClient.OrganizationID()
+		if clients.ClickHouse != nil {
+			if clients.ClickHouse.OrganizationID() != "" {
+				activeCH["Organization"] = clients.ClickHouse.OrganizationID()
 			}
-			if clickhouseClient.QueryEndpoint() != "" {
-				activeCH["Query endpoint"] = clickhouseClient.QueryEndpoint()
+			if clients.ClickHouse.QueryEndpoint() != "" {
+				activeCH["Query endpoint"] = clients.ClickHouse.QueryEndpoint()
 			}
 		}
 		result = append(result, integration{
@@ -1115,8 +1100,8 @@ func refreshIntegrations(
 			{Scope: "crm.records.read", Description: "Read Freshworks CRM contacts, deals and search", Required: false, Granted: new(cfg.FreshworksCRMConfigured())},
 		}
 		activeFW := map[string]string{}
-		if freshworksClient != nil {
-			if p := freshworksClient.Products(); len(p) > 0 {
+		if clients.Freshworks != nil {
+			if p := clients.Freshworks.Products(); len(p) > 0 {
 				activeFW["Products"] = strings.Join(p, ", ")
 			}
 		}
@@ -1132,16 +1117,16 @@ func refreshIntegrations(
 
 	// --- Document360 (knowledge base, read-only) ---
 	{
-		d360Connected := document360Client != nil && document360Client.Ready()
+		d360Connected := clients.Document360 != nil && clients.Document360.Ready()
 		d360Perms := []permission{
 			{Scope: "projects.read", Description: "Resolve the project and list its workspaces (GET /v3/projects, /workspaces)", Required: true, Granted: new(d360Connected)},
 			{Scope: "articles.read", Description: "List categories and articles, and read published article content", Required: true, Granted: new(d360Connected)},
 			{Scope: "search.read", Description: "Keyword search over published, visible articles in a workspace", Required: true, Granted: new(d360Connected)},
 		}
 		activeD360 := map[string]string{}
-		if document360Client != nil {
-			activeD360["Region"] = document360Client.Region()
-			activeD360["Project"] = document360Client.ProjectLabel()
+		if clients.Document360 != nil {
+			activeD360["Region"] = clients.Document360.Region()
+			activeD360["Project"] = clients.Document360.ProjectLabel()
 		}
 		result = append(result, integration{
 			ID:           "document360",
@@ -1155,7 +1140,7 @@ func refreshIntegrations(
 
 	// --- Grafana (read-only) ---
 	{
-		gfConnected := grafanaClient != nil && grafanaClient.Ready()
+		gfConnected := clients.Grafana != nil && clients.Grafana.Ready()
 		gfPerms := []permission{
 			{Scope: "dashboards:read", Description: "Search dashboards and folders, and read dashboard definitions and panel queries", Required: true, Granted: new(gfConnected)},
 			{Scope: "datasources:query", Description: "Run saved panel queries and read-only ClickHouse queries for logs, metrics, traces and SQL (POST /api/ds/query)", Required: true, Granted: new(gfConnected)},
@@ -1163,9 +1148,9 @@ func refreshIntegrations(
 			{Scope: "annotations:read", Description: "Read annotations on dashboards and the organization", Required: false, Granted: new(gfConnected)},
 		}
 		activeGF := map[string]string{}
-		if grafanaClient != nil {
-			activeGF["Instance"] = grafanaClient.BaseURL()
-			if id := grafanaClient.Identity(); id != "" {
+		if clients.Grafana != nil {
+			activeGF["Instance"] = clients.Grafana.BaseURL()
+			if id := clients.Grafana.Identity(); id != "" {
 				activeGF["Service account"] = id
 			}
 		}
@@ -1179,9 +1164,23 @@ func refreshIntegrations(
 		})
 	}
 
+	// --- Figma (read-only) ---
+	result = append(result, integration{
+		ID:         "figma",
+		Name:       "Figma",
+		Configured: cfg.FigmaConfigured(),
+		AuthMode:   "Personal or plan access token (X-Figma-Token)",
+		Permissions: []permission{
+			{Scope: "file_content:read", Description: "Read file outlines and node details, and render nodes to images", Required: true},
+			{Scope: "file_comments:read", Description: "Read comment threads", Required: false},
+			{Scope: "library_content:read", Description: "List the components and styles a file publishes", Required: false},
+			{Scope: "projects:read", Description: "List a team's projects and a project's files", Required: false},
+		},
+	})
+
 	// --- Google Drive / Sheets ---
 	{
-		gConnected := googleClient != nil && googleClient.Ready()
+		gConnected := clients.Google != nil && clients.Google.Ready()
 		gPerms := []permission{
 			{Scope: "drive.readonly (shared folders)", Description: "Discover and search the Drive folders shared with the service account", Required: true, Granted: new(gConnected)},
 			{Scope: "drive.files.download", Description: "Stream and read file contents (CSV/text raw, Docs and Sheets exported to text)", Required: true, Granted: new(gConnected)},
@@ -1189,14 +1188,14 @@ func refreshIntegrations(
 			{Scope: "spreadsheets.write", Description: "Append rows to a tab of a spreadsheet in a shared folder (batched)", Required: true, Granted: new(gConnected)},
 		}
 		activeG := map[string]string{}
-		if googleClient != nil {
-			if e := googleClient.ServiceAccountEmail(); e != "" {
+		if clients.Google != nil {
+			if e := clients.Google.ServiceAccountEmail(); e != "" {
 				activeG["Service account"] = e
 			}
-			if p := googleClient.ProjectID(); p != "" {
+			if p := clients.Google.ProjectID(); p != "" {
 				activeG["Project"] = p
 			}
-			if pinned := googleClient.PinnedFolders(); len(pinned) > 0 {
+			if pinned := clients.Google.PinnedFolders(); len(pinned) > 0 {
 				activeG["Scope"] = fmt.Sprintf("pinned to %d folder(s)", len(pinned))
 			} else {
 				activeG["Scope"] = "all folders shared with the service account"
@@ -1205,7 +1204,7 @@ func refreshIntegrations(
 			// without making the panel refresh depend on a Drive round-trip.
 			if gConnected {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				if roots, rerr := googleClient.Roots(ctx); rerr == nil {
+				if roots, rerr := clients.Google.Roots(ctx); rerr == nil {
 					names := make([]string, 0, len(roots))
 					for _, r := range roots {
 						names = append(names, r.Name)
@@ -1217,7 +1216,7 @@ func refreshIntegrations(
 				}
 				cancel()
 			}
-			if sc := googleClient.Scopes(); sc != "" {
+			if sc := clients.Google.Scopes(); sc != "" {
 				activeG["Scopes"] = sc
 			}
 		}
@@ -1244,24 +1243,8 @@ func refreshIntegrations(
 
 // startIntegrationsRefresher runs refreshIntegrations once immediately and
 // then again every hour in a background goroutine.
-func startIntegrationsRefresher(
-	cfg *config.Config,
-	slackClient *slack.Client,
-	ghClient *github.Client,
-	jiraClient *atlassian.Client,
-	sfClient *salesforce.Client,
-	chorusClient *chorus.Client,
-	datadogClients *datadog.MultiClient,
-	awsClient *aws.Client,
-	azureClient *azure.Client,
-	databricksClient *databricks.Client,
-	clickhouseClient *clickhouse.Client,
-	freshworksClient *freshworks.Client,
-	googleClient *google.Client,
-	document360Client *document360.Client,
-	grafanaClient *grafana.Client,
-) {
-	refreshIntegrations(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient)
+func startIntegrationsRefresher(cfg *config.Config, slackClient *slack.Client, clients commands.Clients) {
+	refreshIntegrations(cfg, slackClient, clients)
 
 	safego.Go("integrations: refresh loop", func() {
 		ticker := time.NewTicker(1 * time.Hour)
@@ -1269,7 +1252,7 @@ func startIntegrationsRefresher(
 		for range ticker.C {
 			// Guarded per tick so one bad refresh cannot end the loop.
 			safego.Run("integrations: refresh", func() {
-				refreshIntegrations(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient)
+				refreshIntegrations(cfg, slackClient, clients)
 			})
 		}
 	})
@@ -1456,6 +1439,16 @@ func main() {
 		}
 	}
 
+	var figmaClient *figma.Client
+	if cfg.FigmaConfigured() {
+		if c, err := figma.NewClient(cfg.FigmaAPIToken); err != nil {
+			log.Printf("Figma integration disabled — invalid configuration: %v", err)
+		} else {
+			figmaClient = c
+			log.Printf("Figma integration enabled")
+		}
+	}
+
 	// Google Drive / Sheets client — a service account authenticating with the
 	// JWT-bearer grant. Scope is the Drive share itself: the client discovers
 	// every folder and shared drive that has been shared with the account and
@@ -1500,7 +1493,12 @@ func main() {
 		}
 	}
 
-	startIntegrationsRefresher(cfg, slackClient, ghClient, jiraClient, sfClient, chorusClient, datadogClients, awsClient, azureClient, databricksClient, clickhouseClient, freshworksClient, googleClient, document360Client, grafanaClient)
+	clients := commands.Clients{
+		Slack: slackClient, GitHub: ghClient, Jira: jiraClient, NVD: nvdClient, Salesforce: sfClient, Chorus: chorusClient,
+		Datadog: datadogClients, AWS: awsClient, Azure: azureClient, Databricks: databricksClient, ClickHouse: clickhouseClient,
+		Freshworks: freshworksClient, Google: googleClient, Document360: document360Client, Grafana: grafanaClient, Figma: figmaClient,
+	}
+	startIntegrationsRefresher(cfg, slackClient, clients)
 
 	// Every registry below reads and writes the state bucket and keeps only a
 	// cache in memory, so any replica can serve any request and a restart loses nothing.
@@ -1593,11 +1591,6 @@ func main() {
 		log.Printf("MCP connectors may expand MCP_* and %v", cfg.MCPAllowedEnv)
 	}
 
-	clients := commands.Clients{
-		Slack: slackClient, GitHub: ghClient, Jira: jiraClient, NVD: nvdClient, Salesforce: sfClient, Chorus: chorusClient,
-		Datadog: datadogClients, AWS: awsClient, Azure: azureClient, Databricks: databricksClient, ClickHouse: clickhouseClient,
-		Freshworks: freshworksClient, Google: googleClient, Document360: document360Client, Grafana: grafanaClient,
-	}
 	tools := commands.NewRouter(clients, cfg.AppURL)
 	tools.ContextProvider().StartGC(context.Background(), tools.ContextProvider().TTL())
 	tools.SetRegistries(dashRegistry, wfRegistry)

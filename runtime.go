@@ -13,8 +13,9 @@ import (
 	"github.com/justmike1/arbetern/config"
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/gateway"
-	"github.com/justmike1/arbetern/github"
 	"github.com/justmike1/arbetern/harness"
+	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/kube"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/metrics"
@@ -23,7 +24,6 @@ import (
 	"github.com/justmike1/arbetern/sessions/kuberun"
 	"github.com/justmike1/arbetern/sessions/supervisor"
 	"github.com/justmike1/arbetern/skills"
-	"github.com/justmike1/arbetern/slack"
 )
 
 const (

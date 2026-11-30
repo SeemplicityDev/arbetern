@@ -103,6 +103,8 @@ type Credentials struct {
 	GrafanaURL                 string // Instance URL, e.g. "https://acme.grafana.net".
 	GrafanaServiceAccountToken string // Service-account token (glsa_…), sent as a Bearer token.
 
+	FigmaAPIToken string // Figma personal or plan access token, sent as X-Figma-Token.
+
 	// Google Drive / Sheets — a service-account key with the JWT-bearer grant
 	// (arbetern is headless, so there is no interactive OAuth flow and no
 	// domain-wide delegation; the account acts as itself).
@@ -333,6 +335,11 @@ func (c *Config) GrafanaConfigured() bool {
 	return strings.TrimSpace(c.GrafanaURL) != "" && strings.TrimSpace(c.GrafanaServiceAccountToken) != ""
 }
 
+// FigmaConfigured returns true when the access token is present.
+func (c *Config) FigmaConfigured() bool {
+	return strings.TrimSpace(c.FigmaAPIToken) != ""
+}
+
 // GoogleConfigured returns true when the service-account key is present. The
 // folder IDs are optional: with none set, the connector adopts whatever has been
 // shared with the service account, which is the intended way to run it. The
@@ -401,6 +408,8 @@ func Load() (*Config, error) {
 
 			GrafanaURL:                 os.Getenv("GRAFANA_URL"),
 			GrafanaServiceAccountToken: os.Getenv("GRAFANA_SERVICE_ACCOUNT_TOKEN"),
+
+			FigmaAPIToken: os.Getenv("FIGMA_API_TOKEN"),
 
 			GoogleCredentialsJSON: os.Getenv("GOOGLE_CREDENTIALS_JSON"),
 			GoogleDriveFolderIDs:  os.Getenv("GOOGLE_DRIVE_FOLDER_IDS"),

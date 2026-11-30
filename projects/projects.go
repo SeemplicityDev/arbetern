@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/access"
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/llm"
 )

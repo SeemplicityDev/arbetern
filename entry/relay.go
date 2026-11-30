@@ -13,8 +13,8 @@ import (
 	slacklib "github.com/slack-go/slack"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/sessions"
-	"github.com/justmike1/arbetern/slack"
 )
 
 const (

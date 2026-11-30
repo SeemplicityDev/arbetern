@@ -9,11 +9,12 @@ import (
 // contentArgs names, per tool, the arguments that carry third-party content rather than control data: cell values,
 // file names, search terms. A record of the call keeps their shape, so it still says what was done, and drops what was said.
 var contentArgs = map[string][]string{
-	ToolSheetsAppendRow:   {"rows", "targets"},
-	ToolSheetsReadRange:   {"range", "ranges"},
-	ToolDriveFindFile:     {"names", "name_contains"},
-	ToolDriveCopyFile:     {"source", "new_name"},
-	ToolDocument360Search: {"query", "queries"},
+	ToolSheetsAppendRow:    {"rows", "targets"},
+	ToolSheetsReadRange:    {"range", "ranges"},
+	ToolDriveFindFile:      {"names", "name_contains"},
+	ToolDriveCopyFile:      {"source", "new_name"},
+	ToolDocument360Search:  {"query", "queries"},
+	ToolFigmaGetComponents: {"query"},
 }
 
 // RecordArgs renders a call's arguments for a record of the call, with content-bearing values replaced by their shape.

@@ -196,6 +196,14 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolGrafanaQueryMetrics:             reads(integrationGrafana).within(chainedToolTimeout),
 	ToolGrafanaSearchTraces:             reads(integrationGrafana).within(chainedToolTimeout),
 
+	ToolFigmaGetFile:          reads(integrationFigma).within(chainedToolTimeout),
+	ToolFigmaGetNodes:         reads(integrationFigma).within(chainedToolTimeout),
+	ToolFigmaRenderNodes:      reads(integrationFigma).within(chainedToolTimeout),
+	ToolFigmaGetComments:      reads(integrationFigma).within(chainedToolTimeout),
+	ToolFigmaGetComponents:    reads(integrationFigma).within(chainedToolTimeout),
+	ToolFigmaListProjects:     reads(integrationFigma).within(chainedToolTimeout),
+	ToolFigmaListProjectFiles: reads(integrationFigma).within(chainedToolTimeout),
+
 	ToolSheetsAppendRow:  writes(integrationGoogle).within(chainedToolTimeout),
 	ToolSheetsReadRange:  reads(integrationGoogle).within(chainedToolTimeout),
 	ToolSheetsGetInfo:    reads(integrationGoogle).within(chainedToolTimeout),

@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -14,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/text"
-	"github.com/justmike1/arbetern/slack"
 )
 
 // stripWhitespace removes every whitespace character from s so two strings
@@ -153,6 +154,17 @@ func isNilClient(c OAuthClient) bool {
 	}
 }
 
+// integrationToolErr logs a failed integration call with the API's own diagnostic and returns the message the model may see.
+func integrationToolErr(integration, action, userID, channelID string, err error) string {
+	detail := err.Error()
+	var d interface{ Detail() string }
+	if errors.As(err, &d) {
+		detail = d.Detail()
+	}
+	log.Printf("[user=%s channel=%s] %s error while %s: %s", userID, channelID, integration, action, detail)
+	return fmt.Sprintf("Error %s: %v", action, err)
+}
+
 // Integration names, as the access policy and the tool catalogue spell them.
 const (
 	integrationNVD         = "nvd"
@@ -168,6 +180,7 @@ const (
 	integrationGoogle      = "google" // Google Drive + Sheets (shared service-account client).
 	integrationDocument360 = "document360"
 	integrationGrafana     = "grafana"
+	integrationFigma       = "figma"
 	integrationGitHub      = "github"
 	integrationSlack       = "slack"
 	integrationAzure       = "azure"

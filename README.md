@@ -119,7 +119,7 @@ Workflows and dashboards can be defined in a git repository, where pull requests
 
 ## Integrations
 
-Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost Management, Chorus, ClickHouse, Databricks SQL, Datadog, Document360, Freshdesk, Freshchat and Freshworks CRM, Google Drive and Sheets, Grafana, Salesforce, NVD, PyPI, public web pages, arbetern's own workflows and dashboards, and any MCP server added as a connector in the console. [docs/SETUP.md](docs/SETUP.md#integrations) lists each one's policy id and the guide that says how to set its credential.
+Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost Management, Chorus, ClickHouse, Databricks SQL, Datadog, Document360, Figma, Freshdesk, Freshchat and Freshworks CRM, Google Drive and Sheets, Grafana, Salesforce, NVD, PyPI, public web pages, arbetern's own workflows and dashboards, and any MCP server added as a connector in the console. [docs/SETUP.md](docs/SETUP.md#integrations) lists each one's policy id and the guide that says how to set its credential.
 
 ## Documentation
 

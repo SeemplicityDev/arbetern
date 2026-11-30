@@ -138,6 +138,7 @@ All optional. An integration without its credential is not offered to any sessio
 | `DOCUMENT360_PROJECT_ID` | Project, when the key sees several. | discovered |
 | `DOCUMENT360_REGION` | API region: `eu`, `us` or `ca`. | `eu` |
 | `GRAFANA_URL`, `GRAFANA_SERVICE_ACCOUNT_TOKEN` | Grafana instance and token. | none |
+| `FIGMA_API_TOKEN` | Figma personal or plan access token. | none |
 | `GOOGLE_CREDENTIALS_JSON` | Service-account key, base64 or raw JSON. | none |
 | `GOOGLE_DRIVE_FOLDER_IDS` | Comma-separated folders to confine the connector to. | every shared folder |
 | `GOOGLE_SCOPES` | OAuth scopes of the service account. | spreadsheets and read-only Drive |

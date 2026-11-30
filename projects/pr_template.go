@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 )
 
 const maxListedPlaceholders = 5

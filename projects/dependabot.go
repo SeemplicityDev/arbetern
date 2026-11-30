@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justmike1/arbetern/github"
-	"github.com/justmike1/arbetern/pypi"
+	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/integrations/pypi"
 )
 
 var alertSeverities = []string{"low", "medium", "high", "critical"}

@@ -12,7 +12,7 @@ import (
 
 	core "github.com/justmike1/arbetern/internal/gitopssync"
 
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/workflows"
 )
 

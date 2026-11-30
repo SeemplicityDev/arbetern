@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 )
 
 var passedConclusions = []string{"success", "neutral", "skipped"}

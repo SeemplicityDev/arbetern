@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justmike1/arbetern/datadog"
+	"github.com/justmike1/arbetern/integrations/datadog"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"

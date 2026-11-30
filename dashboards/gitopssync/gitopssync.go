@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/justmike1/arbetern/dashboards"
-	"github.com/justmike1/arbetern/github"
+	"github.com/justmike1/arbetern/integrations/github"
 	core "github.com/justmike1/arbetern/internal/gitopssync"
 )
 

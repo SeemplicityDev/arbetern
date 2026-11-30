@@ -105,6 +105,7 @@ Each guide says how to obtain and set the credential. An integration without its
 | Databricks SQL | `databricks` | [DATABRICKS.md](DATABRICKS.md) |
 | Datadog | `datadog` | `DD_API_KEY_US` / `DD_APP_KEY_US`, `DD_API_KEY_EU` / `DD_APP_KEY_EU` |
 | Document360 | `document360` | [DOCUMENT360.md](DOCUMENT360.md) |
+| Figma | `figma` | [FIGMA.md](FIGMA.md) |
 | Freshdesk, Freshchat, Freshworks CRM | `freshworks` | [FRESHWORKS.md](FRESHWORKS.md) |
 | Google Drive and Sheets | `google` | [GOOGLE.md](GOOGLE.md) |
 | Grafana | `grafana` | [GRAFANA.md](GRAFANA.md) |
