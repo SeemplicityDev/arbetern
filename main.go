@@ -1165,18 +1165,25 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 	}
 
 	// --- Figma (read-only) ---
-	result = append(result, integration{
-		ID:         "figma",
-		Name:       "Figma",
-		Configured: cfg.FigmaConfigured(),
-		AuthMode:   "Personal or plan access token (X-Figma-Token)",
-		Permissions: []permission{
-			{Scope: "file_content:read", Description: "Read file outlines and node details, and render nodes to images", Required: true},
-			{Scope: "file_comments:read", Description: "Read comment threads", Required: false},
-			{Scope: "library_content:read", Description: "List the components and styles a file publishes", Required: false},
-			{Scope: "projects:read", Description: "List a team's projects and a project's files", Required: false},
-		},
-	})
+	{
+		activeFigma := map[string]string{}
+		if teams := clients.Figma.Teams(); len(teams) > 0 {
+			activeFigma["Teams"] = strings.Join(teams, ", ")
+		}
+		result = append(result, integration{
+			ID:         "figma",
+			Name:       "Figma",
+			Configured: cfg.FigmaConfigured(),
+			AuthMode:   "Personal or plan access token (X-Figma-Token)",
+			Permissions: []permission{
+				{Scope: "file_content:read", Description: "Read file outlines and node details, and render nodes to images", Required: true},
+				{Scope: "file_comments:read", Description: "Read comment threads", Required: false},
+				{Scope: "library_content:read", Description: "List the components and styles a file publishes", Required: false},
+				{Scope: "folders:read", Description: "List a team's folders, a folder's subfolders and its files", Required: false},
+			},
+			ActiveModels: activeFigma,
+		})
+	}
 
 	// --- Google Drive / Sheets ---
 	{
@@ -1441,11 +1448,11 @@ func main() {
 
 	var figmaClient *figma.Client
 	if cfg.FigmaConfigured() {
-		if c, err := figma.NewClient(cfg.FigmaAPIToken); err != nil {
+		if c, err := figma.NewClient(cfg.FigmaAPIToken, cfg.FigmaTeamIDs); err != nil {
 			log.Printf("Figma integration disabled — invalid configuration: %v", err)
 		} else {
 			figmaClient = c
-			log.Printf("Figma integration enabled")
+			log.Printf("Figma integration enabled (%d configured teams)", len(c.Teams()))
 		}
 	}
 

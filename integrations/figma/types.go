@@ -160,26 +160,26 @@ type PublishedStyle struct {
 	StyleType   string `json:"style_type"`
 }
 
-// TeamProjects is a team and its projects.
-type TeamProjects struct {
-	Name     string    `json:"name"`
-	Projects []Project `json:"projects"`
+// FolderList is a team's top-level folders or a folder's subfolders, under the team's or parent folder's name.
+type FolderList struct {
+	Name    string   `json:"name"`
+	Folders []Folder `json:"folders"`
 }
 
-// Project is a folder of files in a team.
-type Project struct {
+// Folder holds files and subfolders; Figma called top-level folders projects.
+type Folder struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
 
-// ProjectFiles is a project and its files.
-type ProjectFiles struct {
-	Name  string        `json:"name"`
-	Files []ProjectFile `json:"files"`
+// FolderFiles is a folder and the files directly in it.
+type FolderFiles struct {
+	Name  string       `json:"name"`
+	Files []FolderFile `json:"files"`
 }
 
-// ProjectFile is a file in a project.
-type ProjectFile struct {
+// FolderFile is a file in a folder.
+type FolderFile struct {
 	Key          string `json:"key"`
 	Name         string `json:"name"`
 	LastModified string `json:"last_modified"`

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/justmike1/arbetern/integrations/figma"
 	"github.com/justmike1/arbetern/llm"
@@ -37,7 +38,7 @@ type figmaArgs struct {
 	Limit    flexInt  `json:"limit"`
 	Query    string   `json:"query"`
 	Team     string   `json:"team"`
-	Project  string   `json:"project"`
+	Folder   string   `json:"folder"`
 }
 
 func (h *GeneralHandler) figmaTools() []llm.Tool {
@@ -70,16 +71,17 @@ func (h *GeneralHandler) figmaTools() []llm.Tool {
 			`{"type":"object","properties":{`+figmaFileParam+`,
 				"query":{"type":"string","description":"Keep only names that contain this text."}
 			},"required":["file"]}`),
-		functionTool(ToolFigmaListProjects,
-			"Projects of a Figma team, with their ids; figma_list_project_files lists a project's files. Figma cannot list teams, so ask for a team link when none is known.",
+		functionTool(ToolFigmaListFolders,
+			"Folders of a Figma team (what Figma used to call projects), or the subfolders of a folder, with their ids; figma_list_folder_files lists a folder's files. With neither team nor folder it lists the teams this deployment is set up with. Figma cannot discover teams, so when none is set up, ask for a team link.",
 			`{"type":"object","properties":{
-				"team":{"type":"string","description":"A team link (figma.com/files/team/<id>/…) or a team id."}
-			},"required":["team"]}`),
-		functionTool(ToolFigmaListProjectFiles,
-			"Files of a Figma project, most recently changed first, with their keys and links.",
+				"team":{"type":"string","description":"A team link (figma.com/files/team/<id>/…) or a team id. Omit for the configured teams."},
+				"folder":{"type":"string","description":"A folder id or link, to list its subfolders instead of a team's folders."}
+			}}`),
+		functionTool(ToolFigmaListFolderFiles,
+			"Files directly in a Figma folder, most recently changed first, with their keys and links.",
 			`{"type":"object","properties":{
-				"project":{"type":"string","description":"A project id from figma_list_projects or a project link."}
-			},"required":["project"]}`),
+				"folder":{"type":"string","description":"A folder id from figma_list_folders, or a folder link."}
+			},"required":["folder"]}`),
 	}
 }
 
@@ -109,26 +111,41 @@ func (h *GeneralHandler) executeFigmaTool(ctx context.Context, userID, channelID
 func (h *GeneralHandler) runFigmaTool(ctx context.Context, name string, a figmaArgs) (string, error) {
 	c := h.figmaClient
 	switch name {
-	case ToolFigmaListProjects:
-		team, err := figma.ParseTeam(a.Team)
+	case ToolFigmaListFolders:
+		if strings.TrimSpace(a.Folder) != "" {
+			folder, err := figma.ParseFolder(a.Folder)
+			if err != nil {
+				return "", err
+			}
+			l, err := c.Subfolders(ctx, folder)
+			if err != nil {
+				return "", err
+			}
+			return figma.FormatFolders("Folder", l), nil
+		}
+		teams, err := figmaTeams(c, a.Team)
 		if err != nil {
 			return "", err
 		}
-		t, err := c.TeamProjects(ctx, team)
+		var sb strings.Builder
+		for _, team := range teams {
+			l, err := c.TeamFolders(ctx, team)
+			if err != nil {
+				return "", fmt.Errorf("team %s: %w", team, err)
+			}
+			sb.WriteString(figma.FormatFolders("Team", l))
+		}
+		return sb.String(), nil
+	case ToolFigmaListFolderFiles:
+		folder, err := figma.ParseFolder(a.Folder)
 		if err != nil {
 			return "", err
 		}
-		return figma.FormatProjects(t), nil
-	case ToolFigmaListProjectFiles:
-		project, err := figma.ParseProject(a.Project)
+		f, err := c.FolderFiles(ctx, folder)
 		if err != nil {
 			return "", err
 		}
-		p, err := c.ProjectFiles(ctx, project)
-		if err != nil {
-			return "", err
-		}
-		return figma.FormatProjectFiles(p), nil
+		return figma.FormatFolderFiles(f), nil
 	}
 
 	ref, err := figma.ParseFile(a.File)
@@ -195,6 +212,20 @@ func (h *GeneralHandler) runFigmaTool(ctx context.Context, name string, a figmaA
 		return figma.FormatLibrary(comps, styles, a.Query), nil
 	}
 	return "", fmt.Errorf("%s is not a Figma tool", name)
+}
+
+func figmaTeams(c *figma.Client, given string) ([]string, error) {
+	if strings.TrimSpace(given) == "" {
+		if teams := c.Teams(); len(teams) > 0 {
+			return teams, nil
+		}
+		return nil, errors.New("no team was named and none is configured for this deployment; ask for a team link (figma.com/files/team/<id>/…)")
+	}
+	team, err := figma.ParseTeam(given)
+	if err != nil {
+		return nil, err
+	}
+	return []string{team}, nil
 }
 
 func figmaNodeIDs(ref figma.FileRef, given []string) ([]string, error) {

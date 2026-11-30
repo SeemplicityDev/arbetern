@@ -3,7 +3,7 @@
 Sessions can read Figma designs: a file's pages and frames, the details of a
 frame or component (layout, text, colors, the components it uses), rendered
 images, comment threads, the components and styles a library publishes, and
-a team's projects and files. They use the Figma REST API.
+a team's folders and their files. They use the Figma REST API.
 
 The integration is **read-only**: the connector only sends `GET` requests, and
 no tool creates, edits or deletes anything in Figma.
@@ -23,8 +23,8 @@ principal when `figma` is in its `read` list. See [ACCESS.md](ACCESS.md).
 | `figma_render_nodes` | Renders up to 10 nodes as `png` (default), `jpg`, `svg` or `pdf` and returns a link per node, which Figma keeps for up to 30 days |
 | `figma_get_comments` | Comment threads, newest first, with author, time, state, the node a thread is pinned to and the replies. `open_only` and `limit` (default 20, max 100) narrow it |
 | `figma_get_components` | The components and styles a file publishes to its team library, optionally filtered by name with `query` |
-| `figma_list_projects` | A team's projects. The Figma API cannot list teams, so the team comes from a team link or id |
-| `figma_list_project_files` | A project's files, most recently changed first, with keys and links |
+| `figma_list_folders` | A team's folders (what Figma used to call projects), or with `folder` that folder's subfolders. Without `team` it lists the teams in `FIGMA_TEAM_IDS`; the Figma API cannot discover teams |
+| `figma_list_folder_files` | The files directly in a folder, most recently changed first, with keys and links |
 
 Every file tool takes the link as it was shared (`figma.com/design/…`,
 `/file/…`, `/board/…`, `/proto/…`, branch links) or a bare file key. A link with
@@ -32,17 +32,18 @@ Every file tool takes the link as it was shared (`figma.com/design/…`,
 no `node_ids` for it. Output is capped at about 48 KB; a larger outline ends with
 a count of the nodes left out.
 
-## Credential
+## Credential and settings
 
 | Environment variable | Required | Description |
 |---|---|---|
 | `FIGMA_API_TOKEN` | yes | A personal access token or a plan access token, sent as the `X-Figma-Token` header |
+| `FIGMA_TEAM_IDS` | no | Comma-separated team ids or team links. `figma_list_folders` lists these when a request names no team, so nobody has to supply one. A team's id is the number after `team/` in its link in the Figma file browser. An entry that is neither disables the integration with a startup log line |
 
-Either kind works:
+Either kind of token works:
 
 - **Personal access token.** Create it in Figma under **Settings → Security →
   Personal access tokens**. `file_content:read` covers the file, node and image
-  tools; add `file_comments:read`, `library_content:read` and `projects:read`
+  tools; add `file_comments:read`, `library_content:read` and `folders:read`
   for the other tools. A personal token expires after at most 90 days, and it
   reads as its owner: everyone the policy grants `figma` sees what the owner
   can open.
@@ -59,14 +60,15 @@ Dev or Full seat's personal token, or a plan access token.
 
 ## Helm
 
-Set the key in `secretValues` (see [`helm/values.yaml`](../helm/values.yaml)):
+Set the keys in `secretValues` (see [`helm/values.yaml`](../helm/values.yaml)):
 
 ```yaml
 secretValues:
   figma-api-token: "…"
+  # figma-team-ids: "…"   # optional
 ```
 
-The chart wires it into `FIGMA_API_TOKEN` only when the key is present.
+The chart wires each into its environment variable only when the key is present.
 
 ## Reliability and security
 

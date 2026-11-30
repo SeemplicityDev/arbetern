@@ -169,13 +169,13 @@ const (
 	ToolGrafanaSearchTraces             = "grafana_search_traces"
 
 	// Figma (read-only).
-	ToolFigmaGetFile          = "figma_get_file"
-	ToolFigmaGetNodes         = "figma_get_nodes"
-	ToolFigmaRenderNodes      = "figma_render_nodes"
-	ToolFigmaGetComments      = "figma_get_comments"
-	ToolFigmaGetComponents    = "figma_get_components"
-	ToolFigmaListProjects     = "figma_list_projects"
-	ToolFigmaListProjectFiles = "figma_list_project_files"
+	ToolFigmaGetFile         = "figma_get_file"
+	ToolFigmaGetNodes        = "figma_get_nodes"
+	ToolFigmaRenderNodes     = "figma_render_nodes"
+	ToolFigmaGetComments     = "figma_get_comments"
+	ToolFigmaGetComponents   = "figma_get_components"
+	ToolFigmaListFolders     = "figma_list_folders"
+	ToolFigmaListFolderFiles = "figma_list_folder_files"
 
 	// Google Drive / Sheets.
 	ToolSheetsAppendRow  = "sheets_append_row"
@@ -363,13 +363,13 @@ var toolIntegration = map[string]string{
 	ToolGrafanaSearchTraces:             integrationGrafana,
 
 	// Figma (read-only).
-	ToolFigmaGetFile:          integrationFigma,
-	ToolFigmaGetNodes:         integrationFigma,
-	ToolFigmaRenderNodes:      integrationFigma,
-	ToolFigmaGetComments:      integrationFigma,
-	ToolFigmaGetComponents:    integrationFigma,
-	ToolFigmaListProjects:     integrationFigma,
-	ToolFigmaListProjectFiles: integrationFigma,
+	ToolFigmaGetFile:         integrationFigma,
+	ToolFigmaGetNodes:        integrationFigma,
+	ToolFigmaRenderNodes:     integrationFigma,
+	ToolFigmaGetComments:     integrationFigma,
+	ToolFigmaGetComponents:   integrationFigma,
+	ToolFigmaListFolders:     integrationFigma,
+	ToolFigmaListFolderFiles: integrationFigma,
 
 	// Google Drive / Sheets.
 	ToolSheetsAppendRow:  integrationGoogle,

@@ -415,6 +415,13 @@ spec:
                   name: {{ .Values.secretName }}
                   key: figma-api-token
             {{- end }}
+            {{- if index .Values.secretValues "figma-team-ids" }}
+            - name: FIGMA_TEAM_IDS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: figma-team-ids
+            {{- end }}
             - name: GOMEMLIMIT
               value: {{ .Values.goRuntime.goMemLimit | quote }}
             - name: GOGC

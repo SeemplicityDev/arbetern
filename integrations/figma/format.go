@@ -418,30 +418,30 @@ func FormatLibrary(comps []PublishedComponent, styles []PublishedStyle, query st
 	return sb.String()
 }
 
-// FormatProjects lists a team's projects.
-func FormatProjects(t *TeamProjects) string {
-	if len(t.Projects) == 0 {
-		return fmt.Sprintf("Team %q has no projects the token's owner can see.\n", t.Name)
+// FormatFolders lists folders under the kind ("Team" or "Folder") and name of what holds them.
+func FormatFolders(kind string, l *FolderList) string {
+	if len(l.Folders) == 0 {
+		return fmt.Sprintf("%s %q has no folders the token's owner can see.\n", kind, l.Name)
 	}
-	rows := make([][]string, 0, len(t.Projects))
-	for _, p := range t.Projects {
-		rows = append(rows, []string{p.Name, p.ID})
+	rows := make([][]string, 0, len(l.Folders))
+	for _, f := range l.Folders {
+		rows = append(rows, []string{f.Name, f.ID})
 	}
 	sort.Slice(rows, func(i, j int) bool { return strings.ToLower(rows[i][0]) < strings.ToLower(rows[j][0]) })
-	return fmt.Sprintf("Team %q has %d projects.\n", t.Name, len(rows)) +
-		text.Table{Headers: []string{"Project", "ID"}, Rows: rows}.String()
+	return fmt.Sprintf("%s %q has %d folders.\n", kind, l.Name, len(rows)) +
+		text.Table{Headers: []string{"Folder", "ID"}, Rows: rows}.String()
 }
 
-// FormatProjectFiles lists a project's files, most recently changed first.
-func FormatProjectFiles(p *ProjectFiles) string {
-	if len(p.Files) == 0 {
-		return fmt.Sprintf("Project %q has no files the token's owner can see.\n", p.Name)
+// FormatFolderFiles lists a folder's files, most recently changed first.
+func FormatFolderFiles(f *FolderFiles) string {
+	if len(f.Files) == 0 {
+		return fmt.Sprintf("Folder %q has no files the token's owner can see.\n", f.Name)
 	}
-	sort.Slice(p.Files, func(i, j int) bool { return p.Files[i].LastModified > p.Files[j].LastModified })
-	rows := make([][]string, 0, len(p.Files))
-	for _, f := range p.Files {
-		rows = append(rows, []string{f.Name, f.Key, f.LastModified, Link(f.Key, "")})
+	sort.Slice(f.Files, func(i, j int) bool { return f.Files[i].LastModified > f.Files[j].LastModified })
+	rows := make([][]string, 0, len(f.Files))
+	for _, file := range f.Files {
+		rows = append(rows, []string{file.Name, file.Key, file.LastModified, Link(file.Key, "")})
 	}
-	return fmt.Sprintf("Project %q has %d files.\n", p.Name, len(rows)) +
+	return fmt.Sprintf("Folder %q has %d files.\n", f.Name, len(rows)) +
 		text.Table{Headers: []string{"File", "Key", "Last modified", "Link"}, Rows: rows}.String()
 }

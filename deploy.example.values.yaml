@@ -192,6 +192,7 @@ secretValues:
 
   # Figma (docs/FIGMA.md)
   # figma-api-token: "REPLACE"
+  # figma-team-ids: "REPLACE"
 
   # Google Drive and Sheets (docs/GOOGLE.md)
   # google-credentials-json: "REPLACE-base64-of-the-key-file"

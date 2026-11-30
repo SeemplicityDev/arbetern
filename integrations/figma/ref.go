@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -69,10 +70,10 @@ func ParseNodeID(s string) (string, error) {
 // ParseTeam reads a team link or a team id.
 func ParseTeam(ref string) (string, error) { return parseNumbered(ref, "team") }
 
-// ParseProject reads a project link or a project id.
-func ParseProject(ref string) (string, error) { return parseNumbered(ref, "project") }
+// ParseFolder reads a folder link, including one from before folders were called projects, or a folder id.
+func ParseFolder(ref string) (string, error) { return parseNumbered(ref, "folder", "project") }
 
-func parseNumbered(ref, kind string) (string, error) {
+func parseNumbered(ref string, kinds ...string) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if numberRe.MatchString(ref) {
 		return ref, nil
@@ -80,12 +81,12 @@ func parseNumbered(ref, kind string) (string, error) {
 	if u, ok := figmaURL(ref); ok {
 		segs := pathSegments(u)
 		for i := 0; i+1 < len(segs); i++ {
-			if segs[i] == kind && numberRe.MatchString(segs[i+1]) {
+			if slices.Contains(kinds, segs[i]) && numberRe.MatchString(segs[i+1]) {
 				return segs[i+1], nil
 			}
 		}
 	}
-	return "", fmt.Errorf("%q is neither a Figma %s link nor a %s id", ref, kind, kind)
+	return "", fmt.Errorf("%q is neither a Figma %s link nor a %s id", ref, kinds[0], kinds[0])
 }
 
 // Link returns the address of a file, or of a node in it, in the Figma app.

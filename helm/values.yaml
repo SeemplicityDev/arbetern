@@ -427,6 +427,7 @@ secretValues:
   # Figma (optional — enables the read-only figma_* design tools).
   # Auth is a personal access token of a Dev or Full seat, or a plan access token. See docs/FIGMA.md.
   # figma-api-token: ""
+  # figma-team-ids: ""                # Optional. Comma-separated team ids or links, listed when a request names no team
   # Google Drive / Sheets (optional — enables the drive_* and sheets_* tools).
   # Auth is a service-account key (JWT bearer grant — arbetern is headless, so
   # there is no interactive OAuth flow and no domain-wide delegation).

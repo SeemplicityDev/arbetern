@@ -31,17 +31,27 @@ const (
 // Client calls the Figma REST API with one personal or plan access token. It is safe for concurrent use.
 type Client struct {
 	token      string
+	teams      []string
 	httpClient *http.Client
 }
 
-// NewClient builds a client for a personal or plan access token.
-func NewClient(token string) (*Client, error) {
+// NewClient builds a client for a personal or plan access token and the teams, by id or link, to list when a call names none.
+func NewClient(token string, teams []string) (*Client, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, errors.New("figma access token is empty")
 	}
+	ids := make([]string, 0, len(teams))
+	for _, t := range teams {
+		id, err := ParseTeam(t)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
 	return &Client{
 		token: token,
+		teams: ids,
 		httpClient: &http.Client{
 			Timeout: httpTimeout,
 			// A redirect would carry the token to wherever it points.
@@ -52,6 +62,14 @@ func NewClient(token string) (*Client, error) {
 
 // Ready reports whether a token is set; no endpoint accepts every kind of token, so it is not verified up front.
 func (c *Client) Ready() bool { return c != nil }
+
+// Teams returns the ids of the configured teams.
+func (c *Client) Teams() []string {
+	if c == nil {
+		return nil
+	}
+	return c.teams
+}
 
 // File returns a file's pages and the top-level nodes on each.
 func (c *Client) File(ctx context.Context, key string) (*File, error) {
@@ -126,22 +144,31 @@ func (c *Client) Library(ctx context.Context, key string) ([]PublishedComponent,
 	return comps.Meta.Components, styles.Meta.Styles, nil
 }
 
-// TeamProjects returns a team's name and projects.
-func (c *Client) TeamProjects(ctx context.Context, teamID string) (*TeamProjects, error) {
-	var t TeamProjects
-	if err := c.get(ctx, "/v1/teams/"+url.PathEscape(teamID)+"/projects", nil, &t); err != nil {
+// TeamFolders returns a team's top-level folders.
+func (c *Client) TeamFolders(ctx context.Context, teamID string) (*FolderList, error) {
+	var l FolderList
+	if err := c.get(ctx, "/v2/teams/"+url.PathEscape(teamID)+"/folders", nil, &l); err != nil {
 		return nil, err
 	}
-	return &t, nil
+	return &l, nil
 }
 
-// ProjectFiles returns a project's name and files.
-func (c *Client) ProjectFiles(ctx context.Context, projectID string) (*ProjectFiles, error) {
-	var p ProjectFiles
-	if err := c.get(ctx, "/v1/projects/"+url.PathEscape(projectID)+"/files", nil, &p); err != nil {
+// Subfolders returns the folders directly in a folder.
+func (c *Client) Subfolders(ctx context.Context, folderID string) (*FolderList, error) {
+	var l FolderList
+	if err := c.get(ctx, "/v2/folders/"+url.PathEscape(folderID)+"/folders", nil, &l); err != nil {
 		return nil, err
 	}
-	return &p, nil
+	return &l, nil
+}
+
+// FolderFiles returns the files directly in a folder.
+func (c *Client) FolderFiles(ctx context.Context, folderID string) (*FolderFiles, error) {
+	var f FolderFiles
+	if err := c.get(ctx, "/v2/folders/"+url.PathEscape(folderID)+"/files", nil, &f); err != nil {
+		return nil, err
+	}
+	return &f, nil
 }
 
 func filePath(key, suffix string) string {
@@ -234,8 +261,16 @@ func newAPIError(resp *http.Response, body []byte) *APIError {
 	if e.Message == "" {
 		e.Message = strings.TrimSpace(string(body))
 	}
-	e.Message = text.Truncate(e.Message, 300)
+	e.Message = text.Truncate(e.Message, 1000)
 	return e
+}
+
+// requiredScope is the part of a scope error that names what the endpoint needs; Figma lists every scope the token has before it.
+func (e *APIError) requiredScope() string {
+	if i := strings.Index(e.Message, "This endpoint requires"); i >= 0 {
+		return e.Message[i:]
+	}
+	return ""
 }
 
 // Detail returns the full diagnostic form, for logs.
@@ -251,9 +286,12 @@ func (e *APIError) Detail() string {
 func (e *APIError) Error() string {
 	switch e.Status {
 	case http.StatusBadRequest:
-		return "Figma refused the request (" + e.Message + "). Check the node ids and options rather than retrying as is."
+		return "Figma refused the request (" + text.Truncate(e.Message, 300) + "). Check the node ids and options rather than retrying as is."
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return "Figma refused the request (" + e.Message + "): the access token is expired, revoked or lacks the scope this needs, or its owner cannot open this file. Retrying will not help."
+		if scope := e.requiredScope(); scope != "" {
+			return "Figma refused the request because the access token lacks a scope (" + text.Truncate(scope, 300) + "). The token has to be reissued with that scope; retrying will not help."
+		}
+		return "Figma refused the request (" + text.Truncate(e.Message, 300) + "): the access token is expired, revoked or lacks a scope, or its owner cannot open this file. Retrying will not help."
 	case http.StatusNotFound:
 		return "Figma has nothing at that key or id, or the token's owner cannot open it. Check the link instead of retrying."
 	case http.StatusTooManyRequests:
@@ -266,5 +304,5 @@ func (e *APIError) Error() string {
 		}
 		return msg + ". Tell the person instead of retrying now."
 	}
-	return fmt.Sprintf("Figma API error (HTTP %d): %s", e.Status, e.Message)
+	return fmt.Sprintf("Figma API error (HTTP %d): %s", e.Status, text.Truncate(e.Message, 300))
 }

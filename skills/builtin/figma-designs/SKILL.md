@@ -15,7 +15,7 @@ Read-only access to Figma files: nothing can be changed.
 - figma_render_nodes: image links of nodes, for showing or sharing a design.
 - figma_get_comments: comment threads, for feedback and open questions.
 - figma_get_components: the components and styles a library file publishes.
-- figma_list_projects and figma_list_project_files: finding a file in a team, from a team link.
+- figma_list_folders and figma_list_folder_files: finding a file in a team's folders (what Figma used to call projects). Without a team, figma_list_folders uses the teams this deployment is set up with; ask for a team link only when it says none is.
 
 ## Few calls
 
