@@ -29,10 +29,10 @@ integrations: [github]
 
 - Before the first write in a repository, call list_pull_requests with state "open" and a high limit to see whether related work is already open. The global pull request rules say which of those you may update.
 - In a checkout: edit files in the workspace, commit by logical change, push the session's branch and open the pull request with open_pull_request.
-- Without a checkout, use the file tools. Locate the file with search_files, read it with get_file_content, then:
+- Without a checkout, use the file tools. Locate the files with search_files and read every file the change touches (get_files_bulk), then:
+  - commit_files commits the whole change in one call: each new file with its content, each edit as old_content and new_content, each deletion. Use it whenever the change touches more than one file; the pull request then opens complete, in one commit.
   - modify_file replaces one block. old_content is the exact text to find, copied from the file with three to five surrounding lines so it matches once; new_content is the replacement for that block only. Never pass the whole file as either. The tool reads the full file, replaces the block and commits; the rest of the file is untouched.
   - regex_replace_file replaces every match of a short one-line pattern in a file in one commit. Use it for uniform bulk changes ("set every `tag: X` to `tag: latest`"). If the pattern would need `(?:.|\n)*?` or a multi-line lookahead to scope it to a section, use modify_file instead.
-  - Several file-tool writes to the same repository are grouped into one pull request. Call the tool once per file; do not try to squeeze a multi-file change into one call.
 - Use the conversation to resolve vague references such as "change it to 1" or "update that file".
 
 ## Large results

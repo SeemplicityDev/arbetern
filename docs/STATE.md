@@ -29,7 +29,7 @@ the access policy and the IAM role allow.
 | `audit/<YYYY-MM-DD>/<instance>-<time>.jsonl` | The [audit log](ACCESS.md#audit-log): one JSON line per tool call, refusal, confirmation and policy save, written every 10 seconds by each replica, grouped by UTC day |
 | `sessions/<id>.json` | One [session](SESSIONS.md)'s record: kind, opener, state, the harness it runs with, its grant, usage and the SHA-256 of its token. The gateway admits a pod only while the token it presents hashes to this record |
 | `sessions/<id>/events/<seq>.json` | The session's events in order (what was asked, model steps, tool calls, answers), in batches named by their first sequence number. The console's session page reads these |
-| `sessions/<id>/state/<name>` | Small values the tool calls of one session share |
+| `sessions/<id>/state/<name>` | Small values the tool calls of one session share, and the lease that makes its writes to repositories run one at a time |
 | `sessions/<id>/confirm/<id>.json` | One confirmation asked of a person: the tool, the summary shown, a hash of the arguments and the answer |
 | `session-keys/<hash>.json` | Maps a conversation key (a Slack thread, a console conversation) to its open session, so a follow-up reaches the same session from any replica |
 | `session-branches/<hash>.json` | The branches a conversation created, at most 200: the only ones its sessions may push to or commit onto. Without it a later session of the conversation opens pull requests into them instead |

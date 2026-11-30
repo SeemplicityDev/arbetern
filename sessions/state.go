@@ -3,12 +3,21 @@ package sessions
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"regexp"
+	"time"
 
 	"github.com/justmike1/arbetern/internal/store"
 )
 
 var stateNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,80}$`)
+
+const (
+	// holdTTL bounds how long a call that died holding a lock keeps the others of its session waiting.
+	holdTTL  = 30 * time.Second
+	holdPoll = 250 * time.Millisecond
+)
 
 type sessionState struct {
 	c  *Controller
@@ -39,5 +48,34 @@ func (s sessionState) Put(ctx context.Context, key string, value []byte) {
 	}
 	if _, err := s.c.b.Put(ctx, stateKey(s.id, key), value, "application/octet-stream", store.Condition{}); err != nil {
 		s.c.logf("state %s of %s: %v", key, s.id, err)
+	}
+}
+
+// Hold waits until no other call of the session, on any replica, holds the lock name, and holds it until release.
+func (s sessionState) Hold(ctx context.Context, name string) (func(), error) {
+	if !stateNameRe.MatchString(name) || !ValidID(s.id) {
+		return nil, fmt.Errorf("sessions: lock %q of %q: invalid name", name, s.id)
+	}
+	call, err := store.NewID()
+	if err != nil {
+		return nil, err
+	}
+	lease := store.NewLease(s.c.b, stateKey(s.id, name), store.InstanceID()+"/"+call, holdTTL)
+	for {
+		_, release, ok, err := lease.Acquire(ctx)
+		if ok {
+			return release, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			s.c.logf("lock %s of %s: %v", name, s.id, err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(holdPoll/2 + rand.N(holdPoll)):
+		}
 	}
 }

@@ -25,7 +25,7 @@ const (
 
 var alwaysOffered = []string{"arbetern", "slack"}
 
-var repoWork = regexp.MustCompile(`(?i)\b(pull requests?|(open|create|raise) a pr|git (clone|commit|push|rebase|checkout|diff|log)|repos?|repository|repositories|codebase|source code|refactor|failing (build|tests?)|unit tests?)\b`)
+var repoWork = regexp.MustCompile(`(?i)\b(pull requests?|prs?|git (clone|commit|push|rebase|checkout|diff|log)|repos?|repository|repositories|codebase|source code|refactor|failing (build|tests?)|unit tests?|helm)\b|github\.com/[\w.-]+/[\w.-]+/(pull|blob|tree|commit|compare)/`)
 
 // Compiler builds harnesses; the planner shapes them and the grant decides what they may hold.
 type Compiler struct {

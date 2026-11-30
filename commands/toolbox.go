@@ -46,8 +46,13 @@ type StateStore interface {
 	Put(ctx context.Context, key string, value []byte)
 }
 
+type locker interface {
+	Hold(ctx context.Context, name string) (release func(), err error)
+}
+
 const (
 	stateKeyBranches  = "tools.branches"
+	lockBranches      = "tools.branches.lock"
 	stateKeyAggregate = "tools.aggregate."
 	stateKeyPosted    = "tools.posted."
 
@@ -211,6 +216,14 @@ func (t *Toolbox) run(ctx context.Context, h *GeneralHandler, cc CallContext, na
 	if !branchTools[name] {
 		return h.executeTool(ctx, cc.Channel, cc.caller(), name, args)
 	}
+	// Calls a model issues together arrive together; one at a time, each sees the pull request the one before it opened.
+	if l, ok := cc.State.(locker); ok {
+		release, err := l.Hold(ctx, lockBranches)
+		if err != nil {
+			return fmt.Sprintf("Error: %s was not started: another change of this session was still being written. Nothing was changed; call it again.", name)
+		}
+		defer release()
+	}
 	before := loadBranches(keep, cc.State, h.branchMgr)
 	result = h.executeTool(ctx, cc.Channel, cc.caller(), name, args)
 	saveBranches(keep, cc.State, before, h.branchMgr)
@@ -362,7 +375,7 @@ func (s *sessionState) notePosted(sig, ts string) {
 }
 
 var branchTools = map[string]bool{
-	ToolModifyFile: true, ToolCreateFile: true, ToolDeleteFile: true, ToolMoveFile: true, ToolRegexReplaceFile: true,
+	ToolCommitFiles: true, ToolModifyFile: true, ToolCreateFile: true, ToolDeleteFile: true, ToolMoveFile: true, ToolRegexReplaceFile: true,
 	ToolClosePullRequest: true, ToolDeleteBranch: true,
 }
 

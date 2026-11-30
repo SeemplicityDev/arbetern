@@ -23,6 +23,7 @@ const (
 	ToolResolveOwner           = "resolve_owner"
 	ToolSearchFiles            = "search_files"
 	ToolListDirectory          = "list_directory"
+	ToolCommitFiles            = "commit_files"
 	ToolModifyFile             = "modify_file"
 	ToolCreateFile             = "create_file"
 	ToolDeleteFile             = "delete_file"
@@ -213,6 +214,7 @@ var toolIntegration = map[string]string{
 	ToolResolveOwner:           integrationGitHub,
 	ToolSearchFiles:            integrationGitHub,
 	ToolListDirectory:          integrationGitHub,
+	ToolCommitFiles:            integrationGitHub,
 	ToolModifyFile:             integrationGitHub,
 	ToolCreateFile:             integrationGitHub,
 	ToolDeleteFile:             integrationGitHub,

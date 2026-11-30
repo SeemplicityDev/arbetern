@@ -13,7 +13,7 @@ For a new session of a person (a Slack thread or a console conversation) the pla
 | Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; otherwise the session is offered every tool the person may use. Slack and arbetern's own tools are always offered. | |
 | Model tier | `fast`, `general`, `code` or `heavy`, which map to `MODEL_FAST`, `MODEL_GENERAL`, `MODEL_CODE` and `MODEL_HEAVY`. | |
 
-The pod size is not part of the plan. The pod is already starting when the planner is asked, so it is sized from the request alone: `code` when the request mentions repository work (pull requests, a repository, failing tests), `light` otherwise.
+The pod size is not part of the plan. The pod is already starting when the planner is asked, so it is sized from the request alone: `code` when the request mentions repository work (pull requests or PRs, a repository, a GitHub link to code, Helm, failing tests), `light` otherwise.
 
 What the planner reads for a plan, and why so little: on a CPU every token it reads or writes is time the person waits for.
 

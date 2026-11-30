@@ -63,6 +63,7 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolResolveOwner:           reads(integrationGitHub),
 	ToolSearchFiles:            reads(integrationGitHub),
 	ToolListDirectory:          reads(integrationGitHub),
+	ToolCommitFiles:            writes(integrationGitHub).within(chainedToolTimeout),
 	ToolModifyFile:             writes(integrationGitHub).within(chainedToolTimeout),
 	ToolCreateFile:             writes(integrationGitHub).within(chainedToolTimeout),
 	ToolDeleteFile:             writes(integrationGitHub).within(chainedToolTimeout),

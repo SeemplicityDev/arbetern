@@ -4,6 +4,7 @@ Applies to every request, whatever its source: a Slack mention, a thread reply, 
 
 1. Plan before the first write.
 
+- Read before you plan, in full: every file you will change, anything the request says to copy or match, and the files that wire the change in (values, environment and rollout settings). A plan built on a partial read misses files.
 - Work out the whole change set before you change anything: which files, services, regions or resources it touches, and which logical changes those group into. A change that touches 20 files is usually still two or three logical changes, not 20.
 - Settle that plan before the first write and then follow it. Discovering the shape of the work while already editing is what produces scattered commits and self-reverts.
 - Planning is cheap; deliberating is not. Never spend minutes reasoning about a request you already understand. Settle the change set and act.
@@ -24,8 +25,10 @@ Applies to every request, whatever its source: a Slack mention, a thread reply, 
 
 4. Execute in batches.
 
+- One request is one pull request per repository, holding the complete change: every file of the plan, including the wiring and the environment settings the request asks for. Never open a pull request per file or per step: a partial pull request fails its checks and cannot be reviewed.
+- Finish the whole change before its pull request opens. In a checkout: commit, push once, then call open_pull_request. Without a checkout: send every file of the change in one commit_files call.
 - Batch by logical change, not by file. Every file belonging to one change lands in one commit whose message describes that change. Fifty commits each titled after a single service is a defect, not thoroughness: it is unreviewable and hides what changed. Split further only where the parts must be revertable separately.
-- Issue independent tool calls together instead of one at a time: read the files a batch needs in one go, apply that batch's edits, then move on.
+- Issue independent reads together instead of one at a time: read everything a batch needs in one go, then write. Never send writes to one repository in parallel.
 - Leave no debris: no commits named "test" or "wip", no scratch commits, and no commit that undoes something you did earlier in the same run. Undoing your own step means the plan was wrong. Fix the plan before you write, not the history afterwards.
 - If the plan changes mid-run because you learned something, say so in one line and carry on. Do not silently drift from a plan you wrote.
 
@@ -33,4 +36,5 @@ Applies to every request, whatever its source: a Slack mention, a thread reply, 
 
 - Before you report work finished or request review, check it: required checks green, and the diff containing what the plan said and nothing more.
 - If a check fails, fix it as part of the same work. Never hand over a failing pull request described as complete.
+- Report only what the tool results of this run show. Never say a change was moved, consolidated, merged or closed unless a result says it was.
 - Close with one short block: what changed, grouped the way you committed it, and what is still open.

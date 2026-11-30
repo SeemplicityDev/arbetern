@@ -308,15 +308,16 @@ func (c *Client) MoveFile(ctx context.Context, owner, repo, branch, fromPath, to
 		return fmt.Errorf("failed to get commit %s: %w", headSHA, err)
 	}
 	baseTree := head.GetTree().GetSHA()
+	trees := map[string][]*gh.TreeEntry{}
 
-	src, err := c.lookupTreeEntry(ctx, owner, repo, baseTree, fromPath)
+	src, err := c.lookupTreeEntry(ctx, owner, repo, baseTree, fromPath, trees)
 	if err != nil {
 		return err
 	}
 	if src == nil || src.GetType() != "blob" {
 		return fmt.Errorf("%s is not a file on branch %s", fromPath, branch)
 	}
-	dst, err := c.lookupTreeEntry(ctx, owner, repo, baseTree, toPath)
+	dst, err := c.lookupTreeEntry(ctx, owner, repo, baseTree, toPath, trees)
 	if err != nil {
 		return err
 	}
@@ -345,15 +346,102 @@ func (c *Client) MoveFile(ctx context.Context, owner, repo, branch, fromPath, to
 	return nil
 }
 
-func (c *Client) lookupTreeEntry(ctx context.Context, owner, repo, treeSHA, path string) (*gh.TreeEntry, error) {
+// ErrFileChanged means a file is no longer as it was read, so nothing was committed.
+var ErrFileChanged = errors.New("a file changed since it was read")
+
+// FileChange is one file a commit writes or deletes; Blob is the blob the file has now, empty for a file that must not exist yet.
+type FileChange struct {
+	Path    string
+	Content string
+	Delete  bool
+	Blob    string
+}
+
+const commitAttempts = 3
+
+// CommitFiles writes every change onto branch as one commit, keeping the mode of each file that exists.
+func (c *Client) CommitFiles(ctx context.Context, owner, repo, branch, message string, changes []FileChange) error {
+	for attempt := 1; ; attempt++ {
+		err := c.commitFiles(ctx, owner, repo, branch, message, changes)
+		if err == nil || attempt == commitAttempts || !isNotFastForward(err) {
+			return err
+		}
+		log.Printf("[github] %s/%s: branch %s moved during a commit, building it again", owner, repo, branch)
+	}
+}
+
+func (c *Client) commitFiles(ctx context.Context, owner, repo, branch, message string, changes []FileChange) error {
+	ref, _, err := c.api.Git.GetRef(ctx, owner, repo, "refs/heads/"+branch)
+	if err != nil {
+		return fmt.Errorf("failed to get ref for %s: %w", branch, err)
+	}
+	headSHA := ref.GetObject().GetSHA()
+	head, _, err := c.api.Git.GetCommit(ctx, owner, repo, headSHA)
+	if err != nil {
+		return fmt.Errorf("failed to get commit %s: %w", headSHA, err)
+	}
+	baseTree := head.GetTree().GetSHA()
+	trees := map[string][]*gh.TreeEntry{}
+	entries := make([]*gh.TreeEntry, 0, len(changes))
+	for _, ch := range changes {
+		cur, err := c.lookupTreeEntry(ctx, owner, repo, baseTree, ch.Path, trees)
+		if err != nil {
+			return err
+		}
+		switch {
+		case cur != nil && cur.GetType() != "blob":
+			return fmt.Errorf("%s is not a file on branch %s", ch.Path, branch)
+		case ch.Blob == "" && cur != nil:
+			return fmt.Errorf("%w: %s already exists on branch %s", ErrFileChanged, ch.Path, branch)
+		case ch.Blob != "" && cur.GetSHA() != ch.Blob:
+			return fmt.Errorf("%w: %s changed on branch %s", ErrFileChanged, ch.Path, branch)
+		}
+		mode := "100644"
+		if cur != nil {
+			mode = cur.GetMode()
+		}
+		entry := &gh.TreeEntry{Path: new(ch.Path), Mode: new(mode), Type: new("blob")}
+		if !ch.Delete {
+			entry.Content = new(ch.Content)
+		}
+		entries = append(entries, entry)
+	}
+	tree, _, err := c.api.Git.CreateTree(ctx, owner, repo, baseTree, entries)
+	if err != nil {
+		return fmt.Errorf("failed to create the tree of the commit: %w", err)
+	}
+	commit, _, err := c.api.Git.CreateCommit(ctx, owner, repo, gh.Commit{
+		Message: new(message),
+		Tree:    &gh.Tree{SHA: tree.SHA},
+		Parents: []*gh.Commit{{SHA: new(headSHA)}},
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create the commit: %w", err)
+	}
+	if _, _, err := c.api.Git.UpdateRef(ctx, owner, repo, "refs/heads/"+branch, gh.UpdateRef{SHA: commit.GetSHA()}); err != nil {
+		return fmt.Errorf("failed to update branch %s: %w", branch, err)
+	}
+	return nil
+}
+
+func isNotFastForward(err error) bool {
+	return IsRefused(err) && strings.Contains(strings.ToLower(err.Error()), "fast forward")
+}
+
+func (c *Client) lookupTreeEntry(ctx context.Context, owner, repo, treeSHA, path string, trees map[string][]*gh.TreeEntry) (*gh.TreeEntry, error) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	for i, part := range parts {
-		tree, _, err := c.api.Git.GetTree(ctx, owner, repo, treeSHA, false)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read tree for %s: %w", path, err)
+		listing, ok := trees[treeSHA]
+		if !ok {
+			tree, _, err := c.api.Git.GetTree(ctx, owner, repo, treeSHA, false)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read tree for %s: %w", path, err)
+			}
+			listing = tree.Entries
+			trees[treeSHA] = listing
 		}
 		var found *gh.TreeEntry
-		for _, e := range tree.Entries {
+		for _, e := range listing {
 			if e.GetPath() == part {
 				found = e
 				break

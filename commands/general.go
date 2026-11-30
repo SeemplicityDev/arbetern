@@ -371,8 +371,40 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		{
 			Type: "function",
 			Function: llm.ToolFunction{
+				Name:        ToolCommitFiles,
+				Description: "Commit a complete change to a GitHub repository as ONE commit: every file it adds, edits or deletes, in a single call. Use it for any change that touches more than one file (a new chart or service with its templates and values, a feature and its config, one setting across several files): the pull request then opens with the whole change, so its checks run on finished work and reviewers see all of it at once. Read every file you will edit before the call; each old_content must be copied exactly from the current file. Without pr_number, pr_url or branch_name it opens a new pull request, or adds the commit to the one this session already opened in the repository. Pass pr_number or pr_url to add the commit to an open pull request (review feedback, a failing check); the same rules as modify_file decide which branch it lands on. Nothing is written when any change cannot be applied.",
+				Parameters: json.RawMessage(`{
+					"type":"object",
+					"properties":{
+						"repo":{"type":"string","description":"Repository name (without owner)"},
+						"changes":{"type":"array","minItems":1,"maxItems":100,"description":"Every file of the change, applied in order. Each item is exactly one of: a new file (path and content), an edit (path, old_content and new_content; several edits of one file apply one after another), or a deletion (path and delete: true).","items":{
+							"type":"object",
+							"properties":{
+								"path":{"type":"string","description":"File path within the repository"},
+								"content":{"type":"string","description":"Full content of a new file. The path must not exist yet."},
+								"old_content":{"type":"string","description":"Exact text to replace in the current file, with 3-5 surrounding lines so it matches once"},
+								"new_content":{"type":"string","description":"The text that replaces old_content"},
+								"delete":{"type":"boolean","description":"true deletes the file at path"}
+							},
+							"required":["path"]
+						}},
+						"description":{"type":"string","description":"What the change does as a whole: the commit message, and the pull request title when pr_title is empty"},
+						"pr_title":{"type":"string","description":"OPTIONAL pull request title, used verbatim. Only honoured when this call opens the pull request."},
+						"pr_body":{"type":"string","description":"OPTIONAL Markdown body for the pull request: the ticket, what changed and why, how it was checked. Only honoured when this call opens the pull request."},
+						"pr_number":{"type":"integer","description":"OPTIONAL number of an open pull request this change belongs to, for every follow-up round on it. A pull request this conversation opened gets the commit on its branch; any other gets a new pull request into its branch. Leave empty to start a new pull request."},
+						"pr_url":{"type":"string","description":"OPTIONAL URL of an open pull request (https://github.com/<owner>/<repo>/pull/<n>), instead of pr_number."},
+						"branch_name":{"type":"string","description":"OPTIONAL head branch for the pull request. Leave empty to use this session's branch in the repository, or a new generated one. A new name opens a separate pull request for an independent change; an existing branch is committed onto only when this conversation created it."},
+						"branch":{"type":"string","description":"BASE branch the pull request targets. LEAVE EMPTY in almost all cases: the repository's default branch is used."}
+					},
+					"required":["repo","changes","description"]
+				}`),
+			},
+		},
+		{
+			Type: "function",
+			Function: llm.ToolFunction{
 				Name:        ToolModifyFile,
-				Description: "Modify a file in a GitHub repository using a safe find-and-replace approach. Provide the exact text to find (old_content) and the replacement text (new_content). The tool reads the FULL file from GitHub, performs the replacement, then commits the change and opens a PR for it. To change a pull request that is ALREADY open (review feedback, requested changes, a follow-up fix), pass pr_number or pr_url — when this conversation opened that PR the commit lands on its branch and NO new PR is opened; any other PR gets a new PR into it (see pr_number). Multiple modify_file calls for the SAME repository are grouped into a SINGLE pull request as long as they omit branch_name — so a change that touches several files lands in one PR. To open a SEPARATE PR for each independent fix in the same repository, pass a distinct branch_name (with its own pr_title and pr_body) on the first call of each fix; see branch_name. IMPORTANT: old_content must be an exact substring of the current file — include enough surrounding lines (3-5) will ensure a unique match. Only the matched section is replaced; the rest of the file is preserved.",
+				Description: "Modify a file in a GitHub repository using a safe find-and-replace approach. Provide the exact text to find (old_content) and the replacement text (new_content). The tool reads the FULL file from GitHub, performs the replacement, then commits the change and opens a PR for it. To change a pull request that is ALREADY open (review feedback, requested changes, a follow-up fix), pass pr_number or pr_url — when this conversation opened that PR the commit lands on its branch and NO new PR is opened; any other PR gets a new PR into it (see pr_number). It changes ONE file: a change that touches several files goes in ONE commit_files call, so its pull request opens complete. Later writes for the SAME repository that omit branch_name join this session's pull request there. To open a SEPARATE PR for an independent fix in the same repository, pass a distinct branch_name (with its own pr_title and pr_body); see branch_name. IMPORTANT: old_content must be an exact substring of the current file — include enough surrounding lines (3-5) will ensure a unique match. Only the matched section is replaced; the rest of the file is preserved.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -396,7 +428,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolCreateFile,
-				Description: "Create a NEW file in a GitHub repository. Use this when you need to add a file that does not yet exist (e.g. a new YAML config, a new workflow, a new script). The tool commits the new file and opens a PR for it; pass pr_number or pr_url to add the file to a pull request that is already open instead of opening another one. Multiple create_file and modify_file calls for the SAME repository are grouped into a SINGLE pull request as long as they omit branch_name; pass a distinct branch_name to open a separate PR per independent fix (see branch_name). Do NOT use this for files that already exist — use modify_file instead. Do NOT use this with delete_file to rename or move a file — use move_file so the PR shows a rename.",
+				Description: "Create a NEW file in a GitHub repository. Use this when you need to add a file that does not yet exist (e.g. a new YAML config, a new workflow, a new script). The tool commits the new file and opens a PR for it; pass pr_number or pr_url to add the file to a pull request that is already open instead of opening another one. It adds ONE file: a change that adds or touches several files goes in ONE commit_files call, so its pull request opens complete. Later writes for the SAME repository that omit branch_name join this session's pull request there; pass a distinct branch_name to open a separate PR per independent fix (see branch_name). Do NOT use this for files that already exist — use modify_file instead. Do NOT use this with delete_file to rename or move a file — use move_file so the PR shows a rename.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -419,7 +451,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolDeleteFile,
-				Description: "Delete an EXISTING file from a GitHub repository. Use this when a file should be removed entirely (e.g. its content was merged into another file, or it is obsolete) — never empty a file with modify_file as a substitute for deleting it. The tool commits the deletion and opens a PR for it; pass pr_number or pr_url to delete the file on a pull request that is already open instead of opening another one. Multiple delete_file, create_file and modify_file calls for the SAME repository are grouped into a SINGLE pull request as long as they omit branch_name; pass a distinct branch_name to open a separate PR per independent fix (see branch_name). Only files can be deleted, not directories. To rename or move a file, use move_file instead of create_file + delete_file.",
+				Description: "Delete an EXISTING file from a GitHub repository. Use this when a file should be removed entirely (e.g. its content was merged into another file, or it is obsolete) — never empty a file with modify_file as a substitute for deleting it. The tool commits the deletion and opens a PR for it; pass pr_number or pr_url to delete the file on a pull request that is already open instead of opening another one. It deletes ONE file: a change that touches several files goes in ONE commit_files call. Later writes for the SAME repository that omit branch_name join this session's pull request there; pass a distinct branch_name to open a separate PR per independent fix (see branch_name). Only files can be deleted, not directories. To rename or move a file, use move_file instead of create_file + delete_file.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -441,7 +473,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolMoveFile,
-				Description: "Rename or move an EXISTING file in a GitHub repository, like `git mv`. The file keeps its content and history and the PR shows it as renamed — ALWAYS use this for renames and moves instead of create_file + delete_file. To also change the content, call move_file first, then modify_file on the new path in the same PR. The tool commits the move and opens a PR for it; pass pr_number or pr_url to move the file on a pull request that is already open instead of opening another one. Multiple write calls for the SAME repository are grouped into a SINGLE pull request as long as they omit branch_name; pass a distinct branch_name to open a separate PR per independent fix (see branch_name). Only files can be moved, not directories, and new_path must not already exist.",
+				Description: "Rename or move an EXISTING file in a GitHub repository, like `git mv`. The file keeps its content and history and the PR shows it as renamed — ALWAYS use this for renames and moves instead of create_file + delete_file. To also change the content, call move_file first, then modify_file on the new path in the same PR. The tool commits the move and opens a PR for it; pass pr_number or pr_url to move the file on a pull request that is already open instead of opening another one. Later writes for the SAME repository that omit branch_name join this session's pull request there; pass a distinct branch_name to open a separate PR per independent fix (see branch_name). Only files can be moved, not directories, and new_path must not already exist.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -464,7 +496,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolRegexReplaceFile,
-				Description: "Bulk-replace all matches of a SIMPLE regex pattern in a file. Best for uniform single-line replacements across a whole file (e.g. 'change all image.tag to latest'). Do NOT use for scoped/structural changes in a specific section — use modify_file instead for those. Keep patterns short and per-line. Avoid complex multi-line regex with (?:.|\\n)*? or lookaheads — if you need those, use modify_file. The tool reads the FULL file from GitHub, applies a Go RE2 regex replacement on ALL matches, commits, and opens a PR; pass pr_number or pr_url to commit onto a pull request that is already open instead of opening another one. Multiple calls for the same repo are grouped into a SINGLE PR as long as they omit branch_name; pass a distinct branch_name to open a separate PR per independent fix (see branch_name). Replacement supports $1, $2 for captured groups.",
+				Description: "Bulk-replace all matches of a SIMPLE regex pattern in a file. Best for uniform single-line replacements across a whole file (e.g. 'change all image.tag to latest'). Do NOT use for scoped/structural changes in a specific section — use modify_file instead for those. Keep patterns short and per-line. Avoid complex multi-line regex with (?:.|\\n)*? or lookaheads — if you need those, use modify_file. The tool reads the FULL file from GitHub, applies a Go RE2 regex replacement on ALL matches, commits, and opens a PR; pass pr_number or pr_url to commit onto a pull request that is already open instead of opening another one. Later writes for the same repo that omit branch_name join this session's pull request there; pass a distinct branch_name to open a separate PR per independent fix (see branch_name). Replacement supports $1, $2 for captured groups.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -2883,6 +2915,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		log.Printf("[user=%s channel=%s] fetched channel context via tool", userID, channelID)
 		return context
+
+	case ToolCommitFiles:
+		return h.commitFiles(ctx, channelID, userID, argsJSON)
 
 	case ToolModifyFile:
 		args, errMsg := parseToolArgs[struct {
