@@ -174,7 +174,7 @@ func (e *Entry) answer(s *sessions.Session, text string) {
 	}
 }
 
-func (e *Entry) relayEnded(_ context.Context, s *sessions.Session) {
+func (e *Entry) relayEnded(ctx context.Context, s *sessions.Session) {
 	if s.Turn != nil {
 		e.clearProgress(s, s.Turn.Key)
 	}
@@ -192,8 +192,26 @@ func (e *Entry) relayEnded(_ context.Context, s *sessions.Session) {
 	case sessions.ReasonLifetime:
 		e.say(s.Channel, s.ThreadTS, "_This session reached its time limit. "+howToContinue(s)+"_")
 	case sessions.ReasonIdle:
+		if e.threadStillServed(ctx, s) {
+			return
+		}
 		e.say(s.Channel, s.ThreadTS, "_:hourglass: This session expired after "+elapsed(time.Duration(s.IdleSeconds)*time.Second)+" of inactivity. "+howToContinue(s)+"_")
 	}
+}
+
+func (e *Entry) threadStillServed(ctx context.Context, s *sessions.Session) bool {
+	thread, _, _ := strings.Cut(s.Key, "#")
+	if thread == "" {
+		return false
+	}
+	open, err := e.o.Sessions.ListOpen(ctx)
+	if err != nil {
+		logf("session %s: list open sessions: %v", s.ID, err)
+		return false
+	}
+	return slices.ContainsFunc(open, func(o sessions.Summary) bool {
+		return o.ID != s.ID && (o.Key == thread || strings.HasPrefix(o.Key, thread+"#"))
+	})
 }
 
 func howToContinue(s *sessions.Session) string {

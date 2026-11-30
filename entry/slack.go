@@ -107,7 +107,7 @@ func (e *Entry) HandleMessage(ctx context.Context, m Message) error {
 	text := stripMention(m.Text, e.o.BotUserID)
 	key, thread := threadKey(m)
 	if !direct && !mentioned {
-		if m.ThreadTS == "" || addressedToOthers(m.Text, e.o.BotUserID) || onlyThanks(text) {
+		if m.ThreadTS == "" || addressedToOthers(m.Text, e.o.BotUserID) || onlyThanks(text) || onlyEmoji(text) {
 			return nil
 		}
 		s, err := e.sessionFor(ctx, key, m.User)

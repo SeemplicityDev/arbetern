@@ -1,12 +1,21 @@
 package entry
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
-const maxAckRunes = 120
+const (
+	maxAckRunes   = 120
+	approvalEmoji = "👍👌✅✔☑🆗🚀"
+)
+
+var (
+	emojiCode     = regexp.MustCompile(`:[a-z0-9_+'-]+:`)
+	approvalCodes = setOf("+1", "thumbsup", "ok_hand", "white_check_mark", "heavy_check_mark", "ballot_box_with_check", "ok", "rocket")
+)
 
 var thanksWords = setOf(
 	"thanks", "thank", "thx", "thnx", "thanx", "ty", "tysm", "tyvm", "cheers", "appreciate", "appreciated",
@@ -34,7 +43,7 @@ func setOf(words ...string) map[string]bool {
 
 func onlyThanks(text string) bool {
 	t := strings.TrimSpace(text)
-	if t == "" || utf8.RuneCountInString(t) > maxAckRunes || strings.ContainsAny(t, "?`<>👍👌✅✔☑🆗🚀") {
+	if t == "" || utf8.RuneCountInString(t) > maxAckRunes || strings.ContainsAny(t, "?`<>"+approvalEmoji) {
 		return false
 	}
 	thanked := false
@@ -47,4 +56,22 @@ func onlyThanks(text string) bool {
 		}
 	}
 	return thanked
+}
+
+func onlyEmoji(text string) bool {
+	t := strings.TrimSpace(text)
+	if t == "" || strings.ContainsAny(t, approvalEmoji) {
+		return false
+	}
+	for _, code := range emojiCode.FindAllString(t, -1) {
+		if approvalCodes[strings.Trim(code, ":")] {
+			return false
+		}
+	}
+	for _, r := range emojiCode.ReplaceAllString(t, "") {
+		if !unicode.IsSpace(r) && !unicode.In(r, unicode.So, unicode.Sk, unicode.Mn) && r != '\u200d' {
+			return false
+		}
+	}
+	return true
 }

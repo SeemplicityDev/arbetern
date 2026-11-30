@@ -87,9 +87,7 @@ function channelsHtml(items) {
   }).join('');
 }
 
-// The planner writes plain text in short lines; a profile written before the planner is Markdown with headings.
 function proseHtml(text) {
-  if (/^\s*#{1,6}\s/m.test(text)) return renderMarkdownDoc(text);
   return text.split(/\n\s*\n/).map(par => `<p>${escapeHtml(par.trim()).replace(/\n/g, '<br>')}</p>`).join('');
 }
 

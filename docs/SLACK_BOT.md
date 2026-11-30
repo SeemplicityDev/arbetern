@@ -117,9 +117,9 @@ A thread the bot answers in belongs to one session while that session is open.
 
 - **A reply in that thread needs no mention.** It becomes the next request of the same session. If a request is still running the bot reacts with :hourglass_flowing_sand: and takes the new one when the current one ends.
 - **A reply that mentions other people and not the bot is left alone**, so people can talk to each other in the thread.
-- **A reply that is only thanks is left alone** ("thanks!", "ty, perfect"). It does not start work.
+- **A reply that is only thanks or only emoji is left alone** ("thanks!", "ty, perfect", 🎉). It does not start work. An approving emoji such as 👍 or ✅ still reaches the session, since it may answer a question.
 - **After the session has ended** (idle for 30 minutes by default, or stopped by a limit) a plain reply is not picked up any more. Mention the bot in the thread to continue: a new session opens and is given the thread so far as context: its first message and its latest replies, up to 200 messages and 16,000 characters, with a note where replies in between were left out.
-- **Another person can join.** Their replies run with their own access, and never with more than the opener's. Each reaches the session with a line naming its writer, so "assign it to me" means the person who wrote it. If their access does not cover what the session has already used, their message opens a session of their own in the same thread. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
+- **Another person can join.** Their replies run with their own access, and never with more than the opener's. Each reaches the session with a line naming its writer, so "assign it to me" means the person who wrote it. If their access does not cover what the session has already used, their message opens a session of their own in the same thread. The thread hears once that its sessions expired, from the last one to go idle. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
 - **Deleting the first message of the thread** closes its session.
 - Edited messages are not read again. Messages from bots, guests and people from other workspaces are ignored.
 
