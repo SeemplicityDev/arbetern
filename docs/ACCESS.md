@@ -83,7 +83,7 @@ Group and user ids are Slack ids: a group id starts with `S`, a user id with `U`
 The ids are the ones the tools are filed under: `slack`, `github`, `atlassian`, `datadog`, `aws`, `azure`, `databricks`, `clickhouse`, `grafana`, `salesforce`, `chorus`, `freshworks`, `google`, `document360`, `figma`, `nvd`, `pypi`, and three that are not external products:
 
 - `web` is fetching a public URL. It reaches no system of yours, but a fetch can carry what a session has read in its address, so it is granted like any other integration.
-- `arbetern` is the tools that act on arbetern itself: listing and finding workflows and dashboards (read), creating a dashboard and deleting a workflow or a dashboard (write).
+- `arbetern` is the tools that act on arbetern itself: listing and finding workflows and dashboards (read), creating and deleting a dashboard (write).
 - `mcp:<connector id>` is one MCP connector. A tool its server marks read-only is a read; every other tool is a write that the person confirms.
 
 `aws` covers Cost Explorer, the Athena tools and the S3 object tools. The bucket that holds arbetern's own state is out of reach of every tool, whatever the policy says.
@@ -192,7 +192,7 @@ In practice:
 
 Some writes wait for the person the request runs for.
 
-Tools that always ask a person: `rerun_workflow`, `close_pull_request`, `delete_branch`, `aws_s3_put_object`, `delete_workflow`, `delete_dashboard`, and every tool of an MCP connector that its server does not mark read-only. The policy's `confirm` list adds more tool names; it applies to writes only.
+Tools that always ask a person: `rerun_workflow`, `close_pull_request`, `delete_branch`, `aws_s3_put_object`, `delete_dashboard`, and every tool of an MCP connector that its server does not mark read-only. A call that also writes to a second integration asks too, such as `upload_aggregate_csv` when it archives the file to S3 (`aws` write). The policy's `confirm` list adds more tool names; it applies to writes only.
 
 How it works:
 

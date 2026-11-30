@@ -143,9 +143,6 @@ func (t *Toolbox) Call(ctx context.Context, cc CallContext, name, args string) (
 	if ctx.Err() != nil {
 		return fmt.Sprintf("Error: %s was not started: the call was already cancelled or out of time. Nothing was changed.", name), true
 	}
-	if reason, never := neverOffered[name]; never {
-		return fmt.Sprintf("Error: %s is not offered to sessions: %s.", name, reason), true
-	}
 	h := t.handler(cc)
 	offered := slices.ContainsFunc(h.buildTools(), func(tool llm.Tool) bool { return tool.Function.Name == name })
 	policy, known := t.policy(h, name)

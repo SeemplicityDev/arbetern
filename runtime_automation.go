@@ -102,12 +102,29 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 			return answers, rt.runError(ctx, s.ID, err)
 		}
 		if ev.Outcome != sessions.OutcomeSucceeded {
-			failed := fmt.Errorf("task %d ended as %s: %s", i+1, ev.Outcome, text.Truncate(strings.TrimSpace(ev.Text), 500))
+			reason := rt.lastNote(ctx, s.ID, key(i))
+			if reason == "" {
+				reason = strings.TrimSpace(ev.Text)
+			}
+			failed := fmt.Errorf("task %d ended as %s: %s", i+1, ev.Outcome, text.Truncate(reason, 500))
 			return append(answers, answer{Err: failed, Duration: time.Since(started)}), nil
 		}
 		answers = append(answers, answer{Text: ev.Text, Duration: time.Since(started)})
 	}
 	return answers, nil
+}
+
+func (rt *runtime) lastNote(ctx context.Context, id, turn string) string {
+	events, err := rt.ctrl.Events(context.WithoutCancel(ctx), id, 0)
+	if err != nil {
+		return ""
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; e.Type == sessions.EventNote && e.Turn == turn {
+			return strings.TrimSpace(e.Text)
+		}
+	}
+	return ""
 }
 
 // A run cut short after it had already written is reported, not repeated; an earlier session still open is closed before

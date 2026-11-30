@@ -323,7 +323,8 @@ func (g *gateway) callIntegration(ctx context.Context, s *sessions.Session, spec
 				d, denied = ed, who
 				break
 			}
-			d.Confirm = d.Confirm || ed.Confirm
+			// A second write the call carries is confirmed like a tool that always asks: by a person, never by a service.
+			d.Confirm = d.Confirm || ed.Confirm || (extra.Action == access.Write && speaker.Kind == access.Person)
 		}
 	}
 	if !d.Allow {

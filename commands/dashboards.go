@@ -29,7 +29,7 @@ func (h *GeneralHandler) dashboardTools() []llm.Tool {
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"label":{"type":"string","description":"Free-form grouping the dashboard is filed under (lowercase letters, digits and hyphens)."},
+						"label":{"type":"string","description":"The team that owns the dashboard (lowercase letters, digits and hyphens)."},
 						"name":{"type":"string","description":"Human title of the dashboard (e.g. 'Acme customer 360')."},
 						"short_name":{"type":"string","description":"Short slug shown on the dashboard card (lowercase, hyphenated, <=24 chars). E.g. 'acme-360'."},
 						"description":{"type":"string","description":"One-sentence summary of what the dashboard shows."},

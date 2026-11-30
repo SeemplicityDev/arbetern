@@ -2603,7 +2603,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 	if out, handled := h.executeDashboardTool(ctx, userID, channelID, name, argsJSON); handled {
 		return out
 	}
-	if out, handled := h.executeWorkflowTool(ctx, userID, channelID, name, argsJSON); handled {
+	if out, handled := h.executeWorkflowTool(ctx, name, argsJSON); handled {
 		return out
 	}
 	if out, handled := h.executeFigmaTool(ctx, userID, channelID, name, argsJSON); handled {

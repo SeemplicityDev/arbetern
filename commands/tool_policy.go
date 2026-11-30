@@ -214,26 +214,14 @@ var toolPolicies = map[string]ToolPolicy{
 
 	ToolListWorkflows:   reads(IntegrationPlatform),
 	ToolFindWorkflow:    reads(IntegrationPlatform),
-	ToolDeleteWorkflow:  writes(IntegrationPlatform).confirmed(),
 	ToolCreateDashboard: writes(IntegrationPlatform),
 	ToolFindDashboard:   reads(IntegrationPlatform),
 	ToolListDashboards:  reads(IntegrationPlatform),
 	ToolDeleteDashboard: writes(IntegrationPlatform).confirmed(),
 }
 
-const workflowRunUnbound = "a workflow run is not yet bound by the caller's access"
-
-var neverOffered = map[string]string{
-	ToolCreateWorkflow: workflowRunUnbound,
-	ToolUpdateWorkflow: workflowRunUnbound,
-	ToolCallWorkflow:   workflowRunUnbound,
-}
-
 // PolicyFor returns the policy of a built-in tool a session may be offered.
 func PolicyFor(name string) (ToolPolicy, bool) {
-	if _, never := neverOffered[name]; never {
-		return ToolPolicy{}, false
-	}
 	p, ok := toolPolicies[name]
 	return p, ok
 }

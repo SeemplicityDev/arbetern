@@ -47,9 +47,6 @@ func DefaultEmbeddingDimensions(model string) int {
 
 // NewBedrockEmbedder embeds with an Amazon Titan text-embedding model.
 func NewBedrockEmbedder(ctx context.Context, region, model, apiKey string, dims int) (*Embedder, error) {
-	if !strings.HasPrefix(strings.ToLower(model), "amazon.titan-embed") {
-		return nil, fmt.Errorf("unsupported Bedrock embedding model %q (amazon.titan-embed-* is supported)", model)
-	}
 	bc, err := newBedrockConfig(ctx, region, apiKey)
 	if err != nil {
 		return nil, err

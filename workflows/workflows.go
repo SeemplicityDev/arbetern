@@ -21,10 +21,6 @@
 //     "on_failure" and Trigger.Ref = "<label>/<id>" runs reactively whenever
 //     the referenced workflow finishes.
 //
-// A fourth, a workflow that runs another through the call_workflow tool, is
-// built but withheld: sessions are not offered that tool, nor create_workflow
-// and update_workflow (see neverOffered in commands/tool_policy.go).
-//
 // Each run's outcome is appended to the descriptor so the serving layer can
 // render an HTML history without touching the integrations directly.
 //
@@ -595,102 +591,6 @@ func (r *Registry) reconcileRunner(orig, updated *Workflow) {
 	case scheduleChanged || enabledChanged:
 		r.startRunner(updated, startQuiet)
 	}
-}
-
-// CreateOpts captures the full set of knobs for Create. Fields left empty
-// fall back to sensible defaults (TriggerSchedule, DefaultCron, etc.).
-type CreateOpts struct {
-	Label       string
-	CreatedBy   string
-	Name        string
-	ShortName   string
-	Description string
-	Cron        string
-	Prompt      string
-	Tasks       []Task
-	Trigger     Trigger
-	RunAs       string
-	Skills      []string
-}
-
-// Create validates, persists, and starts a new workflow.
-func (r *Registry) Create(ctx context.Context, opts CreateOpts) (*Workflow, error) {
-	if !labelValidRe.MatchString(opts.Label) {
-		return nil, fmt.Errorf("invalid label %q", opts.Label)
-	}
-	runAs, skills, err := crud.NormalizeRun(opts.RunAs, opts.Skills)
-	if err != nil {
-		return nil, err
-	}
-	if err := r.CheckService(crud.EffectiveService(runAs, opts.Label)); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(opts.Name) == "" {
-		return nil, fmt.Errorf("workflow name is required")
-	}
-	hasPrompt := strings.TrimSpace(opts.Prompt) != ""
-	hasTasks := len(opts.Tasks) > 0
-	if !hasPrompt && !hasTasks {
-		return nil, fmt.Errorf("workflow requires either prompt or at least one task")
-	}
-	if hasTasks {
-		for i, t := range opts.Tasks {
-			if strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.Prompt) == "" {
-				return nil, fmt.Errorf("task %d requires non-empty name and prompt", i+1)
-			}
-		}
-	}
-	cronExpr := strings.TrimSpace(opts.Cron)
-	if cronExpr == "" {
-		cronExpr = DefaultCron
-	}
-	if _, err := cron.ParseStandard(cronExpr); err != nil {
-		return nil, fmt.Errorf("invalid cron %q: %w", cronExpr, err)
-	}
-	trig := opts.Trigger
-	switch trig.Type {
-	case "", TriggerSchedule:
-		trig.Type = TriggerSchedule
-		trig.Ref = ""
-	case TriggerOnSuccess, TriggerOnFailure:
-		if !strings.Contains(trig.Ref, "/") {
-			return nil, fmt.Errorf("trigger ref must be '<label>/<id>' for %s trigger", trig.Type)
-		}
-	case TriggerManual:
-		trig.Ref = ""
-	default:
-		return nil, fmt.Errorf("unknown trigger type %q", trig.Type)
-	}
-	id, err := newID()
-	if err != nil {
-		return nil, err
-	}
-	shortName := opts.ShortName
-	if shortName == "" {
-		shortName = slugify(opts.Name)
-	}
-	w := &Workflow{
-		ID:          id,
-		Label:       opts.Label,
-		Name:        opts.Name,
-		ShortName:   shortName,
-		Description: opts.Description,
-		Cron:        cronExpr,
-		Prompt:      opts.Prompt,
-		Tasks:       opts.Tasks,
-		Trigger:     trig,
-		RunAs:       runAs,
-		Skills:      skills,
-		CreatedBy:   opts.CreatedBy,
-		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
-		Enabled:     true,
-	}
-	if err := r.docs.Create(ctx, store.Key(opts.Label, id), w); err != nil {
-		return nil, err
-	}
-	r.startRunner(w, startNow)
-	log.Printf("[workflows] created %s/%s (%q, pattern=%s, cron=%s)", opts.Label, id, opts.Name, w.Pattern(), w.Cron)
-	return w, nil
 }
 
 // Get returns a copy of the stored workflow, or (nil,false) if missing.
@@ -1419,14 +1319,6 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 	}()
 }
 
-// RunOnce runs a workflow now and waits for its result; only the withheld call_workflow tool calls it.
-func (r *Registry) RunOnce(ctx context.Context, label, id, trigger string) (string, error) {
-	if _, ok := r.docs.Get(store.Key(label, id)); !ok {
-		return "", fmt.Errorf("workflow %s/%s not found", label, id)
-	}
-	return r.runOnce(ctx, label, id, trigger)
-}
-
 // runOnce performs the actual execution: one executor call per tick, carrying
 // the prompt of a monoflow or the prompts of every task.
 //
@@ -1672,7 +1564,5 @@ func withClock(prompt string) string {
 		prompt,
 	)
 }
-
-func newID() (string, error) { return store.NewID() }
 
 func slugify(s string) string { return store.Slugify(s, "workflow") }

@@ -536,8 +536,8 @@ func buildEmbedder(ctx context.Context, cfg *config.Config) (*llm.Embedder, erro
 	if model == "" {
 		model = "amazon.titan-embed-text-v2:0"
 	}
-	if !strings.HasPrefix(strings.ToLower(model), "amazon.") {
-		return nil, fmt.Errorf("no embeddings backend for model %q: only Amazon Titan models on Bedrock are supported", model)
+	if !strings.HasPrefix(strings.ToLower(model), "amazon.titan-embed") {
+		return nil, fmt.Errorf("unsupported embedding model %q: only Amazon Titan text embeddings (amazon.titan-embed-*) on Bedrock are supported", model)
 	}
 	dims := cfg.EmbeddingDimensions
 	if dims == 0 {

@@ -25,10 +25,7 @@ type Credentials struct {
 	GitHubAppID             string // App ID or client ID.
 	GitHubAppInstallationID string // Optional when the App has a single installation.
 	GitHubAppPrivateKey     string // PEM, raw or base64-encoded.
-	// BedrockAPIKey is an AWS Bedrock API key (bearer token). When set, the
-	// Bedrock backend authenticates with it instead of resolving SigV4
-	// credentials. Sourced from AWS_BEARER_TOKEN_BEDROCK. Requires
-	// BedrockRegion to select Bedrock.
+	// BedrockAPIKey authenticates the Titan embedder (AWS_BEARER_TOKEN_BEDROCK) instead of the AWS credentials.
 	BedrockAPIKey         string
 	AtlassianURL          string
 	AtlassianEmail        string

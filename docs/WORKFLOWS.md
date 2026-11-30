@@ -6,7 +6,7 @@ Workflows and dashboards are the unattended work of a deployment: a prompt that 
 
 | Property | Meaning |
 |---|---|
-| `label` | A free-form group name, lower-case letters, digits and dashes. It groups items in the console, is part of the item's address (`/ui/<label>/workflow/<id>`, `/api/workflows/<label>/<id>`), and is the default service principal. Changing it moves the item with everything it has: see [Changing a label](#changing-a-label). |
+| `label` | The team that owns the item, in lower-case letters, digits and dashes. It groups items in the console, is part of the item's address (`/ui/<label>/workflow/<id>`, `/api/workflows/<label>/<id>`), and is the default service principal. Changing it moves the item with everything it has: see [Changing a label](#changing-a-label). |
 | `run_as` | The service principal the item runs as. Empty means the label. |
 | `skills` | Ids of skills pinned into the session of every run, up to 16. A skill that does not exist, or that the principal may not use, is left out and the session's harness notes say so. At most four are loaded: the first four that are left, in the order listed. |
 
@@ -57,7 +57,7 @@ Routes:
 | `DELETE /api/workflows/<label>/<id>` | Delete. |
 | `POST /api/workflows/<label>/<id>/run` | Run now. |
 
-New workflows come from a git repository: see [GITOPS.md](GITOPS.md). A session cannot create, change or start a workflow; it can list and find them (`arbetern` read) and delete one (`arbetern` write, confirmed by the person).
+New workflows come from a git repository: see [GITOPS.md](GITOPS.md). A session cannot create, change, start or delete a workflow. It can list and find them (`arbetern` read), and each one synced from git shows the file it came from, so a session asked for a new workflow writes its descriptor next to the others and opens a pull request. One workflow starts another through an `on_success` or `on_failure` trigger.
 
 ## Dashboards
 

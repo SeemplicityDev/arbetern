@@ -190,12 +190,8 @@ const (
 	ToolHTTPGet = "http_get"
 
 	// Workflows and dashboards.
-	ToolCallWorkflow    = "call_workflow"
 	ToolListWorkflows   = "list_workflows"
 	ToolFindWorkflow    = "find_workflow"
-	ToolCreateWorkflow  = "create_workflow"
-	ToolUpdateWorkflow  = "update_workflow"
-	ToolDeleteWorkflow  = "delete_workflow"
 	ToolCreateDashboard = "create_dashboard"
 	ToolFindDashboard   = "find_dashboard"
 	ToolListDashboards  = "list_dashboards"
