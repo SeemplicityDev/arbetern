@@ -446,7 +446,9 @@ request branch, pushes its commits to it, and calls `report_outcome`:
 
 `replies` must answer every comment of the round, except with `cannot_fix`.
 Each reply is posted in the comment's thread, or, for a review body or a
-conversation comment, as a conversation comment that quotes it. arbetern then
+conversation comment, as a conversation comment that quotes it. A thread a bot
+started, such as an automated reviewer's finding, is then resolved, unless the
+round reports `cannot_fix`; people resolve their own threads. arbetern then
 always posts a summary of the round: what changed and why, a compare link for
 new commits, how many comments got a reply, and any question. With
 `rerun_checks`, arbetern re-runs the failed GitHub Actions jobs once per head,

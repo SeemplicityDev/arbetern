@@ -162,7 +162,16 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 		r.releaseRoundReport(s, guard)
 		return "The pull request description was edited on GitHub since arbetern wrote it, so arbetern will not replace it: call report_outcome again without description, and say in your reply what the description should change.", true, nil
 	}
-	posted := r.postReplies(ctx, owner, repo, number, replies)
+	posted, botThreads := r.postReplies(ctx, owner, repo, number, replies)
+	if o.Status != OutcomeCannotFix && len(botThreads) > 0 {
+		resolved, err := r.gh.ResolveReviewThreads(ctx, owner, repo, number, botThreads)
+		if err != nil {
+			log.Printf("[projects] %s task %s round %d: resolving the review threads it answered: %v", s.project.ID, taskID, n, err)
+		}
+		if resolved > 0 {
+			extra = append(extra, "Resolved "+plural(resolved, "review thread")+" an automated reviewer started, each answered in its thread.")
+		}
+	}
 	check := s.project.Review.DescriptionCheck
 	redescribe := check != "" && plan.next != nil && head == rd.HeadBefore
 	rerun := a.RerunChecks && head == rd.HeadBefore && !redescribe && r.rerunChecks(ctx, s, rd, owner, repo)
@@ -362,12 +371,14 @@ func (r *Registry) landRound(ctx context.Context, rd *Round, owner, repo string,
 	return sha, "", false
 }
 
-func (r *Registry) postReplies(ctx context.Context, owner, repo string, number int, replies []plannedReply) int {
+func (r *Registry) postReplies(ctx context.Context, owner, repo string, number int, replies []plannedReply) (int, []int64) {
 	posted := 0
+	var botThreads []int64
 	for _, rp := range replies {
 		body := cleanPRText(rp.body, maxReplyChars) + "\n\n" + commentMarker
+		inline := strings.HasPrefix(rp.item.ID, github.DiscussionInline+":") && rp.item.Thread != 0
 		var err error
-		if strings.HasPrefix(rp.item.ID, github.DiscussionInline+":") && rp.item.Thread != 0 {
+		if inline {
 			_, err = r.gh.ReplyToReviewComment(ctx, owner, repo, number, rp.item.Thread, body)
 		} else {
 			_, err = r.gh.CommentOnPullRequest(ctx, owner, repo, number, quotedReply(rp.item, body))
@@ -377,8 +388,11 @@ func (r *Registry) postReplies(ctx context.Context, owner, repo string, number i
 			continue
 		}
 		posted++
+		if inline && rp.item.Bot && rp.item.ID == feedbackID(github.DiscussionInline, rp.item.Thread) {
+			botThreads = append(botThreads, rp.item.Thread)
+		}
 	}
-	return posted
+	return posted, botThreads
 }
 
 func quotedReply(f Feedback, body string) string {
