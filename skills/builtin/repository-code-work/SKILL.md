@@ -28,6 +28,7 @@ integrations: [github]
 ## Changing files
 
 - Before the first write in a repository, call list_pull_requests with state "open" and a high limit to see whether related work is already open. The global pull request rules say which of those you may update.
+- Follow the repository's pre-commit hooks as the global rules say: in a checkout, run them with `prek run --files <changed files>` before each commit; with the file tools, write every file the way the hooks would leave it. Never skip or disable a hook.
 - In a checkout: edit files in the workspace, commit by logical change, push the session's branch and open the pull request with open_pull_request.
 - Without a checkout, use the file tools. Locate the files with search_files and read every file the change touches (get_files_bulk), then:
   - commit_files commits the whole change in one call: each new file with its content, each edit as old_content and new_content, each deletion. Use it whenever the change touches more than one file; the pull request then opens complete, in one commit.

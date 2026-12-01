@@ -1,5 +1,8 @@
-# Session image: opencode plus the arbetern-session supervisor. Build from the repository root:
+# Session image: the arbetern-session supervisor, opencode, and the tools runner/tools.yaml lists.
+# Build from the repository root:
 #   docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 .
+# runner/tools.local.yaml (git-ignored) adds tools for one deployment, and
+# --build-context runner-inputs=<dir> hands each tool the files in <dir>/<tool name>.
 
 FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS supervisor
 ARG TARGETOS
@@ -11,18 +14,24 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w" -o /out/arbetern-session ./cmd/arbetern-session
 
-FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS opencode
+FROM supervisor AS tools
+ARG TARGETARCH
+RUN go run ./cmd/runner-tools -arch "$TARGETARCH" -out /out/tools -local runner/tools.local.yaml runner/tools.yaml
+
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS fetch
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl; \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /download
+
+FROM fetch AS opencode
 ARG TARGETARCH
 ARG OPENCODE_VERSION=2.4.2
 ARG OPENCODE_ARM64_URL=https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-${OPENCODE_VERSION}.tgz
 ARG OPENCODE_ARM64_INTEGRITY=sha512-OCK0FwedJUQyY2oafpnSau6Fmd9KkLvkq6f2h2Lh6DFiRSh6FIutbbBicQbgJVlzgWJxG9B33sjmE4TBuw/xYQ==
 ARG OPENCODE_AMD64_URL=https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-${OPENCODE_VERSION}.tgz
 ARG OPENCODE_AMD64_INTEGRITY=sha512-ixF2h06p99LEAreP0DRTqX2IgBLkKNbnRNNrBk0a40k48SVx3l0YxcJOHdoujiXWm97K4LjWXQ7fCS0nHw2lXA==
-RUN set -eux; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates curl; \
-    rm -rf /var/lib/apt/lists/*
-WORKDIR /download
 # The integrity strings are the npm registry's: "sha512-" plus the digest in base64, which sha512sum reads only as hex.
 RUN set -eu; \
     case "$TARGETARCH" in \
@@ -42,23 +51,38 @@ RUN set -eu; \
     tar -xzf opencode.tgz package/bin/opencode; \
     install -D -m 0555 package/bin/opencode /out/opencode
 
+# Empty unless the build passes --build-context runner-inputs=<dir>.
+FROM scratch AS runner-inputs
+
 FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS layout
 COPY --from=supervisor /out/arbetern-session /opt/arbetern/bin/
 COPY --from=opencode /out/opencode /opt/arbetern/bin/
 RUN chown -R root:root /opt/arbetern && chmod -R 0555 /opt/arbetern
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-ARG EXTRA_APT_PACKAGES=""
 RUN set -eux; \
     apt-get update; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates git ripgrep $EXTRA_APT_PACKAGES; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git ripgrep; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd --gid 10001 runner; \
     useradd --uid 10001 --gid 10001 --no-log-init --create-home --home-dir /home/runner --shell /bin/bash runner; \
     git config --system --add safe.directory '*'
 # Copying /opt (not /opt/arbetern) keeps the 0555 mode on /opt/arbetern itself.
 COPY --from=layout /opt/ /opt/
+RUN --mount=type=bind,from=tools,source=/out/tools,target=/run/tools \
+    --mount=type=bind,from=runner-inputs,target=/run/runner-inputs \
+    set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(cat /run/tools/packages); \
+    for step in /run/tools/steps/*.sh; do \
+        [ -f "$step" ] || continue; \
+        echo "runner tool ${step##*/}"; \
+        sh "$step"; \
+    done; \
+    if [ -s /run/tools/build-only ]; then \
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove $(cat /run/tools/build-only); \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
 ENV ARBETERN_OPENCODE_BIN=/opt/arbetern/bin/opencode
 # Light sessions mount no volume here and run on a read-only root, so the directory has to exist in the image.
 WORKDIR /workspace

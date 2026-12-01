@@ -83,7 +83,7 @@ What happens on each tick:
 The session runtime of the deployment: the `helm-sessions` release, the session
 image and the server chart's `sessions` block. See [SESSIONS.md](SESSIONS.md).
 A build or test that needs a toolchain needs it in the session image
-(`EXTRA_APT_PACKAGES`), and one that downloads dependencies needs a mirror
+([runner/tools.yaml](../runner/tools.yaml)), and one that downloads dependencies needs a mirror
 opened with `egress.extraCIDRs` of `helm-sessions`.
 
 ### GitHub

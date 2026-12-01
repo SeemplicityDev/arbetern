@@ -51,3 +51,4 @@ go.work.sum
 
 # Local Claude Code settings (may contain internal hostnames)
 .claude/settings.local.json
+runner/tools.local.yaml

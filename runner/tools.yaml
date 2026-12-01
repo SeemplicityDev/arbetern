@@ -1,0 +1,60 @@
+# Tools the session image carries besides the supervisor and opencode. runner/Dockerfile installs
+# `packages` and `build_packages` with apt, runs each tool's `run` commands with sh, as root, in a fresh
+# temporary directory, then removes the build packages again.
+#
+# A tool's commands get TARGETARCH, NAME, VERSION, INPUTS (its folder of the optional runner-inputs
+# build context: /run/runner-inputs/<name>), its `env`, and its `arch` values for the architecture
+# being built. runner/tools.local.yaml (git-ignored) adds packages and tools for one deployment, in
+# the same shape.
+
+packages: []
+
+build_packages:
+  - curl
+
+tools:
+  # Runs a repository's pre-commit hooks. Sessions have no network, so the hook environments of the
+  # configurations in INPUTS (*.yaml) are prepared here, under /opt/prek; prek writes its lock, log and
+  # tracking files in its home, so the wrapper gives it a writable home that links to them.
+  - name: prek
+    version: 0.5.11
+    arch:
+      arm64:
+        TARGET: aarch64-unknown-linux-gnu
+        SHA256: f5ce760188710a34f32cf7cc52a5f2150e5d0e90189e4328243f3ff5d4037164
+      amd64:
+        TARGET: x86_64-unknown-linux-gnu
+        SHA256: a4ff4c70aef6f21925aa52b82d0746095fbd66893ac3b053e859f6d3454c16ae
+    run: |
+      curl -fsSL "https://github.com/j178/prek/releases/download/v${VERSION}/prek-${TARGET}.tar.gz" -o prek.tgz
+      printf '%s  prek.tgz\n' "$SHA256" | sha256sum --check --strict -
+      tar -xzf prek.tgz "prek-${TARGET}/prek"
+      install -D -m 0555 "prek-${TARGET}/prek" /usr/local/libexec/prek
+      cat > /usr/local/bin/prek <<'EOF'
+      #!/bin/sh
+      set -eu
+      home="${PREK_HOME:-${HOME:-/tmp}/.cache/prek}"
+      if [ ! -d "$home" ]; then
+          mkdir -p "$home"
+          for entry in /opt/prek/*; do
+              if [ -d "$entry" ]; then
+                  ln -s "$entry" "$home/${entry##*/}"
+              fi
+          done
+      fi
+      export PREK_HOME="$home"
+      exec /usr/local/libexec/prek "$@"
+      EOF
+      chmod 0555 /usr/local/bin/prek
+      mkdir -p /opt/prek
+      for config in "$INPUTS"/*.yaml "$INPUTS"/*.yml; do
+          [ -f "$config" ] || continue
+          repo="$(mktemp -d)"
+          cp "$config" "$repo/.pre-commit-config.yaml"
+          git -C "$repo" init -q
+          (cd "$repo" && HOME=/opt/prek/home PREK_HOME=/opt/prek XDG_CACHE_HOME=/tmp/prek-build-cache \
+              UV_PYTHON_INSTALL_DIR=/opt/prek/python /usr/local/libexec/prek prepare-hooks)
+      done
+      rm -rf /opt/prek/cache /opt/prek/scratch /tmp/prek-build-cache
+      find /opt/prek -maxdepth 1 -type f -delete
+      chmod -R a+rX /opt/prek

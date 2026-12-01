@@ -13,6 +13,7 @@ integrations: [github]
 - Base the root cause on the actual error output. Name the failed step and quote the relevant error lines; never guess from the job name.
 - Say which kind of failure it is: a real defect in the change, a flaky test, an infrastructure or network problem (a timeout downloading a dependency, a lost runner), or a configuration problem.
 - When the failure is in the code, search the repository for the failing symbol or message to confirm the cause before naming it.
+- A failed lint or pre-commit job names the hook and the files it rewrote or flagged. Fix those files the way the hook wants (in a checkout, `prek run --files <files>` reproduces it); never propose skipping or disabling the hook.
 
 ## Act, do not advise
 

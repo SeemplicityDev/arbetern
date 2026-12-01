@@ -109,7 +109,34 @@ It contains:
 
 - `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode and reports events.
 - `opencode`, at the version and checksum pinned in the Dockerfile (`OPENCODE_VERSION` and the two integrity arguments). To move to another version, change all of them together.
-- `git`, `ripgrep` and CA certificates on Debian slim. `EXTRA_APT_PACKAGES` adds more packages at build time, for example a language toolchain your repositories need.
+- `git`, `ripgrep` and CA certificates on Debian slim.
+- The tools [runner/tools.yaml](../runner/tools.yaml) lists, `prek` among them.
+
+### Tools
+
+`runner/tools.yaml` declares everything the image carries besides the supervisor and opencode. The Dockerfile reads it through `cmd/runner-tools` and needs no change when a tool is added or moved to another version.
+
+| Key | Meaning |
+|---|---|
+| `packages` | Debian packages the image keeps, such as a language toolchain your repositories need |
+| `build_packages` | Debian packages present only while the tools install, such as `curl`; removed afterwards unless `packages` names them too |
+| `tools` | Run in order. Each has a `name` (lowercase letters, digits and hyphens), an optional `version`, optional `env` and `arch` values, and `run`: shell commands run with `sh`, as root, in a fresh temporary directory, stopping the build at the first one that fails |
+
+A tool's commands get `TARGETARCH`, `NAME`, `VERSION`, `INPUTS`, the tool's `env`, and its `arch` values for the architecture being built (`arm64` or `amd64`), such as a download target and the checksum to verify it against. A tool that has `arch` values must have them for every architecture you build. `INPUTS` is the tool's folder of the optional `runner-inputs` build context, `/run/runner-inputs/<name>`, for files that must not live in this repository.
+
+`runner/tools.local.yaml`, which git ignores, adds packages and tools for one deployment in the same shape; the build reads it when it exists. A tool may not take a name that `runner/tools.yaml` already uses.
+
+```sh
+docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 \
+  --build-context runner-inputs=./runner-inputs \
+  -t registry.example.com/arbetern/session:1.0.0 --push .
+```
+
+### Pre-commit hooks
+
+`prek` runs a repository's pre-commit hooks from its `.pre-commit-config.yaml`; the session instructions have sessions run it on the files they change before each commit. A session has no network, so prek cannot install a hook's environment at run time. Put the hook configurations of your repositories, one `*.yaml` file each, in `runner-inputs/prek/`, and the build prepares their environments under `/opt/prek`, a Python included when it has to download one.
+
+A hook whose environment is not in the image, because its repository is missing from that folder or has moved to another `rev` since the build, cannot run; the session then applies that hook's rules by hand and says so. Rebuild the image when your repositories change their hook revisions. Hooks that need a tool the image lacks, such as `terraform fmt`, need that tool in the tools file.
 
 It runs as uid and gid 10001 on a read-only root filesystem. Writable space is the volumes of the Job template only: `/home/runner`, `/tmp`, `/etc/opencode` and, in a code session, `/workspace`.
 
