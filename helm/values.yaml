@@ -47,6 +47,23 @@ serviceAccount:
   annotations: {}
   name: arbetern
 
+# The pod's own IAM role, created by Crossplane (provider-upjet-aws, the
+# namespaced iam.aws.m.upbound.io Role and RolePolicy) and taken through IRSA:
+# the chart annotates the service account with it. The role may list the state
+# bucket, read and write the objects under state.s3.arn, use the vector index
+# of state.vectors.indexArn, and do what `statements` adds. With a role, the
+# static keys in secretValues sign the AWS tools alone (Cost Explorer, Athena,
+# S3), so they may belong to another account.
+crossplane:
+  enabled: false
+  accountId: ""            # quoted 12-digit ID of the account that holds the role and the cluster's OIDC provider
+  oidcProvider: ""         # the cluster's IRSA OIDC issuer without https://, e.g. oidc.eks.<region>.amazonaws.com/id/<ID>
+  roleName: ""             # at most 64 characters
+  rolePath: /              # IAM path of the role
+  permissionsBoundary: ""  # policy ARN set as the role's permissions boundary, where the provider requires one
+  providerConfig: default  # the ClusterProviderConfig both resources use
+  statements: []           # further IAM policy statements of the role
+
 podAnnotations: {}
 podLabels: {}
 
@@ -361,7 +378,9 @@ secretValues:
   # account (`serviceAccount.annotations.eks.amazonaws.com/role-arn: ...`) with an IAM
   # role that has `ce:GetCostAndUsage`, `ce:GetCostForecast`, `ce:GetDimensionValues`
   # (and the Athena / Glue / S3 read permissions in docs/AWS.md for the Athena tools).
-  # The static credentials below are a fallback for non-EKS clusters.
+  # The static credentials below are a fallback for non-EKS clusters. When the pod has a
+  # role of its own (crossplane.enabled, or that annotation), they sign the AWS tools alone
+  # and the state bucket stays on the role.
   # aws-access-key-id: ""       # IAM access key ID
   # aws-secret-access-key: ""   # IAM secret access key
   # aws-session-token: ""       # Optional, for STS temporary credentials

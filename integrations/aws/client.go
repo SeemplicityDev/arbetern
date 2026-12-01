@@ -1,8 +1,7 @@
 // Package aws wraps the subset of AWS APIs arbetern needs: Cost Explorer,
-// S3, and Athena. Credentials are resolved via the default AWS SDK v2 chain
-// (environment variables, shared config/credentials files, EKS IRSA /
-// EC2 IMDS), so the same binary works locally and in-cluster without any
-// arbetern-specific plumbing.
+// S3, and Athena. Credentials are the static keys passed to NewClient or, when
+// there are none, the default AWS SDK v2 chain (environment variables, shared
+// config/credentials files, EKS IRSA / EC2 IMDS).
 //
 // Cost Explorer is a global service but its endpoint lives in us-east-1; the
 // region passed to NewClient only selects where the SigV4 signer points its
@@ -20,6 +19,7 @@ import (
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/athena"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	cetypes "github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
@@ -93,15 +93,26 @@ func (c *Client) refused(bucket string) error {
 	return nil
 }
 
-// NewClient creates an AWS client using the default credential chain. region
-// controls where Cost Explorer calls are signed (not where data comes from);
-// pass "" for the default us-east-1. A non-nil Client means credentials
-// resolved, but the first API call is still the real health check.
-func NewClient(ctx context.Context, region string) (*Client, error) {
+// Keys are static credentials for the tools alone; without both an access key and a secret the client uses the default chain.
+type Keys struct {
+	AccessKeyID, SecretAccessKey, SessionToken string
+}
+
+// NewClient creates an AWS client signed with keys, or with the default
+// credential chain when keys is empty. region controls where Cost Explorer
+// calls are signed (not where data comes from); pass "" for the default
+// us-east-1. A non-nil Client means credentials resolved, but the first API
+// call is still the real health check.
+func NewClient(ctx context.Context, region string, keys Keys) (*Client, error) {
 	if region == "" {
 		region = DefaultRegion
 	}
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
+	opts := []func(*config.LoadOptions) error{config.WithRegion(region)}
+	if keys.AccessKeyID != "" && keys.SecretAccessKey != "" {
+		opts = append(opts, config.WithCredentialsProvider(
+			credentials.NewStaticCredentialsProvider(keys.AccessKeyID, keys.SecretAccessKey, keys.SessionToken)))
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("load AWS config: %w", err)
 	}

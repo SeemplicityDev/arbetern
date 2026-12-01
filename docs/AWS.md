@@ -58,6 +58,7 @@ section below.
 | `AWS_SESSION_TOKEN` | no | Needed only for STS temporary credentials |
 | `AWS_PROFILE` | no | Shared-credentials profile name (local dev) |
 | `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN` | no | Set automatically on EKS when IRSA is configured on the service account |
+| `AWS_INTEGRATION_ACCESS_KEY_ID` / `AWS_INTEGRATION_SECRET_ACCESS_KEY` | no | Static keys for the AWS tools alone, ahead of the chain above (optionally `AWS_INTEGRATION_SESSION_TOKEN`). The state bucket and the vector index stay on the chain, so the pod's own role can hold the state while Cost Explorer reads another account |
 | `AWS_REGION` | no | Region used to sign Cost Explorer SigV4 calls. Default `us-east-1` (the only region that hosts the CE endpoint). Cost data returned is account-global regardless of this value |
 
 **Athena needs no configuration of its own.** Credentials are the only AWS
@@ -68,9 +69,9 @@ actually run. Region defaults to `AWS_REGION` when a call doesn't name one.
 
 The state backend resolves credentials at boot and refuses to start without
 them. The AWS *tools* (Cost Explorer, S3 **and** Athena) are only enabled when
-at least one of these looks present (`AWS_ACCESS_KEY_ID`, `AWS_PROFILE`,
-`AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN`,
-`AWS_SHARED_CREDENTIALS_FILE`). On startup the server calls
+at least one of these looks present (`AWS_INTEGRATION_ACCESS_KEY_ID`,
+`AWS_ACCESS_KEY_ID`, `AWS_PROFILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`,
+`AWS_ROLE_ARN`, `AWS_SHARED_CREDENTIALS_FILE`). On startup the server calls
 `Credentials.Retrieve()` so misconfiguration fails loudly with a log line
 like:
 
@@ -260,12 +261,39 @@ env:
   # optional — default us-east-1
   AWS_REGION: "us-east-1"
 
-# Do NOT set aws-access-key-id/secret when using IRSA.
+# Leave aws-access-key-id/secret empty so the tools use the role as well.
 secretValues: {}
 ```
 
 The AWS SDK automatically picks up the projected token injected by the EKS
 Pod Identity webhook. No secret is required and no keys sit on disk.
+
+### The role from Crossplane
+
+Where Crossplane runs with provider-upjet-aws's IAM provider (the namespaced
+`roles.iam.aws.m.upbound.io` and `rolepolicies.iam.aws.m.upbound.io` kinds
+active, and a `ClusterProviderConfig`), the chart creates the role itself and
+annotates the service account with it:
+
+```yaml
+crossplane:
+  enabled: true
+  accountId: "123456789012"
+  oidcProvider: oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE
+  roleName: my-cluster-arbetern
+  rolePath: /crossplane/
+  permissionsBoundary: arn:aws:iam::123456789012:policy/my-cluster-crossplane-service-boundary
+  statements: []   # anything beyond the state bucket and the vector index
+```
+
+The role trusts only this release's service account and may list the state
+bucket, read and write the objects under `state.s3.arn` and use the index of
+`state.vectors.indexArn`. A permissions boundary has to allow those actions
+too, `s3vectors` included. When the pod has a role of its own, from Crossplane
+or from the annotation above, the chart passes `aws-access-key-id` and
+`aws-secret-access-key` as `AWS_INTEGRATION_*`: they sign the AWS tools alone,
+for example as a user in the management account that Cost Explorer reports
+from, and never shadow the role.
 
 ### Fallback: Static Credentials
 
@@ -294,7 +322,8 @@ kubectl create secret generic arbetern-secrets \
 The Helm chart only emits the `AWS_ACCESS_KEY_ID` env var when
 `aws-access-key-id` is non-empty in `secretValues`, and only emits
 `AWS_SESSION_TOKEN` when `aws-session-token` is non-empty — so switching
-between IRSA and static auth just means (un)setting those fields.
+between IRSA and static auth just means (un)setting those fields. With a role
+on the pod they are emitted as `AWS_INTEGRATION_*` instead (see above).
 
 ## Local Development
 

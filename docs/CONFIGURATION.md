@@ -121,6 +121,7 @@ All optional. An integration without its credential is not offered to any sessio
 | `DD_API_KEY_US`, `DD_APP_KEY_US` | Datadog US site. | none |
 | `DD_API_KEY_EU`, `DD_APP_KEY_EU` | Datadog EU site. | none |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`, `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_SHARED_CREDENTIALS_FILE` | The standard AWS credential chain. Any of them present turns the AWS tools on. | none |
+| `AWS_INTEGRATION_ACCESS_KEY_ID`, `AWS_INTEGRATION_SECRET_ACCESS_KEY`, `AWS_INTEGRATION_SESSION_TOKEN` | Static keys for the AWS tools alone, ahead of the chain, which the state bucket and vector index keep using. The chart sets them instead of `AWS_ACCESS_KEY_ID` when the pod has a role of its own. | none |
 | `AWS_REGION` | Region that signs Cost Explorer calls. | `us-east-1` |
 | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | Service principal for Azure Cost Management. | none |
 | `AZURE_BILLING_ACCOUNT_ID` | EA enrollment number; queries use the billing-account scope. | none |

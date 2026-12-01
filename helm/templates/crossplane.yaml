@@ -1,0 +1,55 @@
+{{- if .Values.crossplane.enabled }}
+{{- $xp := .Values.crossplane }}
+{{- $name := include "arbetern.fullname" . }}
+{{- $serviceAccount := include "arbetern.serviceAccountName" . }}
+{{- $oidc := toString $xp.oidcProvider }}
+{{- $trust := dict "Effect" "Allow" "Principal" (dict "Federated" (printf "arn:aws:iam::%s:oidc-provider/%s" (toString $xp.accountId) $oidc)) "Action" "sts:AssumeRoleWithWebIdentity" "Condition" (dict "StringEquals" (dict (printf "%s:aud" $oidc) "sts.amazonaws.com" (printf "%s:sub" $oidc) (printf "system:serviceaccount:%s:%s" .Release.Namespace $serviceAccount))) }}
+{{- $statements := list }}
+{{- $state := toString .Values.state.s3.arn | trimPrefix "arn:aws:s3:::" | trimPrefix "s3://" | trimSuffix "/" }}
+{{- if and $state (ne $state "memory") }}
+{{- $bucket := first (splitList "/" $state) }}
+{{- $prefix := trimPrefix $bucket $state | trimPrefix "/" }}
+{{- $statements = append $statements (dict "Sid" "StateBucket" "Effect" "Allow" "Action" "s3:ListBucket" "Resource" (printf "arn:aws:s3:::%s" $bucket)) }}
+{{- $statements = append $statements (dict "Sid" "StateObjects" "Effect" "Allow" "Action" (list "s3:GetObject" "s3:PutObject" "s3:DeleteObject") "Resource" (printf "arn:aws:s3:::%s/%s" $bucket (ternary (printf "%s/*" $prefix) "*" (ne $prefix "")))) }}
+{{- end }}
+{{- with .Values.state.vectors.indexArn }}
+{{- $statements = append $statements (dict "Sid" "VectorIndex" "Effect" "Allow" "Action" (list "s3vectors:GetIndex" "s3vectors:PutVectors" "s3vectors:GetVectors" "s3vectors:ListVectors" "s3vectors:QueryVectors" "s3vectors:DeleteVectors") "Resource" (toString .)) }}
+{{- end }}
+{{- $statements = concat $statements ($xp.statements | default list) }}
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ $xp.roleName | quote }}
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: {{ $xp.providerConfig }}
+  forProvider:
+    description: {{ printf "IRSA role of %s/%s, managed by Crossplane from the arbetern chart" .Release.Namespace $serviceAccount | quote }}
+    path: {{ $xp.rolePath | quote }}
+    {{- with $xp.permissionsBoundary }}
+    permissionsBoundary: {{ . | quote }}
+    {{- end }}
+    assumeRolePolicy: {{ dict "Version" "2012-10-17" "Statement" (list $trust) | toJson | quote }}
+{{- if $statements }}
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: RolePolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: {{ $xp.providerConfig }}
+  forProvider:
+    roleRef:
+      name: {{ $name }}
+    policy: {{ dict "Version" "2012-10-17" "Statement" $statements | toJson | quote }}
+{{- end }}
+{{- end }}

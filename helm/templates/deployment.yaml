@@ -205,20 +205,21 @@ spec:
                   name: {{ .Values.secretName }}
                   key: dd-app-key-eu
             {{- end }}
+            {{- $awsKeys := ternary "AWS_INTEGRATION_" "AWS_" (eq (include "arbetern.podRole" .) "true") }}
             {{- if index .Values.secretValues "aws-access-key-id" }}
-            - name: AWS_ACCESS_KEY_ID
+            - name: {{ $awsKeys }}ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: aws-access-key-id
-            - name: AWS_SECRET_ACCESS_KEY
+            - name: {{ $awsKeys }}SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: aws-secret-access-key
             {{- end }}
             {{- if index .Values.secretValues "aws-session-token" }}
-            - name: AWS_SESSION_TOKEN
+            - name: {{ $awsKeys }}SESSION_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}

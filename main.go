@@ -1344,16 +1344,20 @@ func main() {
 		log.Printf("Datadog integration enabled (sites: %s)", datadogClients.Sites())
 	}
 
-	// AWS Cost Explorer client — credentials resolved via the default SDK
-	// chain (env vars / AWS_PROFILE / IRSA / IMDS). We only attempt to
-	// construct the client when something in the environment looks like
-	// AWS credentials, so that local dev without AWS does not spam warning
-	// lines. A failed Retrieve() in NewClient is logged and the client is
-	// left nil so tools report a clear "not configured" error.
+	// AWS Cost Explorer client — the AWS_INTEGRATION_* keys when set,
+	// otherwise the default SDK chain (env vars / AWS_PROFILE / IRSA / IMDS).
+	// We only attempt to construct the client when something in the
+	// environment looks like AWS credentials, so that local dev without AWS
+	// does not spam warning lines. A failed Retrieve() in NewClient is logged
+	// and the client is left nil so tools report a clear "not configured" error.
 	var awsClient *aws.Client
 	if cfg.AWSConfigured() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		awsClient, err = aws.NewClient(ctx, cfg.AWSRegion)
+		awsClient, err = aws.NewClient(ctx, cfg.AWSRegion, aws.Keys{
+			AccessKeyID:     cfg.AWSIntegrationAccessKeyID,
+			SecretAccessKey: cfg.AWSIntegrationSecretAccessKey,
+			SessionToken:    cfg.AWSIntegrationSessionToken,
+		})
 		cancel()
 		if err != nil {
 			log.Printf("AWS integration misconfigured (tools will be unavailable): %v", err)

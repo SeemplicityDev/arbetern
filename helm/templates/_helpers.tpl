@@ -61,6 +61,19 @@ Create the name of the service account to use
 {{- end }}
 {{- end }}
 
+{{/*
+"true" when the pod has an IAM role of its own, which the static AWS keys must not shadow in the default credential chain.
+*/}}
+{{- define "arbetern.podRole" -}}
+{{- if or .Values.crossplane.enabled (hasKey (.Values.serviceAccount.annotations | default dict) "eks.amazonaws.com/role-arn") -}}
+true
+{{- end -}}
+{{- end }}
+
+{{- define "arbetern.crossplane.roleArn" -}}
+{{- printf "arn:aws:iam::%s:role%s%s" (toString .Values.crossplane.accountId) .Values.crossplane.rolePath .Values.crossplane.roleName -}}
+{{- end }}
+
 {{- define "arbetern.image" -}}
 {{- if .Values.image.digest }}
 {{- printf "%s@%s" .Values.image.repository .Values.image.digest }}
@@ -263,6 +276,28 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- end }}
 {{- if not $upstream }}
 {{- fail (printf "oauth2-proxy.alphaConfig.configData.upstreamConfig.upstreams has no entry for the console Service: set one uri to http://%s:%d" (include "arbetern.fullname" .) (int .Values.service.port)) }}
+{{- end }}
+{{- end }}
+{{- with .Values.crossplane }}
+{{- if .enabled }}
+{{- if not $.Values.serviceAccount.create }}
+{{- fail "crossplane.enabled needs serviceAccount.create: the chart annotates its own service account with the role" }}
+{{- end }}
+{{- if hasKey ($.Values.serviceAccount.annotations | default dict) "eks.amazonaws.com/role-arn" }}
+{{- fail "serviceAccount.annotations sets eks.amazonaws.com/role-arn, but crossplane.enabled creates the role and sets that annotation itself: keep one" }}
+{{- end }}
+{{- if not (regexMatch "^[0-9]{12}$" (toString .accountId)) }}
+{{- fail "crossplane.accountId must be the quoted 12-digit AWS account ID" }}
+{{- end }}
+{{- if or (not .oidcProvider) (hasPrefix "https://" (toString .oidcProvider)) }}
+{{- fail "crossplane.oidcProvider is required: the cluster's IRSA OIDC issuer without https://" }}
+{{- end }}
+{{- if or (not .roleName) (gt (len (toString .roleName)) 64) }}
+{{- fail "crossplane.roleName is required and at most 64 characters long" }}
+{{- end }}
+{{- if not (regexMatch "^/([^/]+/)*$" (toString .rolePath)) }}
+{{- fail "crossplane.rolePath must start and end with /" }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

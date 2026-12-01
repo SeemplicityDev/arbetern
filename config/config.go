@@ -135,12 +135,17 @@ type Config struct {
 
 	// AWSRegion controls where Cost Explorer SigV4 calls are signed. Empty
 	// falls back to the aws package default (us-east-1, where the CE
-	// endpoint lives). Credentials are resolved via the standard AWS SDK
-	// chain — env vars (AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY), a
-	// shared profile (AWS_PROFILE), or EKS IRSA
-	// (AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN) all work.
+	// endpoint lives). The AWS tools use the AWS_INTEGRATION_* keys when
+	// they are set and the standard AWS SDK chain otherwise — env vars
+	// (AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY), a shared profile
+	// (AWS_PROFILE), or EKS IRSA (AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN).
 	AWSRegion  string
 	AWSEnabled bool // set true when AWS credentials appear present (enables the cost-explorer tools).
+
+	// AWSIntegration* are the AWS tools' own static keys, apart from the identity the state bucket and vector index use.
+	AWSIntegrationAccessKeyID     string
+	AWSIntegrationSecretAccessKey string
+	AWSIntegrationSessionToken    string
 
 	// BedrockRegion is apart from AWSRegion because the embedding model is not offered in every region.
 	BedrockRegion string
@@ -422,6 +427,10 @@ func Load() (*Config, error) {
 		AppURL:              os.Getenv("APP_URL"),
 		AWSRegion:           os.Getenv("AWS_REGION"),
 		BedrockRegion:       strings.TrimSpace(os.Getenv("BEDROCK_REGION")),
+
+		AWSIntegrationAccessKeyID:     strings.TrimSpace(os.Getenv("AWS_INTEGRATION_ACCESS_KEY_ID")),
+		AWSIntegrationSecretAccessKey: strings.TrimSpace(os.Getenv("AWS_INTEGRATION_SECRET_ACCESS_KEY")),
+		AWSIntegrationSessionToken:    strings.TrimSpace(os.Getenv("AWS_INTEGRATION_SESSION_TOKEN")),
 		AzureAuthorityHost:  os.Getenv("AZURE_AUTHORITY_HOST"),
 		AzureManagementHost: os.Getenv("AZURE_MANAGEMENT_HOST"),
 		StateBackendARN:     strings.TrimSpace(os.Getenv("S3_BACKEND_ARN")),
@@ -460,7 +469,8 @@ func Load() (*Config, error) {
 	// AWS credentials can arrive via several standard channels. We set
 	// AWSEnabled when any of them is present; the real credential probe
 	// happens in aws.NewClient.
-	cfg.AWSEnabled = os.Getenv("AWS_ACCESS_KEY_ID") != "" ||
+	cfg.AWSEnabled = cfg.AWSIntegrationAccessKeyID != "" ||
+		os.Getenv("AWS_ACCESS_KEY_ID") != "" ||
 		os.Getenv("AWS_PROFILE") != "" ||
 		os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE") != "" ||
 		os.Getenv("AWS_ROLE_ARN") != "" ||
