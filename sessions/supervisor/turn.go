@@ -63,7 +63,33 @@ func (s *supervisor) running() bool { return s.turn != nil && s.turn.endedSeq ==
 
 func (s *supervisor) emit(e sessions.Event) int64 {
 	e.Text = strings.ReplaceAll(e.Text, s.cfg.Token, "[session token]")
+	s.logEvent(e)
 	return s.up.add(e)
+}
+
+func (s *supervisor) logEvent(e sessions.Event) {
+	// Text events stay out of the pod log: the model's words are the person's content, and the transcript keeps them.
+	tool := orDefault(e.Tool, e.CallID)
+	switch e.Type {
+	case sessions.EventTurnStarted:
+		s.logf("turn %s started", e.Turn)
+	case sessions.EventToolCalled:
+		s.logf("turn %s: %s called", e.Turn, tool)
+	case sessions.EventToolDone:
+		if e.Failed {
+			s.logf("turn %s: %s failed: %s", e.Turn, tool, e.Text)
+			return
+		}
+		s.logf("turn %s: %s done", e.Turn, tool)
+	case sessions.EventNote:
+		if e.Turn == "" {
+			s.logf("note: %s", e.Text)
+			return
+		}
+		s.logf("turn %s: %s", e.Turn, e.Text)
+	case sessions.EventTurnEnded:
+		s.logf("turn %s ended: %s after %d steps", e.Turn, e.Outcome, e.Steps)
+	}
 }
 
 func (s *supervisor) note(turnKey, text string) {

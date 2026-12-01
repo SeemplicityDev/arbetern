@@ -132,6 +132,10 @@ Every call writes one line on the arbetern side, in this form (the numbers are m
 - Many `err=planner: no free slot` on rewrites: raise `parallel` (and `contextSize` with it, to keep the tokens per slot) and `PLANNER_SLOTS`.
 - The pass line `[user-context] profiles: ...` says how many profiles were written, failed or wait, and when the planner stayed busy.
 
+The planner pod logs each call too, at llama.cpp's default verbosity. `select` names the slot and, when it picks one by similarity, how much of that slot's earlier prompt the call keeps (`f_keep`). A long prompt adds `prompt processing` progress lines, `prompt eval time` and `eval time` give the tokens read and written with their rates, and `release` ends the call. A call that arbetern cut short, at its timeout or when a profile call gave way, shows `cancel task` and no timings. The pod's lines do not say whether a call was a plan, a rewrite or a profile, and their stamps count from the server's start: match them to the `[planner]` lines with `kubectl logs --timestamps`.
+
+For each call's prompt size, the part served from the cache and the checkpoints saved and restored, add `--log-verbosity` `4` to `extraArgs`. It also writes a line for every `/slots` and `/metrics` request, and arbetern asks `/slots` every second while a profile call waits or runs. Never go above 4 or use `--verbose`: from 5 on, the server writes the prompts, with people's requests and profiles, into its log.
+
 Memory is the weights, the context of all slots, the checkpoints of the hybrid model and `promptCacheMiB`. With the defaults that is about 10 GiB of the 16Gi; keep `promptCacheMiB` small enough that the sum stays under the limit, since llama.cpp's own default of 8 GiB does not fit beside the rest.
 
 ### Measured

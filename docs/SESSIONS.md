@@ -219,6 +219,23 @@ A session's page shows:
 
 The opener, or the person a request runs for, can stop a running request from here.
 
+## A session pod's log
+
+After its check-in, a session pod writes a line when a turn starts and ends, for each tool call and its result, and for each note the session records, such as a refused permission or a model call that is tried again. The model's text is not written there; the transcript keeps it.
+
+```
+session: session arb_... checked in
+session: turn task-1 started
+session: turn task-1: arbetern_get_pull_request called
+session: turn task-1: arbetern_get_pull_request done
+session: turn task-1: the model call failed (...); attempt 2 is scheduled
+session: turn task-1 ended: succeeded after 4 steps
+```
+
+A failed tool call ends in `failed:` and the error. Lines that start with `engine:` are opencode's own warnings and errors, for example `mcp connect failed` when it could not reach the gateway's tools. opencode logs nothing about turns at any level.
+
+Read it with `kubectl --namespace arbetern logs job/arbetern-session-<id>` while the Job exists; a finished Job is removed after `ttlSecondsAfterFinished`.
+
 ## When a session does not start
 
 Work from the outside in. The commands assume session pods run in `arbetern`, next to the server; with a namespace of their own, use its name (for example `arbetern-sessions`) for the Jobs, pods and events.

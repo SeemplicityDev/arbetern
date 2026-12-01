@@ -82,7 +82,8 @@ func launchEngine(cfg Config, env []string) (string, string, process, error) {
 		return "", "", nil, err
 	}
 	password := hex.EncodeToString(secret)
-	args := append(slices.Clone(cfg.Engine[1:]), "serve", "--hostname", "127.0.0.1", "--port", strconv.Itoa(port))
+	// Below warn, opencode adds only start-up chatter: it logs nothing about turns at any level.
+	args := append(slices.Clone(cfg.Engine[1:]), "serve", "--hostname", "127.0.0.1", "--port", strconv.Itoa(port), "--print-logs", "--log-level", "warn")
 	cmd := exec.Command(cfg.Engine[0], args...)
 	cmd.Env = append(slices.Clone(env), "OPENCODE_SERVER_PASSWORD="+password)
 	cmd.Dir = cfg.Workspace
