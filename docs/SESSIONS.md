@@ -136,7 +136,7 @@ docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 \
 
 `prek` runs a repository's pre-commit hooks from its `.pre-commit-config.yaml`; the session instructions have sessions run it on the files they change before each commit. A session has no network, so prek cannot install a hook's environment at run time. Put the hook configurations of your repositories, one `*.yaml` file each, in `runner-inputs/prek/`, and the build prepares their environments under `/opt/prek`, a Python included when it has to download one.
 
-A hook whose environment is not in the image, because its repository is missing from that folder or has moved to another `rev` since the build, cannot run; the session then applies that hook's rules by hand and says so. Rebuild the image when your repositories change their hook revisions. Hooks that need a tool the image lacks, such as `terraform fmt`, need that tool in the tools file.
+A configuration whose hooks cannot all be prepared is named in the build log, and the build goes on. A hook whose environment is not in the image, because its repository is missing from that folder or has moved to another `rev` since the build, cannot run, and neither can one that needs a tool the image lacks, such as docker; the session then skips it, applies its rules by hand and says so. Rebuild the image when your repositories change their hook revisions. Hooks that need a tool the image lacks, such as `terraform fmt`, need that tool in the tools file.
 
 It runs as uid and gid 10001 on a read-only root filesystem. Writable space is the volumes of the Job template only: `/home/runner`, `/tmp`, `/etc/opencode` and, in a code session, `/workspace`.
 

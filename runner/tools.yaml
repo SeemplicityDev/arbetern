@@ -26,7 +26,8 @@ tools:
         TARGET: x86_64-unknown-linux-gnu
         SHA256: a4ff4c70aef6f21925aa52b82d0746095fbd66893ac3b053e859f6d3454c16ae
     run: |
-      curl -fsSL "https://github.com/j178/prek/releases/download/v${VERSION}/prek-${TARGET}.tar.gz" -o prek.tgz
+      curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 \
+          "https://github.com/j178/prek/releases/download/v${VERSION}/prek-${TARGET}.tar.gz" -o prek.tgz
       printf '%s  prek.tgz\n' "$SHA256" | sha256sum --check --strict -
       tar -xzf prek.tgz "prek-${TARGET}/prek"
       install -D -m 0555 "prek-${TARGET}/prek" /usr/local/libexec/prek
@@ -52,8 +53,10 @@ tools:
           repo="$(mktemp -d)"
           cp "$config" "$repo/.pre-commit-config.yaml"
           git -C "$repo" init -q
-          (cd "$repo" && HOME=/opt/prek/home PREK_HOME=/opt/prek XDG_CACHE_HOME=/tmp/prek-build-cache \
-              UV_PYTHON_INSTALL_DIR=/opt/prek/python /usr/local/libexec/prek prepare-hooks)
+          if ! (cd "$repo" && HOME=/opt/prek/home PREK_HOME=/opt/prek XDG_CACHE_HOME=/tmp/prek-build-cache \
+              UV_PYTHON_INSTALL_DIR=/opt/prek/python /usr/local/libexec/prek prepare-hooks); then
+              echo "prek: some hooks of ${config##*/} were not prepared; sessions apply their rules by hand" >&2
+          fi
       done
       rm -rf /opt/prek/cache /opt/prek/scratch /tmp/prek-build-cache
       find /opt/prek -maxdepth 1 -type f -delete
