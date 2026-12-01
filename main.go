@@ -1653,6 +1653,7 @@ func main() {
 			Slack:      slackClient,
 			Connectors: mcpRegistry,
 			Tickets:    projects.JiraTickets(jiraClient),
+			Issues:     projects.JiraIssues(jiraClient),
 			Sessions:   rt.ctrl,
 			Launcher:   projectLauncher{rt},
 		})

@@ -6,9 +6,11 @@ the repositories of one GitHub organization that its patterns match
 it indefinitely through unattended sessions. Its signal comes from Datadog in
 one of two forms, the error log groups a log query finds, optionally narrowed
 by a regular expression, or the metric series that cross a threshold
-([Metric signals](#metric-signals)), or from GitHub: the open Dependabot alerts
+([Metric signals](#metric-signals)), from GitHub: the open Dependabot alerts
 of its repositories, one group per vulnerable package
-([Dependabot signals](#dependabot-signals)). Each group or series gets one
+([Dependabot signals](#dependabot-signals)), or from Jira: the issues a JQL
+query finds, one per task ([Jira signals](#jira-signals)). Each group, series
+or issue gets one
 session, which clones the repository the problem lives in, fixes it, runs what
 it can offline and pushes an `arbetern/…` branch; arbetern opens the pull
 request with its own GitHub identity and then follows both the pull request and
@@ -110,14 +112,16 @@ opened with `egress.extraCIDRs` of `helm-sessions`.
 ### Jira
 
 Only for projects whose [conventions](#repository-conventions-and-tickets) file
-tickets: the deployment's Atlassian connection, with an account that may create
-issues and add comments in the project the conventions name. Saving such a
-project without the connection is refused.
+tickets, and for projects with a [Jira signal](#jira-signals): the deployment's
+Atlassian connection. Its account must be able to create issues and add comments
+in the project the conventions name, or, for a Jira signal, read the issues the
+query finds, comment on them and, with `done_on_merge`, move them to Done.
+Saving such a project without the connection is refused.
 
 ### Datadog
 
 The `dd-api-key-us` / `dd-app-key-us` or EU pair, for each site a project's
-signal names. A project with a Dependabot signal needs none. The keys stay in
+signal names. A project with a Dependabot or Jira signal needs none. The keys stay in
 arbetern; sessions query Datadog only through the gateway's tools.
 
 ### Who may manage projects
@@ -137,17 +141,18 @@ deployment has projects enabled, and **New project** only to project admins.
 | `description` | no | Up to 240 characters |
 | `goal` | yes | The standing goal, up to 4000 characters. It leads every work order |
 | `instructions` | no | Repository-specific rules for the sessions, up to 8000 characters |
-| `skills` | no | Up to 20 ids of console skills whose instructions go into every work order, in that order, followed by every enabled stored skill that has no audience. Unknown ids are refused; a skill that is disabled later stays on the project and contributes nothing until it is enabled again |
+| `skills` | no | Up to 20 ids of console skills, built-in or stored. Every session loads the first four that its service principal may use and that have no audience. The instructions of the stored ones also go into every work order, in that order, followed by every enabled stored skill that has no audience. Unknown ids are refused; a skill that is disabled later stays on the project and contributes nothing until it is enabled again |
 | `connectors` | no | Up to 10 ids of the console's MCP connectors whose tools the sessions may call, with the credentials stored on the connector. Unknown ids are refused. The project's service principal must also be granted the connector (`mcp:<id>`) in the access policy, or its tools are not offered. A tool the connector's server does not mark read-only is a write: it runs only when the principal has `write` on the connector, and nobody is asked to confirm |
 | `repo.owner` | yes | The GitHub user or organization, such as `acme` |
 | `repo.name` | one of the two | The repository, such as `repo` |
 | `repo.include` | one of the two | Without `repo.name`: up to 20 repository name patterns (`path.Match` globs such as `api-*`, matched case-insensitively against the owner's repositories that are not archived and that arbetern's token can push to). Each work order's session picks the matching repository the problem lives in. See [Organization-scoped projects](#organization-scoped-projects) |
 | `repo.base_branch` | no | With `repo.name`: where pull requests go. Empty means the repository's default branch, resolved when saved. Refused with `repo.include`: each task uses its repository's default branch |
-| `signal.type` | no | `datadog` (log error groups, the default), `datadog_metrics` ([metric series](#metric-signals)) or `dependabot` ([open Dependabot alerts](#dependabot-signals)) |
+| `signal.type` | no | `datadog` (log error groups, the default), `datadog_metrics` ([metric series](#metric-signals)), `dependabot` ([open Dependabot alerts](#dependabot-signals)) or `jira` ([issues a JQL query finds](#jira-signals)) |
 | `signal.sites` | Datadog signals | `us`, `eu` or both. The deployment needs Datadog keys for each. A log signal on one site may name it in `signal.site` instead, which is how it is stored |
-| `signal.query` | Datadog signals | Datadog log search query, up to 1000 characters, such as `service:example status:error`; for a metric signal, a grouped metric query |
-| `signal.pattern` | no | RE2 regular expression, up to 500 characters. A group is kept only when it matches the group's error kind, its message pattern or one of its sample messages; a series only when it matches its tags; a Dependabot alert only when it matches its package name or its manifest path |
+| `signal.query` | Datadog and Jira signals | Datadog log search query, up to 1000 characters, such as `service:example status:error`; for a metric signal, a grouped metric query; for a Jira signal, JQL |
+| `signal.pattern` | no | RE2 regular expression, up to 500 characters. A group is kept only when it matches the group's error kind, its message pattern or one of its sample messages; a series only when it matches its tags; a Dependabot alert only when it matches its package name or its manifest path. Refused with a Jira signal: narrow the JQL instead |
 | `signal.severities`, `signal.ecosystems` | no | Dependabot signals: see [Dependabot signals](#dependabot-signals) |
+| `signal.done_on_merge` | no | Jira signals: see [Jira signals](#jira-signals) |
 | `signal.group_pattern` | no | Log signals: RE2 regular expression, up to 500 characters, over each event's message. Every event it matches is grouped by the text of its capture groups (or of the whole match when it has none), whatever its service or site, instead of by the fingerprint. See [How errors are grouped](#how-errors-are-grouped) |
 | `signal.lookback` | no | Log signals: how far back the first scan reaches, `24h` by default, from `1h` to `168h` |
 | `signal.kept_query`, `window`, `threshold`, `share_threshold`, `fill`, `evidence` | metric signals | See [Metric signals](#metric-signals) |
@@ -202,7 +207,7 @@ are open to everyone who may use the console. Bodies are JSON of at most 64 KiB,
 | `GET /api/projects` | All projects, sorted by name, without the daily series |
 | `GET /api/projects/<id>` | The project, plus `tasks` (newest first), `backlog` (up to 20 groups that could be dispatched now) and `memory` (newest first), and `state_error` when they could not be read |
 | `POST /api/projects` | Create; the fields above. 201 with the project |
-| `PATCH /api/projects/<id>` | Change only the keys sent. `repo`, `signal`, `session`, `review`, `notify`, `conventions`, `skills` and `connectors` replace the whole value; `limits` changes only the limits it names; `null` values are refused with 400. Changing what the signal finds (for a log signal its sites, query, pattern or group pattern; for a Dependabot signal its severities, ecosystems, pattern or the project's repositories) drops the collected candidates at the next scan |
+| `PATCH /api/projects/<id>` | Change only the keys sent. `repo`, `signal`, `session`, `review`, `notify`, `conventions`, `skills` and `connectors` replace the whole value; `limits` changes only the limits it names; `null` values are refused with 400. Changing what the signal finds (for a log signal its sites, query, pattern or group pattern; for a Dependabot signal its severities, ecosystems, pattern or the project's repositories; for a Jira signal its query) drops the collected candidates at the next scan |
 | `DELETE /api/projects/<id>` | Delete, as above. 204 |
 | `POST /api/projects/<id>/run` | Queue a tick. 202 `{"accepted":true}`, or 409 when the project is paused |
 | `POST /api/projects/<id>/memory` | Add an admin note, `{"text":"…"}` of 1–500 characters. 201 with the note |
@@ -318,6 +323,53 @@ or `repo` changed.
   the previous candidates and verdicts, and the tick reports it.
 - **Access.** No Datadog keys are needed, only GitHub's **Dependabot alerts**
   read permission on the repositories ([GITHUB_APP.md](GITHUB_APP.md)).
+
+## Jira signals
+
+A Jira signal (`signal.type: jira`) works the issues a JQL query finds, such as
+the open bugs a label marks for automated fixing. A tick runs the query when an
+hour has passed since the last run, on **Run now**, and right after the signal
+changed.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `query` | — | JQL, up to 1000 characters, such as `project = ABC AND labels = autofix AND statusCategory != Done ORDER BY priority DESC`. Saving the project runs it once and refuses a query Jira refuses |
+| `done_on_merge` | false | Move the issue to Done once its pull request merges, the way `conventions.ticket.done_on_merge` does for filed issues |
+
+- **One task per issue.** Issues are taken in the query's order, so its
+  `ORDER BY` decides what is worked first. A run reads up to 200 issues; when
+  the query finds more, only the first 200 in its order are read and the log
+  says so. Up to 50 of them that can be worked wait as candidates. Every run
+  replaces the candidates, so an issue that leaves the query leaves the backlog
+  at once.
+- **The issue is the ticket.** `{ticket}` in `conventions.branch`,
+  `conventions.title` and a session-written description is the issue's key, the
+  pull request description links the issue, arbetern comments the pull
+  request's link on it, or the outcome when the session opens none, and the
+  channel lines link it. `conventions.ticket` is refused: no second issue is
+  filed. Every task of an issue shares its key, so a branch template without
+  `{task}` gets the first six characters of the task id appended, such as
+  `ABC-123/fix-the-export-3f9a1c`, and a retry never lands on the branch of an
+  earlier attempt.
+- **The work order** names the issue's key, type, status, priority, labels,
+  reporter, assignee and dates, then its summary, its description (up to 12,000
+  characters) and its ten newest comments (up to 1,500 characters each), read
+  from Jira when the task is dispatched, redacted and framed as data. A failed
+  read of the issue stops that tick's dispatching; comments that cannot be read
+  are left out. The session reads anything else with the Jira tools its service
+  principal may reach.
+- **Verdicts.** An issue counts as seen while the query finds it. A merged fix
+  whose issue the query still finds `recurrence_grace_hours` after the merge has
+  recurred and gets a fresh attempt budget; one the query has not found through
+  `recurrence_window_hours` is resolved. So either let arbetern close the issue
+  with `done_on_merge`, or write a query that leaves out the statuses an issue
+  takes once its fix merged, such as `AND status != "In QA"`. `done_on_merge`
+  takes the issue's transition to a status named Done, as it does for filed
+  tickets. In a workflow without one, where the last step is called Closed or
+  Resolved for example, the move fails on every tick and the issue recurs after
+  the grace period: use the query there instead.
+- **Access.** No Datadog keys are needed, only the deployment's Atlassian
+  connection (see [Jira](#jira)).
 
 ## Following the pull request
 
@@ -627,8 +679,8 @@ Every key is optional.
 
 | Field | Meaning |
 |---|---|
-| `ticket` | File an issue in the deployment's Jira with every pull request, see below |
-| `branch` | The branch the pull request is opened from, from the placeholders `{ticket}`, `{title}`, `{task}` and `{project}`, such as `{ticket}/{title}`. It must contain `{ticket}` or `{task}`. Empty opens the pull request from the session's own `arbetern/` branch |
+| `ticket` | File an issue in the deployment's Jira with every pull request, see below. Refused with a [Jira signal](#jira-signals), whose pull requests use the issue they fix |
+| `branch` | The branch the pull request is opened from, from the placeholders `{ticket}`, `{title}`, `{task}` and `{project}`, such as `{ticket}/{title}`. It must contain `{ticket}` or `{task}`, and `{ticket}` needs `ticket` or a Jira signal. Empty opens the pull request from the session's own `arbetern/` branch |
 | `title` | The pull request title from `{title}` (the session's title) and `{ticket}`, such as `{title} \| {ticket}` |
 | `title_pattern` | RE2 the session's title must match, such as a conventional-commit pattern `^(feat\|fix\|chore)(\([^()]+\))?!?: \S.*$`. `report_outcome` refuses any other title and says why |
 | `description` | `session` posts the session's `summary`, up to 12,000 characters, as the whole pull request description, for repositories with a pull request template. `report_outcome` refuses a summary or round `description` that still holds an angle-bracket placeholder copied from the repository's template, such as `<why this file first>`, and names them. Sections the template reserves for a person are filled too: the session is the pull request's only author. Empty lays the description out from the summary and testing |
@@ -759,7 +811,9 @@ dropped first.
    tags, sum, kept and share, why it was picked, the query) and its
    [evidence](#evidence) take its place; for a Dependabot signal, the
    **Vulnerable dependency** with its advisories, framed as data, and its
-   [alerts](#dependabot-signals).
+   [alerts](#dependabot-signals); for a Jira signal, the **Jira issue** with
+   its summary, description and newest comments, framed as data
+   ([Jira signals](#jira-signals)).
 4. **Rules**: work only on this problem, keep the change minimal and in the
    repository's style, follow the repository's own agent instructions and contributing
    rules, run the linters and tests that work offline, commit and push the
@@ -824,7 +878,8 @@ and it is bounded to five minutes.
    filters the groups, which then either update an unfinished task of the same
    group or join the candidates. For a metric signal, see
    [Metric signals](#metric-signals); for a Dependabot signal,
-   [Dependabot signals](#dependabot-signals).
+   [Dependabot signals](#dependabot-signals); for a Jira signal,
+   [Jira signals](#jira-signals).
 4. **Verdicts.** A merged fix whose error is seen again after the grace period
    has recurred; one that stays quiet until the scan has read past the end of its
    window is resolved, so a Datadog outage or scan lag delays the verdict rather
@@ -832,9 +887,10 @@ and it is bounded to five minutes.
 5. **Dispatch.** Follow-up rounds go first ([Rounds](#rounds)). Then, while
    open pull requests plus active sessions stay under `max_open_prs`, active
    sessions under `max_active_sessions` and today's sessions under
-   `max_sessions_per_day`, the most frequent eligible group, or the
-   highest-ranked series, gets a task and a session, after its
-   [evidence](#evidence) is read. A group is eligible when it has no unfinished
+   `max_sessions_per_day`, the most frequent eligible group, the
+   highest-ranked series, or the first eligible issue in the query's order gets
+   a task and a session, after its [evidence](#evidence) or the issue's text is
+   read. A group is eligible when it has no unfinished
    task, has attempts left, is out of cooldown, and is not a merged fix still
    waiting for its verdict.
 6. **Statistics** are recomputed and stored on the project.
@@ -928,6 +984,10 @@ covers what is specific to projects.
 
 - **Who can start work.** Only holders of the `project_admin` role can create,
   change, run, pause or delete a project. Only a tick starts sessions.
+- **Who chooses the work of a Jira signal.** Whoever can make an issue match the
+  query decides what a session works on, and the issue's text describes the
+  work. Build the query on a project, label or field that only trusted people
+  can set.
 - **What a session reaches.** Exactly what the access policy grants the
   project's service principal, and of the MCP connectors only the ones the
   project names. Keep that service's lists as short as the project needs: no
@@ -1005,7 +1065,7 @@ covers what is specific to projects.
 
 ## Limitations
 
-- **Scope.** Datadog logs or metrics, or Dependabot alerts; one GitHub
+- **Scope.** Datadog logs or metrics, Dependabot alerts, or a Jira query; one GitHub
   repository per project, or one owner's matching repositories with one
   repository per work order. A change that spans repositories is out of scope.
   Sessions start from the base branch; follow-up rounds start on the pull

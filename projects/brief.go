@@ -372,6 +372,8 @@ func briefSubject(p *Project, g Group) (facts, evidence string) {
 		return briefDependency(g), briefManifests(g)
 	case SignalDatadogMetrics:
 		return briefSeries(g, p.Signal), briefEvidence(g, p.Signal.Evidence)
+	case SignalJira:
+		return briefIssue(g), briefIssueText(g)
 	}
 	return briefGroup(g), briefSamples(g.Samples)
 }
@@ -514,7 +516,7 @@ func conventionRules(p *Project, kind signalKind) []string {
 	}
 	if c.Description == descriptionSession {
 		rule := "Your `summary` becomes the whole pull request description: write it in the layout the project instructions or the repository's pull request template ask for, with every placeholder of the template replaced, in sections it reserves for a person too, since you are the pull request's only author; report_outcome refuses a summary that still holds one."
-		if c.Ticket != nil {
+		if c.Ticket != nil || p.Signal.jira() {
 			rule += " Write `{ticket}` where the issue key belongs; arbetern fills it in."
 		}
 		rules = append(rules, rule)
@@ -563,6 +565,8 @@ func groupLabel(g Group) string {
 	case SignalDependabot:
 		d := g.Dependency
 		return d.Package + " (" + d.Ecosystem + ", " + cmp.Or(d.Severity, "unknown severity") + ") in " + d.Repo
+	case SignalJira:
+		return g.Issue.Key + ": " + oneLine(g.Issue.Summary, 120)
 	}
 	label := cmp.Or(g.Kind, oneLine(g.Pattern, 120), "error")
 	if g.Service != "" {
@@ -751,6 +755,8 @@ func prBody(p *Project, t *Task, o Outcome) string {
 		b.WriteString("\n\n---\n" + seriesLine(p, g) + "\n")
 	case SignalDependabot:
 		b.WriteString("\n\n---\n" + alertsLine(p, g) + "\n")
+	case SignalJira:
+		b.WriteString("\n\n---\n" + issueLine(g) + "\n")
 	default:
 		fmt.Fprintf(&b, "\n\n---\nError group `%s` · service %s · %s · %d occurrences from %s to %s\n",
 			cleanPRText(g.Fingerprint, 32),

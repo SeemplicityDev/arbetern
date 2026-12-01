@@ -87,7 +87,7 @@ function paintList() {
   note.hidden = !words.length;
   if (words.length) note.textContent = `${plural(rows.length, 'match', 'matches')} for “${view.query}”`;
   if (!rows.length) {
-    const none = canManage() ? 'No projects yet. Create one to keep fixing what Datadog or Dependabot finds in your repositories.' : 'No projects yet.';
+    const none = canManage() ? 'No projects yet. Create one to keep fixing what Datadog, Dependabot or a Jira query finds in your repositories.' : 'No projects yet.';
     el.innerHTML = emptyHtml(words.length ? 'No project matches this filter.' : none, true);
     return;
   }
@@ -114,7 +114,7 @@ function renderList(ctx) {
   ctx.root.innerHTML = `<div class="page-head">
       <div>
         <h1 class="page-title">Projects</h1>
-        <p class="page-desc">Standing goals arbetern pursues on one repository, or across an organisation's repositories: it follows the errors, metric series or dependency alerts a signal finds, runs a session to fix each one, and tracks the pull requests that come back.</p>
+        <p class="page-desc">Standing goals arbetern pursues on one repository, or across an organisation's repositories: it follows the errors, metric series, dependency alerts or Jira issues a signal finds, runs a session to fix each one, and tracks the pull requests that come back.</p>
       </div>
       <div class="page-actions">
         <input class="search-input" id="proj-search" type="search" placeholder="Filter by name, repository or query…" autocomplete="off" aria-label="Filter projects" data-input="proj-search"${state.settings.projects ? '' : ' hidden'}>
@@ -169,22 +169,31 @@ const PJF_SEVERITIES = ['critical', 'high', 'medium', 'low'];
 // Per signal type: its words, how its groups render, and its part of the editor.
 const PJ_SIGNALS = {
   datadog: {
-    option: 'Datadog log errors', noun: 'Error group', count: 'Count', finds: 'the query finds an error group', reads: 'scans Datadog', needsDatadog: true,
+    option: 'Datadog log errors', noun: 'Error group', count: 'Count', finds: 'the query finds an error group', reads: 'scans Datadog', needsDatadog: true, query: 'Datadog query',
     cell: pjdErrorCell, detail: pjdErrorDetailHtml, source: pjdSitesMetaHtml, meta: pjdLogsMetaHtml, fields: pjfLogFields, shape: pjfLogsShape, read: pjfReadLogs,
   },
   datadog_metrics: {
-    option: 'Datadog metric series over a threshold', noun: 'Series', count: 'Sum', finds: 'the query finds a series over its threshold', reads: 'scans Datadog', needsDatadog: true,
+    option: 'Datadog metric series over a threshold', noun: 'Series', count: 'Sum', finds: 'the query finds a series over its threshold', reads: 'scans Datadog', needsDatadog: true, query: 'Datadog query',
     cell: pjdSeriesCell, detail: pjdSeriesDetailHtml, source: pjdSitesMetaHtml, meta: pjdMetricsMetaHtml, fields: pjfMetricFields, shape: pjfMetricsShape, read: pjfReadMetrics,
   },
   dependabot: {
     option: 'Open Dependabot alerts', noun: 'Vulnerable dependency', count: 'Alerts', finds: 'Dependabot reports an open alert', reads: 'reads the open Dependabot alerts', needsDatadog: false,
     cell: pjdDependencyCell, detail: pjdDependencyDetailHtml, source: () => metaItemHtml('Signal', 'Dependabot alerts'), meta: pjdAlertsMetaHtml, fields: pjfAlertFields, shape: pjfAlertsShape, read: pjfReadAlerts,
   },
+  jira: {
+    option: 'Jira issues a query finds', noun: 'Jira issue', count: 'Priority', finds: 'the query finds an issue', reads: 'runs the Jira query', needsDatadog: false, query: 'JQL query',
+    cell: pjdIssueCell, detail: pjdIssueDetailHtml, source: () => metaItemHtml('Signal', 'Jira issues'), meta: pjdJiraMetaHtml, fields: pjfJiraFields, shape: pjfJiraShape, read: pjfReadJira,
+    amount: g => escapeHtml((g.issue || {}).priority || '—'),
+  },
 };
 // As on the server: an unknown or missing type is Datadog logs, and a group's kind follows its own shape.
 function pjSignalKey(type) { return Object.hasOwn(PJ_SIGNALS, type || '') ? type : 'datadog'; }
 function pjSignal(type) { return PJ_SIGNALS[pjSignalKey(type)]; }
-function pjdGroupKind(g) { return g.dependency ? 'dependabot' : Array.isArray(g.tags) && g.tags.length > 0 ? 'datadog_metrics' : 'datadog'; }
+function pjdGroupKind(g) { return g.dependency ? 'dependabot' : g.issue ? 'jira' : Array.isArray(g.tags) && g.tags.length > 0 ? 'datadog_metrics' : 'datadog'; }
+function pjdAmount(g) {
+  const kind = PJ_SIGNALS[pjdGroupKind(g)];
+  return kind.amount ? kind.amount(g) : fmtInt(g.count);
+}
 
 // The value a limit has in effect: an unset or out-of-range one falls back to its default, as on the server.
 function pjdLimit(l, key) {
@@ -247,6 +256,12 @@ function pjdDependencyCell(g, key) {
         <span class="sub">${escapeHtml(d.severity || '')}</span>`;
 }
 
+function pjdIssueCell(g, key) {
+  const is = g.issue;
+  return `<button type="button" class="proj-toggle" data-action="pjd-row" data-key="${escapeHtml(key)}" aria-expanded="${pjdExpanded.has(key)}">${escapeHtml(is.key || 'issue')}</button>${is.type ? ` <span class="tag">${escapeHtml(is.type)}</span>` : ''}
+        <span class="sub" title="${escapeHtml(is.summary || '')}">${escapeHtml(is.summary || '')}</span>`;
+}
+
 function pjdSeriesCell(g, key) {
   return `<button type="button" class="proj-toggle" data-action="pjd-row" data-key="${escapeHtml(key)}" aria-expanded="${pjdExpanded.has(key)}" title="${escapeHtml(g.tags.join(', '))}">${escapeHtml(g.tags.map(pjdTagValue).join(' · '))}</button> <span class="tag">${escapeHtml((g.site || '').toUpperCase())}</span>
         <span class="sub" title="${escapeHtml(g.cause || '')}">${escapeHtml(g.cause || PJD_REASONS[g.reason] || '')}</span>`;
@@ -290,6 +305,21 @@ function pjdDependencyDetailHtml(g, owner) {
     ['first opened', g.first_seen && fmtDateTime(g.first_seen)], ['last seen', g.last_seen && fmtDateTime(g.last_seen)],
   ]) + (advisories ? `<div class="proj-label">Advisories · ${fmtInt((d.advisories || []).length)}</div><ul class="proj-causes">${advisories}</ul>` : '')
     + (manifests ? `<div class="proj-label">Manifests · ${fmtInt((d.manifests || []).length)}${all ? ` · <a href="${escapeHtml(all)}" target="_blank" rel="noopener">all open alerts</a>` : ''}</div><ul class="proj-causes">${manifests}</ul>` : '');
+}
+
+function pjdIssueDetailHtml(g) {
+  const is = g.issue;
+  const url = safeExternalUrl(is.url);
+  const comments = (is.comments || []).map(c => `<div class="proj-label">${escapeHtml([c.author || 'Comment', c.created && fmtDateTime(c.created)].filter(Boolean).join(' · '))}</div>
+      <pre class="run-result">${escapeHtml(c.body || '')}</pre>`).join('');
+  return pjdChips([
+    ['issue', is.key], ['type', is.type], ['status', is.status], ['priority', is.priority], ['labels', (is.labels || []).join(', ')],
+    ['reporter', is.reporter], ['assignee', is.assignee], ['created', is.created && fmtDateTime(is.created)], ['updated', is.updated && fmtDateTime(is.updated)],
+    ['last seen', g.last_seen && fmtDateTime(g.last_seen)],
+  ]) + (url ? `<div class="proj-label"><a href="${escapeHtml(url)}" target="_blank" rel="noopener">Open in Jira</a></div>` : '')
+    + (is.summary ? `<div class="proj-label">Summary</div><div class="run-result">${escapeHtml(is.summary)}</div>` : '')
+    + (is.description ? `<div class="proj-label">Description, as read for the session</div><pre class="run-result">${escapeHtml(is.description)}</pre>` : '')
+    + comments;
 }
 
 function pjdGroupDetailHtml(g, owner) { return PJ_SIGNALS[pjdGroupKind(g)].detail(g, owner); }
@@ -405,7 +435,7 @@ function pjdTaskRowsHtml(p, t, manage) {
   return `<tr>
       <td>${statusPillHtml(pjdTaskStatus(t))}</td>
       <td>${pjdGroupCell(g, key)}</td>
-      <td class="n">${fmtInt(g.count)}</td>
+      <td class="n">${pjdAmount(g)}</td>
       <td class="n">${fmtInt(t.attempt)}${maxAttempts ? ' / ' + fmtInt(maxAttempts) : ''}</td>
       <td>${pjdSessionsHtml(t)}</td>
       <td>${prCell}</td>
@@ -437,7 +467,7 @@ function pjdBacklogRowsHtml(c, owner) {
   const key = 'g:' + (g.fingerprint || '');
   return `<tr>
       <td>${pjdGroupCell(g, key)}</td>
-      <td class="n">${fmtInt(g.count)}</td>
+      <td class="n">${pjdAmount(g)}</td>
       ${timeCellHtml(g.first_seen)}
       ${timeCellHtml(g.last_seen)}
     </tr>
@@ -494,6 +524,11 @@ function pjdAlertsMetaHtml(sig, wide) {
   return metaItemHtml('Severities', (sig.severities || []).length ? sig.severities.join(', ') : 'all')
     + metaItemHtml('Ecosystems', (sig.ecosystems || []).length ? sig.ecosystems.join(', ') : 'all')
     + (sig.pattern ? wide('Pattern', `<code>${escapeHtml(sig.pattern)}</code>`) : metaItemHtml('Pattern', 'none'));
+}
+
+function pjdJiraMetaHtml(sig, wide) {
+  return metaItemHtml('On merge', sig.done_on_merge ? 'moves the issue to Done' : 'leaves the issue as it is')
+    + wide('JQL', `<code>${escapeHtml(sig.query || '—')}</code>`);
 }
 
 function pjdLogsMetaHtml(sig, wide) {
@@ -708,7 +743,7 @@ async function projectForm(p) {
   const loaded = !!(skillsData && skillsData.list);
   const list = loaded ? skillsData.list : [];
   // Disabled skills the project already names stay selectable, so an unrelated edit cannot drop them; without the list, its skills are kept by id.
-  const skills = loaded ? list.filter(s => s.kind !== 'builtin' && (s.enabled !== false || chosen.has(s.id))) : stored.map(id => ({ id, name: id }));
+  const skills = loaded ? list.filter(s => s.kind === 'builtin' || s.enabled !== false || chosen.has(s.id)) : stored.map(id => ({ id, name: id }));
   const missing = loaded ? stored.filter(id => !list.some(s => s.id === id)) : [];
   const skillChips = (skills.length
     ? `<div class="chip-select" id="pjf-skills">${skills.map(s => `<button type="button" class="chip${chosen.has(s.id) ? ' on' : ''}" data-action="chip-toggle" data-id="${escapeHtml(s.id)}">${escapeHtml(s.name)}${s.enabled === false ? ' <span class="muted">(disabled)</span>' : ''}</button>`).join('')}</div>`
@@ -731,13 +766,13 @@ async function projectForm(p) {
     `${min}–${max}, default ${def}${hint ? '. ' + escapeHtml(hint) : ''}`)).join('');
   openForm({
     title: isNew ? 'New project' : 'Edit project',
-    subtitle: isNew ? 'Sessions keep fixing what Datadog or Dependabot finds, in one repository or across an organisation' : (p.name || p.id),
+    subtitle: isNew ? 'Sessions keep fixing what Datadog, Dependabot or a Jira query finds, in one repository or across an organisation' : (p.name || p.id),
     saveLabel: isNew ? 'Create project' : 'Save changes',
     html: formField('Name', input('pjf-name', p && p.name, ' maxlength="80" placeholder="Fix production errors"'))
       + formField('Description', input('pjf-desc', p && p.description, ' maxlength="240" placeholder="One line on what this project covers"'))
       + formField('Goal', `<textarea class="form-textarea proj-textarea" id="pjf-goal" maxlength="4000" placeholder="Fix the root cause of each production error with the smallest change that makes it stop.">${escapeHtml((p && p.goal) || '')}</textarea>`, 'Every work order starts with it.')
       + formField('Instructions', `<textarea class="form-textarea proj-textarea" id="pjf-instructions" maxlength="8000" placeholder="Optional. Conventions the sessions should follow in this repository.">${escapeHtml((p && p.instructions) || '')}</textarea>`)
-      + formField('Skills', skillChips, 'Pinned to every session of this project, on top of the built-in skills.')
+      + formField('Skills', skillChips, 'Pinned to every session of this project, which loads the first four. A stored skill’s instructions also go into every work order.')
       + formField('Connectors', connectorChips, 'Sessions may call the tools of these connectors as far as the service principal below is granted them in the access policy.')
       + formField('Runs as', input('pjf-run-as', p && p.run_as, ` placeholder="${PROJECT_RUN_AS}"` + code), `The service principal the sessions act as; it must exist under <code>services</code> in the access policy. Empty uses <code>${PROJECT_RUN_AS}</code>.`)
       + '<div class="form-section">Repository</div>'
@@ -813,6 +848,11 @@ function pjfAlertFields(sig, current) {
     + formField('Pattern', pjfInput('pjf-apattern', current ? sig.pattern : '', ' maxlength="500" placeholder="^(requests|jinja2)$|^services/"' + PJF_CODE), 'Optional regular expression. An alert is kept when it matches its package name or its manifest path.');
 }
 
+function pjfJiraFields(sig, current) {
+  return formField('JQL', `<textarea class="form-textarea proj-attrs" id="pjf-jql" rows="3" maxlength="1000"${PJF_CODE} placeholder="project = ABC AND labels = autofix AND statusCategory != Done ORDER BY priority DESC">${escapeHtml(current ? sig.query || '' : '')}</textarea>`, 'Every issue it finds is one task, read every hour in the query’s order. The issue is the pull request’s ticket, so conventions can name branches and titles with {ticket}.')
+    + pjfCheck('pjf-jdone', current && sig.done_on_merge, 'Move the issue to Done once its pull request merges');
+}
+
 function pjfRepoShape(r) {
   const include = [...new Set((r.include || []).map(x => String(x).trim().toLowerCase()).filter(Boolean))];
   const out = { owner: r.owner || '', name: r.name || '', base_branch: r.base_branch || '' };
@@ -831,6 +871,10 @@ function pjfAlertsShape(sig) {
   const severities = PJF_SEVERITIES.filter(s => (sig.severities || []).includes(s));
   const ecosystems = [...new Set((sig.ecosystems || []).map(x => String(x).trim().toLowerCase()).filter(Boolean))].sort();
   return { type: 'dependabot', severities, ecosystems, pattern: sig.pattern || '' };
+}
+
+function pjfJiraShape(sig) {
+  return { type: 'jira', query: sig.query || '', done_on_merge: !!sig.done_on_merge };
 }
 
 function pjfLogsShape(sig) {
@@ -865,6 +909,10 @@ function pjfReadAlerts() {
     type: 'dependabot', severities: PJF_SEVERITIES.filter(s => document.getElementById('pjf-sev-' + s).checked),
     ecosystems: formValue('pjf-ecosystems').split(','), pattern: formValue('pjf-apattern'),
   };
+}
+
+function pjfReadJira() {
+  return { type: 'jira', query: formValue('pjf-jql'), done_on_merge: document.getElementById('pjf-jdone').checked };
 }
 
 function pjfReadMetrics() {
@@ -919,7 +967,7 @@ function pjfBody(isNew) {
   if (!body.repo.owner || !(body.repo.name || (body.repo.include || []).length)) throw new Error('Repository owner and a name or repository patterns are required.');
   if (body.repo.name && (body.repo.include || []).length) throw new Error('Give a repository name or repository patterns, not both.');
   if (!isNew && body.repo.name && !body.repo.base_branch) throw new Error('Base branch is required.');
-  if (kind.needsDatadog && !signal.query) throw new Error('A Datadog query is required.');
+  if (kind.query && !signal.query) throw new Error(`A ${kind.query} is required.`);
   if (kind.needsDatadog && !signal.sites.length) throw new Error('Pick at least one Datadog site.');
   if (body.review.auto_merge && !body.review.follow_up) throw new Error('Auto-merge needs follow-through: tick “Follow each pull request”.');
   return body;

@@ -37,6 +37,7 @@ type Deps struct {
 	Slack      Poster               // nil → no notifications
 	Connectors ConnectorLookup      // nil → projects cannot name MCP connectors
 	Tickets    TicketFiler          // nil → projects whose conventions file tickets cannot open pull requests
+	Issues     IssueReader          // nil → no project can have a Jira signal
 	Sessions   *sessions.Controller // nil → nothing is dispatched
 	Launcher   Launcher             // nil → nothing is dispatched
 }
@@ -463,6 +464,9 @@ func (r *Registry) create(ctx context.Context, draft Project, enabled bool, crea
 	if err := r.checkRunAs(ctx, &draft); err != nil {
 		return nil, err
 	}
+	if err := r.checkJira(ctx, draft.Signal); err != nil {
+		return nil, err
+	}
 	if r.gh == nil {
 		return nil, invalidf("GitHub is not configured in this deployment; projects need it to open pull requests")
 	}
@@ -643,6 +647,9 @@ func (r *Registry) update(ctx context.Context, id string, pt projectPatch) (*Pro
 	}
 	if pt.Signal != nil {
 		if err := r.checkSites(draft.Signal); err != nil {
+			return nil, err
+		}
+		if err := r.checkJira(ctx, draft.Signal); err != nil {
 			return nil, err
 		}
 	}

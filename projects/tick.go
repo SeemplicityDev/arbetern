@@ -330,8 +330,7 @@ func (r *Registry) expireTasks(ctx context.Context, p *Project, led *Ledger, lim
 }
 
 func (r *Registry) closeMergedTickets(ctx context.Context, p *Project, led *Ledger) *Ledger {
-	tc := p.Conventions.Ticket
-	if tc == nil || !tc.DoneOnMerge || r.deps.Tickets == nil {
+	if !p.doneOnMerge() || r.deps.Tickets == nil {
 		return led
 	}
 	now := time.Now().UTC()
@@ -534,7 +533,11 @@ func (r *Registry) dispatch(ctx context.Context, p *Project, limits Limits, out 
 		if !ok || (cand.Group.Reason == reasonFill && !led.fillCapacity(limits, now)) {
 			break
 		}
-		group, err := r.evidence(ctx, p, cand.Group, now)
+		group := cand.Group
+		var err error
+		if read := kindOf(group.kind()).evidence; read != nil {
+			group, err = read(r, ctx, p, group, now)
+		}
 		if err != nil {
 			out.fail("fetching the evidence for %s: %v", groupLabel(cand.Group), err)
 			break
@@ -550,6 +553,9 @@ func (r *Registry) dispatch(ctx context.Context, p *Project, limits Limits, out 
 			break
 		}
 		draft := Task{ID: taskID, Fingerprint: cand.Group.Fingerprint, Group: group, Repo: repo.Name, BaseBranch: repo.BaseBranch}
+		if is := group.Issue; is != nil {
+			draft.Ticket, draft.TicketURL = is.Key, is.URL
+		}
 		next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.addTask(draft, limits, now) })
 		if err != nil {
 			out.fail("recording a task: %v", err)

@@ -140,6 +140,13 @@ const (
 	maxEvidenceFields   = 12
 	maxEvidenceAttrs    = 8
 
+	maxIssueScan         = 200
+	maxIssueSummary      = 255
+	maxIssueLabels       = 20
+	maxIssueDescription  = 12000
+	maxIssueComments     = 10
+	maxIssueCommentChars = 1500
+
 	ciNoChecksGrace     = 10 * time.Minute
 	ciWaitLimit         = time.Hour
 	roundFailedCooldown = 30 * time.Minute
@@ -210,12 +217,12 @@ type Repo struct {
 	Include    []string `json:"include,omitempty"`     // organization scope: path.Match patterns of repository names, such as "*-engine"
 }
 
-// Signal is where a project finds the problems it fixes: Datadog log error groups, Datadog metric series that cross a threshold, or open Dependabot alerts.
+// Signal is where a project finds the problems it fixes: Datadog log error groups, Datadog metric series that cross a threshold, open Dependabot alerts, or the Jira issues a query finds.
 type Signal struct {
 	Type           SignalType `json:"type"`
 	Site           string     `json:"site,omitempty"`            // logs: "us" | "eu"
 	Sites          []string   `json:"sites,omitempty"`           // "us" and/or "eu"; a log signal on one site keeps it in Site
-	Query          string     `json:"query"`                     // logs: search query; metrics: grouped query of what went wrong
+	Query          string     `json:"query"`                     // logs: search query; metrics: grouped query of what went wrong; jira: JQL
 	Pattern        string     `json:"pattern,omitempty"`         // optional RE2 over kind, pattern and samples (logs), the series tags (metrics), or an alert's package and manifest (dependabot)
 	GroupPattern   string     `json:"group_pattern,omitempty"`   // logs: optional RE2 whose capture groups name the group of each matching event, across services and sites
 	Lookback       string     `json:"lookback,omitempty"`        // logs: Go duration for the first scan, default "24h", 1h–168h
@@ -227,6 +234,7 @@ type Signal struct {
 	Evidence       *Evidence  `json:"evidence,omitempty"`        // metrics: the logs that explain a series
 	Severities     []string   `json:"severities,omitempty"`      // dependabot: alert severities to fix; empty takes every severity
 	Ecosystems     []string   `json:"ecosystems,omitempty"`      // dependabot: package ecosystems such as pip; empty takes every ecosystem
+	DoneOnMerge    bool       `json:"done_on_merge,omitempty"`   // jira: move the issue to Done once its pull request merges
 }
 
 // Evidence names the logs fetched for a metric series when it is dispatched.
@@ -362,9 +370,11 @@ func (s Signal) metric() bool { return s.Type == SignalDatadogMetrics }
 
 func (s Signal) dependabot() bool { return s.Type == SignalDependabot }
 
+func (s Signal) jira() bool { return s.Type == SignalJira }
+
 func (s Signal) sites() []string {
 	switch {
-	case s.dependabot():
+	case s.dependabot() || s.jira():
 		return nil
 	case s.metric() || len(s.Sites) > 0:
 		return s.Sites
@@ -383,6 +393,9 @@ func (s Signal) key() string {
 	}
 	if s.dependabot() {
 		parts = append(parts, string(s.Type), strings.Join(s.Severities, ","), strings.Join(s.Ecosystems, ","))
+	}
+	if s.jira() {
+		parts = append(parts, string(s.Type))
 	}
 	return hash8(parts...)
 }
@@ -691,6 +704,14 @@ func normalizeDependabot(s *Signal, in Signal) error {
 	return nil
 }
 
+func normalizeJira(s *Signal, in Signal) error {
+	if s.Pattern != "" {
+		return invalidf("signal.pattern does not apply to a Jira signal; narrow the JQL in signal.query instead")
+	}
+	s.DoneOnMerge = in.DoneOnMerge
+	return checkText("signal.query", s.Query, 1, 1000)
+}
+
 func normalizeAttribute(field, v string) (string, error) {
 	v = strings.TrimSpace(v)
 	if !attributeRe.MatchString(v) {
@@ -916,13 +937,16 @@ func (p *Project) normalize() error {
 		p.Session.normalize(),
 		p.Review.normalize(),
 		p.Notify.normalize(),
-		p.Conventions.normalize(),
+		p.Conventions.normalize(p.Conventions.Ticket != nil || p.Signal.jira()),
 		p.Limits.normalize(),
 	}
 	for _, err := range checks {
 		if err != nil {
 			return err
 		}
+	}
+	if p.Signal.jira() && p.Conventions.Ticket != nil {
+		return invalidf("conventions.ticket files an issue with every pull request; with a Jira signal each pull request uses the issue it fixes, so leave it out")
 	}
 	skills, err := normalizeIDs("skills", "a skill", p.Skills, maxSkills)
 	if err != nil {

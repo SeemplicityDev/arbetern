@@ -20,6 +20,7 @@ const (
 	SignalDatadog        SignalType = "datadog"
 	SignalDatadogMetrics SignalType = "datadog_metrics"
 	SignalDependabot     SignalType = "dependabot"
+	SignalJira           SignalType = "jira"
 )
 
 // signalKind is what differs between signal types outside their own scan and brief code.
@@ -29,9 +30,10 @@ type signalKind struct {
 	needsDatadog bool
 	normalize    func(s *Signal, in Signal) error
 	scan         func(r *Registry, ctx context.Context, p *Project, led *Ledger, limits Limits, out *tickOutcome, force bool) (*Ledger, error)
+	evidence     func(r *Registry, ctx context.Context, p *Project, g Group, now time.Time) (Group, error)
 }
 
-var signalTypes = []SignalType{SignalDatadog, SignalDatadogMetrics, SignalDependabot}
+var signalTypes = []SignalType{SignalDatadog, SignalDatadogMetrics, SignalDependabot, SignalJira}
 
 var signalKinds = map[SignalType]signalKind{
 	SignalDatadog: {
@@ -47,12 +49,20 @@ var signalKinds = map[SignalType]signalKind{
 		needsDatadog: true,
 		normalize:    normalizeMetrics,
 		scan:         (*Registry).scanMetrics,
+		evidence:     (*Registry).evidence,
 	},
 	SignalDependabot: {
 		noun:      "vulnerable dependency",
 		headline:  "naming the package, the version it moves to, and the repository",
 		normalize: normalizeDependabot,
 		scan:      (*Registry).scanDependabot,
+	},
+	SignalJira: {
+		noun:      "Jira issue",
+		headline:  "naming what the issue asked for and what changed where",
+		normalize: normalizeJira,
+		scan:      (*Registry).scanJira,
+		evidence:  (*Registry).issueEvidence,
 	},
 }
 

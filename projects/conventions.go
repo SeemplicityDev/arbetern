@@ -60,7 +60,7 @@ type Ticket struct {
 	DoneOnMerge   bool                      `json:"done_on_merge,omitempty"`  // move each issue to Done once its pull request merges
 }
 
-func (c *Conventions) normalize() error {
+func (c *Conventions) normalize(ticket bool) error {
 	c.Branch, c.Title = strings.TrimSpace(c.Branch), strings.TrimSpace(c.Title)
 	c.TitlePattern, c.Description = strings.TrimSpace(c.TitlePattern), strings.TrimSpace(c.Description)
 	if c.Ticket != nil {
@@ -68,7 +68,6 @@ func (c *Conventions) normalize() error {
 			return err
 		}
 	}
-	ticket := c.Ticket != nil
 	if err := checkTemplate("conventions.branch", c.Branch, []string{"ticket", "title", "task", "project"}, ticket); err != nil {
 		return err
 	}
@@ -112,7 +111,7 @@ func checkTemplate(name, tpl string, allowed []string, ticket bool) error {
 		case !slices.Contains(allowed, key):
 			return invalidf("%s: unknown placeholder %s", name, ph)
 		case key == "ticket" && !ticket:
-			return invalidf("%s uses {ticket}, which needs conventions.ticket", name)
+			return invalidf("%s uses {ticket}, which needs conventions.ticket or a Jira signal", name)
 		}
 	}
 	return nil
@@ -194,12 +193,24 @@ func prBranch(p *Project, t *Task, o Outcome) string {
 	if tpl == "" {
 		return o.Branch
 	}
-	return renderTemplate(tpl, map[string]string{
+	branch := renderTemplate(tpl, map[string]string{
 		"ticket":  t.Ticket,
 		"title":   branchTitle(o.Title),
 		"task":    t.ID,
 		"project": store.Slugify(p.Name, "project"),
 	})
+	// Every task of a Jira issue shares its key, so without {task} a retry would land on the branch of an earlier attempt.
+	if t.Group.kind() == SignalJira && !strings.Contains(tpl, "{task}") {
+		branch += "-" + t.ID[:min(len(t.ID), 6)]
+	}
+	return branch
+}
+
+func (p *Project) doneOnMerge() bool {
+	if p.Signal.jira() {
+		return p.Signal.DoneOnMerge
+	}
+	return p.Conventions.Ticket != nil && p.Conventions.Ticket.DoneOnMerge
 }
 
 // prTitle is the pull request title: the session's title, laid out by the project's conventions.

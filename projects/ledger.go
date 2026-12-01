@@ -70,7 +70,31 @@ type Manifest struct {
 	Count        int    `json:"count"`                  // open alerts on this manifest
 }
 
-// Group is an error group, a metric series, or a vulnerable dependency, as the project has seen it so far.
+// Issue is a Jira issue a project's query found; its description and comments are read at dispatch.
+type Issue struct {
+	Key         string         `json:"key"`
+	URL         string         `json:"url,omitempty"`
+	Type        string         `json:"type,omitempty"`
+	Status      string         `json:"status,omitempty"`
+	Priority    string         `json:"priority,omitempty"`
+	Summary     string         `json:"summary"`
+	Labels      []string       `json:"labels,omitempty"`
+	Reporter    string         `json:"reporter,omitempty"`
+	Assignee    string         `json:"assignee,omitempty"`
+	Created     string         `json:"created,omitempty"`
+	Updated     string         `json:"updated,omitempty"`
+	Description string         `json:"description,omitempty"` // dropped once its task is finished
+	Comments    []IssueComment `json:"comments,omitempty"`    // newest first; dropped once its task is finished
+}
+
+// IssueComment is one comment of a Jira issue, as text.
+type IssueComment struct {
+	Author  string `json:"author,omitempty"`
+	Created string `json:"created,omitempty"`
+	Body    string `json:"body"`
+}
+
+// Group is an error group, a metric series, a vulnerable dependency, or a Jira issue, as the project has seen it so far.
 type Group struct {
 	Fingerprint   string   `json:"fingerprint"`
 	Service       string   `json:"service"`
@@ -92,6 +116,7 @@ type Group struct {
 	EvidenceQuery string   `json:"evidence_query,omitempty"`
 
 	Dependency *Dependency `json:"dependency,omitempty"`
+	Issue      *Issue      `json:"issue,omitempty"`
 }
 
 // kind tells what a group is from its shape: a task keeps its group after the project's signal type changes.
@@ -99,6 +124,8 @@ func (g Group) kind() SignalType {
 	switch {
 	case g.Dependency != nil:
 		return SignalDependabot
+	case g.Issue != nil:
+		return SignalJira
 	case len(g.Tags) > 0:
 		return SignalDatadogMetrics
 	}
@@ -125,6 +152,11 @@ func (g *Group) trim() {
 	g.Samples = nil
 	if d := g.Dependency; d != nil {
 		g.Dependency = &Dependency{Repo: d.Repo, Ecosystem: d.Ecosystem, Package: d.Package, Severity: d.Severity}
+	}
+	if is := g.Issue; is != nil {
+		kept := *is
+		kept.Description, kept.Comments = "", nil
+		g.Issue = &kept
 	}
 }
 
@@ -168,7 +200,7 @@ type Task struct {
 	Branch       string       `json:"branch,omitempty"`
 	Repo         string       `json:"repo,omitempty"`        // organization scope: the repository the branch and pull request live in
 	BaseBranch   string       `json:"base_branch,omitempty"` // that repository's base branch
-	Ticket       string       `json:"ticket,omitempty"`      // issue key filed with the pull request
+	Ticket       string       `json:"ticket,omitempty"`      // issue key filed with the pull request, or the Jira issue the task works on
 	TicketURL    string       `json:"ticket_url,omitempty"`
 	TicketDone   string       `json:"ticket_done,omitempty"` // when the issue was found or moved to Done after the merge
 	PR           *PR          `json:"pr,omitempty"`
