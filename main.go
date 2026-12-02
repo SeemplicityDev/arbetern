@@ -1344,8 +1344,9 @@ func main() {
 		log.Printf("Datadog integration enabled (sites: %s)", datadogClients.Sites())
 	}
 
-	// AWS Cost Explorer client — the AWS_INTEGRATION_* keys when set,
-	// otherwise the default SDK chain (env vars / AWS_PROFILE / IRSA / IMDS).
+	// AWS tools client — Cost Explorer and Athena sign with the
+	// AWS_INTEGRATION_* keys when set, S3 with the default SDK chain
+	// (env vars / AWS_PROFILE / IRSA / IMDS), as everything does without keys.
 	// We only attempt to construct the client when something in the
 	// environment looks like AWS credentials, so that local dev without AWS
 	// does not spam warning lines. A failed Retrieve() in NewClient is logged

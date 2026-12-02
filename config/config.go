@@ -135,14 +135,14 @@ type Config struct {
 
 	// AWSRegion controls where Cost Explorer SigV4 calls are signed. Empty
 	// falls back to the aws package default (us-east-1, where the CE
-	// endpoint lives). The AWS tools use the AWS_INTEGRATION_* keys when
-	// they are set and the standard AWS SDK chain otherwise — env vars
-	// (AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY), a shared profile
-	// (AWS_PROFILE), or EKS IRSA (AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN).
+	// endpoint lives). Cost Explorer and Athena use the AWS_INTEGRATION_*
+	// keys when they are set; S3 and everything else use the standard AWS SDK
+	// chain — env vars (AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY), a shared
+	// profile (AWS_PROFILE), or EKS IRSA (AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN).
 	AWSRegion  string
 	AWSEnabled bool // set true when AWS credentials appear present (enables the cost-explorer tools).
 
-	// AWSIntegration* are the AWS tools' own static keys, apart from the identity the state bucket and vector index use.
+	// AWSIntegration* sign Cost Explorer and Athena; the S3 tools, state bucket and vector index keep the default chain.
 	AWSIntegrationAccessKeyID     string
 	AWSIntegrationSecretAccessKey string
 	AWSIntegrationSessionToken    string
@@ -420,23 +420,23 @@ func Load() (*Config, error) {
 			GoogleScopes:          os.Getenv("GOOGLE_SCOPES"),
 		},
 
-		Port:                os.Getenv("PORT"),
-		UIAllowedCIDRs:      os.Getenv("UI_ALLOWED_CIDRS"),
-		TrustedProxyCIDRs:   os.Getenv("TRUSTED_PROXY_CIDRS"),
-		TrustedProxySecret:  strings.TrimSpace(os.Getenv("TRUSTED_PROXY_SECRET")),
-		AppURL:              os.Getenv("APP_URL"),
-		AWSRegion:           os.Getenv("AWS_REGION"),
-		BedrockRegion:       strings.TrimSpace(os.Getenv("BEDROCK_REGION")),
+		Port:               os.Getenv("PORT"),
+		UIAllowedCIDRs:     os.Getenv("UI_ALLOWED_CIDRS"),
+		TrustedProxyCIDRs:  os.Getenv("TRUSTED_PROXY_CIDRS"),
+		TrustedProxySecret: strings.TrimSpace(os.Getenv("TRUSTED_PROXY_SECRET")),
+		AppURL:             os.Getenv("APP_URL"),
+		AWSRegion:          os.Getenv("AWS_REGION"),
+		BedrockRegion:      strings.TrimSpace(os.Getenv("BEDROCK_REGION")),
 
 		AWSIntegrationAccessKeyID:     strings.TrimSpace(os.Getenv("AWS_INTEGRATION_ACCESS_KEY_ID")),
 		AWSIntegrationSecretAccessKey: strings.TrimSpace(os.Getenv("AWS_INTEGRATION_SECRET_ACCESS_KEY")),
 		AWSIntegrationSessionToken:    strings.TrimSpace(os.Getenv("AWS_INTEGRATION_SESSION_TOKEN")),
-		AzureAuthorityHost:  os.Getenv("AZURE_AUTHORITY_HOST"),
-		AzureManagementHost: os.Getenv("AZURE_MANAGEMENT_HOST"),
-		StateBackendARN:     strings.TrimSpace(os.Getenv("S3_BACKEND_ARN")),
-		VectorsIndexARN:     strings.TrimSpace(os.Getenv("S3_VECTORS_INDEX_ARN")),
-		EmbeddingModel:      strings.TrimSpace(os.Getenv("EMBEDDING_MODEL")),
-		MCPAllowedEnv:       splitList(os.Getenv("MCP_ALLOWED_ENV")),
+		AzureAuthorityHost:            os.Getenv("AZURE_AUTHORITY_HOST"),
+		AzureManagementHost:           os.Getenv("AZURE_MANAGEMENT_HOST"),
+		StateBackendARN:               strings.TrimSpace(os.Getenv("S3_BACKEND_ARN")),
+		VectorsIndexARN:               strings.TrimSpace(os.Getenv("S3_VECTORS_INDEX_ARN")),
+		EmbeddingModel:                strings.TrimSpace(os.Getenv("EMBEDDING_MODEL")),
+		MCPAllowedEnv:                 splitList(os.Getenv("MCP_ALLOWED_ENV")),
 
 		WorkflowsGitOpsOwner:    os.Getenv("WORKFLOWS_GITOPS_OWNER"),
 		WorkflowsGitOpsRepo:     os.Getenv("WORKFLOWS_GITOPS_REPO"),

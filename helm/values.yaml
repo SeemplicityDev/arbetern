@@ -52,8 +52,9 @@ serviceAccount:
 # the chart annotates the service account with it. The role may list the state
 # bucket, read and write the objects under state.s3.arn, use the vector index
 # of state.vectors.indexArn, and do what `statements` adds. With a role, the
-# static keys in secretValues sign the AWS tools alone (Cost Explorer, Athena,
-# S3), so they may belong to another account.
+# static keys in secretValues sign Cost Explorer and Athena alone, so they may
+# belong to another account; the S3 tools sign with the role, so grant it the
+# buckets they write under `statements`.
 crossplane:
   enabled: false
   accountId: ""            # quoted 12-digit ID of the account that holds the role and the cluster's OIDC provider
@@ -379,8 +380,8 @@ secretValues:
   # role that has `ce:GetCostAndUsage`, `ce:GetCostForecast`, `ce:GetDimensionValues`
   # (and the Athena / Glue / S3 read permissions in docs/AWS.md for the Athena tools).
   # The static credentials below are a fallback for non-EKS clusters. When the pod has a
-  # role of its own (crossplane.enabled, or that annotation), they sign the AWS tools alone
-  # and the state bucket stays on the role.
+  # role of its own (crossplane.enabled, or that annotation), they sign Cost Explorer and
+  # Athena alone, and the S3 tools and the state bucket stay on the role.
   # aws-access-key-id: ""       # IAM access key ID
   # aws-secret-access-key: ""   # IAM secret access key
   # aws-session-token: ""       # Optional, for STS temporary credentials

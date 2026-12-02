@@ -272,7 +272,7 @@ func (c *Client) s3ForRegionLocked(region string) *s3.Client {
 	if cl, ok := c.s3Clients[region]; ok {
 		return cl
 	}
-	cl := s3.NewFromConfig(c.cfg, func(o *s3.Options) { o.Region = region })
+	cl := s3.NewFromConfig(c.s3cfg, func(o *s3.Options) { o.Region = region })
 	c.s3Clients[region] = cl
 	return cl
 }

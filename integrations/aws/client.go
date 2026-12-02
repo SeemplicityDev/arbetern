@@ -1,7 +1,8 @@
 // Package aws wraps the subset of AWS APIs arbetern needs: Cost Explorer,
-// S3, and Athena. Credentials are the static keys passed to NewClient or, when
-// there are none, the default AWS SDK v2 chain (environment variables, shared
-// config/credentials files, EKS IRSA / EC2 IMDS).
+// S3, and Athena. Cost Explorer and Athena sign with the static keys passed to
+// NewClient, S3 with the default AWS SDK v2 chain (environment variables,
+// shared config/credentials files, EKS IRSA / EC2 IMDS), which is also what
+// all three use when there are no keys.
 //
 // Cost Explorer is a global service but its endpoint lives in us-east-1; the
 // region passed to NewClient only selects where the SigV4 signer points its
@@ -54,6 +55,7 @@ const (
 type Client struct {
 	ce     *costexplorer.Client
 	cfg    awsv2.Config
+	s3cfg  awsv2.Config // the pod's own identity: buckets live in its account, cost data in the keys' one
 	region string
 
 	// athenaMu guards the lazily-populated Athena clients. Athena is regional
@@ -93,13 +95,14 @@ func (c *Client) refused(bucket string) error {
 	return nil
 }
 
-// Keys are static credentials for the tools alone; without both an access key and a secret the client uses the default chain.
+// Keys are static credentials for Cost Explorer and Athena; without both an access key and a secret they use the default chain too.
 type Keys struct {
 	AccessKeyID, SecretAccessKey, SessionToken string
 }
 
-// NewClient creates an AWS client signed with keys, or with the default
-// credential chain when keys is empty. region controls where Cost Explorer
+// NewClient creates an AWS client whose Cost Explorer and Athena calls are
+// signed with keys, and whose S3 calls (and all calls, when keys is empty)
+// use the default credential chain. region controls where Cost Explorer
 // calls are signed (not where data comes from); pass "" for the default
 // us-east-1. A non-nil Client means credentials resolved, but the first API
 // call is still the real health check.
@@ -107,14 +110,17 @@ func NewClient(ctx context.Context, region string, keys Keys) (*Client, error) {
 	if region == "" {
 		region = DefaultRegion
 	}
-	opts := []func(*config.LoadOptions) error{config.WithRegion(region)}
-	if keys.AccessKeyID != "" && keys.SecretAccessKey != "" {
-		opts = append(opts, config.WithCredentialsProvider(
-			credentials.NewStaticCredentialsProvider(keys.AccessKeyID, keys.SecretAccessKey, keys.SessionToken)))
-	}
-	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
 	if err != nil {
 		return nil, fmt.Errorf("load AWS config: %w", err)
+	}
+	s3cfg := cfg
+	if keys.AccessKeyID != "" && keys.SecretAccessKey != "" {
+		cfg, err = config.LoadDefaultConfig(ctx, config.WithRegion(region), config.WithCredentialsProvider(
+			credentials.NewStaticCredentialsProvider(keys.AccessKeyID, keys.SecretAccessKey, keys.SessionToken)))
+		if err != nil {
+			return nil, fmt.Errorf("load AWS config: %w", err)
+		}
 	}
 	// Probe credentials so callers immediately know whether IRSA / env
 	// creds are actually usable, rather than failing on the first tool
@@ -125,6 +131,7 @@ func NewClient(ctx context.Context, region string, keys Keys) (*Client, error) {
 	return &Client{
 		ce:            costexplorer.NewFromConfig(cfg),
 		cfg:           cfg,
+		s3cfg:         s3cfg,
 		region:        region,
 		athenaClients: make(map[string]*athena.Client),
 		s3Clients:     make(map[string]*s3.Client),

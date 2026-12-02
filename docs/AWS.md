@@ -58,7 +58,7 @@ section below.
 | `AWS_SESSION_TOKEN` | no | Needed only for STS temporary credentials |
 | `AWS_PROFILE` | no | Shared-credentials profile name (local dev) |
 | `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN` | no | Set automatically on EKS when IRSA is configured on the service account |
-| `AWS_INTEGRATION_ACCESS_KEY_ID` / `AWS_INTEGRATION_SECRET_ACCESS_KEY` | no | Static keys for the AWS tools alone, ahead of the chain above (optionally `AWS_INTEGRATION_SESSION_TOKEN`). The state bucket and the vector index stay on the chain, so the pod's own role can hold the state while Cost Explorer reads another account |
+| `AWS_INTEGRATION_ACCESS_KEY_ID` / `AWS_INTEGRATION_SECRET_ACCESS_KEY` | no | Static keys for Cost Explorer and Athena alone, ahead of the chain above (optionally `AWS_INTEGRATION_SESSION_TOKEN`). The S3 tools, the state bucket and the vector index stay on the chain, so the pod's own role can hold the state and the buckets the tools write while Cost Explorer reads another account |
 | `AWS_REGION` | no | Region used to sign Cost Explorer SigV4 calls. Default `us-east-1` (the only region that hosts the CE endpoint). Cost data returned is account-global regardless of this value |
 
 **Athena needs no configuration of its own.** Credentials are the only AWS
@@ -291,9 +291,10 @@ bucket, read and write the objects under `state.s3.arn` and use the index of
 `state.vectors.indexArn`. A permissions boundary has to allow those actions
 too, `s3vectors` included. When the pod has a role of its own, from Crossplane
 or from the annotation above, the chart passes `aws-access-key-id` and
-`aws-secret-access-key` as `AWS_INTEGRATION_*`: they sign the AWS tools alone,
-for example as a user in the management account that Cost Explorer reports
-from, and never shadow the role.
+`aws-secret-access-key` as `AWS_INTEGRATION_*`: they sign Cost Explorer and
+Athena alone, for example as a user in the management account that Cost
+Explorer reports from, and never shadow the role. The S3 tools sign with the
+role, so give it the buckets they write with `statements`.
 
 ### Fallback: Static Credentials
 
