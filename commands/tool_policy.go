@@ -164,6 +164,8 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolClickHouseUsageCost: reads(integrationClickHouse).within(chainedToolTimeout),
 	ToolClickHouseQuery:     reads(integrationClickHouse).within(chainedToolTimeout),
 
+	ToolPostgresQuery: reads(integrationPostgres).within(chainedToolTimeout),
+
 	ToolFreshdeskListTickets:             reads(integrationFreshworks),
 	ToolFreshdeskGetTicket:               reads(integrationFreshworks),
 	ToolFreshdeskSearchTickets:           reads(integrationFreshworks),

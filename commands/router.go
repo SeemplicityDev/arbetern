@@ -17,6 +17,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/google"
 	"github.com/justmike1/arbetern/integrations/grafana"
 	"github.com/justmike1/arbetern/integrations/nvd"
+	"github.com/justmike1/arbetern/integrations/postgres"
 	"github.com/justmike1/arbetern/integrations/pypi"
 	"github.com/justmike1/arbetern/integrations/salesforce"
 	"github.com/justmike1/arbetern/internal/origin"
@@ -42,6 +43,7 @@ type Clients struct {
 	Document360 *document360.Client
 	Grafana     *grafana.Client
 	Figma       *figma.Client
+	Postgres    *postgres.Client
 }
 
 // Router holds what the tools run against: the integration clients and the registries some tools manage.
@@ -97,6 +99,7 @@ func (r *Router) newGeneralHandler() *GeneralHandler {
 		document360Client: r.c.Document360,
 		grafanaClient:     r.c.Grafana,
 		figmaClient:       r.c.Figma,
+		postgresClient:    r.c.Postgres,
 		googleClient:      r.c.Google,
 		dashboards:        r.dashboards,
 		workflows:         r.workflows,

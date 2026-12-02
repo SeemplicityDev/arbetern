@@ -2,11 +2,9 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 var (
@@ -78,12 +76,17 @@ func load(path string, optional bool) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+	var docs []config
+	if err := yaml.Load(raw, &docs, yaml.WithAllDocuments(), yaml.WithKnownFields()); err != nil {
 		return cfg, fmt.Errorf("%s: %w", path, err)
 	}
-	return cfg, nil
+	switch len(docs) {
+	case 0:
+		return cfg, nil
+	case 1:
+		return docs[0], nil
+	}
+	return cfg, fmt.Errorf("%s: holds %d YAML documents, not one", path, len(docs))
 }
 
 func (c config) check(arch string) error {

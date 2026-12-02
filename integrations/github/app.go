@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	gh "github.com/google/go-github/v91/github"
+	gh "github.com/google/go-github/v93/github"
 )
 
 // AppConfig names the GitHub App installation a Client acts as.

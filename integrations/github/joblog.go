@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	gh "github.com/google/go-github/v91/github"
+	gh "github.com/google/go-github/v93/github"
 
 	"github.com/justmike1/arbetern/internal/text"
 )

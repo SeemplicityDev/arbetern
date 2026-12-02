@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	gh "github.com/google/go-github/v91/github"
+	gh "github.com/google/go-github/v93/github"
 )
 
 // ErrMergeableNow means GitHub would not turn auto-merge on because the pull request can be merged now.
@@ -110,7 +110,7 @@ func (c *Client) MergePullRequest(ctx context.Context, owner, repo string, numbe
 
 // UpdatePullRequestBranch merges the base branch into a pull request whose head is still expectedHead.
 func (c *Client) UpdatePullRequestBranch(ctx context.Context, owner, repo string, number int, expectedHead string) error {
-	_, _, err := c.api.PullRequests.UpdateBranch(ctx, owner, repo, number, &gh.PullRequestBranchUpdateOptions{ExpectedHeadSHA: &expectedHead})
+	_, _, err := c.api.PullRequests.UpdateBranch(ctx, owner, repo, number, gh.UpdatePullRequestBranchRequest{ExpectedHeadSHA: &expectedHead})
 	var accepted *gh.AcceptedError
 	if err != nil && !errors.As(err, &accepted) {
 		return fmt.Errorf("failed to update the branch of PR #%d: %w", number, err)

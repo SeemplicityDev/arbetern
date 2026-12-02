@@ -302,22 +302,19 @@ spec:
                   name: {{ .Values.secretName }}
                   key: clickhouse-organization-id
             {{- end }}
-            {{- if index .Values.secretValues "clickhouse-query-endpoint" }}
-            - name: CLICKHOUSE_QUERY_ENDPOINT
+            {{- if index .Values.secretValues "clickhouse-query-dsns" }}
+            - name: CLICKHOUSE_QUERY_DSNS
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
-                  key: clickhouse-query-endpoint
-            - name: CLICKHOUSE_QUERY_USER
+                  key: clickhouse-query-dsns
+            {{- end }}
+            {{- if index .Values.secretValues "postgres-dsns" }}
+            - name: POSTGRES_DSNS
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
-                  key: clickhouse-query-user
-            - name: CLICKHOUSE_QUERY_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secretName }}
-                  key: clickhouse-query-password
+                  key: postgres-dsns
             {{- end }}
             {{- if index .Values.secretValues "freshdesk-domain" }}
             - name: FRESHDESK_DOMAIN
@@ -422,6 +419,15 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: figma-team-ids
+            {{- end }}
+            {{- range $key, $value := .Values.secretValues }}
+            {{- if and (hasPrefix "mcp-" $key) $value }}
+            - name: {{ include "arbetern.mcpEnvName" $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secretName }}
+                  key: {{ $key }}
+            {{- end }}
             {{- end }}
             - name: GOMEMLIMIT
               value: {{ .Values.goRuntime.goMemLimit | quote }}

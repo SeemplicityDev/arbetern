@@ -98,7 +98,7 @@ env:
   APP_URL: ""  # Public base URL of the console (e.g. "https://ai.example.com"). Used for links in Slack messages and Jira stamps.
   # UI_HEADER: ""  # Title shown in the console header.
   # UI_ALLOWED_CIDRS: "10.0.0.0/8,203.0.113.10/32"  # Comma-separated CIDRs that may reach the console and API at all; empty = no restriction. /healthz is exempt.
-  # MCP_ALLOWED_ENV: "SOME_TOKEN,OTHER_TOKEN"  # Extra env vars an MCP connector header may expand via ${NAME}. MCP_* is always allowed; nothing else is, so a connector cannot exfiltrate platform credentials.
+  # MCP_ALLOWED_ENV: "SOME_TOKEN,OTHER_TOKEN"  # Extra env vars an MCP connector header may expand via ${NAME}. MCP_* is always allowed (set them as secretValues mcp-<name>); nothing else is, so a connector cannot exfiltrate platform credentials.
   # ANTHROPIC_BASE_URL: ""  # Anthropic-compatible endpoint the session gateway sends model calls to instead of api.anthropic.com.
   # BEDROCK_REGION: "us-east-1"  # Region of the Bedrock embedding model (state.vectors). Credentials resolve via the standard AWS chain (IRSA / env), or secretValues.bedrock-api-key.
   # AWS_REGION: "us-east-1"   # Region used to sign Cost Explorer SigV4 calls. CE is global; leave as us-east-1 unless you have a reason not to.
@@ -417,12 +417,15 @@ secretValues:
   # clickhouse-key-id: ""             # Cloud API key ID (HTTP Basic username)
   # clickhouse-key-secret: ""         # Cloud API key secret (HTTP Basic password)
   # clickhouse-organization-id: ""    # Organization ID the usage-cost report covers
-  # ClickHouse SQL query interface (optional — enables the read-only clickhouse_query tool).
-  # Points at a service's own HTTPS endpoint and authenticates with a database user that has ONLY SELECT/SHOW
-  # privileges. The connector also refuses any non-read-only statement in code. See docs/CLICKHOUSE.md.
-  # clickhouse-query-endpoint: ""     # Service HTTPS endpoint, e.g. https://abc123.us-east-1.aws.clickhouse.cloud:8443
-  # clickhouse-query-user: ""         # Read-only database username (HTTP Basic username)
-  # clickhouse-query-password: ""     # Database password (HTTP Basic password)
+  # ClickHouse SQL (optional — enables the read-only clickhouse_query tool), on ClickHouse Cloud or your own servers.
+  # Comma-separated URLs of each server's HTTP interface, each with a database user that has ONLY SELECT/SHOW
+  # privileges; the path optionally names the default database. The connector also refuses any non-read-only
+  # statement in code. Percent-encode special characters in user names and passwords. See docs/CLICKHOUSE.md.
+  # clickhouse-query-dsns: ""         # e.g. "https://<user>:<password>@<host>:8443/<database>,http://<user>:<password>@<host>:8123"
+  # PostgreSQL (optional — enables the read-only postgres_query tool).
+  # Comma-separated postgres:// URLs, one per database, each with a role that may only read. Every statement runs
+  # alone in a read-only transaction that is rolled back. Percent-encode special characters. See docs/POSTGRES.md.
+  # postgres-dsns: ""                 # e.g. "postgres://<user>:<password>@<host>:5432/<database>?sslmode=require"
   # Freshworks suite (optional — enables the Freshdesk / Freshchat / CRM tools).
   # Freshchat and CRM are read-only; Freshdesk also writes private notes and tags, which needs an API key
   # whose agent role may edit tickets.
@@ -463,6 +466,10 @@ secretValues:
   # https://www.googleapis.com/auth/drive to also enable drive_copy_file (provisioning a
   # sheet from a template); without it that tool is not offered.
   # google-scopes: ""
+  # MCP connector credentials (optional). Each key mcp-<name> is exported as MCP_<NAME>, which a connector header
+  # in the console reads as ${MCP_<NAME>}, so the token stays in this Secret. Lowercase letters, digits and hyphens.
+  # See docs/MCP.md.
+  # mcp-<name>: ""                    # e.g. mcp-docs-token → Authorization: Bearer ${MCP_DOCS_TOKEN}
 
 # OAuth2 authentication proxy (oauth2-proxy subchart): the documented way to
 # expose the console. Values are passed straight through to the subchart

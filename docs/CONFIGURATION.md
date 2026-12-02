@@ -28,6 +28,7 @@ How to install arbetern is in [SETUP.md](SETUP.md); the guide of each subject ex
 | `ANTHROPIC_BASE_URL` | Anthropic-compatible endpoint the gateway sends model calls to. | `https://api.anthropic.com` | `env.ANTHROPIC_BASE_URL` |
 | `SOCKET_MODE_DEBUG` | `1` logs the Socket Mode connection at wire level. | off | `env.SOCKET_MODE_DEBUG` |
 | `MCP_ALLOWED_ENV` | Comma-separated variables an MCP connector header may expand with `${NAME}`, besides `MCP_*`. | empty | `env.MCP_ALLOWED_ENV` |
+| `MCP_<NAME>` | A credential an MCP connector header reads as `${MCP_<NAME>}`. See [MCP.md](MCP.md). | none | `secretValues.mcp-<name>` |
 
 ## Sessions
 
@@ -131,7 +132,8 @@ All optional. An integration without its credential is not offered to any sessio
 | `DATABRICKS_WAREHOUSE_ID` | SQL warehouse that runs statements. | one the principal can use |
 | `DATABRICKS_ALLOWED_HOSTS` | Comma-separated extra workspace URLs a query may name. | empty |
 | `CLICKHOUSE_KEY_ID`, `CLICKHOUSE_KEY_SECRET`, `CLICKHOUSE_ORGANIZATION_ID` | ClickHouse Cloud API key, for usage cost. | none |
-| `CLICKHOUSE_QUERY_ENDPOINT`, `CLICKHOUSE_QUERY_USER`, `CLICKHOUSE_QUERY_PASSWORD` | A read-only database user, for SQL. | none |
+| `CLICKHOUSE_QUERY_DSNS` | Comma-separated `http(s)://user:password@host:port/database` URLs of ClickHouse servers, each with a read-only user, for SQL. | none |
+| `POSTGRES_DSNS` | Comma-separated `postgres://user:password@host:port/database` URLs, each with a read-only role. | none |
 | `FRESHDESK_DOMAIN`, `FRESHDESK_API_KEY` | Freshdesk. | none |
 | `FRESHCHAT_URL`, `FRESHCHAT_API_TOKEN` | Freshchat. | none |
 | `FRESHWORKS_CRM_DOMAIN`, `FRESHWORKS_CRM_API_KEY` | Freshworks CRM. | none |

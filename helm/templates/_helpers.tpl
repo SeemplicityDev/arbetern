@@ -160,6 +160,13 @@ The Service that Ingress and HTTPRoute send console traffic to, as "<name>:<port
 {{- end }}
 
 {{/*
+The variable a secretValues key mcp-<name> is exported as, MCP_<NAME>, which connector headers read as ${MCP_<NAME>}.
+*/}}
+{{- define "arbetern.mcpEnvName" -}}
+{{- . | upper | replace "-" "_" -}}
+{{- end }}
+
+{{/*
 Fails the render on values arbetern would reject at startup and on a console exposed without a trustworthy identity.
 */}}
 {{- define "arbetern.validate" -}}
@@ -168,6 +175,17 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- range $name, $value := $env }}
 {{- if or (hasKey $owned $name) (regexMatch "^(SESSIONS_|PLANNER_|WORKFLOWS_GITOPS_|DASHBOARDS_GITOPS_)" $name) }}
 {{- fail (printf "env.%s is set by the chart from %s; set it there, not under env" $name (get $owned $name | default "its own block (sessions, planner, workflows.gitops or dashboards.gitops)")) }}
+{{- end }}
+{{- end }}
+{{- range $key, $_ := .Values.secretValues }}
+{{- if hasPrefix "mcp-" $key }}
+{{- if not (regexMatch "^mcp-[a-z0-9]+(-[a-z0-9]+)*$" $key) }}
+{{- fail (printf "secretValues.%s: an MCP connector key is mcp- followed by lowercase letters, digits and single hyphens, and becomes the variable MCP_<NAME>" $key) }}
+{{- end }}
+{{- $name := include "arbetern.mcpEnvName" $key }}
+{{- if hasKey $env $name }}
+{{- fail (printf "env.%s is also set from secretValues.%s; keep one of the two" $name $key) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $port := int .Values.containerPort }}

@@ -109,6 +109,7 @@ Each guide says how to obtain and set the credential. An integration without its
 | Freshdesk, Freshchat, Freshworks CRM | `freshworks` | [FRESHWORKS.md](FRESHWORKS.md) |
 | Google Drive and Sheets | `google` | [GOOGLE.md](GOOGLE.md) |
 | Grafana | `grafana` | [GRAFANA.md](GRAFANA.md) |
+| PostgreSQL | `postgres` | [POSTGRES.md](POSTGRES.md) |
 | Salesforce | `salesforce` | [SALESFORCE.md](SALESFORCE.md) |
 | NVD (CVE lookups) | `nvd` | `NVD_API_KEY`, optional |
 | PyPI release lookups | `pypi` | no credential |

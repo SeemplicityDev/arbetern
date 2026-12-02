@@ -140,11 +140,13 @@ func FormatSQLResult(r *SQLQueryResult) string {
 	if r == nil {
 		return "No result."
 	}
-	if len(r.Columns) == 0 && len(r.Rows) == 0 {
-		return "_Query returned no columns or rows._"
-	}
 
 	var sb strings.Builder
+	fmt.Fprintf(&sb, "_connection: %s_\n", r.Connection)
+	if len(r.Columns) == 0 && len(r.Rows) == 0 {
+		sb.WriteString("_Query returned no columns or rows._\n")
+		return sb.String()
+	}
 
 	// Scalar shortcut: one row, one column (e.g. a count).
 	if len(r.Columns) == 1 && len(r.Rows) == 1 && len(r.Rows[0]) == 1 {

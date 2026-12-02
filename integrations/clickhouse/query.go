@@ -1,10 +1,11 @@
 package clickhouse
 
 // Read-only SQL over the ClickHouse HTTP interface
-// (https://clickhouse.com/docs/en/interfaces/http). Separate from the Cloud
-// billing API in client.go: it POSTs SELECT / SHOW / DESCRIBE / EXISTS to a
-// service's HTTPS endpoint. The tool is deliberately generic — any mapping of
-// a name to a database or table lives in a prompt or a skill, not here.
+// (https://clickhouse.com/docs/en/interfaces/http), on any number of servers.
+// Separate from the Cloud billing API in client.go: it POSTs SELECT / SHOW /
+// DESCRIBE / EXISTS to each connection's endpoint. The tool is deliberately
+// generic — any mapping of a name to a database or table lives in a prompt or a
+// skill, not here.
 //
 // Read-only is enforced two ways: a SELECT-only database user (recommended in
 // the docs) and sqlguard.ValidateClickHouse, which rejects any non-read-only
@@ -18,7 +19,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
+	"github.com/justmike1/arbetern/internal/dsn"
 	"github.com/justmike1/arbetern/internal/sqlguard"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -33,6 +36,8 @@ const (
 	queryFormat = "JSONCompactStrings"
 )
 
+var defaultHTTPPorts = map[string]string{"http": "8123", "https": "8443"}
+
 // SQLColumn describes one column of a query result set.
 type SQLColumn struct {
 	Name string `json:"name"`
@@ -41,11 +46,11 @@ type SQLColumn struct {
 
 // SQLQueryResult is the flattened, LLM-friendly result of a read-only query.
 type SQLQueryResult struct {
-	Columns   []SQLColumn `json:"columns"`
-	Rows      [][]string  `json:"rows"` // each cell is the string form of the value; SQL NULL is rendered as "NULL".
-	RowCount  int         `json:"row_count"`
-	Truncated bool        `json:"truncated"`
-	Endpoint  string      `json:"endpoint"`
+	Columns    []SQLColumn `json:"columns"`
+	Rows       [][]string  `json:"rows"` // each cell is the string form of the value; SQL NULL is rendered as "NULL".
+	RowCount   int         `json:"row_count"`
+	Truncated  bool        `json:"truncated"`
+	Connection string      `json:"connection"`
 }
 
 // chQueryResponse is the JSONCompactStrings envelope ClickHouse returns.
@@ -55,17 +60,70 @@ type chQueryResponse struct {
 	Rows int         `json:"rows"`
 }
 
-// Query runs read-only SQL against the configured service endpoint and returns
-// the rows. rowLimit caps the rows (<=0 uses the default; above the max is
-// clamped). It rejects anything not clearly read-only (see sqlguard.ValidateClickHouse).
-func (c *Client) Query(ctx context.Context, sqlText string, rowLimit int) (*SQLQueryResult, error) {
+type connection struct {
+	name     string
+	endpoint string
+	user     string
+	password string
+	database string
+	ready    atomic.Bool
+}
+
+func parseConnections(raw string) ([]*connection, []string, error) {
+	urls, err := dsn.Split(raw, "http://", "https://")
+	if err != nil {
+		return nil, nil, err
+	}
+	conns := make([]*connection, len(urls))
+	targets := make([]dsn.Target, len(urls))
+	for i, s := range urls {
+		u, err := url.Parse(s)
+		// The parse error quotes the URL, password included.
+		if err != nil || u.Hostname() == "" || u.User == nil || u.User.Username() == "" {
+			return nil, nil, fmt.Errorf("connection %d is not an http(s)://user:password@host:port/database URL; percent-encode special characters in the user name and password", i+1)
+		}
+		database := strings.Trim(u.Path, "/")
+		if strings.Contains(database, "/") || u.RawQuery != "" || u.Fragment != "" {
+			return nil, nil, fmt.Errorf("connection %d may name a database after the host and nothing else", i+1)
+		}
+		password, _ := u.User.Password()
+		scheme := strings.ToLower(u.Scheme)
+		conns[i] = &connection{
+			endpoint: scheme + "://" + u.Host,
+			user:     u.User.Username(),
+			password: password,
+			database: database,
+		}
+		host := strings.ToLower(u.Hostname())
+		if port := u.Port(); port != "" && port != defaultHTTPPorts[scheme] {
+			host += ":" + port
+		}
+		targets[i] = dsn.Target{Host: host, Database: database}
+	}
+	names, err := dsn.Names(targets)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, conn := range conns {
+		conn.name = names[i]
+	}
+	return conns, names, nil
+}
+
+// Query runs read-only SQL on a connection, or on the only one when connection is empty, capped at rowLimit rows.
+func (c *Client) Query(ctx context.Context, connection, sqlText string, rowLimit int) (*SQLQueryResult, error) {
 	sqlText = strings.TrimSpace(sqlText)
 	if sqlText == "" {
 		return nil, fmt.Errorf("statement is required")
 	}
-	if c.queryEndpoint == "" || c.queryUser == "" {
-		return nil, fmt.Errorf("ClickHouse SQL query interface is not configured (set clickhouse-query-endpoint and clickhouse-query-user)")
+	if len(c.connections) == 0 {
+		return nil, fmt.Errorf("ClickHouse SQL is not configured (set clickhouse-query-dsns)")
 	}
+	i, err := dsn.Index(c.names, connection)
+	if err != nil {
+		return nil, err
+	}
+	conn := c.connections[i]
 	if err := sqlguard.ValidateClickHouse(sqlText); err != nil {
 		return nil, err
 	}
@@ -74,15 +132,16 @@ func (c *Client) Query(ctx context.Context, sqlText string, rowLimit int) (*SQLQ
 	}
 
 	var resp chQueryResponse
-	if err := c.runQuery(ctx, sqlText, rowLimit, &resp); err != nil {
+	if err := c.runQuery(ctx, conn, sqlText, rowLimit, &resp); err != nil {
 		return nil, err
 	}
 
 	out := &SQLQueryResult{
-		Endpoint: c.queryEndpoint,
-		Columns:  resp.Meta,
+		Connection: conn.name,
+		Columns:    resp.Meta,
 	}
-	for _, row := range resp.Data {
+	// max_result_rows stops at a block boundary, so the server can send more rows than the cap.
+	for _, row := range resp.Data[:min(len(resp.Data), rowLimit)] {
 		cells := make([]string, len(row))
 		for i, v := range row {
 			if v == nil {
@@ -94,35 +153,27 @@ func (c *Client) Query(ctx context.Context, sqlText string, rowLimit int) (*SQLQ
 		out.Rows = append(out.Rows, cells)
 	}
 	out.RowCount = len(out.Rows)
-	// A full page (rows == cap) means the result was truncated server-side.
-	out.Truncated = out.RowCount >= rowLimit
+	out.Truncated = len(resp.Data) >= rowLimit
 	return out, nil
 }
 
-// pingQuery validates the SQL interface with a trivial SELECT 1, then marks
-// the client query-connected.
-func (c *Client) pingQuery(ctx context.Context) error {
-	if c.queryEndpoint == "" || c.queryUser == "" {
-		return fmt.Errorf("missing query endpoint or user")
-	}
-	var discard chQueryResponse
-	return c.runQuery(ctx, "SELECT 1", 1, &discard)
-}
-
-// runQuery POSTs sqlText to the ClickHouse HTTP interface, sets the arbetern
+// runQuery POSTs sqlText to the connection's HTTP interface, sets the arbetern
 // User-Agent, caps the result server-side, and decodes the response into out.
-func (c *Client) runQuery(ctx context.Context, sqlText string, rowLimit int, out *chQueryResponse) error {
+func (c *Client) runQuery(ctx context.Context, conn *connection, sqlText string, rowLimit int, out *chQueryResponse) error {
 	q := url.Values{}
 	q.Set("default_format", queryFormat)
 	q.Set("max_result_rows", fmt.Sprintf("%d", rowLimit))
 	q.Set("result_overflow_mode", "break")
-	u := c.queryEndpoint + "/?" + q.Encode()
+	if conn.database != "" {
+		q.Set("database", conn.database)
+	}
+	u := conn.endpoint + "/?" + q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(sqlText))
 	if err != nil {
 		return fmt.Errorf("building request: %w", err)
 	}
-	req.SetBasicAuth(c.queryUser, c.queryPassword)
+	req.SetBasicAuth(conn.user, conn.password)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	req.Header.Set("User-Agent", userAgent)
@@ -145,7 +196,7 @@ func (c *Client) runQuery(ctx context.Context, sqlText string, rowLimit int, out
 			return fmt.Errorf("decoding response: %w", err)
 		}
 	}
-	c.markQueryConnected()
+	conn.ready.Store(true)
 	return nil
 }
 

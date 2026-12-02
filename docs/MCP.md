@@ -23,10 +23,13 @@ Open **Connectors** in the console (or `POST /api/mcp`) and provide:
 
 Header values may reference environment variables as `${NAME}`. The value is
 resolved when a request is made, so the token can live in the Helm Secret
-instead of the stored document. Literal values are stored in the state bucket
-and returned masked (`••••••••`) by the API; sending the mask back on update keeps
-the stored value. A URL that moves to another server drops the stored values
-(the response lists them in `cleared_headers`), so enter them again.
+instead of the stored document: each `secretValues` key `mcp-<name>` (lowercase
+letters, digits and hyphens) is exported as `MCP_<NAME>`, so `mcp-docs-token`
+is read by the header value `Bearer ${MCP_DOCS_TOKEN}`. Literal values are
+stored in the state bucket and returned masked (`••••••••`) by the API; sending
+the mask back on update keeps the stored value. A URL that moves to another
+server drops the stored values (the response lists them in `cleared_headers`),
+so enter them again.
 
 Only two kinds of variable can be referenced: anything named `MCP_*`, and the
 extra names listed in `MCP_ALLOWED_ENV` (comma-separated). Saving a connector

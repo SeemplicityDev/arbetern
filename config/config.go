@@ -71,12 +71,11 @@ type Credentials struct {
 	ClickHouseKeySecret      string // Cloud API key secret (HTTP Basic password).
 	ClickHouseOrganizationID string // Organization ID the report covers.
 
-	// ClickHouse SQL query interface — HTTP Basic auth against a service's
-	// HTTPS endpoint. A separate surface from the billing API above: it runs
-	// read-only SQL against the databases/tables. Use a SELECT/SHOW-only user.
-	ClickHouseQueryEndpoint string // Service HTTPS endpoint, e.g. "https://abc123.us-east-1.aws.clickhouse.cloud:8443".
-	ClickHouseQueryUser     string // Read-only database username (HTTP Basic username).
-	ClickHouseQueryPassword string // Database password (HTTP Basic password).
+	// ClickHouse SQL — comma-separated http(s)://user:password@host:port/database URLs, one per server, each with a read-only user.
+	ClickHouseQueryDSNs string
+
+	// PostgreSQL — comma-separated postgres://user:password@host:port/database URLs, one per database, each with a read-only role.
+	PostgresDSNs string
 
 	// Freshworks suite (read-only). Each product authenticates differently and
 	// is configured independently — a product with missing credentials is
@@ -295,11 +294,14 @@ func (c *Config) ClickHouseConfigured() bool {
 		c.ClickHouseOrganizationID != ""
 }
 
-// ClickHouseQueryConfigured returns true when the ClickHouse SQL query
-// endpoint and database username are present (the password may be empty for a
-// passwordless user). The first real query is the authoritative health check.
+// ClickHouseQueryConfigured returns true when a ClickHouse SQL connection URL is set.
 func (c *Config) ClickHouseQueryConfigured() bool {
-	return c.ClickHouseQueryEndpoint != "" && c.ClickHouseQueryUser != ""
+	return strings.TrimSpace(c.ClickHouseQueryDSNs) != ""
+}
+
+// PostgresConfigured returns true when a PostgreSQL connection URL is set.
+func (c *Config) PostgresConfigured() bool {
+	return strings.TrimSpace(c.PostgresDSNs) != ""
 }
 
 // FreshdeskConfigured returns true when the Freshdesk domain and API key are
@@ -386,13 +388,12 @@ func Load() (*Config, error) {
 			GitHubAppInstallationID: strings.TrimSpace(os.Getenv("GITHUB_APP_INSTALLATION_ID")),
 			GitHubAppPrivateKey:     os.Getenv("GITHUB_APP_PRIVATE_KEY"),
 
-			ClickHouseQueryEndpoint: os.Getenv("CLICKHOUSE_QUERY_ENDPOINT"),
-			ClickHouseQueryUser:     os.Getenv("CLICKHOUSE_QUERY_USER"),
-			ClickHouseQueryPassword: os.Getenv("CLICKHOUSE_QUERY_PASSWORD"),
-			DatabricksClientID:      os.Getenv("DATABRICKS_CLIENT_ID"),
-			DatabricksClientSecret:  os.Getenv("DATABRICKS_CLIENT_SECRET"),
-			DatabricksWarehouseID:   os.Getenv("DATABRICKS_WAREHOUSE_ID"),
-			DatabricksAllowedHosts:  os.Getenv("DATABRICKS_ALLOWED_HOSTS"),
+			ClickHouseQueryDSNs:    os.Getenv("CLICKHOUSE_QUERY_DSNS"),
+			PostgresDSNs:           os.Getenv("POSTGRES_DSNS"),
+			DatabricksClientID:     os.Getenv("DATABRICKS_CLIENT_ID"),
+			DatabricksClientSecret: os.Getenv("DATABRICKS_CLIENT_SECRET"),
+			DatabricksWarehouseID:  os.Getenv("DATABRICKS_WAREHOUSE_ID"),
+			DatabricksAllowedHosts: os.Getenv("DATABRICKS_ALLOWED_HOSTS"),
 
 			ClickHouseKeyID:          os.Getenv("CLICKHOUSE_KEY_ID"),
 			ClickHouseKeySecret:      os.Getenv("CLICKHOUSE_KEY_SECRET"),

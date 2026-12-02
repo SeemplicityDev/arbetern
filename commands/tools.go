@@ -133,6 +133,9 @@ const (
 	ToolClickHouseUsageCost = "clickhouse_usage_cost"
 	ToolClickHouseQuery     = "clickhouse_query"
 
+	// PostgreSQL (read-only).
+	ToolPostgresQuery = "postgres_query"
+
 	// Freshworks (Freshdesk / Freshchat / CRM).
 	ToolFreshdeskListTickets             = "freshdesk_list_tickets"
 	ToolFreshdeskGetTicket               = "freshdesk_get_ticket"
@@ -320,9 +323,12 @@ var toolIntegration = map[string]string{
 	// Databricks.
 	ToolDatabricksQuery: integrationDatabricks,
 
-	// ClickHouse Cloud billing.
+	// ClickHouse: Cloud usage cost and SQL.
 	ToolClickHouseUsageCost: integrationClickHouse,
 	ToolClickHouseQuery:     integrationClickHouse,
+
+	// PostgreSQL (read-only).
+	ToolPostgresQuery: integrationPostgres,
 
 	// Freshworks (Freshdesk / Freshchat / CRM).
 	ToolFreshdeskListTickets:             integrationFreshworks,

@@ -23,6 +23,10 @@ It rejects a write keyword anywhere in the statement, so some read-only SQL is r
 - `row_limit` caps the result (default 1000). Aggregate in SQL rather than raising it.
 - Fully qualify tables as `<database>.<table>` and backtick identifiers that are not simple lower-case words.
 
+## More than one connection
+
+Each configured ClickHouse server is a `connection`. Name it on every call when there are several; the tool prints the connection above the rows. When the same tables live on several servers, such as one cluster per region, run the same SQL on each and label each result with its connection. Never assume one query sees everything.
+
 ## Explaining load
 
 - `system.query_log` (bound `event_date` and `event_time` first) splits time, CPU (`ProfileEvents['OSCPUVirtualTimeMicroseconds']`) and rows read by `normalized_query_hash`, `query_kind`, `user` and client.

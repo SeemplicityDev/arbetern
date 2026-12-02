@@ -113,6 +113,27 @@ func (f *flexInt) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type sqlToolArgs struct {
+	SQL        string  `json:"sql"`
+	Connection string  `json:"connection"`
+	RowLimit   flexInt `json:"row_limit"`
+}
+
+func sqlToolParams(sqlDescription, rowLimitDescription string, connections []string) string {
+	properties := map[string]any{
+		"sql":       map[string]string{"type": "string", "description": sqlDescription},
+		"row_limit": map[string]string{"type": "integer", "description": rowLimitDescription},
+		"connection": map[string]any{"type": "string", "enum": connections,
+			"description": "Which configured connection to query. The result names the one it came from."},
+	}
+	required := []string{"sql"}
+	if len(connections) > 1 {
+		required = append(required, "connection")
+	}
+	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": properties, "required": required})
+	return string(schema)
+}
+
 // parseToolArgs unmarshals a JSON string into the target struct.
 // Returns a user-facing error string if parsing fails.
 func parseToolArgs[T any](argsJSON string) (T, string) {
@@ -181,6 +202,7 @@ const (
 	integrationDocument360 = "document360"
 	integrationGrafana     = "grafana"
 	integrationFigma       = "figma"
+	integrationPostgres    = "postgres"
 	integrationGitHub      = "github"
 	integrationSlack       = "slack"
 	integrationAzure       = "azure"

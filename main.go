@@ -39,6 +39,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/google"
 	"github.com/justmike1/arbetern/integrations/grafana"
 	"github.com/justmike1/arbetern/integrations/nvd"
+	"github.com/justmike1/arbetern/integrations/postgres"
 	"github.com/justmike1/arbetern/integrations/salesforce"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/crud"
@@ -1062,32 +1063,58 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 		})
 	}
 
-	// --- ClickHouse Cloud (Billing usage cost) ---
+	// --- ClickHouse (Cloud usage cost and read-only SQL) ---
 	{
-		chConnected := clients.ClickHouse != nil && clients.ClickHouse.Ready()
-		chPerms := []permission{
-			{Scope: "billing.usageCost.read", Description: "Read organization usage-cost reports (GET /v1/organizations/{org}/usageCost)", Required: true, Granted: new(chConnected)},
+		var chPerms []permission
+		if cfg.ClickHouseConfigured() {
+			chConnected := clients.ClickHouse != nil && clients.ClickHouse.Ready()
+			chPerms = append(chPerms, permission{Scope: "billing.usageCost.read", Description: "Read organization usage-cost reports (GET /v1/organizations/{org}/usageCost)", Required: true, Granted: new(chConnected)})
 		}
 		if cfg.ClickHouseQueryConfigured() {
 			chQueryConnected := clients.ClickHouse != nil && clients.ClickHouse.QueryReady()
-			chPerms = append(chPerms, permission{Scope: "sql.read", Description: "Run read-only SQL against the service endpoint (SELECT / SHOW / DESCRIBE / EXISTS)", Required: false, Granted: new(chQueryConnected)})
+			chPerms = append(chPerms, permission{Scope: "sql.read", Description: "Run read-only SQL on each configured connection (SELECT / SHOW / DESCRIBE / EXISTS)", Required: false, Granted: new(chQueryConnected)})
 		}
 		activeCH := map[string]string{}
 		if clients.ClickHouse != nil {
 			if clients.ClickHouse.OrganizationID() != "" {
 				activeCH["Organization"] = clients.ClickHouse.OrganizationID()
 			}
-			if clients.ClickHouse.QueryEndpoint() != "" {
-				activeCH["Query endpoint"] = clients.ClickHouse.QueryEndpoint()
+			if names := clients.ClickHouse.Connections(); len(names) > 0 {
+				activeCH["SQL connections"] = strings.Join(names, ", ")
+			}
+			if waiting := clients.ClickHouse.NotConnected(); len(waiting) > 0 {
+				activeCH["Not connected yet"] = strings.Join(waiting, ", ")
 			}
 		}
 		result = append(result, integration{
 			ID:           "clickhouse",
-			Name:         "ClickHouse Cloud",
+			Name:         "ClickHouse",
 			Configured:   cfg.ClickHouseConfigured() || cfg.ClickHouseQueryConfigured(),
-			AuthMode:     "API key (HTTP Basic)",
+			AuthMode:     "HTTP Basic (Cloud API key, read-only database users)",
 			Permissions:  chPerms,
 			ActiveModels: activeCH,
+		})
+	}
+
+	// --- PostgreSQL (read-only SQL) ---
+	{
+		pgConnected := clients.Postgres.Ready()
+		activePG := map[string]string{}
+		if names := clients.Postgres.Connections(); len(names) > 0 {
+			activePG["Databases"] = strings.Join(names, ", ")
+		}
+		if waiting := clients.Postgres.NotConnected(); len(waiting) > 0 {
+			activePG["Not connected yet"] = strings.Join(waiting, ", ")
+		}
+		result = append(result, integration{
+			ID:         "postgres",
+			Name:       "PostgreSQL",
+			Configured: cfg.PostgresConfigured(),
+			AuthMode:   "Connection URLs with read-only roles",
+			Permissions: []permission{
+				{Scope: "SELECT", Description: "Run one read-only statement per call in a read-only transaction that is always rolled back", Required: true, Granted: new(pgConnected)},
+			},
+			ActiveModels: activePG,
 		})
 	}
 
@@ -1400,20 +1427,22 @@ func main() {
 		log.Printf("Databricks integration enabled (host: %s, warehouse: %s)", databricksClient.Host(), databricksClient.WarehouseID())
 	}
 
-	// ClickHouse Cloud client — the billing usage-cost API (HTTP Basic key
-	// ID + secret against the Cloud API) and/or the read-only SQL query
-	// interface (HTTP Basic user + password against a service's HTTPS
-	// endpoint). NewClient probes each configured surface in the background and
-	// retries, so each tool becomes available once its first call succeeds.
-	// Built when EITHER surface is configured.
+	// ClickHouse client — the Cloud usage-cost API (HTTP Basic key ID + secret)
+	// and/or read-only SQL on each configured server's HTTP interface. NewClient
+	// probes each surface in the background, so each tool becomes available once
+	// its first call succeeds. Built when EITHER surface is configured.
 	var clickhouseClient *clickhouse.Client
 	if cfg.ClickHouseConfigured() || cfg.ClickHouseQueryConfigured() {
-		clickhouseClient = clickhouse.NewClient(cfg.ClickHouseKeyID, cfg.ClickHouseKeySecret, cfg.ClickHouseOrganizationID, cfg.ClickHouseQueryEndpoint, cfg.ClickHouseQueryUser, cfg.ClickHouseQueryPassword)
-		if cfg.ClickHouseConfigured() {
-			log.Printf("ClickHouse integration enabled (organization: %s)", clickhouseClient.OrganizationID())
-		}
-		if cfg.ClickHouseQueryConfigured() {
-			log.Printf("ClickHouse SQL query interface enabled (endpoint: %s)", clickhouseClient.QueryEndpoint())
+		if c, err := clickhouse.NewClient(cfg.ClickHouseKeyID, cfg.ClickHouseKeySecret, cfg.ClickHouseOrganizationID, cfg.ClickHouseQueryDSNs); err != nil {
+			log.Printf("ClickHouse integration disabled — invalid configuration: %v", err)
+		} else {
+			clickhouseClient = c
+			if cfg.ClickHouseConfigured() {
+				log.Printf("ClickHouse integration enabled (organization: %s)", c.OrganizationID())
+			}
+			if names := c.Connections(); len(names) > 0 {
+				log.Printf("ClickHouse SQL enabled (connections: %s)", strings.Join(names, ", "))
+			}
 		}
 	}
 
@@ -1458,6 +1487,16 @@ func main() {
 		} else {
 			figmaClient = c
 			log.Printf("Figma integration enabled (%d configured teams)", len(c.Teams()))
+		}
+	}
+
+	var postgresClient *postgres.Client
+	if cfg.PostgresConfigured() {
+		if c, err := postgres.NewClient(cfg.PostgresDSNs); err != nil {
+			log.Printf("PostgreSQL integration disabled — invalid configuration: %v", err)
+		} else {
+			postgresClient = c
+			log.Printf("PostgreSQL integration enabled (databases: %s)", strings.Join(c.Connections(), ", "))
 		}
 	}
 
@@ -1509,6 +1548,7 @@ func main() {
 		Slack: slackClient, GitHub: ghClient, Jira: jiraClient, NVD: nvdClient, Salesforce: sfClient, Chorus: chorusClient,
 		Datadog: datadogClients, AWS: awsClient, Azure: azureClient, Databricks: databricksClient, ClickHouse: clickhouseClient,
 		Freshworks: freshworksClient, Google: googleClient, Document360: document360Client, Grafana: grafanaClient, Figma: figmaClient,
+		Postgres: postgresClient,
 	}
 	startIntegrationsRefresher(cfg, slackClient, clients)
 

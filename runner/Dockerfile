@@ -4,7 +4,7 @@
 # runner/tools.local.yaml (git-ignored) adds tools for one deployment, and
 # --build-context runner-inputs=<dir> hands each tool the files in <dir>/<tool name>.
 
-FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS supervisor
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS supervisor
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
@@ -27,11 +27,11 @@ WORKDIR /download
 
 FROM fetch AS opencode
 ARG TARGETARCH
-ARG OPENCODE_VERSION=2.4.2
+ARG OPENCODE_VERSION=2.4.3
 ARG OPENCODE_ARM64_URL=https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-${OPENCODE_VERSION}.tgz
-ARG OPENCODE_ARM64_INTEGRITY=sha512-OCK0FwedJUQyY2oafpnSau6Fmd9KkLvkq6f2h2Lh6DFiRSh6FIutbbBicQbgJVlzgWJxG9B33sjmE4TBuw/xYQ==
+ARG OPENCODE_ARM64_INTEGRITY=sha512-oDzDRdet9y+pKrhpKpbLxBgijo21QmnrXyj5FpkZYCrnCa/vU1Jq9dVDJDpX1iggM4vn0TRbwUvE4CzlxwgcgA==
 ARG OPENCODE_AMD64_URL=https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-${OPENCODE_VERSION}.tgz
-ARG OPENCODE_AMD64_INTEGRITY=sha512-ixF2h06p99LEAreP0DRTqX2IgBLkKNbnRNNrBk0a40k48SVx3l0YxcJOHdoujiXWm97K4LjWXQ7fCS0nHw2lXA==
+ARG OPENCODE_AMD64_INTEGRITY=sha512-omqmwxOaacxdw7hsHRZ2d7MX6ivX0iUUBX3WxUIrCXwcliFW9xcnkj86Mn+Cd4PMnc1ACqMKDcOJKjVEIO8NaA==
 # The integrity strings are the npm registry's: "sha512-" plus the digest in base64, which sha512sum reads only as hex.
 RUN set -eu; \
     case "$TARGETARCH" in \

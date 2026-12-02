@@ -1,7 +1,7 @@
 ---
 repos:
   - repo: https://github.com/golangci/golangci-lint
-    rev: v2.13.2
+    rev: v2.15.0
     hooks:
       - id: golangci-lint
   - repo: https://github.com/gitleaks/gitleaks
@@ -9,7 +9,7 @@ repos:
     hooks:
       - id: gitleaks
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v4.4.0
+    rev: v4.5.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]

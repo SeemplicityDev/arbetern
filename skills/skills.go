@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/httpx"
@@ -397,9 +397,7 @@ func parseBuiltin(id string, raw []byte) (Entry, error) {
 		return Entry{}, errors.New("missing front matter")
 	}
 	var fm frontMatter
-	dec := yaml.NewDecoder(bytes.NewReader(head))
-	dec.KnownFields(true)
-	if err := dec.Decode(&fm); err != nil {
+	if err := yaml.Load(head, &fm, yaml.WithKnownFields()); err != nil {
 		return Entry{}, fmt.Errorf("front matter: %w", err)
 	}
 	e := Entry{

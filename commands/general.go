@@ -32,6 +32,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/google"
 	"github.com/justmike1/arbetern/integrations/grafana"
 	"github.com/justmike1/arbetern/integrations/nvd"
+	"github.com/justmike1/arbetern/integrations/postgres"
 	"github.com/justmike1/arbetern/integrations/pypi"
 	"github.com/justmike1/arbetern/integrations/salesforce"
 	"github.com/justmike1/arbetern/integrations/slack"
@@ -66,6 +67,7 @@ type GeneralHandler struct {
 	document360Client *document360.Client
 	grafanaClient     *grafana.Client
 	figmaClient       *figma.Client
+	postgresClient    *postgres.Client
 	dashboards        *dashboards.Registry
 	workflows         *workflows.Registry
 	mcp               *mcp.Registry
@@ -1824,15 +1826,11 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolClickHouseQuery,
-				Description: "Run read-only SQL against the configured ClickHouse service and return the result rows as a table. Use for ad-hoc questions over any database and table the connector can read: enumerate databases with SHOW DATABASES, list a database's tables with SHOW TABLES FROM <db> (optionally LIKE '%pattern%'), inspect a table with DESCRIBE <db>.<table>, check existence with EXISTS TABLE <db>.<table>, and count or aggregate rows with SELECT, e.g. SELECT count() FROM <db>.<table> WHERE …. You may send several read-only statements separated by semicolons; ClickHouse returns the result of the LAST one. EVERY statement must be read-only — only SELECT / WITH / SHOW / DESCRIBE / EXISTS / EXPLAIN are allowed; INSERT / ALTER / CREATE / DROP / DELETE / SET / SYSTEM commands, any other write or state change, and table functions that reach outside the database are rejected. The system.* tables (query_log, part_log, mutations, merges, processes) are readable. When you need to find the right database or table for a request, first discover them with SHOW DATABASES / SHOW TABLES rather than guessing. Quote database and table identifiers that are not simple lowercase words with backticks.",
-				Parameters: json.RawMessage(`{
-					"type":"object",
-					"properties":{
-						"sql":{"type":"string","description":"Read-only SQL to execute against ClickHouse, e.g. 'SHOW DATABASES', 'SHOW TABLES FROM analytics', 'EXISTS TABLE analytics.findings', or 'SELECT count() FROM analytics.findings'. Only SELECT / WITH / SHOW / DESCRIBE / EXISTS / EXPLAIN / VALUES are permitted; mutations are rejected. Fully-qualify tables as <database>.<table>."},
-						"row_limit":{"type":"integer","description":"Maximum rows to return (1..10000). Defaults to 1000. Large result sets are capped server-side and marked truncated."}
-					},
-					"required":["sql"]
-				}`),
+				Description: "Run read-only SQL on a configured ClickHouse connection and return the result rows as a table. Use for ad-hoc questions over any database and table the connector can read: enumerate databases with SHOW DATABASES, list a database's tables with SHOW TABLES FROM <db> (optionally LIKE '%pattern%'), inspect a table with DESCRIBE <db>.<table>, check existence with EXISTS TABLE <db>.<table>, and count or aggregate rows with SELECT, e.g. SELECT count() FROM <db>.<table> WHERE …. You may send several read-only statements separated by semicolons; ClickHouse returns the result of the LAST one. EVERY statement must be read-only — only SELECT / WITH / SHOW / DESCRIBE / EXISTS / EXPLAIN are allowed; INSERT / ALTER / CREATE / DROP / DELETE / SET / SYSTEM commands, any other write or state change, and table functions that reach outside the database are rejected. The system.* tables (query_log, part_log, mutations, merges, processes) are readable. When you need to find the right database or table for a request, first discover them with SHOW DATABASES / SHOW TABLES rather than guessing. Quote database and table identifiers that are not simple lowercase words with backticks.",
+				Parameters: json.RawMessage(sqlToolParams(
+					"Read-only SQL to execute against ClickHouse, e.g. 'SHOW DATABASES', 'SHOW TABLES FROM analytics', 'EXISTS TABLE analytics.findings', or 'SELECT count() FROM analytics.findings'. Only SELECT / WITH / SHOW / DESCRIBE / EXISTS / EXPLAIN / VALUES are permitted; mutations are rejected. Fully-qualify tables as <database>.<table>.",
+					"Maximum rows to return (1..10000). Defaults to 1000. Large result sets are capped server-side and marked truncated.",
+					h.clickhouseClient.Connections())),
 			},
 		})
 	}
@@ -2499,6 +2497,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 	tools = append(tools, h.dashboardTools()...)
 	tools = append(tools, h.workflowTools()...)
 	tools = append(tools, h.figmaTools()...)
+	tools = append(tools, h.postgresTools()...)
 
 	if h.mcp != nil {
 		h.mcpTools = map[string]mcp.ConnectorTool{}
@@ -2639,6 +2638,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		return out
 	}
 	if out, handled := h.executeFigmaTool(ctx, userID, channelID, name, argsJSON); handled {
+		return out
+	}
+	if out, handled := h.executePostgresTool(ctx, userID, channelID, name, argsJSON); handled {
 		return out
 	}
 	switch name {
@@ -5993,22 +5995,19 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		if h.clickhouseClient == nil || !h.clickhouseClient.QueryReady() {
 			return "Error: ClickHouse SQL query interface is not connected."
 		}
-		args, errMsg := parseToolArgs[struct {
-			SQL      string `json:"sql"`
-			RowLimit int    `json:"row_limit"`
-		}](argsJSON)
+		args, errMsg := parseToolArgs[sqlToolArgs](argsJSON)
 		if errMsg != "" {
 			return errMsg
 		}
 		if strings.TrimSpace(args.SQL) == "" {
 			return "Error: sql is required (a read-only ClickHouse statement)."
 		}
-		res, err := h.clickhouseClient.Query(ctx, args.SQL, args.RowLimit)
+		res, err := h.clickhouseClient.Query(ctx, args.Connection, args.SQL, int(args.RowLimit))
 		if err != nil {
 			return fmt.Sprintf("Error running ClickHouse query: %v", err)
 		}
-		log.Printf("[user=%s channel=%s] clickhouse_query (endpoint=%s, rows=%d, truncated=%t)",
-			userID, channelID, res.Endpoint, res.RowCount, res.Truncated)
+		log.Printf("[user=%s channel=%s] clickhouse_query (connection=%s, rows=%d, truncated=%t)",
+			userID, channelID, res.Connection, res.RowCount, res.Truncated)
 		return clickhouse.FormatSQLResult(res)
 
 	case ToolFreshdeskListTickets:

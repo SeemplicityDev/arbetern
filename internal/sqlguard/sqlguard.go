@@ -1,8 +1,8 @@
 // Package sqlguard tokenizes SQL and rejects anything that is not clearly
 // read-only, so every integration exposing a query tool (ClickHouse,
-// Databricks, Athena) enforces the same rule before a statement leaves the
-// process. Each dialect supplies its own keyword sets: the tokenizer is
-// dialect-independent, the vocabulary is not.
+// Databricks, Athena, PostgreSQL) enforces the same rule before a statement
+// leaves the process. Each dialect supplies its own keyword sets: the tokenizer
+// is dialect-independent, the vocabulary is not.
 //
 // This is a guardrail, not a parser. It complements — never replaces — a
 // read-only database user or a read-only IAM policy.
@@ -152,6 +152,10 @@ func ValidateSQL(sql string) error {
 	if err := generic.Validate(sql); err != nil {
 		return err
 	}
+	return singleStatement(sql)
+}
+
+func singleStatement(sql string) error {
 	n := 0
 	for _, toks := range Statements(sql) {
 		if len(toks) > 0 {

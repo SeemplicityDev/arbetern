@@ -171,9 +171,10 @@ secretValues:
   # clickhouse-key-id: "REPLACE"
   # clickhouse-key-secret: "REPLACE"
   # clickhouse-organization-id: "00000000-0000-0000-0000-000000000000"
-  # clickhouse-query-endpoint: "https://abc123.us-east-1.aws.clickhouse.cloud:8443"
-  # clickhouse-query-user: "arbetern_ro"
-  # clickhouse-query-password: "REPLACE"
+  # clickhouse-query-dsns: "https://arbetern_ro:REPLACE@abc123.us-east-1.aws.clickhouse.cloud:8443,http://arbetern_ro:REPLACE@clickhouse.example.internal:8123/otel"
+
+  # PostgreSQL (docs/POSTGRES.md)
+  # postgres-dsns: "postgres://arbetern_ro:REPLACE@db.example.com:5432/app?sslmode=require,postgres://arbetern_ro:REPLACE@db.example.com:5432/billing?sslmode=require"
 
   # Freshworks (docs/FRESHWORKS.md)
   # freshdesk-domain: "acme.freshdesk.com"
@@ -196,6 +197,9 @@ secretValues:
 
   # Google Drive and Sheets (docs/GOOGLE.md)
   # google-credentials-json: "REPLACE-base64-of-the-key-file"
+
+  # MCP connector tokens (docs/MCP.md): each mcp-<name> becomes ${MCP_<NAME>} in a connector header
+  # mcp-docs-token: "REPLACE"
 
 # The bundled auth proxy in front of the console. The chart's defaults already
 # send X-Auth-Request-Email and the proxy secret to arbetern in the one form

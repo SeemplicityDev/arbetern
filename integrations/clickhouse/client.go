@@ -1,7 +1,4 @@
-// Package clickhouse wraps two independent ClickHouse surfaces used by
-// arbetern: the Cloud billing API (the usage-cost report) and a read-only SQL
-// query interface against a service's HTTP endpoint. Both authenticate with
-// HTTP Basic and are configured separately (see config.Credentials).
+// Package clickhouse reads ClickHouse Cloud usage cost and runs read-only SQL over ClickHouse's HTTP interface.
 package clickhouse
 
 import (
@@ -16,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -53,31 +51,27 @@ type Client struct {
 	organizationID string
 	httpClient     *http.Client
 
-	// SQL query interface: a service's HTTPS endpoint plus a read-only user.
-	queryEndpoint string
-	queryUser     string
-	queryPassword string
+	connections []*connection
+	names       []string
 
-	mu             sync.Mutex
-	connected      bool // set once a billing request has authenticated.
-	queryConnected bool // set once a SQL query has succeeded.
+	mu        sync.Mutex
+	connected bool // set once a billing request has authenticated.
 }
 
-// NewClient builds a ClickHouse client. The key ID/secret/organization ID
-// enable the billing API; queryEndpoint/queryUser/queryPassword enable the
-// read-only SQL interface. Each configured surface is probed in the background
-// (usageCost for billing, SELECT 1 for SQL) and retried every 5s, so its tool
-// becomes available once the first call succeeds without blocking startup.
-func NewClient(keyID, keySecret, organizationID, queryEndpoint, queryUser, queryPassword string) *Client {
+// NewClient enables usage cost when the Cloud key is set and SQL on each http(s) URL in the comma-separated queryDSNs.
+func NewClient(keyID, keySecret, organizationID, queryDSNs string) (*Client, error) {
+	connections, names, err := parseConnections(queryDSNs)
+	if err != nil {
+		return nil, err
+	}
 	c := &Client{
 		baseURL:        defaultBaseURL,
 		keyID:          strings.TrimSpace(keyID),
 		keySecret:      strings.TrimSpace(keySecret),
 		organizationID: strings.TrimSpace(organizationID),
-		queryEndpoint:  strings.TrimRight(strings.TrimSpace(queryEndpoint), "/"),
-		queryUser:      strings.TrimSpace(queryUser),
-		queryPassword:  queryPassword,
 		httpClient:     &http.Client{Timeout: httpTimeout},
+		connections:    connections,
+		names:          names,
 	}
 
 	if c.keyID != "" && c.keySecret != "" && c.organizationID != "" {
@@ -91,18 +85,11 @@ func NewClient(keyID, keySecret, organizationID, queryEndpoint, queryUser, query
 		cancel()
 	}
 
-	if c.queryEndpoint != "" && c.queryUser != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := c.pingQuery(ctx); err != nil {
-			log.Printf("[clickhouse] initial SQL query check failed, will retry every 5s: %v", err)
-			safego.Go("clickhouse: query connect retry", c.retryQueryConnect)
-		} else {
-			log.Printf("[clickhouse] SQL query interface connected (%s)", c.queryEndpoint)
-		}
-		cancel()
+	for _, conn := range c.connections {
+		safego.Go("clickhouse: probe "+conn.name, func() { c.probe(conn) })
 	}
 
-	return c
+	return c, nil
 }
 
 // Ready reports whether the billing API has authenticated. Gates the
@@ -113,16 +100,29 @@ func (c *Client) Ready() bool {
 	return c.connected
 }
 
-// QueryReady reports whether the SQL query interface has succeeded at least
-// once. Gates the read-only query tool.
+// QueryReady reports whether any SQL connection has answered.
 func (c *Client) QueryReady() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.queryConnected
+	for _, conn := range c.connections {
+		if conn.ready.Load() {
+			return true
+		}
+	}
+	return false
 }
 
-// QueryEndpoint returns the configured SQL query endpoint (may be empty).
-func (c *Client) QueryEndpoint() string { return c.queryEndpoint }
+// Connections returns the SQL connection names a query can pick, in configuration order.
+func (c *Client) Connections() []string { return c.names }
+
+// NotConnected returns the SQL connections that have not answered yet.
+func (c *Client) NotConnected() []string {
+	var out []string
+	for _, conn := range c.connections {
+		if !conn.ready.Load() {
+			out = append(out, conn.name)
+		}
+	}
+	return out
+}
 
 // OrganizationID returns the configured organization ID.
 func (c *Client) OrganizationID() string { return c.organizationID }
@@ -130,12 +130,6 @@ func (c *Client) OrganizationID() string { return c.organizationID }
 func (c *Client) markConnected() {
 	c.mu.Lock()
 	c.connected = true
-	c.mu.Unlock()
-}
-
-func (c *Client) markQueryConnected() {
-	c.mu.Lock()
-	c.queryConnected = true
 	c.mu.Unlock()
 }
 
@@ -156,21 +150,18 @@ func (c *Client) retryConnect() {
 	}
 }
 
-// retryQueryConnect re-probes the SQL query interface every 5 seconds until it
-// succeeds.
-func (c *Client) retryQueryConnect() {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for range ticker.C {
+func (c *Client) probe(conn *connection) {
+	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := c.pingQuery(ctx)
+		var discard chQueryResponse
+		err := c.runQuery(ctx, conn, "SELECT 1", 1, &discard)
 		cancel()
-		if err != nil {
-			log.Printf("[clickhouse] SQL query retry failed: %v", err)
-			continue
+		if err == nil {
+			log.Printf("[clickhouse] SQL connection %s answered", conn.name)
+			return
 		}
-		log.Printf("[clickhouse] SQL query interface connected after retry (%s)", c.queryEndpoint)
-		return
+		log.Printf("[clickhouse] SQL connection %s is not reachable yet: %v", conn.name, err)
+		time.Sleep(httpx.Backoff(attempt, 0))
 	}
 }
 
