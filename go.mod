@@ -2,8 +2,6 @@ module github.com/justmike1/arbetern
 
 go 1.27.1
 
-toolchain go1.27.4
-
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.25

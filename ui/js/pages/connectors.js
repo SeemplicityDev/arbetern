@@ -48,7 +48,7 @@ function connectorCard(c) {
       <div class="card-scope start"><span class="scope-label">Governed as</span><code class="tool-chip">${escapeHtml(integration)}</code><span class="scope-label">${escapeHtml(yourAccess(integration))}</span></div>
       ${toolsHtml(tools)}
       <div class="card-foot">
-        <span>${headers.length ? plural(headers.length, 'header') + ' · ' : ''}${c.last_check ? 'checked ' + escapeHtml(timeAgo(c.last_check)) : 'never checked'}</span>
+        <span>${headers.length ? plural(headers.length, 'header') + ' · ' : ''}${c.oauth ? 'OAuth client credentials · ' : ''}${c.last_check ? 'checked ' + escapeHtml(timeAgo(c.last_check)) : 'never checked'}</span>
         ${hasRole('connector_admin') ? `<div class="actions">
           <button class="btn-mini" type="button" data-action="connector-test" data-id="${id}">Test</button>
           <button class="btn-mini" type="button" data-action="connector-toggle" data-id="${id}">${c.enabled ? 'Disable' : 'Enable'}</button>
@@ -93,9 +93,20 @@ async function test(id, btn) {
   if (view.ctx.alive()) paint();
 }
 
+function oauthInput(id, value, placeholder) {
+  return `<input class="form-input" id="${id}" value="${escapeHtml(value || '')}" placeholder="${placeholder}" autocapitalize="off" spellcheck="false">`;
+}
+
+function oauthValue(c) {
+  const tokenURL = formValue('f-token-url');
+  if (!tokenURL) return c && c.oauth ? { token_url: '' } : undefined;
+  return { token_url: tokenURL, client_id: formValue('f-client-id'), client_secret: formValue('f-client-secret'), scope: formValue('f-scope') };
+}
+
 function connectorForm(c) {
   const isNew = !c;
   const headers = Object.entries((c && c.headers) || {});
+  const oauth = (c && c.oauth) || {};
   openForm({
     title: isNew ? 'Add connector' : 'Edit connector',
     subtitle: isNew ? 'A Model Context Protocol server reachable over HTTP' : c.name,
@@ -106,6 +117,12 @@ function connectorForm(c) {
         `Streamable HTTP endpoint, reached from where arbetern runs.${isNew ? '' : ' Pointing it at another server drops the stored header values, which must then be entered again.'}`)
       + formField('Headers', `<div class="kv-rows" id="f-headers">${headers.map(([k, v]) => kvRowHtml(k, v, KEY_HINT, VALUE_HINT)).join('')}</div><div><button type="button" class="btn-mini" data-action="connector-add-header">Add header</button></div>`,
         'Sent on every request, for example Authorization. Write a value as ${TOKEN_ENV_VAR} to read it from the environment instead of storing it. Saved values are masked.')
+      + formField('OAuth client credentials',
+        oauthInput('f-token-url', oauth.token_url, 'Token URL, e.g. https://auth.example.com/oauth/token')
+        + oauthInput('f-client-id', oauth.client_id, 'Client ID or ${MCP_…}')
+        + oauthInput('f-client-secret', oauth.client_secret, 'Client secret or ${MCP_…}')
+        + oauthInput('f-scope', oauth.scope, 'Scope, if the server needs one'),
+        'Optional, instead of an Authorization header. arbetern exchanges the client ID and secret at the token URL for an access token, sends it with every request and renews it before it expires. Leave the token URL empty to use headers only.')
       + checkRow('f-enabled', !c || c.enabled, 'Enabled')
       + `<div class="form-hint">Who may use the connector is not set here: grant <code>mcp:${escapeHtml(c ? c.id : '<id>')}</code> in the access policy.</div>`,
     onSave: async () => {
@@ -114,6 +131,7 @@ function connectorForm(c) {
         description: formValue('f-desc'),
         url: formValue('f-url'),
         headers: kvValues('f-headers'),
+        oauth: oauthValue(c),
         enabled: byId('f-enabled').checked,
       };
       const saved = isNew ? await api.post('/api/mcp', body) : await api.patch('/api/mcp/' + encodeURIComponent(c.id), body);

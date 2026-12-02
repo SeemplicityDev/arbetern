@@ -88,6 +88,7 @@ func expandEnv(v string) string {
 type Client struct {
 	url       string
 	headers   map[string]string
+	bearer    func(context.Context) (string, error)
 	http      *http.Client
 	sessionID string
 	nextID    atomic.Int64
@@ -121,8 +122,8 @@ type rpcResponse struct {
 	Error   *rpcError       `json:"error"`
 }
 
-func newClient(url string, headers map[string]string, timeout time.Duration) *Client {
-	return &Client{url: url, headers: headers, http: httpx.SafeClient(timeout, 3)}
+func newClient(url string, headers map[string]string, bearer func(context.Context) (string, error), timeout time.Duration) *Client {
+	return &Client{url: url, headers: headers, bearer: bearer, http: httpx.SafeClient(timeout, 3)}
 }
 
 // Initialize performs the MCP handshake and records the session ID.
@@ -321,6 +322,13 @@ func (c *Client) post(ctx context.Context, body []byte) (*http.Response, error) 
 		if k = strings.TrimSpace(k); k != "" {
 			req.Header.Set(k, expandEnv(v))
 		}
+	}
+	if c.bearer != nil {
+		token, err := c.bearer(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("oauth token: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

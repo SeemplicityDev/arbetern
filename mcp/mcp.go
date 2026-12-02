@@ -62,6 +62,7 @@ type Connector struct {
 	Transport       string            `json:"transport"`
 	URL             string            `json:"url"`
 	Headers         map[string]string `json:"headers,omitempty"`
+	OAuth           *OAuth            `json:"oauth,omitempty"`
 	Enabled         bool              `json:"enabled"`
 	Tools           []ToolInfo        `json:"tools,omitempty"`
 	ServerName      string            `json:"server_name,omitempty"`
@@ -82,6 +83,7 @@ type Patch struct {
 	Description *string            `json:"description"`
 	URL         *string            `json:"url"`
 	Headers     *map[string]string `json:"headers"`
+	OAuth       *OAuth             `json:"oauth"`
 	Enabled     *bool              `json:"enabled"`
 }
 
@@ -114,7 +116,8 @@ func (t ConnectorTool) Schema() json.RawMessage {
 
 // Registry serves connectors from the state bucket.
 type Registry struct {
-	docs *store.Documents[Connector]
+	docs   *store.Documents[Connector]
+	tokens *tokenCache
 
 	mu        sync.RWMutex
 	authorize func(*http.Request) bool
@@ -123,6 +126,7 @@ type Registry struct {
 // New loads the connectors stored under Prefix.
 func New(ctx context.Context, b *store.Backend) (*Registry, error) {
 	r := &Registry{
+		tokens: newTokenCache(),
 		docs: store.NewDocuments(b, Prefix, store.FlatKeyRe, func(c *Connector) error {
 			if c.ID == "" || !store.IDRe.MatchString(c.ID) {
 				return errors.New("missing or invalid id")
@@ -197,6 +201,7 @@ func (r *Registry) Create(ctx context.Context, in Connector) (*Connector, error)
 		Transport:   TransportHTTP,
 		URL:         strings.TrimSpace(in.URL),
 		Headers:     cleanHeaders(in.Headers, nil),
+		OAuth:       cleanOAuth(in.OAuth, nil),
 		Enabled:     in.Enabled,
 		CreatedBy:   strings.TrimSpace(in.CreatedBy),
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
@@ -231,19 +236,31 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Connector, 
 			c.Description = strings.TrimSpace(*p.Description)
 		}
 		endpointChanged := false
-		stored := c.Headers
+		stored, storedOAuth, nextOAuth := c.Headers, c.OAuth, p.OAuth
 		if p.URL != nil && strings.TrimSpace(*p.URL) != c.URL {
 			if serverOf(*p.URL) != serverOf(c.URL) {
 				// A masked value stands for a stored secret; it must not follow the connector to another server.
-				stored = nil
+				stored, storedOAuth = nil, nil
 				cleared = droppedByMove(c.Headers, p.Headers)
 				c.Headers = nil
+				if nextOAuth == nil && c.OAuth != nil {
+					kept := *c.OAuth
+					kept.ClientSecret = MaskedValue
+					nextOAuth = &kept
+				}
 			}
 			c.URL = strings.TrimSpace(*p.URL)
 			endpointChanged = true
 		}
 		if p.Headers != nil {
 			c.Headers = cleanHeaders(*p.Headers, stored)
+			endpointChanged = true
+		}
+		if nextOAuth != nil {
+			if storedOAuth != nil && serverOf(nextOAuth.TokenURL) != serverOf(storedOAuth.TokenURL) {
+				storedOAuth = nil
+			}
+			c.OAuth = cleanOAuth(nextOAuth, storedOAuth)
 			endpointChanged = true
 		}
 		if p.Enabled != nil {
@@ -292,7 +309,7 @@ func (r *Registry) Test(ctx context.Context, id string) (*Connector, error) {
 
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
-	client := newClient(snapshot.URL, snapshot.Headers, discoveryTimeout)
+	client := newClient(snapshot.URL, snapshot.Headers, r.bearer(snapshot.OAuth), discoveryTimeout)
 	info, err := client.Initialize(ctx)
 	var tools []ToolInfo
 	if err == nil {
@@ -381,7 +398,7 @@ func (r *Registry) Call(ctx context.Context, connectorID, tool string, args json
 
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	client := newClient(snapshot.URL, snapshot.Headers, callTimeout)
+	client := newClient(snapshot.URL, snapshot.Headers, r.bearer(snapshot.OAuth), callTimeout)
 	if _, err := client.Initialize(ctx); err != nil {
 		return "", err
 	}
@@ -398,9 +415,24 @@ func (r *Registry) Call(ctx context.Context, connectorID, tool string, args json
 	return text, nil
 }
 
+func (r *Registry) bearer(o *OAuth) func(context.Context) (string, error) {
+	if o == nil {
+		return nil
+	}
+	creds := *o
+	return func(ctx context.Context) (string, error) { return r.tokens.get(ctx, creds) }
+}
+
 func (c Connector) public() Connector {
 	out := c
 	out.ClearedHeaders = nil
+	if c.OAuth != nil {
+		o := *c.OAuth
+		if !envRefRe.MatchString(o.ClientSecret) {
+			o.ClientSecret = MaskedValue
+		}
+		out.OAuth = &o
+	}
 	if len(c.Headers) > 0 {
 		out.Headers = make(map[string]string, len(c.Headers))
 		for k, v := range c.Headers {
@@ -489,6 +521,11 @@ func validate(c *Connector) error {
 	if err := httpx.ValidateURL(c.URL); err != nil {
 		return err
 	}
+	if c.OAuth != nil {
+		if err := validateOAuth(c.OAuth, c.Headers); err != nil {
+			return err
+		}
+	}
 	for k, v := range c.Headers {
 		if !headerNameRe.MatchString(k) {
 			return fmt.Errorf("invalid header name %q", k)
@@ -547,13 +584,14 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 				Description string            `json:"description"`
 				URL         string            `json:"url"`
 				Headers     map[string]string `json:"headers"`
+				OAuth       *OAuth            `json:"oauth"`
 				Enabled     bool              `json:"enabled"`
 			}
 			if err := decodeBody(req, &in); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			draft := Connector{Name: in.Name, Description: in.Description, URL: in.URL, Headers: in.Headers, Enabled: in.Enabled}
+			draft := Connector{Name: in.Name, Description: in.Description, URL: in.URL, Headers: in.Headers, OAuth: in.OAuth, Enabled: in.Enabled}
 			if userFor != nil {
 				draft.CreatedBy = userFor(req)
 			}
