@@ -136,6 +136,7 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | Projects | [docs/PROJECTS.md](docs/PROJECTS.md) |
 | MCP connectors | [docs/MCP.md](docs/MCP.md) |
 | What lives where in the state bucket | [docs/STATE.md](docs/STATE.md) |
+| Integrations whose results are never stored | [docs/SENSITIVE.md](docs/SENSITIVE.md) |
 
 ## Contributing
 

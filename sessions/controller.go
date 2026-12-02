@@ -475,6 +475,26 @@ func (c *Controller) BeginWrite(ctx context.Context, s *Session, integration str
 	return ok
 }
 
+// BeginSensitive records that the session is about to read from a sensitive integration, before it does; false means the read must not happen.
+func (c *Controller) BeginSensitive(ctx context.Context, s *Session, integration string) bool {
+	if slices.Contains(s.Sensitive, integration) {
+		return true
+	}
+	_, err := c.update(ctx, s.ID, func(cur *Session) bool {
+		if slices.Contains(cur.Sensitive, integration) {
+			return false
+		}
+		cur.Sensitive = append(cur.Sensitive, integration)
+		slices.Sort(cur.Sensitive)
+		return true
+	})
+	if err != nil {
+		c.logf("note sensitive read on %s: %v", s.ID, err)
+		return false
+	}
+	return true
+}
+
 // Held returns the sessions created at or after since that hold or held key, the one still holding it first.
 func (c *Controller) Held(ctx context.Context, key string, since time.Time) ([]*Session, error) {
 	var out []*Session
@@ -692,7 +712,16 @@ func (c *Controller) Record(ctx context.Context, id string, events []Event) erro
 			return fmt.Errorf("sessions: events of %s are not consecutive", id)
 		}
 	}
-	body, err := json.Marshal(events)
+	// Read afresh: a sensitive read noted by a call on another replica must apply before an event carrying its result is stored.
+	cur, err := c.load(ctx, id)
+	if err != nil {
+		return err
+	}
+	stored := events
+	if cur.Withholds() {
+		stored = Withhold(events)
+	}
+	body, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}

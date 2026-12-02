@@ -73,6 +73,13 @@ export class Transcript {
     return added;
   }
 
+  withheld(turn) {
+    if (turn.withheld) return;
+    turn.withheld = true;
+    turn.body.appendChild(elem('div', 'tr-note', 'Not stored: this session read data from a sensitive integration, so its text is kept out of the transcript.'));
+    turn.lastTextEl = null;
+  }
+
   one(e) {
     const key = e.turn || '';
     const turn = this.turn(key, e.at);
@@ -84,6 +91,7 @@ export class Transcript {
         turn.state.innerHTML = '<span class="status-pill info live">working</span>';
         break;
       case 'text': {
+        if (e.withheld) { this.withheld(turn); break; }
         const el = elem('div', 'tr-text rich');
         el.innerHTML = renderMarkdownDoc(e.text || '');
         turn.body.appendChild(el);
@@ -116,10 +124,12 @@ export class Transcript {
         break;
       }
       case 'note':
+        if (e.withheld) { this.withheld(turn); break; }
         turn.body.appendChild(elem('div', 'tr-note', e.text || ''));
         turn.lastTextEl = null;
         break;
       case 'turn.ended': {
+        if (e.withheld) this.withheld(turn);
         if (this.open === key) this.open = null;
         turn.section.classList.remove('running');
         const [cls, label] = OUTCOMES[e.outcome] || ['paused', e.outcome || 'ended'];

@@ -84,6 +84,7 @@ See [STATE.md](STATE.md).
 | `EMBEDDING_DIMENSIONS` | Vector size; must equal the index dimension. | per model | `state.vectors.dimensions` |
 | `BEDROCK_REGION` | Region of the embedding model. | empty | `env.BEDROCK_REGION` |
 | `AWS_BEARER_TOKEN_BEDROCK` | Bedrock API key for the embedding calls, instead of SigV4 credentials. | empty | `secretValues.bedrock-api-key` |
+| `SENSITIVE_INTEGRATIONS` | Comma-separated access-policy ids of the integrations whose results are kept in memory only. See [SENSITIVE.md](SENSITIVE.md). | none | `state.sensitiveIntegrations` |
 
 ## Workflows, dashboards and projects
 

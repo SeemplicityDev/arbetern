@@ -217,6 +217,7 @@ function factsHtml(s) {
     ['Model use', `${fmtInt(u.requests)} calls · ${tok(u.input)} in · ${tok(u.output)} out${u.cache_read ? ` · ${tok(u.cache_read)} cached` : ''}`],
     ['May reach', `<div class="tool-chips">${grantHtml(s.ceiling)}</div>`],
     ['Has used', `<div class="tool-chips">${grantHtml(s.used)}</div>`],
+    (s.sensitive || []).length ? ['Read sensitive', `<div class="tool-chips">${s.sensitive.map(i => `<code class="tool-chip">${escapeHtml(i)}</code>`).join('')}</div><small>Its text from then on is not stored.</small>`] : null,
   ].filter(Boolean);
   return `<dl class="facts">${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }

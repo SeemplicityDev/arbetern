@@ -325,6 +325,12 @@ func (e *Entry) rememberTurn(ctx context.Context, s *sessions.Session, ev sessio
 		return
 	}
 	if sp := s.Turn.Speaker; sp.Kind == access.Person && strings.TrimSpace(ev.Text) != "" {
-		e.o.Memory.Remember(ctx, sp.ID, s.Channel, s.Turn.Original, ev.Text)
+		answer := ev.Text
+		if s.Withholds() {
+			answer = withheldAnswer
+		}
+		e.o.Memory.Remember(ctx, sp.ID, s.Channel, s.Turn.Original, answer)
 	}
 }
+
+const withheldAnswer = "(Not kept: this answer used data from a sensitive integration.)"

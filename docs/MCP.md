@@ -21,6 +21,7 @@ Open **Connectors** in the console (or `POST /api/mcp`) and provide:
 | `headers` | Sent on every request, e.g. `Authorization: Bearer …` |
 | `oauth` | Optional OAuth 2.0 client credentials instead of an `Authorization` header: `token_url`, `client_id`, `client_secret`, `scope` |
 | `enabled` | Disabled connectors keep their configuration but offer no tools |
+| `sensitive` | Keeps the connector's results out of the state bucket and offers its tools in Slack threads only; see [SENSITIVE.md](SENSITIVE.md) |
 
 Header values may reference environment variables as `${NAME}`. The value is
 resolved when a request is made, so the token can live in the Helm Secret

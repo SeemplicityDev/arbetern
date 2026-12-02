@@ -35,6 +35,7 @@ const (
 	movedOnText       = "The session moved on while this call waited, so it was not made."
 	notRecordedText   = "The session is ending, or this change could not be recorded before it ran, so it was not made."
 	notConfirmedText  = "The person did not confirm this call, so it was not made. Do not repeat it unless they ask again."
+	notMarkedText     = "This integration's data is marked sensitive, and that this session reads it could not be recorded, so the call was not made. Call it again."
 )
 
 func (g *gateway) handleMCP(w http.ResponseWriter, req *http.Request) {
@@ -89,6 +90,9 @@ func (g *gateway) toolset(s *sessions.Session) toolset {
 	}
 	for _, spec := range g.o.Toolbox.Tools() {
 		if spec.Name == "" || taken[spec.Name] || !slices.Contains(s.Harness.Tools, spec.Name) || !s.Ceiling.Allows(spec.Integration, action(spec)) {
+			continue
+		}
+		if spec.Sensitive && !s.Kind.MayReadSensitive() {
 			continue
 		}
 		taken[spec.Name] = true
@@ -363,10 +367,19 @@ func (g *gateway) callIntegration(ctx context.Context, s *sessions.Session, spec
 			return notRecordedText, true
 		}
 	}
+	if spec.Sensitive {
+		// Recorded before the read, so every event that can carry its result is stored without text.
+		sctx, done := detached(ctx, requestTimeout)
+		ok := g.c.BeginSensitive(sctx, s, spec.Integration)
+		done()
+		if !ok {
+			return notMarkedText, true
+		}
+	}
 	tctx, cancel := detached(ctx, min(timeout, maxToolTimeout))
 	defer cancel()
 	start := time.Now()
-	out, failed := g.o.Toolbox.Call(tctx, sessions.ToolCall{Session: s, Speaker: speaker, Name: spec.Name, Args: args, State: g.c.State(s.ID)})
+	out, failed := g.o.Toolbox.Call(tctx, sessions.ToolCall{Session: s, Speaker: speaker, Name: spec.Name, Args: args, State: g.c.State(s.ID), Sensitive: spec.Sensitive})
 	entry.Kind, entry.Allowed, entry.TookMS = access.AuditTool, true, time.Since(start).Milliseconds()
 	if failed {
 		entry.Detail = "failed"

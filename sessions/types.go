@@ -23,6 +23,9 @@ const (
 	KindProject   Kind = "project"
 )
 
+// MayReadSensitive reports whether sessions of k may call sensitive integrations: only a thread relays its answers from memory, every other kind reads them back from the store.
+func (k Kind) MayReadSensitive() bool { return k == KindThread }
+
 // State is where a session is in its life.
 type State string
 
@@ -243,6 +246,19 @@ type Event struct {
 	Failed  bool      `json:"failed,omitempty"`
 	Outcome string    `json:"outcome,omitempty"`
 	Steps   int       `json:"steps,omitempty"`
+	// Withheld marks an event stored without its text because its session had read sensitive data.
+	Withheld bool `json:"withheld,omitempty"`
+}
+
+// Withhold returns copies of events without their text; a turn keeps the prompt it started with, which is the person's own.
+func Withhold(events []Event) []Event {
+	out := slices.Clone(events)
+	for i := range out {
+		if out[i].Type != EventTurnStarted && out[i].Text != "" {
+			out[i].Text, out[i].Withheld = "", true
+		}
+	}
+	return out
 }
 
 type relayClaim struct {
@@ -253,13 +269,15 @@ type relayClaim struct {
 
 // Session is the stored record of one session.
 type Session struct {
-	ID          string            `json:"id"`
-	Kind        Kind              `json:"kind"`
-	Key         string            `json:"key,omitempty"`
-	Source      origin.Source     `json:"source"`
-	Opener      access.Principal  `json:"opener"`
-	Ceiling     access.Grant      `json:"ceiling"`
-	Used        access.Grant      `json:"used"`
+	ID      string           `json:"id"`
+	Kind    Kind             `json:"kind"`
+	Key     string           `json:"key,omitempty"`
+	Source  origin.Source    `json:"source"`
+	Opener  access.Principal `json:"opener"`
+	Ceiling access.Grant     `json:"ceiling"`
+	Used    access.Grant     `json:"used"`
+	// Sensitive lists the sensitive integrations the session has read from; it only grows.
+	Sensitive   []string          `json:"sensitive,omitempty"`
 	Channel     string            `json:"channel,omitempty"`
 	ThreadTS    string            `json:"thread_ts,omitempty"`
 	Title       string            `json:"title,omitempty"`
@@ -293,6 +311,9 @@ type Session struct {
 	Turns       int               `json:"turns"`
 	Usage       Usage             `json:"usage"`
 }
+
+// Withholds reports whether the session has read sensitive data, so its events are stored without their text.
+func (s *Session) Withholds() bool { return len(s.Sensitive) > 0 }
 
 // Interrupted reports whether the session ended for a reason outside the work itself.
 func (s *Session) Interrupted() bool {

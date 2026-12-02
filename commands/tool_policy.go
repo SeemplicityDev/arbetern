@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/dashboards"
+	"github.com/justmike1/arbetern/mcp"
 )
 
 // IntegrationPlatform is the integration id of the tools that act on arbetern itself.
@@ -232,9 +233,9 @@ func PolicyFor(name string) (ToolPolicy, bool) {
 // ConnectorPolicy is the policy of an MCP connector's tool: a read when its server marks it read-only, otherwise a write a person confirms.
 func ConnectorPolicy(connectorID string, readOnly bool) ToolPolicy {
 	if readOnly {
-		return reads("mcp:" + connectorID)
+		return reads(mcp.IntegrationPrefix + connectorID)
 	}
-	return writes("mcp:" + connectorID).confirmed()
+	return writes(mcp.IntegrationPrefix + connectorID).confirmed()
 }
 
 // Requirement is one integration a call reaches, because of its arguments, beyond the one its policy names.

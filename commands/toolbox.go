@@ -38,6 +38,8 @@ type CallContext struct {
 	State     StateStore
 	// Branches answers which branches the session's conversation created; without it only those this session created count.
 	Branches BranchOwnership
+	// Sensitive keeps the results the call caches for later calls in this process, out of State.
+	Sensitive bool
 }
 
 // StateStore keeps the values later calls of the same session need; with a nil store they last for one call.
@@ -212,7 +214,7 @@ func (t *Toolbox) run(ctx context.Context, h *GeneralHandler, cc CallContext, na
 	}
 	// State is written with a context that outlives the deadline, so a write that lands late is still remembered.
 	keep := context.WithoutCancel(ctx)
-	h.state = &sessionState{ctx: keep, store: cc.State}
+	h.state = &sessionState{ctx: keep, store: cc.State, content: t.content(cc)}
 	if !branchTools[name] {
 		return h.executeTool(ctx, cc.Channel, cc.caller(), name, args)
 	}
@@ -228,6 +230,13 @@ func (t *Toolbox) run(ctx context.Context, h *GeneralHandler, cc CallContext, na
 	result = h.executeTool(ctx, cc.Channel, cc.caller(), name, args)
 	saveBranches(keep, cc.State, before, h.branchMgr)
 	return result
+}
+
+func (t *Toolbox) content(cc CallContext) StateStore {
+	if cc.Sensitive {
+		return t.r.volatile.scope(cc.SessionID)
+	}
+	return cc.State
 }
 
 func bindSlackTurn(cc CallContext, name, args string) (string, string) {
@@ -305,6 +314,8 @@ func (h *GeneralHandler) notePosted(sig, ts string) {
 type sessionState struct {
 	ctx   context.Context
 	store StateStore
+	// content holds cached results, apart from store's bookkeeping, so a sensitive call's results can stay in memory.
+	content StateStore
 }
 
 type storedAggregate struct {
@@ -323,7 +334,7 @@ type storedBranches struct {
 }
 
 func (s *sessionState) aggregate(id string) (cachedAggregate, bool) {
-	raw, ok := s.store.Get(s.ctx, stateKeyAggregate+id)
+	raw, ok := s.content.Get(s.ctx, stateKeyAggregate+id)
 	if !ok {
 		return cachedAggregate{}, false
 	}
@@ -345,7 +356,7 @@ func (s *sessionState) saveAggregate(a cachedAggregate) string {
 		log.Printf("[toolbox] aggregate %s could not be stored: %v", id, err)
 		return id
 	}
-	s.store.Put(s.ctx, stateKeyAggregate+id, raw)
+	s.content.Put(s.ctx, stateKeyAggregate+id, raw)
 	return id
 }
 

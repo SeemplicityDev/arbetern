@@ -17,6 +17,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/kube"
+	"github.com/justmike1/arbetern/internal/sensitive"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/planner"
@@ -59,6 +60,8 @@ type runtimeDeps struct {
 	usage   func(billing.Event)
 	turns   func(metrics.Turn)
 	calls   func(metrics.Call)
+	// sensitive marks the integrations whose results sessions keep in memory only.
+	sensitive sensitive.Classifier
 }
 
 func newRunner(cfg *config.Config) (sessions.Runner, *supervisor.LocalRunner, error) {
@@ -120,7 +123,7 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		MaxOpen: cfg.SessionsMaxOpen, MaxPerPerson: cfg.SessionsMaxPerPerson, MaxSteps: cfg.SessionsMaxSteps,
 	})
 	opts := gateway.Options{
-		Controller: rt.ctrl, Toolbox: sessionTools{box: box, ctrl: rt.ctrl}, Access: rt.access, Audit: rt.audit, Usage: d.usage, Turns: d.turns, Calls: d.calls,
+		Controller: rt.ctrl, Toolbox: sessionTools{box: box, ctrl: rt.ctrl, sensitive: d.sensitive}, Access: rt.access, Audit: rt.audit, Usage: d.usage, Turns: d.turns, Calls: d.calls,
 		APIKey: d.cfg.AnthropicAPIKey, ModelURL: cfg.AnthropicBaseURL, MaxSessionTokens: cfg.SessionsMaxTokens, Instructions: gatewayInstructions,
 	}
 	if d.github != nil {

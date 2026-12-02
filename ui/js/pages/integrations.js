@@ -1,6 +1,6 @@
 import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, errorHtml } from '../dom.js';
-import { mayRead, mayWrite, policyIdOf } from '../state.js';
+import { mayRead, mayWrite, policyIdOf, SENSITIVE_HINT } from '../state.js';
 import { logoSvg } from '../lib/logos.js';
 
 const view = { list: [], open: null, tab: 'permissions' };
@@ -77,6 +77,7 @@ function paint() {
         <div class="integration-name">${escapeHtml(ig.name)}</div>
         ${statusHtml(ig)}
         <span class="access-badge ${cls}">${label}</span>
+        ${ig.sensitive ? `<span class="status-pill info" title="${escapeHtml(SENSITIVE_HINT)}">sensitive</span>` : ''}
       </button>`;
   }).join('');
   const ig = list.find(i => i.id === view.open);

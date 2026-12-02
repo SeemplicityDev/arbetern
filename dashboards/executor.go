@@ -11,6 +11,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/datadog"
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/salesforce"
+	"github.com/justmike1/arbetern/internal/sensitive"
 )
 
 // Clients bundles the integration clients used to execute dashboard data sources.
@@ -75,6 +76,34 @@ type clientExecutor struct{ Clients }
 
 // NewExecutor returns an Executor that dispatches sources to the supplied integration clients.
 func NewExecutor(c Clients) Executor { return &clientExecutor{Clients: c} }
+
+var sourceIntegrations = map[string]string{
+	"jira_search":               "atlassian",
+	"confluence_search":         "atlassian",
+	"salesforce_query":          "salesforce",
+	"chorus_list_conversations": "chorus",
+	"datadog_search_logs":       "datadog",
+	"datadog_list_monitors":     "datadog",
+	"datadog_query_metrics":     "datadog",
+	"github_list_prs":           "github",
+}
+
+// Guard returns an Executor that refuses the sources of sensitive integrations, since a dashboard stores what it fetches.
+func Guard(next Executor, c sensitive.Classifier) Executor {
+	return guardedExecutor{next: next, sensitive: c}
+}
+
+type guardedExecutor struct {
+	next      Executor
+	sensitive sensitive.Classifier
+}
+
+func (g guardedExecutor) Execute(ctx context.Context, src DataSource) (any, error) {
+	if in := sourceIntegrations[src.Type]; in != "" && g.sensitive.Sensitive(in) {
+		return nil, fmt.Errorf("%s is marked sensitive, so its data is never stored and a dashboard cannot show it", in)
+	}
+	return g.next.Execute(ctx, src)
+}
 
 // Execute dispatches a DataSource to the matching integration client.
 // All source types are read-only. Unknown types return an error — they are

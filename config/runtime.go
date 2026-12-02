@@ -60,6 +60,9 @@ type Runtime struct {
 
 	// AccessAdmins are the subjects who may edit the access policy; the policy document cannot appoint them.
 	AccessAdmins []string
+
+	// SensitiveIntegrations are the integrations whose results are kept in memory only and never stored.
+	SensitiveIntegrations []string
 }
 
 func envDuration(name string, fallback time.Duration) (time.Duration, error) {
@@ -113,6 +116,7 @@ func loadRuntime() (Runtime, error) {
 		AnthropicBaseURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL")), "/"),
 		SlackAPIURL:           strings.TrimSpace(os.Getenv("SLACK_API_URL")),
 		AccessAdmins:          splitList(os.Getenv("ACCESS_ADMINS")),
+		SensitiveIntegrations: splitList(os.Getenv("SENSITIVE_INTEGRATIONS")),
 	}
 	if r.SessionsRunner == "" {
 		r.SessionsRunner = RunnerKubernetes

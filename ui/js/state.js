@@ -30,6 +30,9 @@ export function mayWrite(integration) {
   return (a.write || []).includes(integration);
 }
 
+/** What marking an integration or connector sensitive does; docs/SENSITIVE.md has the whole of it. */
+export const SENSITIVE_HINT = 'Sensitive: its results are kept in memory only and never stored. A session that reads them stores no transcript text, per-person memory keeps only the question, and only Slack threads are offered its tools.';
+
 export const ROLE_LABELS = {
   access_admin: ['Access admin', 'Edits the access policy and reads the audit log.'],
   project_admin: ['Project admin', 'Creates, edits and runs projects.'],

@@ -90,6 +90,8 @@ state:
   #   indexArn: arn:aws:s3vectors:us-east-1:123456789012:bucket/acme-arbetern-vectors/index/memory
   #   embeddingModel: amazon.titan-embed-text-v2:0
   #   dimensions: "1024"
+  # Optional: integrations whose results never reach the bucket. See docs/SENSITIVE.md.
+  # sensitiveIntegrations: [postgres, clickhouse, databricks]
 
 # Optional: workflows and dashboards from a git repository. See docs/GITOPS.md.
 workflows:

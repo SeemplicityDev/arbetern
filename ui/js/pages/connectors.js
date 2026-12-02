@@ -1,6 +1,6 @@
 import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, errorHtml, timeAgo, plural } from '../dom.js';
-import { hasRole, mayRead, mayWrite } from '../state.js';
+import { hasRole, mayRead, mayWrite, SENSITIVE_HINT } from '../state.js';
 import { openForm, formField, formValue, checkRow, kvRowHtml, kvValues, uiAlert, uiConfirm, uiError } from '../lib/dialog.js';
 
 const view = { list: [], ctx: null };
@@ -41,7 +41,7 @@ function connectorCard(c) {
   return `<article class="card${c.enabled ? '' : ' off'}">
       <div class="card-head">
         <div><div class="card-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</div><div class="card-sub" title="${escapeHtml(c.url)}">${escapeHtml(host(c.url) + server)}</div></div>
-        <div class="card-scope"><span class="status-pill ${c.enabled ? 'ok' : 'paused'}">${c.enabled ? 'enabled' : 'disabled'}</span><span class="status-pill ${cls}" title="${escapeHtml(c.last_error || '')}">${escapeHtml(label)}</span></div>
+        <div class="card-scope"><span class="status-pill ${c.enabled ? 'ok' : 'paused'}">${c.enabled ? 'enabled' : 'disabled'}</span>${c.sensitive ? `<span class="status-pill info" title="${escapeHtml(SENSITIVE_HINT)}">sensitive</span>` : ''}<span class="status-pill ${cls}" title="${escapeHtml(c.last_error || '')}">${escapeHtml(label)}</span></div>
       </div>
       ${c.description ? `<div class="card-desc">${escapeHtml(c.description)}</div>` : ''}
       ${c.last_error ? `<div class="card-note">${escapeHtml(c.last_error)}</div>` : ''}
@@ -124,6 +124,8 @@ function connectorForm(c) {
         + oauthInput('f-scope', oauth.scope, 'Scope, if the server needs one'),
         'Optional, instead of an Authorization header. arbetern exchanges the client ID and secret at the token URL for an access token, sends it with every request and renews it before it expires. Leave the token URL empty to use headers only.')
       + checkRow('f-enabled', !c || c.enabled, 'Enabled')
+      + checkRow('f-sensitive', !!(c && c.sensitive), 'Sensitive')
+      + `<div class="form-hint">${escapeHtml(SENSITIVE_HINT)}</div>`
       + `<div class="form-hint">Who may use the connector is not set here: grant <code>mcp:${escapeHtml(c ? c.id : '<id>')}</code> in the access policy.</div>`,
     onSave: async () => {
       const body = {
@@ -133,6 +135,7 @@ function connectorForm(c) {
         headers: kvValues('f-headers'),
         oauth: oauthValue(c),
         enabled: byId('f-enabled').checked,
+        sensitive: byId('f-sensitive').checked,
       };
       const saved = isNew ? await api.post('/api/mcp', body) : await api.patch('/api/mcp/' + encodeURIComponent(c.id), body);
       await load(view.ctx);

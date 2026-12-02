@@ -47,6 +47,7 @@ import (
 	"github.com/justmike1/arbetern/internal/journal"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
+	"github.com/justmike1/arbetern/internal/sensitive"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -114,7 +115,8 @@ type integrationTool struct {
 // its tool names joined to the descriptions sessions are offered.
 type integrationView struct {
 	integration
-	Tools []integrationTool `json:"tools,omitempty"`
+	Tools     []integrationTool `json:"tools,omitempty"`
+	Sensitive bool              `json:"sensitive,omitempty"`
 }
 
 var (
@@ -123,18 +125,40 @@ var (
 
 	toolDescriptionsMu sync.RWMutex
 	toolDescriptions   map[string]string
+	sensitiveTools     map[string]bool
 )
 
-func setToolDescriptions(box *commands.Toolbox) {
+func setToolDescriptions(box *commands.Toolbox, c sensitive.Classifier) {
 	m := make(map[string]string)
+	marked := make(map[string]bool)
 	for _, t := range box.Catalog() {
 		if t.Description != "" {
 			m[t.Name] = t.Description
 		}
+		if c.Sensitive(t.Policy.Integration) {
+			marked[t.Name] = true
+		}
 	}
 	toolDescriptionsMu.Lock()
-	toolDescriptions = m
+	toolDescriptions, sensitiveTools = m, marked
 	toolDescriptionsMu.Unlock()
+}
+
+func logSensitive(set sensitive.Set, box *commands.Toolbox) {
+	ids := set.IDs()
+	if len(ids) == 0 {
+		return
+	}
+	configured := map[string]bool{}
+	for _, t := range box.Catalog() {
+		configured[t.Policy.Integration] = true
+	}
+	for _, id := range ids {
+		if !configured[id] && !strings.HasPrefix(id, mcp.IntegrationPrefix) {
+			log.Printf("WARNING: SENSITIVE_INTEGRATIONS names %q, which matches no configured integration", id)
+		}
+	}
+	log.Printf("Sensitive integrations, whose results are kept in memory only: %s", strings.Join(ids, ", "))
 }
 
 func describeIntegrations(list []integration) []integrationView {
@@ -145,6 +169,7 @@ func describeIntegrations(list []integration) []integrationView {
 		v := integrationView{integration: ig}
 		for _, name := range ig.Tools {
 			v.Tools = append(v.Tools, integrationTool{Name: name, Description: toolDescriptions[name]})
+			v.Sensitive = v.Sensitive || sensitiveTools[name]
 		}
 		out = append(out, v)
 	}
@@ -1582,13 +1607,14 @@ func main() {
 	log.Printf("User-context store: %suser-context/ (TTL=%s, semantic=%t)", backend, commands.UserContextTTL, userContextStore.Semantic())
 
 	// Boot only loads state: sync tickers and workflow schedules start once this replica holds the scheduling lease.
-	dashExec := dashboards.NewExecutor(dashboards.Clients{
+	sensitiveSet := sensitive.NewSet(cfg.Runtime.SensitiveIntegrations)
+	dashExec := dashboards.Guard(dashboards.NewExecutor(dashboards.Clients{
 		Jira:    jiraClient,
 		SF:      sfClient,
 		Chorus:  chorusClient,
 		Datadog: datadogClients,
 		GitHub:  ghClient,
-	})
+	}), sensitiveSet)
 	dashRegistry := dashboards.New(backend, dashExec)
 	if err := dashRegistry.LoadAll(bootCtx); err != nil {
 		log.Fatalf("failed to load dashboards: %v", err)
@@ -1649,11 +1675,13 @@ func main() {
 	tools.SetMCP(mcpRegistry)
 	tools.SetCatalog(catalogIndex)
 	tools.SetPerf(perfStore)
-	setToolDescriptions(tools.Toolbox())
+	setToolDescriptions(tools.Toolbox(), sensitiveSet)
+	logSensitive(sensitiveSet, tools.Toolbox())
 
 	rt, err := newRuntime(bootCtx, runtimeDeps{
 		cfg: cfg, backend: backend, slack: slackClient, github: ghClient, tools: tools, skills: skillRegistry,
 		memory: personMemory{store: userContextStore}, usage: billingStore.Record, turns: perfStore.RecordTurn, calls: perfStore.RecordCall,
+		sensitive: sensitive.Union{sensitiveSet, mcpRegistry},
 	})
 	if err != nil {
 		log.Fatalf("runtime: %v", err)

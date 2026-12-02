@@ -46,6 +46,9 @@ var (
 	ErrChanged   = errors.New("the connector's URL changed while it was being tested; test it again")
 )
 
+// IntegrationPrefix starts the access-policy integration id of a connector: mcp:<connector id>.
+const IntegrationPrefix = "mcp:"
+
 // ToolInfo is a tool advertised by an MCP server; ReadOnly is the server's own readOnlyHint.
 type ToolInfo struct {
 	Name        string          `json:"name"`
@@ -56,23 +59,25 @@ type ToolInfo struct {
 
 // Connector is one registered MCP server.
 type Connector struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	Description     string            `json:"description,omitempty"`
-	Transport       string            `json:"transport"`
-	URL             string            `json:"url"`
-	Headers         map[string]string `json:"headers,omitempty"`
-	OAuth           *OAuth            `json:"oauth,omitempty"`
-	Enabled         bool              `json:"enabled"`
-	Tools           []ToolInfo        `json:"tools,omitempty"`
-	ServerName      string            `json:"server_name,omitempty"`
-	ServerVersion   string            `json:"server_version,omitempty"`
-	ProtocolVersion string            `json:"protocol_version,omitempty"`
-	LastCheck       string            `json:"last_check,omitempty"`
-	LastError       string            `json:"last_error,omitempty"`
-	CreatedBy       string            `json:"created_by,omitempty"`
-	CreatedAt       string            `json:"created_at"`
-	UpdatedAt       string            `json:"updated_at,omitempty"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	Transport   string            `json:"transport"`
+	URL         string            `json:"url"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	OAuth       *OAuth            `json:"oauth,omitempty"`
+	Enabled     bool              `json:"enabled"`
+	// Sensitive keeps the connector's results in memory only; see docs/SENSITIVE.md.
+	Sensitive       bool       `json:"sensitive,omitempty"`
+	Tools           []ToolInfo `json:"tools,omitempty"`
+	ServerName      string     `json:"server_name,omitempty"`
+	ServerVersion   string     `json:"server_version,omitempty"`
+	ProtocolVersion string     `json:"protocol_version,omitempty"`
+	LastCheck       string     `json:"last_check,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+	CreatedBy       string     `json:"created_by,omitempty"`
+	CreatedAt       string     `json:"created_at"`
+	UpdatedAt       string     `json:"updated_at,omitempty"`
 	// ClearedHeaders names the stored headers an update dropped because the URL moved to another server; only that update's result carries it.
 	ClearedHeaders []string `json:"cleared_headers,omitempty"`
 }
@@ -85,6 +90,7 @@ type Patch struct {
 	Headers     *map[string]string `json:"headers"`
 	OAuth       *OAuth             `json:"oauth"`
 	Enabled     *bool              `json:"enabled"`
+	Sensitive   *bool              `json:"sensitive"`
 }
 
 // ConnectorTool is one connector tool as a session is offered it.
@@ -193,6 +199,16 @@ func (r *Registry) Get(id string) (*Connector, bool) {
 	return &p, true
 }
 
+// Sensitive reports whether integration is a connector marked sensitive.
+func (r *Registry) Sensitive(integration string) bool {
+	id, ok := strings.CutPrefix(integration, IntegrationPrefix)
+	if !ok {
+		return false
+	}
+	c, ok := r.docs.Get(docKey(id))
+	return ok && c.Sensitive
+}
+
 // Create validates and stores a new connector from the name, description, URL, headers and enabled flag of in.
 func (r *Registry) Create(ctx context.Context, in Connector) (*Connector, error) {
 	c := Connector{
@@ -203,6 +219,7 @@ func (r *Registry) Create(ctx context.Context, in Connector) (*Connector, error)
 		Headers:     cleanHeaders(in.Headers, nil),
 		OAuth:       cleanOAuth(in.OAuth, nil),
 		Enabled:     in.Enabled,
+		Sensitive:   in.Sensitive,
 		CreatedBy:   strings.TrimSpace(in.CreatedBy),
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
@@ -265,6 +282,9 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Connector, 
 		}
 		if p.Enabled != nil {
 			c.Enabled = *p.Enabled
+		}
+		if p.Sensitive != nil {
+			c.Sensitive = *p.Sensitive
 		}
 		if endpointChanged {
 			c.Tools = nil
@@ -586,12 +606,13 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 				Headers     map[string]string `json:"headers"`
 				OAuth       *OAuth            `json:"oauth"`
 				Enabled     bool              `json:"enabled"`
+				Sensitive   bool              `json:"sensitive"`
 			}
 			if err := decodeBody(req, &in); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			draft := Connector{Name: in.Name, Description: in.Description, URL: in.URL, Headers: in.Headers, OAuth: in.OAuth, Enabled: in.Enabled}
+			draft := Connector{Name: in.Name, Description: in.Description, URL: in.URL, Headers: in.Headers, OAuth: in.OAuth, Enabled: in.Enabled, Sensitive: in.Sensitive}
 			if userFor != nil {
 				draft.CreatedBy = userFor(req)
 			}

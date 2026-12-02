@@ -464,6 +464,10 @@ spec:
             - name: ACCESS_ADMINS
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- with .Values.state.sensitiveIntegrations }}
+            - name: SENSITIVE_INTEGRATIONS
+              value: {{ join "," . | quote }}
+            {{- end }}
             - name: SESSIONS_RUNNER
               value: kubernetes
             - name: SESSIONS_NAMESPACE

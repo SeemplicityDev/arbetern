@@ -255,6 +255,7 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 	e.Tool = clean(e.Tool, maxEventField)
 	e.CallID = clean(e.CallID, maxEventField)
 	e.Steps = max(e.Steps, 0)
+	e.Withheld = false
 	if !outcomes[e.Outcome] {
 		e.Outcome = ""
 		if e.Type == sessions.EventTurnEnded {

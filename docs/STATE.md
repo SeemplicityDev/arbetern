@@ -57,7 +57,9 @@ want them to expire.
 
 ## What is sensitive in the bucket
 
-- `sessions/<id>/events/` holds what people asked and what the tools returned.
+- `sessions/<id>/events/` holds what people asked, the model's text and answers,
+  and the error text of failed tool calls. Tool results themselves are not
+  stored there.
 - `audit/` holds every tool call's arguments, cut at 2,000 characters with
   credentials redacted. Arguments that carry content rather than control data
   (sheet rows and ranges, Drive file names, knowledge-base search terms) are
@@ -68,7 +70,9 @@ want them to expire.
   person.
 
 Read access to the bucket is read access to all of that. Keep the bucket
-private to the server's IAM role and encrypt it.
+private to the server's IAM role and encrypt it. The results of
+[sensitive integrations](SENSITIVE.md), and the text of every session that read
+them, are not in it.
 
 ## Browsing the state
 

@@ -57,11 +57,12 @@ type Router struct {
 	catalog         *catalog.Index
 	appURL          string
 	perf            PerfRecorder
+	volatile        *volatileStore
 }
 
 // NewRouter returns a router over the given clients; appURL is the console's address, used in links.
 func NewRouter(c Clients, appURL string) *Router {
-	return &Router{c: c, pypiClient: pypi.NewClient(), contextProvider: NewContextProvider(c.Slack, defaultContextCacheTTL), appURL: appURL}
+	return &Router{c: c, pypiClient: pypi.NewClient(), contextProvider: NewContextProvider(c.Slack, defaultContextCacheTTL), appURL: appURL, volatile: newVolatileStore()}
 }
 
 // SetRegistries lets the dashboard and workflow tools manage those registries.

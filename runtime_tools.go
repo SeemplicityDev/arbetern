@@ -11,13 +11,15 @@ import (
 	"github.com/justmike1/arbetern/harness"
 	"github.com/justmike1/arbetern/instructions"
 	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/sensitive"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
 )
 
 type sessionTools struct {
-	box  *commands.Toolbox
-	ctrl *sessions.Controller
+	box       *commands.Toolbox
+	ctrl      *sessions.Controller
+	sensitive sensitive.Classifier
 }
 
 func (t sessionTools) Tools() []sessions.ToolSpec {
@@ -27,6 +29,7 @@ func (t sessionTools) Tools() []sessions.ToolSpec {
 		out = append(out, sessions.ToolSpec{
 			Name: info.Name, Description: info.Description, Schema: info.Schema,
 			Integration: info.Policy.Integration, Write: info.Policy.Write, Confirm: info.Policy.Confirm, Timeout: info.Policy.Timeout,
+			Sensitive: t.sensitive != nil && t.sensitive.Sensitive(info.Policy.Integration),
 		})
 	}
 	return out
@@ -37,7 +40,7 @@ func callContext(call sessions.ToolCall) commands.CallContext {
 	cc := commands.CallContext{
 		SessionID: s.ID, Channel: s.Channel, ThreadTS: s.ThreadTS, Source: s.Source, Label: "session:" + s.ID, State: call.State,
 		WorkflowID: firstOf(s.Ref, "workflow", "project"), WorkflowName: firstOf(s.Ref, "workflow_name", "project_name"),
-		TaskID: s.Ref["task"],
+		TaskID: s.Ref["task"], Sensitive: call.Sensitive,
 	}
 	if s.Kind == sessions.KindWorkflow || s.Kind == sessions.KindDashboard {
 		cc.ItemLabel = s.Ref["label"]

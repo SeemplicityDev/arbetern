@@ -17,6 +17,8 @@ type ToolSpec struct {
 	Write       bool
 	Confirm     bool
 	Timeout     time.Duration
+	// Sensitive tools return data that is kept in memory only and never stored.
+	Sensitive bool
 }
 
 // ToolCall is one call a session makes on behalf of its speaker.
@@ -26,6 +28,8 @@ type ToolCall struct {
 	Name    string
 	Args    json.RawMessage
 	State   StateStore
+	// Sensitive keeps what the call caches for later calls out of State, in memory.
+	Sensitive bool
 }
 
 // Toolbox is the integration tool catalogue behind the gateway.
