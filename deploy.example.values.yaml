@@ -93,6 +93,16 @@ state:
   # Optional: integrations whose results never reach the bucket. See docs/SENSITIVE.md.
   # sensitiveIntegrations: [postgres, clickhouse, databricks]
 
+# Optional: what the PostgreSQL and ClickHouse tools may return. See docs/DATABASES.md.
+# databases:
+#   policy:
+#     lookup:
+#       rows_per_hour: 200
+#     config:
+#       tenant: [settings, rules]
+#       denied_columns:
+#         settings: [secret, token, credential]
+
 # Optional: workflows and dashboards from a git repository. See docs/GITOPS.md.
 workflows:
   gitops:
@@ -177,6 +187,9 @@ secretValues:
 
   # PostgreSQL (docs/POSTGRES.md)
   # postgres-dsns: "postgres://arbetern_ro:REPLACE@db.example.com:5432/app?sslmode=require,postgres://arbetern_ro:REPLACE@db.example.com:5432/billing?sslmode=require"
+
+  # Database lookups and configuration reads (docs/DATABASES.md): openssl rand -base64 48
+  # database-masking-key: "REPLACE"
 
   # Freshworks (docs/FRESHWORKS.md)
   # freshdesk-domain: "acme.freshdesk.com"

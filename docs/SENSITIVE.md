@@ -17,7 +17,10 @@ the answer.
 
   The server logs the list at startup and warns about an id that matches no
   configured integration. The **Integrations** page shows a `sensitive` badge
-  on the integration's card.
+  on the integration's card. A capability counts as its integration: marking
+  `postgres` covers `postgres-lookup` and `postgres-config`, and marking
+  `clickhouse` covers `clickhouse-lookup` and `clickhouse-diagnose` (see
+  [DATABASES.md](DATABASES.md#capabilities)).
 - **A connector**: tick **Sensitive** in its form on the **Connectors** page
   (`"sensitive": true` in `POST /api/mcp` or `PATCH /api/mcp/<id>`). It takes
   effect without a restart: at once on the replica that saved it, and within

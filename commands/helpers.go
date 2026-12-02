@@ -113,27 +113,6 @@ func (f *flexInt) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type sqlToolArgs struct {
-	SQL        string  `json:"sql"`
-	Connection string  `json:"connection"`
-	RowLimit   flexInt `json:"row_limit"`
-}
-
-func sqlToolParams(sqlDescription, rowLimitDescription string, connections []string) string {
-	properties := map[string]any{
-		"sql":       map[string]string{"type": "string", "description": sqlDescription},
-		"row_limit": map[string]string{"type": "integer", "description": rowLimitDescription},
-		"connection": map[string]any{"type": "string", "enum": connections,
-			"description": "Which configured connection to query. The result names the one it came from."},
-	}
-	required := []string{"sql"}
-	if len(connections) > 1 {
-		required = append(required, "connection")
-	}
-	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": properties, "required": required})
-	return string(schema)
-}
-
 // parseToolArgs unmarshals a JSON string into the target struct.
 // Returns a user-facing error string if parsing fails.
 func parseToolArgs[T any](argsJSON string) (T, string) {
@@ -206,13 +185,48 @@ const (
 	integrationGitHub      = "github"
 	integrationSlack       = "slack"
 	integrationAzure       = "azure"
+
+	integrationPostgresLookup     = "postgres-lookup"
+	integrationPostgresConfig     = "postgres-config"
+	integrationClickHouseLookup   = "clickhouse-lookup"
+	integrationClickHouseDiagnose = "clickhouse-diagnose"
 )
 
-// ToolsForIntegration returns the sorted names of the tools the console lists under an integration.
+type capability struct {
+	family string
+	label  string
+}
+
+// Capabilities are separately granted reads over an integration's client; each inherits its family's sensitive flag.
+var capabilities = map[string]capability{
+	integrationPostgresLookup:     {integrationPostgres, "PostgreSQL lookups by id"},
+	integrationPostgresConfig:     {integrationPostgres, "PostgreSQL configuration rows"},
+	integrationClickHouseLookup:   {integrationClickHouse, "ClickHouse lookups by id"},
+	integrationClickHouseDiagnose: {integrationClickHouse, "ClickHouse slow queries and estimates"},
+}
+
+// IntegrationFamily returns the integration a capability belongs to, or id itself.
+func IntegrationFamily(id string) string {
+	if c, ok := capabilities[id]; ok {
+		return c.family
+	}
+	return id
+}
+
+// CapabilityLabels names each capability integration for the console.
+func CapabilityLabels() map[string]string {
+	out := make(map[string]string, len(capabilities))
+	for id, c := range capabilities {
+		out[id] = c.label
+	}
+	return out
+}
+
+// ToolsForIntegration returns the sorted names of the tools the console lists under an integration and its capabilities.
 func ToolsForIntegration(integration string) []string {
 	var names []string
 	for tool, integ := range toolIntegration {
-		if integ == integration {
+		if integ == integration || IntegrationFamily(integ) == integration {
 			names = append(names, tool)
 		}
 	}

@@ -130,11 +130,18 @@ const (
 	ToolDatabricksQuery = "databricks_query"
 
 	// ClickHouse.
-	ToolClickHouseUsageCost = "clickhouse_usage_cost"
-	ToolClickHouseQuery     = "clickhouse_query"
+	ToolClickHouseUsageCost   = "clickhouse_usage_cost"
+	ToolClickHouseSchema      = "clickhouse_schema"
+	ToolClickHouseAggregate   = "clickhouse_aggregate"
+	ToolClickHouseLookup      = "clickhouse_lookup"
+	ToolClickHouseSlowQueries = "clickhouse_slow_queries"
+	ToolClickHouseEstimate    = "clickhouse_estimate"
 
-	// PostgreSQL (read-only).
-	ToolPostgresQuery = "postgres_query"
+	// PostgreSQL.
+	ToolPostgresSchema    = "postgres_schema"
+	ToolPostgresAggregate = "postgres_aggregate"
+	ToolPostgresLookup    = "postgres_lookup"
+	ToolPostgresConfig    = "postgres_config"
 
 	// Freshworks (Freshdesk / Freshchat / CRM).
 	ToolFreshdeskListTickets             = "freshdesk_list_tickets"
@@ -323,12 +330,19 @@ var toolIntegration = map[string]string{
 	// Databricks.
 	ToolDatabricksQuery: integrationDatabricks,
 
-	// ClickHouse: Cloud usage cost and SQL.
-	ToolClickHouseUsageCost: integrationClickHouse,
-	ToolClickHouseQuery:     integrationClickHouse,
+	// ClickHouse: Cloud usage cost, and each kind of SQL read under its own grant.
+	ToolClickHouseUsageCost:   integrationClickHouse,
+	ToolClickHouseSchema:      integrationClickHouse,
+	ToolClickHouseAggregate:   integrationClickHouse,
+	ToolClickHouseLookup:      integrationClickHouseLookup,
+	ToolClickHouseSlowQueries: integrationClickHouseDiagnose,
+	ToolClickHouseEstimate:    integrationClickHouseDiagnose,
 
-	// PostgreSQL (read-only).
-	ToolPostgresQuery: integrationPostgres,
+	// PostgreSQL: each kind of read under its own grant.
+	ToolPostgresSchema:    integrationPostgres,
+	ToolPostgresAggregate: integrationPostgres,
+	ToolPostgresLookup:    integrationPostgresLookup,
+	ToolPostgresConfig:    integrationPostgresConfig,
 
 	// Freshworks (Freshdesk / Freshchat / CRM).
 	ToolFreshdeskListTickets:             integrationFreshworks,

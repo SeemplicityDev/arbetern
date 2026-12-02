@@ -26,12 +26,12 @@ const (
 	applicationName = "arbetern"
 )
 
-// Set on every session over whatever the connection URL asks for.
+// Set on every session over the connection URL's own; the databases may be writers, hence ten seconds.
 var sessionParams = map[string]string{
 	"default_transaction_read_only":       "on",
-	"statement_timeout":                   "60s",
-	"lock_timeout":                        "10s",
-	"idle_in_transaction_session_timeout": "60s",
+	"statement_timeout":                   "10s",
+	"lock_timeout":                        "5s",
+	"idle_in_transaction_session_timeout": "30s",
 }
 
 // Client queries the configured databases, each through its own pool; it is safe for concurrent use.

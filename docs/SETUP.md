@@ -101,7 +101,7 @@ Each guide says how to obtain and set the credential. An integration without its
 | AWS Cost Explorer, Athena, S3 objects | `aws` | [AWS.md](AWS.md) |
 | Azure Cost Management | `azure` | [AZURE.md](AZURE.md) |
 | Chorus | `chorus` | [CHORUS.md](CHORUS.md) |
-| ClickHouse | `clickhouse` | [CLICKHOUSE.md](CLICKHOUSE.md) |
+| ClickHouse | `clickhouse`, `clickhouse-lookup`, `clickhouse-diagnose` | [CLICKHOUSE.md](CLICKHOUSE.md), [DATABASES.md](DATABASES.md) |
 | Databricks SQL | `databricks` | [DATABRICKS.md](DATABRICKS.md) |
 | Datadog | `datadog` | `DD_API_KEY_US` / `DD_APP_KEY_US`, `DD_API_KEY_EU` / `DD_APP_KEY_EU` |
 | Document360 | `document360` | [DOCUMENT360.md](DOCUMENT360.md) |
@@ -109,7 +109,7 @@ Each guide says how to obtain and set the credential. An integration without its
 | Freshdesk, Freshchat, Freshworks CRM | `freshworks` | [FRESHWORKS.md](FRESHWORKS.md) |
 | Google Drive and Sheets | `google` | [GOOGLE.md](GOOGLE.md) |
 | Grafana | `grafana` | [GRAFANA.md](GRAFANA.md) |
-| PostgreSQL | `postgres` | [POSTGRES.md](POSTGRES.md) |
+| PostgreSQL | `postgres`, `postgres-lookup`, `postgres-config` | [POSTGRES.md](POSTGRES.md), [DATABASES.md](DATABASES.md) |
 | Salesforce | `salesforce` | [SALESFORCE.md](SALESFORCE.md) |
 | NVD (CVE lookups) | `nvd` | `NVD_API_KEY`, optional |
 | PyPI release lookups | `pypi` | no credential |

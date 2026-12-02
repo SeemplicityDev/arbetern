@@ -162,10 +162,17 @@ var toolPolicies = map[string]ToolPolicy{
 
 	ToolDatabricksQuery: reads(integrationDatabricks).within(databricksToolTimeout),
 
-	ToolClickHouseUsageCost: reads(integrationClickHouse).within(chainedToolTimeout),
-	ToolClickHouseQuery:     reads(integrationClickHouse).within(chainedToolTimeout),
+	ToolClickHouseUsageCost:   reads(integrationClickHouse).within(chainedToolTimeout),
+	ToolClickHouseSchema:      reads(integrationClickHouse),
+	ToolClickHouseAggregate:   reads(integrationClickHouse),
+	ToolClickHouseLookup:      reads(integrationClickHouseLookup),
+	ToolClickHouseSlowQueries: reads(integrationClickHouseDiagnose),
+	ToolClickHouseEstimate:    reads(integrationClickHouseDiagnose),
 
-	ToolPostgresQuery: reads(integrationPostgres).within(chainedToolTimeout),
+	ToolPostgresSchema:    reads(integrationPostgres),
+	ToolPostgresAggregate: reads(integrationPostgres),
+	ToolPostgresLookup:    reads(integrationPostgresLookup),
+	ToolPostgresConfig:    reads(integrationPostgresConfig),
 
 	ToolFreshdeskListTickets:             reads(integrationFreshworks),
 	ToolFreshdeskGetTicket:               reads(integrationFreshworks),

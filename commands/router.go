@@ -58,6 +58,7 @@ type Router struct {
 	appURL          string
 	perf            PerfRecorder
 	volatile        *volatileStore
+	data            *DataAccess
 }
 
 // NewRouter returns a router over the given clients; appURL is the console's address, used in links.
@@ -75,6 +76,9 @@ func (r *Router) SetMCP(reg *mcp.Registry) { r.mcp = reg }
 
 // SetPerf records how long tool calls take.
 func (r *Router) SetPerf(p PerfRecorder) { r.perf = p }
+
+// SetDataAccess gives the database tools their data policy, guards, masking key and lookup budget.
+func (r *Router) SetDataAccess(d *DataAccess) { r.data = d }
 
 // SetCatalog gives the tools search by meaning over workflows and dashboards.
 func (r *Router) SetCatalog(c *catalog.Index) { r.catalog = c }
@@ -110,5 +114,6 @@ func (r *Router) newGeneralHandler() *GeneralHandler {
 		appURL:            r.appURL,
 		entrySource:       origin.Slack,
 		perf:              r.perf,
+		data:              r.data,
 	}
 }

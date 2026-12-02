@@ -318,6 +318,17 @@ spec:
                   name: {{ .Values.secretName }}
                   key: postgres-dsns
             {{- end }}
+            {{- if index .Values.secretValues "database-masking-key" }}
+            - name: DATABASE_MASKING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: database-masking-key
+            {{- end }}
+            {{- with .Values.databases.policy }}
+            - name: DATABASE_POLICY
+              value: {{ toJson . | quote }}
+            {{- end }}
             {{- if index .Values.secretValues "freshdesk-domain" }}
             - name: FRESHDESK_DOMAIN
               valueFrom:

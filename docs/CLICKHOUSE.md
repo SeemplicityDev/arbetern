@@ -5,25 +5,29 @@ arbetern integrates with **ClickHouse** so sessions can:
 - pull an organization's **usage-cost report** from the **ClickHouse Cloud API**
   — a per-day, per-entity breakdown of spend in **ClickHouse Credits (CHC)**
   across services, data warehouses and ClickPipes (`clickhouse_usage_cost`); and
-- run **read-only SQL** against the databases and tables of one or more
-  ClickHouse servers, on ClickHouse Cloud or self-hosted, via their HTTP
-  interface (`clickhouse_query`).
+- read the databases and tables of one or more ClickHouse servers, on
+  ClickHouse Cloud or self-hosted, via their HTTP interface: schemas,
+  aggregates, a few rows by id, and the shape of slow statements. The model
+  sees schemas and aggregates, not rows; what each tool may return is in
+  [DATABASES.md](DATABASES.md).
 
 The two surfaces are configured independently — enable either or both.
 
 ## Access
 
-The integration id is `clickhouse`. Both tools are reads: a person reaches them
-when the access policy lists them under `integrations.clickhouse.read`, and a
-service principal when `clickhouse` is in its `read` list. Every query runs as
-the database user of its connection, so the policy decides who may ask and that
-user's grants decide what can be read. See [ACCESS.md](ACCESS.md).
+Each kind of read is its own integration id: `clickhouse` (usage cost,
+schemas and aggregates), `clickhouse-lookup` (rows by id) and
+`clickhouse-diagnose` (slow statements and read estimates). A person reaches a
+tool when the access policy lists them under that id's `read`, and a service
+principal when the id is in its `read` list. Every query runs as the database
+user of its connection, so the policy decides who may ask and that user's
+grants decide what can be read. See [ACCESS.md](ACCESS.md).
 
 The billing tool hits the read-only endpoint
 `GET /v1/organizations/{organizationId}/usageCost` and returns the grand total
-plus the daily per-entity cost records for the requested window. The query tool
-POSTs read-only SQL to the HTTP interface of the connection it names and returns
-the result rows.
+plus the daily per-entity cost records for the requested window. The SQL tools
+POST one checked statement at a time to the HTTP interface of the connection
+they name.
 
 ## Required Credentials
 
@@ -41,7 +45,7 @@ ClickHouse Cloud console and note your **organization ID**, then expose:
 The two surfaces are independent: set the three `CLICKHOUSE_KEY_*` /
 `CLICKHOUSE_ORGANIZATION_ID` values to enable the billing tool
 (`clickhouse_usage_cost`), and/or set `CLICKHOUSE_QUERY_DSNS` to enable the
-read-only SQL query tool (`clickhouse_query`). Each tool is advertised only once
+SQL tools. Each tool is advertised only once
 its own connectivity check succeeds. A lightweight background probe (a minimal
 single-day `usageCost` call for billing, a `SELECT 1` on each SQL connection —
 the same paths and permissions the tools use) is attempted and retried, so a
@@ -72,16 +76,21 @@ ClickHouse SQL enabled (connections: analytics, otel)
 > construction (it only issues `GET …/usageCost`), but the role you assign is the
 > real boundary on what the key can do.
 
-## SQL Query Interface (read-only)
+## SQL tools
 
-The `clickhouse_query` tool runs read-only SQL against a ClickHouse server's
-own **HTTP interface**: port **8443** for HTTPS on ClickHouse Cloud, usually
-**8123** (HTTP) or **8443** (HTTPS) on a self-hosted server. It is
-intentionally **generic**: it exposes the raw read-only query capability
-(`SHOW` / `DESCRIBE` / `EXISTS` / `SELECT`) so a session can discover databases
-and tables and count or aggregate rows. Any business-specific mapping — e.g.
-which database belongs to a given tenant, or which table holds a particular kind
-of record — belongs in a **skill**, never in arbetern's source.
+| Tool | Integration id | Description |
+|---|---|---|
+| `clickhouse_schema` | `clickhouse` | With no `database`, the databases; with a `database`, its tables with row and byte counts and sorting and partition keys; with a `table` too, its columns and the keys each belongs to |
+| `clickhouse_aggregate` | `clickhouse` | One SELECT whose every output column is an aggregate or a GROUP BY key. Takes `sql` and `row_limit` (1-1000, default 200) |
+| `clickhouse_lookup` | `clickhouse-lookup` | At most 20 rows by id, values masked, reading at most a million rows, within an hourly row budget per person. Offered when `DATABASE_MASKING_KEY` is set |
+| `clickhouse_slow_queries` | `clickhouse-diagnose` | The slowest SELECTs over one `database` from `system.query_log`: cost columns, error name, client and the statement's shape with every literal replaced by `?`. Takes `hours` (1-168), `min_duration_ms`, `limit` (1-20), `failed_only` and `client` |
+| `clickhouse_estimate` | `clickhouse-diagnose` | `EXPLAIN ESTIMATE` of one SELECT: the parts, rows and marks per table it would read |
+
+Every tool takes `connection`, required when more than one is configured. They
+talk to a server's own **HTTP interface**: port **8443** for HTTPS on ClickHouse
+Cloud, usually **8123** (HTTP) or **8443** (HTTPS) on a self-hosted server. Any
+business-specific mapping, such as which database belongs to a tenant, belongs
+in the data policy or a skill, never in arbetern's source.
 
 ### Connections
 
@@ -119,28 +128,27 @@ CREATE USER arbetern_ro IDENTIFIED BY 'REPLACE_ME' SETTINGS readonly = 2;
 GRANT SELECT, SHOW TABLES, SHOW DATABASES ON *.* TO arbetern_ro;
 ```
 
+`clickhouse_slow_queries` also needs `GRANT SELECT ON system.query_log TO
+arbetern_ro`; without it, it returns `ACCESS_DENIED`.
+
 ### Defense in depth
 
-Read-only is enforced two ways: the recommended `readonly`/SELECT-only user
-**and** an in-code guard that rejects any statement which is not clearly
-read-only before it is ever sent. Only `SELECT` / `WITH` / `SHOW` / `DESCRIBE` /
-`EXISTS` / `EXPLAIN` are permitted; `INSERT` / `ALTER` / `CREATE` / `DROP` /
-`DELETE` / `SET` / `SYSTEM` commands and any other write or state change are
-refused (whether standalone or hidden inside a `WITH …` prefix), as are table
-functions that reach outside the database (`url`, `s3`, `remote`, `file`, …).
-The `system.*` tables stay readable. `grafana_query_sql` uses the same guard.
-Result sets are capped server-side via `max_result_rows`.
+The user's grants are the boundary. In front of them, every statement is parsed
+and checked against the tool's rules (see
+[DATABASES.md](DATABASES.md#every-statement)), and it is sent with
+`readonly=1` last among its settings, so nothing in it can change a limit or
+write. `grafana_query_sql`, which reads observability data through Grafana,
+keeps its own guard.
 
 ### Attribution
 
-Every query is sent with the HTTP `User-Agent: arbetern/clickhouse-connector`,
-which ClickHouse records as `http_user_agent` in `system.query_log`. You can
-therefore see exactly which queries came from arbetern:
+Every statement carries `log_comment = 'arbetern session=… tool=…'` and the
+HTTP `User-Agent: arbetern/clickhouse-connector`:
 
 ```sql
-SELECT event_time, user, query
+SELECT event_time, user, log_comment, query_duration_ms
 FROM system.query_log
-WHERE http_user_agent LIKE 'arbetern/%'
+WHERE startsWith(log_comment, 'arbetern ')
 ORDER BY event_time DESC
 LIMIT 20;
 ```
@@ -156,7 +164,7 @@ secretValues:
   clickhouse-key-id: "your-clickhouse-key-id"
   clickhouse-key-secret: "your-clickhouse-key-secret"
   clickhouse-organization-id: "00000000-0000-0000-0000-000000000000"
-  # Optional — read-only SQL on one or more servers (clickhouse_query):
+  # Optional — the SQL tools on one or more servers:
   clickhouse-query-dsns: "https://arbetern_ro:REPLACE_ME@abc123.us-east-1.aws.clickhouse.cloud:8443,http://arbetern_ro:REPLACE_ME@clickhouse.example.internal:8123/otel"
 ```
 
@@ -174,12 +182,11 @@ non-empty in `secretValues`, so leaving the block unset cleanly disables the
 billing integration. `CLICKHOUSE_QUERY_DSNS` is emitted independently when
 `clickhouse-query-dsns` is non-empty.
 
-## Available Tool
+## Usage cost tool
 
 | Tool | Description |
 |---|---|
 | **clickhouse_usage_cost** | Retrieve the organization usage-cost report for a date range. Returns the grand total plus a per-day, per-entity breakdown (service / data warehouse / ClickPipe) in ClickHouse Credits (CHC) and a cost-by-category split (compute, storage, backup, data transfer). Accepts `from_date` (required, `YYYY-MM-DD`), `to_date` (required, `YYYY-MM-DD`, inclusive) and an optional `filters` array of resource-tag filters |
-| **clickhouse_query** | Run read-only SQL on a configured ClickHouse connection and return the rows as a table, under the connection's name. Use `SHOW DATABASES` / `SHOW TABLES FROM <db>` to discover schema, `DESCRIBE <db>.<table>` / `EXISTS TABLE <db>.<table>` to inspect, and `SELECT …` (e.g. `SELECT count() FROM <db>.<table>`) to count or aggregate. Accepts `sql` (required), `connection` (required when more than one is configured) and an optional `row_limit` (1..10000, default 1000). Non-read-only statements are rejected |
 
 ### Parameters
 
@@ -204,8 +211,8 @@ billing integration. `CLICKHOUSE_QUERY_DSNS` is emitted independently when
 @Arbetern which ClickHouse service is driving cost this month
 @Arbetern ClickHouse spend from 2024-12-01 to 2024-12-31 filtered to tag:Environment=Production
 @Arbetern in ClickHouse, list the databases
-@Arbetern in ClickHouse, show create table acme.findings
-@Arbetern which tables in ClickHouse are the largest on disk
+@Arbetern how many open orders per status does acme have in ClickHouse
+@Arbetern why is the acme dashboard query slow in ClickHouse
 ```
 
 ## Limitations
@@ -214,16 +221,16 @@ billing integration. `CLICKHOUSE_QUERY_DSNS` is emitted independently when
   usage-cost endpoint only; other ClickHouse Cloud APIs (services, keys,
   members, …) are not exposed.
 - **Read-only.** `clickhouse_usage_cost` issues a single `GET …/usageCost`;
-  `clickhouse_query` refuses any statement that is not clearly read-only and is
-  best paired with a SELECT-only database user. Neither ever creates, modifies
-  or deletes anything.
+  the SQL tools send one checked SELECT with `readonly=1` and are best paired
+  with a SELECT-only database user. None ever creates, modifies or deletes
+  anything.
 - **31-day window.** For `clickhouse_usage_cost`, `to_date` may be at most 30
   days after `from_date`. Split a longer period into multiple calls.
 - **Cost unit is CHC.** Amounts are reported in ClickHouse Credits, not a fiat
   currency. The grand total, per-entity totals and category rollup are all in
   CHC.
-- **Query result cap.** `clickhouse_query` returns at most `row_limit` rows
-  (default 1000, max 10000); larger result sets are capped server-side and
-  marked truncated.
+- **Result caps.** An aggregate returns at most `row_limit` rows (default
+  200, max 1000) and a lookup at most 20; a statement stops after 20 seconds,
+  4 GB of memory or 4 MB of result. Errors come back by name only.
 - **One connection per call.** A question about data spread over several
   servers takes one call per connection.

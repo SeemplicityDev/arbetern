@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/instructions"
 	"github.com/justmike1/arbetern/internal/httpx"
@@ -379,7 +380,7 @@ func (rt *runtime) handlePolicyCatalog(w http.ResponseWriter, r *http.Request) {
 	for _, t := range rt.catalog.box.Catalog() {
 		tools = append(tools, catalogTool{Name: t.Name, Integration: t.Policy.Integration, Write: t.Policy.Write, Confirm: t.Policy.Confirm})
 	}
-	out := map[string]any{"tools": tools}
+	out := map[string]any{"tools": tools, "labels": commands.CapabilityLabels()}
 	ctx, cancel := context.WithTimeout(r.Context(), groupListWait)
 	defer cancel()
 	if groups, err := rt.directory.Groups(ctx); err != nil {

@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/justmike1/arbetern/internal/sqlguard"
+	"github.com/justmike1/arbetern/internal/sqlguard/pgguard"
 )
 
 // contentArgs names, per tool, the arguments that carry third-party content rather than control data: cell values,
@@ -17,8 +20,22 @@ var contentArgs = map[string][]string{
 	ToolFigmaGetComponents: {"query"},
 }
 
+// SQL is recorded by its fingerprint: a statement can carry the values it filters by.
+var sqlArgs = map[string]func(string) string{
+	ToolPostgresAggregate:   pgguard.Fingerprint,
+	ToolPostgresLookup:      pgguard.Fingerprint,
+	ToolPostgresConfig:      pgguard.Fingerprint,
+	ToolClickHouseAggregate: sqlguard.Fingerprint,
+	ToolClickHouseLookup:    sqlguard.Fingerprint,
+	ToolClickHouseEstimate:  sqlguard.Fingerprint,
+	ToolDatabricksQuery:     sqlguard.Fingerprint,
+}
+
 // RecordArgs renders a call's arguments for a record of the call, with content-bearing values replaced by their shape.
 func RecordArgs(name, argsJSON string) string {
+	if fingerprint, ok := sqlArgs[name]; ok {
+		return recordSQL(argsJSON, fingerprint)
+	}
 	keys, ok := contentArgs[name]
 	if !ok {
 		return argsJSON
@@ -64,4 +81,19 @@ func argShape(key string, v any) string {
 	default:
 		return "<redacted>"
 	}
+}
+
+func recordSQL(argsJSON string, fingerprint func(string) string) string {
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(argsJSON), &raw); err != nil {
+		return fmt.Sprintf("<%d bytes, unparsed>", len(argsJSON))
+	}
+	if sql, ok := raw["sql"].(string); ok {
+		raw["sql"] = fmt.Sprintf("<fingerprint %s, %d chars>", fingerprint(sql), len(sql))
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return fmt.Sprintf("<%d bytes, unrenderable>", len(argsJSON))
+	}
+	return string(b)
 }

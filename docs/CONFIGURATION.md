@@ -135,6 +135,8 @@ All optional. An integration without its credential is not offered to any sessio
 | `CLICKHOUSE_KEY_ID`, `CLICKHOUSE_KEY_SECRET`, `CLICKHOUSE_ORGANIZATION_ID` | ClickHouse Cloud API key, for usage cost. | none |
 | `CLICKHOUSE_QUERY_DSNS` | Comma-separated `http(s)://user:password@host:port/database` URLs of ClickHouse servers, each with a read-only user, for SQL. | none |
 | `POSTGRES_DSNS` | Comma-separated `postgres://user:password@host:port/database` URLs, each with a read-only role. | none |
+| `DATABASE_MASKING_KEY` | At least 32 random bytes keying the hashes that PostgreSQL and ClickHouse lookups and configuration reads mask with; without it neither is offered. See [DATABASES.md](DATABASES.md#masking). | none |
+| `DATABASE_POLICY` | JSON data policy for the database tools: shared schemas, lookup and masking additions, configuration tables. Set from the chart's `databases.policy`. See [DATABASES.md](DATABASES.md#the-data-policy). | defaults |
 | `FRESHDESK_DOMAIN`, `FRESHDESK_API_KEY` | Freshdesk. | none |
 | `FRESHCHAT_URL`, `FRESHCHAT_API_TOKEN` | Freshchat. | none |
 | `FRESHWORKS_CRM_DOMAIN`, `FRESHWORKS_CRM_API_KEY` | Freshworks CRM. | none |

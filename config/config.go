@@ -77,6 +77,11 @@ type Credentials struct {
 	// PostgreSQL — comma-separated postgres://user:password@host:port/database URLs, one per database, each with a read-only role.
 	PostgresDSNs string
 
+	// DatabasePolicy is the JSON document of internal/dbpolicy; DatabaseMaskingKey keys the hashes lookups and
+	// configuration reads mask with, and without it neither is offered.
+	DatabasePolicy     string
+	DatabaseMaskingKey string
+
 	// Freshworks suite (read-only). Each product authenticates differently and
 	// is configured independently — a product with missing credentials is
 	// simply not advertised. Freshdesk uses HTTP Basic (API key as username);
@@ -390,6 +395,8 @@ func Load() (*Config, error) {
 
 			ClickHouseQueryDSNs:    os.Getenv("CLICKHOUSE_QUERY_DSNS"),
 			PostgresDSNs:           os.Getenv("POSTGRES_DSNS"),
+			DatabasePolicy:         os.Getenv("DATABASE_POLICY"),
+			DatabaseMaskingKey:     os.Getenv("DATABASE_MASKING_KEY"),
 			DatabricksClientID:     os.Getenv("DATABRICKS_CLIENT_ID"),
 			DatabricksClientSecret: os.Getenv("DATABRICKS_CLIENT_SECRET"),
 			DatabricksWarehouseID:  os.Getenv("DATABRICKS_WAREHOUSE_ID"),

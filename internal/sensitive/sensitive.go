@@ -50,3 +50,18 @@ func (u Union) Sensitive(integration string) bool {
 	}
 	return false
 }
+
+// Inherit is sensitive for an integration, or for one whose family Family names, that Classifier marks.
+type Inherit struct {
+	Classifier
+	Family func(integration string) string
+}
+
+// Sensitive reports whether integration or its family is sensitive.
+func (i Inherit) Sensitive(integration string) bool {
+	if i.Classifier.Sensitive(integration) {
+		return true
+	}
+	family := i.Family(integration)
+	return family != integration && i.Classifier.Sensitive(family)
+}

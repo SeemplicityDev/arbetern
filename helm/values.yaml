@@ -282,6 +282,29 @@ state:
   # MCP connectors carry their own Sensitive flag. See docs/SENSITIVE.md.
   sensitiveIntegrations: []
 
+# What the PostgreSQL and ClickHouse tools may return (DATABASE_POLICY). Lists extend arbetern's defaults; leave it
+# empty to keep those. Org-specific names (tenant layouts, configuration tables, column conventions) belong here,
+# never in code. See docs/DATABASES.md.
+databases:
+  policy: {}
+  #   shared_schemas: [reference]          # PostgreSQL schemas that hold no single tenant's data (public always does)
+  #   shared_databases: [reference]        # ClickHouse databases that hold no single tenant's data
+  #   id_column: "id|.+_id"                # columns a lookup may filter by
+  #   lookup:
+  #     rows_per_hour: 200                 # rows one person may look up per hour, across replicas
+  #     safe_text: [code, ".+_code"]       # text columns a lookup shows unmasked: enum-like labels only
+  #   masking:
+  #     columns: [note]                    # column names whose whole value is masked
+  #     values: {ticket_ref: "TKT-[0-9]+"} # patterns masked inside any text
+  #     keep: [rule_name]                  # names a column pattern would match that hold nothing personal
+  #   config:
+  #     tenant: [settings, rules]          # configuration tables found in each tenant schema
+  #     shared: [public.rule_types]        # schema.table configuration tables outside the tenant schemas
+  #     denied_columns:                    # columns no configuration read may name, per table
+  #       settings: [secret, token, credential]
+  #   diagnose:
+  #     companion_database_prefixes: [staging_] # databases a tenant's statements may read beside its own
+
 # GitOps sync for dashboards and workflows. Both registries always store their
 # state in the bucket; these blocks only add the poller that reconciles JSON
 # descriptors from a GitHub repo into them. See docs/GITOPS.md.
@@ -422,15 +445,18 @@ secretValues:
   # clickhouse-key-id: ""             # Cloud API key ID (HTTP Basic username)
   # clickhouse-key-secret: ""         # Cloud API key secret (HTTP Basic password)
   # clickhouse-organization-id: ""    # Organization ID the usage-cost report covers
-  # ClickHouse SQL (optional — enables the read-only clickhouse_query tool), on ClickHouse Cloud or your own servers.
-  # Comma-separated URLs of each server's HTTP interface, each with a database user that has ONLY SELECT/SHOW
-  # privileges; the path optionally names the default database. The connector also refuses any non-read-only
-  # statement in code. Percent-encode special characters in user names and passwords. See docs/CLICKHOUSE.md.
+  # ClickHouse SQL (optional — enables the clickhouse_* schema, aggregate, lookup and diagnose tools), on ClickHouse
+  # Cloud or your own servers. Comma-separated URLs of each server's HTTP interface, each with a database user that
+  # has ONLY SELECT/SHOW privileges; the path optionally names the default database. Percent-encode special
+  # characters in user names and passwords. See docs/DATABASES.md.
   # clickhouse-query-dsns: ""         # e.g. "https://<user>:<password>@<host>:8443/<database>,http://<user>:<password>@<host>:8123"
-  # PostgreSQL (optional — enables the read-only postgres_query tool).
+  # PostgreSQL (optional — enables the postgres_* schema, aggregate, lookup and configuration tools).
   # Comma-separated postgres:// URLs, one per database, each with a role that may only read. Every statement runs
-  # alone in a read-only transaction that is rolled back. Percent-encode special characters. See docs/POSTGRES.md.
+  # alone in a read-only transaction that is rolled back. Percent-encode special characters. See docs/DATABASES.md.
   # postgres-dsns: ""                 # e.g. "postgres://<user>:<password>@<host>:5432/<database>?sslmode=require"
+  # Database masking key (optional — enables the lookup and configuration tools). At least 32 random bytes; lookup
+  # and configuration rows hash identifying values with it, so keep it stable to keep hashes comparable.
+  # database-masking-key: ""          # e.g. the output of: openssl rand -base64 48
   # Freshworks suite (optional — enables the Freshdesk / Freshchat / CRM tools).
   # Freshchat and CRM are read-only; Freshdesk also writes private notes and tags, which needs an API key
   # whose agent role may edit tickets.

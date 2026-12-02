@@ -101,6 +101,7 @@ func (t *Toolbox) handler(cc CallContext) *GeneralHandler {
 		h.entrySource = cc.Source
 	}
 	h.workflowID, h.workflowName = cc.WorkflowID, cc.WorkflowName
+	h.sessionID = cc.SessionID
 	h.itemLabel, h.taskID = cc.ItemLabel, cc.TaskID
 	return h
 }

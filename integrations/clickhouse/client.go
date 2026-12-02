@@ -153,8 +153,8 @@ func (c *Client) retryConnect() {
 func (c *Client) probe(conn *connection) {
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		var discard chQueryResponse
-		err := c.runQuery(ctx, conn, "SELECT 1", 1, &discard)
+		var discard queryResponse
+		err := c.post(ctx, conn, "SELECT 1", settings(conn, Call{Tool: "probe"}, DefaultLimits, nil), &discard)
 		cancel()
 		if err == nil {
 			log.Printf("[clickhouse] SQL connection %s answered", conn.name)

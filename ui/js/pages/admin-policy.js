@@ -42,6 +42,7 @@ function infoOf(catalog, cards, connectors, usage) {
   const merged = policyCards(cards);
   const known = new Map([...merged].map(([id, c]) => [id, { name: c.name, note: c.configured ? '' : 'not set up' }]));
   for (const c of connectors || []) known.set('mcp:' + c.id, { name: c.name, note: c.enabled ? '' : 'disabled' });
+  for (const [id, name] of Object.entries((catalog && catalog.labels) || {})) if (!known.has(id)) known.set(id, { name, note: '' });
   const described = new Map();
   for (const c of merged.values()) for (const t of c.tools) if (t.description) described.set(t.name, t.description);
   const groups = catalog && Array.isArray(catalog.groups) ? catalog.groups : null;

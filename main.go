@@ -42,9 +42,12 @@ import (
 	"github.com/justmike1/arbetern/integrations/postgres"
 	"github.com/justmike1/arbetern/integrations/salesforce"
 	"github.com/justmike1/arbetern/integrations/slack"
+	"github.com/justmike1/arbetern/internal/budget"
 	"github.com/justmike1/arbetern/internal/crud"
+	"github.com/justmike1/arbetern/internal/dbpolicy"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/journal"
+	"github.com/justmike1/arbetern/internal/masking"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sensitive"
@@ -142,6 +145,29 @@ func setToolDescriptions(box *commands.Toolbox, c sensitive.Classifier) {
 	toolDescriptionsMu.Lock()
 	toolDescriptions, sensitiveTools = m, marked
 	toolDescriptionsMu.Unlock()
+}
+
+func hasConfigTables(cfg *config.Config) bool {
+	p, err := dbpolicy.Load(cfg.DatabasePolicy)
+	return err == nil && p.HasConfigTables()
+}
+
+// newDataAccess loads the database data policy; without a masking key, lookups and configuration reads stay off.
+func newDataAccess(cfg *config.Config, backend *store.Backend) *commands.DataAccess {
+	policy, err := dbpolicy.Load(cfg.DatabasePolicy)
+	if err != nil {
+		log.Fatalf("DATABASE_POLICY: %v", err)
+	}
+	var masker *masking.Masker
+	if cfg.DatabaseMaskingKey != "" {
+		if masker, err = masking.New([]byte(cfg.DatabaseMaskingKey), policy.MaskingRules()); err != nil {
+			log.Fatalf("DATABASE_MASKING_KEY: %v", err)
+		}
+	}
+	data := commands.NewDataAccess(policy, masker, budget.New(backend, policy.Lookup.RowsPerHour))
+	log.Printf("Database tools: masking key set=%t, %d lookup rows per person per hour, %d configuration table(s)",
+		masker != nil, policy.Lookup.RowsPerHour, len(policy.Config.Tenant)+len(policy.Config.Shared))
+	return data
 }
 
 func logSensitive(set sensitive.Set, box *commands.Toolbox) {
@@ -1097,7 +1123,11 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 		}
 		if cfg.ClickHouseQueryConfigured() {
 			chQueryConnected := clients.ClickHouse != nil && clients.ClickHouse.QueryReady()
-			chPerms = append(chPerms, permission{Scope: "sql.read", Description: "Run read-only SQL on each configured connection (SELECT / SHOW / DESCRIBE / EXISTS)", Required: false, Granted: new(chQueryConnected)})
+			chPerms = append(chPerms,
+				permission{Scope: "clickhouse", Description: "Schemas, tables and aggregates: every output column an aggregate or a GROUP BY key", Required: false, Granted: new(chQueryConnected)},
+				permission{Scope: "clickhouse-lookup", Description: "A few rows by id, values masked, within an hourly row budget per person (needs the masking key)", Required: false, Granted: new(chQueryConnected && cfg.DatabaseMaskingKey != "")},
+				permission{Scope: "clickhouse-diagnose", Description: "Slow statements from the query log with every literal removed, and read estimates", Required: false, Granted: new(chQueryConnected)},
+			)
 		}
 		activeCH := map[string]string{}
 		if clients.ClickHouse != nil {
@@ -1137,7 +1167,9 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 			Configured: cfg.PostgresConfigured(),
 			AuthMode:   "Connection URLs with read-only roles",
 			Permissions: []permission{
-				{Scope: "SELECT", Description: "Run one read-only statement per call in a read-only transaction that is always rolled back", Required: true, Granted: new(pgConnected)},
+				{Scope: "postgres", Description: "Schemas, tables and aggregates: every output column an aggregate or a GROUP BY key", Required: true, Granted: new(pgConnected)},
+				{Scope: "postgres-lookup", Description: "A few rows by id, text masked, within an hourly row budget per person (needs the masking key)", Required: false, Granted: new(pgConnected && cfg.DatabaseMaskingKey != "")},
+				{Scope: "postgres-config", Description: "Rows of the configuration tables the data policy names, secrets masked (needs the masking key)", Required: false, Granted: new(pgConnected && cfg.DatabaseMaskingKey != "" && hasConfigTables(cfg))},
 			},
 			ActiveModels: activePG,
 		})
@@ -1608,13 +1640,14 @@ func main() {
 
 	// Boot only loads state: sync tickers and workflow schedules start once this replica holds the scheduling lease.
 	sensitiveSet := sensitive.NewSet(cfg.Runtime.SensitiveIntegrations)
+	sensitiveIDs := sensitive.Inherit{Classifier: sensitiveSet, Family: commands.IntegrationFamily}
 	dashExec := dashboards.Guard(dashboards.NewExecutor(dashboards.Clients{
 		Jira:    jiraClient,
 		SF:      sfClient,
 		Chorus:  chorusClient,
 		Datadog: datadogClients,
 		GitHub:  ghClient,
-	}), sensitiveSet)
+	}), sensitiveIDs)
 	dashRegistry := dashboards.New(backend, dashExec)
 	if err := dashRegistry.LoadAll(bootCtx); err != nil {
 		log.Fatalf("failed to load dashboards: %v", err)
@@ -1675,13 +1708,14 @@ func main() {
 	tools.SetMCP(mcpRegistry)
 	tools.SetCatalog(catalogIndex)
 	tools.SetPerf(perfStore)
-	setToolDescriptions(tools.Toolbox(), sensitiveSet)
+	tools.SetDataAccess(newDataAccess(cfg, backend))
+	setToolDescriptions(tools.Toolbox(), sensitiveIDs)
 	logSensitive(sensitiveSet, tools.Toolbox())
 
 	rt, err := newRuntime(bootCtx, runtimeDeps{
 		cfg: cfg, backend: backend, slack: slackClient, github: ghClient, tools: tools, skills: skillRegistry,
 		memory: personMemory{store: userContextStore}, usage: billingStore.Record, turns: perfStore.RecordTurn, calls: perfStore.RecordCall,
-		sensitive: sensitive.Union{sensitiveSet, mcpRegistry},
+		sensitive: sensitive.Union{sensitiveIDs, mcpRegistry},
 	})
 	if err != nil {
 		log.Fatalf("runtime: %v", err)

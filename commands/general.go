@@ -68,6 +68,7 @@ type GeneralHandler struct {
 	grafanaClient     *grafana.Client
 	figmaClient       *figma.Client
 	postgresClient    *postgres.Client
+	data              *DataAccess
 	dashboards        *dashboards.Registry
 	workflows         *workflows.Registry
 	mcp               *mcp.Registry
@@ -84,6 +85,7 @@ type GeneralHandler struct {
 	workflowName string
 	itemLabel    string
 	taskID       string
+	sessionID    string
 	perf         PerfRecorder
 	// unattended is set when no person is behind the call: a workflow, dashboard or project run.
 	unattended bool
@@ -1505,7 +1507,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolDatadogDBMTopQueries,
-				Description: "Rank PostgreSQL statements with Datadog Database Monitoring (DBM) query metrics, which come from pg_stat_statements. Each row is one normalized statement (its query_signature) with its total execution time and share of all statement time in the scope, calls, mean time per call, rows per call, and the start of its SQL. Sort by 'total_time' (default) for what costs the database the most time, or 'mean_time' for what is slowest per call. Set 'baseline_days' to compare each row with the days before the window (mean and time per day, now ÷ before), which shows regressions. Set aggregate 'group' to rank the group_by tag values themselves, e.g. execution time per database role or per cluster. Use it to find the statements behind database load or latency, and to confirm a query is actually slow before suggesting an index or a rewrite. Executions are counted when they finish, so a query that is still running shows up only in datadog_dbm_samples. Default window: the last 24 hours. It shows performance only: for a database's schemas, tables or rows, use postgres_query.",
+				Description: "Rank PostgreSQL statements with Datadog Database Monitoring (DBM) query metrics, which come from pg_stat_statements. Each row is one normalized statement (its query_signature) with its total execution time and share of all statement time in the scope, calls, mean time per call, rows per call, and the start of its SQL. Sort by 'total_time' (default) for what costs the database the most time, or 'mean_time' for what is slowest per call. Set 'baseline_days' to compare each row with the days before the window (mean and time per day, now ÷ before), which shows regressions. Set aggregate 'group' to rank the group_by tag values themselves, e.g. execution time per database role or per cluster. Use it to find the statements behind database load or latency, and to confirm a query is actually slow before suggesting an index or a rewrite. Executions are counted when they finish, so a query that is still running shows up only in datadog_dbm_samples. Default window: the last 24 hours. It shows performance only: for a database's schemas and tables use postgres_schema, and for counts and distributions postgres_aggregate.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -1525,7 +1527,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolDatadogDBMSamples,
-				Description: "Search Datadog Database Monitoring (DBM) query samples and explain plans for PostgreSQL, grouped by record type, query_signature and database instance. Samples are snapshots of the queries running on a database, taken every few seconds, so one long query appears in many samples. Each group shows how many records matched, the longest duration seen, the first and last time, databases, users and applications, the share of records per state and per wait event (an active sample with no wait event counts as CPU, so the shares show where the statement's time goes), how many records were blocking or blocked by other sessions, and the full normalized SQL. Plan groups add the estimated cost, and the first three groups also show the plan's operator tree (scan type per table with estimated rows, filters and index conditions) and the other attributes of their longest record (state, pid, blocking pids and the like). Use it to name the statement behind a long-running-query alert, to get the full SQL and plan for a query_signature from datadog_dbm_top_queries, and to see what a query waited on. It reads the newest 1,000 matching records; when the result says it stopped there, narrow the query or the window. Samples are kept 15 days. Default window: the last hour. It shows performance only: for a database's schemas, tables or rows, use postgres_query.",
+				Description: "Search Datadog Database Monitoring (DBM) query samples and explain plans for PostgreSQL, grouped by record type, query_signature and database instance. Samples are snapshots of the queries running on a database, taken every few seconds, so one long query appears in many samples. Each group shows how many records matched, the longest duration seen, the first and last time, databases, users and applications, the share of records per state and per wait event (an active sample with no wait event counts as CPU, so the shares show where the statement's time goes), how many records were blocking or blocked by other sessions, and the full normalized SQL. Plan groups add the estimated cost, and the first three groups also show the plan's operator tree (scan type per table with estimated rows, filters and index conditions) and the other attributes of their longest record (state, pid, blocking pids and the like). Use it to name the statement behind a long-running-query alert, to get the full SQL and plan for a query_signature from datadog_dbm_top_queries, and to see what a query waited on. It reads the newest 1,000 matching records; when the result says it stopped there, narrow the query or the window. Samples are kept 15 days. Default window: the last hour. It shows performance only: for a database's schemas and tables use postgres_schema, and for counts and distributions postgres_aggregate.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -1821,19 +1823,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	if h.clickhouseClient != nil && h.clickhouseClient.QueryReady() {
-		tools = append(tools, llm.Tool{
-			Type: "function",
-			Function: llm.ToolFunction{
-				Name:        ToolClickHouseQuery,
-				Description: "Run read-only SQL on a configured ClickHouse connection and return the result rows as a table. Use for ad-hoc questions over any database and table the connector can read: enumerate databases with SHOW DATABASES, list a database's tables with SHOW TABLES FROM <db> (optionally LIKE '%pattern%'), inspect a table with DESCRIBE <db>.<table>, check existence with EXISTS TABLE <db>.<table>, and count or aggregate rows with SELECT, e.g. SELECT count() FROM <db>.<table> WHERE …. You may send several read-only statements separated by semicolons; ClickHouse returns the result of the LAST one. EVERY statement must be read-only — only SELECT / WITH / SHOW / DESCRIBE / EXISTS / EXPLAIN are allowed; INSERT / ALTER / CREATE / DROP / DELETE / SET / SYSTEM commands, any other write or state change, and table functions that reach outside the database are rejected. The system.* tables (query_log, part_log, mutations, merges, processes) are readable. When you need to find the right database or table for a request, first discover them with SHOW DATABASES / SHOW TABLES rather than guessing. Quote database and table identifiers that are not simple lowercase words with backticks.",
-				Parameters: json.RawMessage(sqlToolParams(
-					"Read-only SQL to execute against ClickHouse, e.g. 'SHOW DATABASES', 'SHOW TABLES FROM analytics', 'EXISTS TABLE analytics.findings', or 'SELECT count() FROM analytics.findings'. Only SELECT / WITH / SHOW / DESCRIBE / EXISTS / EXPLAIN / VALUES are permitted; mutations are rejected. Fully-qualify tables as <database>.<table>.",
-					"Maximum rows to return (1..10000). Defaults to 1000. Large result sets are capped server-side and marked truncated.",
-					h.clickhouseClient.Connections())),
-			},
-		})
-	}
+	tools = append(tools, h.clickhouseSQLTools()...)
 
 	// Each Freshworks product advertises its tools only when its own sub-client is configured.
 	if h.freshworksClient != nil {
@@ -2638,6 +2628,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		return out
 	}
 	if out, handled := h.executeFigmaTool(ctx, userID, channelID, name, argsJSON); handled {
+		return out
+	}
+	if out, handled := h.executeClickHouseSQLTool(ctx, userID, name, argsJSON); handled {
 		return out
 	}
 	if out, handled := h.executePostgresTool(ctx, userID, channelID, name, argsJSON); handled {
@@ -5990,25 +5983,6 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		log.Printf("[user=%s channel=%s] clickhouse_usage_cost (org=%s, window=%s..%s, records=%d, grandTotalCHC=%.2f)",
 			userID, channelID, res.OrganizationID, res.FromDate, res.ToDate, len(res.Records), res.GrandTotalCHC)
 		return clickhouse.FormatUsageCost(res)
-
-	case ToolClickHouseQuery:
-		if h.clickhouseClient == nil || !h.clickhouseClient.QueryReady() {
-			return "Error: ClickHouse SQL query interface is not connected."
-		}
-		args, errMsg := parseToolArgs[sqlToolArgs](argsJSON)
-		if errMsg != "" {
-			return errMsg
-		}
-		if strings.TrimSpace(args.SQL) == "" {
-			return "Error: sql is required (a read-only ClickHouse statement)."
-		}
-		res, err := h.clickhouseClient.Query(ctx, args.Connection, args.SQL, int(args.RowLimit))
-		if err != nil {
-			return fmt.Sprintf("Error running ClickHouse query: %v", err)
-		}
-		log.Printf("[user=%s channel=%s] clickhouse_query (connection=%s, rows=%d, truncated=%t)",
-			userID, channelID, res.Connection, res.RowCount, res.Truncated)
-		return clickhouse.FormatSQLResult(res)
 
 	case ToolFreshdeskListTickets:
 		if h.freshworksClient == nil || !h.freshworksClient.Desk.Ready() {
