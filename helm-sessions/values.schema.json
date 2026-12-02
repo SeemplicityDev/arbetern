@@ -30,10 +30,15 @@
     },
     "image": {
       "type": "object",
-      "required": ["repository", "digest"],
+      "required": ["repository"],
+      "anyOf": [
+        {"required": ["digest"], "properties": {"digest": {"minLength": 1}}},
+        {"required": ["tag"], "properties": {"tag": {"minLength": 1}}}
+      ],
       "properties": {
         "repository": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+$"},
-        "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "digest": {"type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$"},
+        "tag": {"type": "string", "pattern": "^([A-Za-z0-9_][A-Za-z0-9._-]{0,127})?$"},
         "pullPolicy": {"enum": ["IfNotPresent", "Always", "Never"]}
       }
     },

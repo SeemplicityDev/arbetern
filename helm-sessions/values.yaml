@@ -12,11 +12,13 @@ orchestrator:
     app.kubernetes.io/name: arbetern
   gatewayPort: 8081
 
-# The session image. Admission accepts exactly <repository>@<digest>, so a tag never runs.
+# The session image. Admission accepts exactly <repository>@<digest>, or <repository>:<tag> when digest is empty.
+# A tag runs whatever was last pushed to it, so pair it with pullPolicy Always.
 # Session pods use no pull Secret, so the nodes themselves must be able to pull it.
 image:
   repository: ""           # e.g. registry.example.com/arbetern/session
-  digest: ""               # sha256:<64 hex characters>
+  digest: ""               # sha256:<64 hex characters>; wins over tag
+  tag: ""
   pullPolicy: IfNotPresent
 
 sizes:

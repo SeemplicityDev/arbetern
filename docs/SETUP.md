@@ -52,7 +52,7 @@ Three charts, installed in this order. The examples run everything in the namesp
    docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 -t registry.example.com/arbetern/session:1.0.0 --push .
    ```
 
-2. **`helm-sessions`**: the fence around session pods (admission rules, network policy and quota) and the Job templates. Install it into the server's namespace. Its defaults, `namespace` and `orchestrator.namespace` both `arbetern`, run session pods there; in another namespace set both to it. A `namespace` that differs from `orchestrator.namespace` is one the chart creates for session pods. The session image is pinned by digest.
+2. **`helm-sessions`**: the fence around session pods (admission rules, network policy and quota) and the Job templates. Install it into the server's namespace. Its defaults, `namespace` and `orchestrator.namespace` both `arbetern`, run session pods there; in another namespace set both to it. A `namespace` that differs from `orchestrator.namespace` is one the chart creates for session pods. The session image is pinned by digest, or follows a tag ([SESSIONS.md](SESSIONS.md#the-session-image)).
 
    ```sh
    kubectl create namespace arbetern

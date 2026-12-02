@@ -140,7 +140,11 @@ A configuration whose hooks cannot all be prepared is named in the build log, an
 
 It runs as uid and gid 10001 on a read-only root filesystem. Writable space is the volumes of the Job template only: `/home/runner`, `/tmp`, `/etc/opencode` and, in a code session, `/workspace`.
 
-The chart admits the image by digest only. After pushing, take the digest (`docker buildx imagetools inspect registry.example.com/arbetern/session:1.0.0`) and set it as `image.digest` of `helm-sessions`. Session pods use no pull Secret, so the nodes themselves must be able to pull the image.
+The chart admits exactly one image reference: `image.digest` when it is set, otherwise `image.tag`.
+- **A digest** pins what runs. After pushing, take it (`docker buildx imagetools inspect registry.example.com/arbetern/session:1.0.0`) and set it as `image.digest` of `helm-sessions`.
+- **A tag** runs whatever was last pushed to it. Set `image.pullPolicy: Always` with it, so new sessions pull the current image. Anyone who can push that tag then changes what session pods run, without a chart upgrade.
+
+Session pods use no pull Secret, so the nodes themselves must be able to pull the image.
 
 ## The helm-sessions chart
 
@@ -294,7 +298,7 @@ Work from the outside in. The commands assume session pods run in `arbetern`, ne
    ```
 
    `exceeded quota` is the ResourceQuota. A refusal saying that pods are created only by the Job controller means `jobControllerUser` does not match your cluster.
-7. **Is the pod pending?** `ImagePullBackOff`: the nodes cannot pull the session image, or the digest is wrong. `Pending` with no node: nothing fits the size's requests, or the `nodeSelector` matches no node. A pending pod keeps its session for the start deadline plus the start grace.
+7. **Is the pod pending?** `ImagePullBackOff`: the nodes cannot pull the session image, or its digest or tag is wrong. `Pending` with no node: nothing fits the size's requests, or the `nodeSelector` matches no node. A pending pod keeps its session for the start deadline plus the start grace.
 8. **Is the pod running but not checked in?**
 
    ```sh
