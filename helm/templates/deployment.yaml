@@ -111,6 +111,8 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: atlassian-url
+            {{- end }}
+            {{- if index .Values.secretValues "atlassian-email" }}
             - name: ATLASSIAN_EMAIL
               valueFrom:
                 secretKeyRef:
