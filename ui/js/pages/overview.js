@@ -167,29 +167,27 @@ function paintChange(r) {
 
 async function load(ctx) {
   const days = state.days;
-  const one = (url, age = 10000) => api.settle(api.cached(url, age));
   const alive = () => ctx.alive() && byId('ov-req');
+  const show = (url, paint) => api.swr(url, r => { if (alive()) paint(r); });
 
-  one(`/api/billing/summary?days=${days}`, 4000).then(r => {
-    if (!alive()) return;
+  show(`/api/billing/summary?days=${days}`, r => {
     if (r.error) { byId('ov-req-sub').textContent = 'The usage figures could not be read.'; ['ov-users', 'ov-sources', 'ov-recent'].forEach(id => { byId(id).innerHTML = emptyHtml(r.error.message); }); return; }
     paintRequests(r.data); paintTopUsers(r.data); paintSources(r.data); paintRecent(r.data);
   });
-  one(`/api/metrics/summary?days=${days}`, 4000).then(r => {
-    if (!alive()) return;
+  show(`/api/metrics/summary?days=${days}`, r => {
     byId('ov-perf-meta').textContent = windowLabel();
     byId('ov-perf').innerHTML = r.error ? emptyHtml('Performance figures unavailable.') : perfGlanceHtml(r.data);
   });
-  api.settle(api.get('/api/sessions')).then(r => { if (alive()) paintSessions(r); });
-  one('/api/changes', 60000).then(r => { if (alive()) paintChange(r); });
+  show('/api/sessions', paintSessions);
+  show('/api/changes', paintChange);
 
   const fleet = {};
   const sources = [['integrations', '/api/integrations'], ['connectors', '/api/mcp'], ['skills', '/api/skills'], ['workflows', '/api/workflows'],
     ['dashboards', '/api/dashboards'], ['pulls', '/api/pulls'], ['tickets', '/api/tickets']];
   if (state.settings.projects) sources.push(['projects', '/api/projects']);
-  await Promise.all(sources.map(([key, url]) => one(url).then(r => {
+  await Promise.all(sources.map(([key, url]) => show(url, r => {
     if (!r.error && Array.isArray(r.data)) fleet[key] = r.data;
-    if (alive()) byId('ov-fleet').innerHTML = fleetRows(fleet);
+    byId('ov-fleet').innerHTML = fleetRows(fleet);
   })));
 }
 

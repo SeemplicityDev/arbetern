@@ -67,8 +67,7 @@ func (rt *runtime) maySee(r *http.Request, p access.Principal, s *sessions.Sessi
 	}
 	switch s.Kind {
 	case sessions.KindThread:
-		in, err := rt.directory.InChannel(ctx, p.ID, s.Channel)
-		return err == nil && in && !strings.HasPrefix(s.Channel, "D")
+		return !strings.HasPrefix(s.Channel, "D") && rt.access.InChannel(ctx, p, s.Channel)
 	case sessions.KindWorkflow, sessions.KindDashboard, sessions.KindProject:
 		return true
 	}
@@ -98,7 +97,11 @@ func (rt *runtime) session(w http.ResponseWriter, r *http.Request) (access.Princ
 	return p, s, true
 }
 
-func (rt *runtime) registerAPI(mux *http.ServeMux) {
+func (rt *runtime) registerAPI(mux httpx.Router) {
+	rt.sessionLists = newDayCache(sessionListTTL, rt.listSessions)
+	rt.auditDays = newDayCache(auditTodayTTL, func(ctx context.Context, day string) ([]access.Entry, error) {
+		return rt.audit.Read(ctx, day, auditPageSize)
+	})
 	mux.HandleFunc("GET /api/me", rt.handleMe)
 	mux.HandleFunc("GET /api/sessions", rt.handleSessions)
 	mux.HandleFunc("POST /api/sessions", rt.handleCompose)
@@ -142,13 +145,7 @@ func (rt *runtime) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var list []sessions.Summary
-	var err error
-	if day := r.URL.Query().Get("day"); day != "" {
-		list, err = rt.ctrl.ListEnded(r.Context(), day)
-	} else {
-		list, err = rt.ctrl.ListOpen(r.Context())
-	}
+	list, err := rt.sessionLists.Get(r.Context(), r.URL.Query().Get("day"))
 	if err != nil {
 		apiError(w, http.StatusBadRequest, "could not list sessions")
 		return
@@ -161,6 +158,13 @@ func (rt *runtime) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sessions": out})
+}
+
+func (rt *runtime) listSessions(ctx context.Context, day string) ([]sessions.Summary, error) {
+	if day == "" {
+		return rt.ctrl.ListOpen(ctx)
+	}
+	return rt.ctrl.ListEnded(ctx, day)
 }
 
 func (rt *runtime) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -231,6 +235,7 @@ func (rt *runtime) handleCompose(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[api] compose for %s: %v", p.ID, err)
 		apiError(w, http.StatusBadGateway, "could not start the request")
 	default:
+		rt.sessionLists.Invalidate("")
 		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"session": out.Session.ID, "prompt": "console:" + turn, "opened": out.Opened})
 	}
 }
@@ -297,18 +302,21 @@ func (rt *runtime) handleConfirmation(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type instructionBlock struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+type instructionsAnswer struct {
+	Blocks []instructionBlock `json:"blocks"`
+	Output map[string]string  `json:"output"`
+}
+
 func (rt *runtime) handleInstructions(w http.ResponseWriter, _ *http.Request) {
-	type block struct {
-		ID    string `json:"id"`
-		Title string `json:"title"`
-		Body  string `json:"body"`
-	}
-	out := struct {
-		Blocks []block           `json:"blocks"`
-		Output map[string]string `json:"output"`
-	}{Output: map[string]string{}}
+	out := instructionsAnswer{Output: map[string]string{}}
 	for _, b := range instructions.Blocks() {
-		out.Blocks = append(out.Blocks, block{ID: b.ID, Title: b.Title, Body: b.Body})
+		out.Blocks = append(out.Blocks, instructionBlock{ID: b.ID, Title: b.Title, Body: b.Body})
 	}
 	for _, dest := range []origin.Source{origin.Slack, origin.Chat, origin.Workflow, origin.Dashboard, origin.Project} {
 		out.Output[string(dest)] = instructions.Output(dest)
@@ -361,6 +369,7 @@ func (rt *runtime) handleSetPolicy(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[api] policy save by %s: %v", p.ID, err)
 		apiError(w, http.StatusBadGateway, "could not save the policy")
 	default:
+		rt.auditDays.Invalidate(time.Now().UTC().Format(time.DateOnly))
 		httpx.WriteJSON(w, http.StatusOK, saved)
 	}
 }
@@ -399,7 +408,7 @@ func (rt *runtime) handleAudit(w http.ResponseWriter, r *http.Request) {
 	if day == "" {
 		day = time.Now().UTC().Format(time.DateOnly)
 	}
-	list, err := rt.audit.Read(r.Context(), day, auditPageSize)
+	list, err := rt.auditDays.Get(r.Context(), day)
 	if err != nil {
 		apiError(w, http.StatusBadRequest, "could not read the audit log for that day")
 		return

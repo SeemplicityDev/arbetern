@@ -96,30 +96,32 @@ function sessionRowHtml(s, everyone) {
     ${timeCellHtml(s.created_at)}`;
 }
 
-async function loadOpen(ctx) {
-  const r = await api.settle(api.get('/api/sessions'));
-  if (!ctx.alive()) return;
-  const el = byId('open-sessions');
-  if (r.error) { el.innerHTML = errorHtml(r.error, 'The open sessions could not be listed.'); return; }
-  const everyone = hasRole('state_viewer');
-  const rows = (r.data.sessions || []).slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-  byId('open-meta').textContent = rows.length ? `${fmtInt(rows.length)} open` : '';
-  dataTable(el, everyone ? 'No session is open.' : 'You have no open session. Ask something above, or mention the assistant in Slack.',
-    ['Session', 'Kind', 'State', ...(everyone ? ['Opened by'] : []), 'Started'], rows, s => sessionRowHtml(s, everyone));
+function loadOpen(ctx) {
+  return api.swr('/api/sessions', r => {
+    if (!ctx.alive()) return;
+    const el = byId('open-sessions');
+    if (r.error) { el.innerHTML = errorHtml(r.error, 'The open sessions could not be listed.'); return; }
+    const everyone = hasRole('state_viewer');
+    const rows = (r.data.sessions || []).slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    byId('open-meta').textContent = rows.length ? `${fmtInt(rows.length)} open` : '';
+    dataTable(el, everyone ? 'No session is open.' : 'You have no open session. Ask something above, or mention the assistant in Slack.',
+      ['Session', 'Kind', 'State', ...(everyone ? ['Opened by'] : []), 'Started'], rows, s => sessionRowHtml(s, everyone));
+  });
 }
 
-async function loadEnded(ctx) {
-  const el = byId('ended-sessions');
+function loadEnded(ctx) {
   const day = list.day;
-  const r = await api.settle(api.get('/api/sessions?day=' + encodeURIComponent(day)));
-  if (!ctx.alive() || day !== list.day) return;
-  if (r.error) { el.innerHTML = errorHtml(r.error, 'The sessions of that day could not be listed.'); return; }
-  const everyone = hasRole('state_viewer');
-  const rows = (r.data.sessions || []).slice().sort((a, b) => String(b.ended_at).localeCompare(String(a.ended_at)));
-  byId('ended-meta').textContent = rows.length ? `${fmtInt(rows.length)} ended` : '';
-  dataTable(el, `No session ended on ${day}.`,
-    ['Session', 'Kind', 'Outcome', ...(everyone ? ['Opened by'] : []), 'Started', 'Ended'], rows,
-    s => sessionRowHtml(s, everyone) + timeCellHtml(s.ended_at));
+  return api.swr('/api/sessions?day=' + encodeURIComponent(day), r => {
+    if (!ctx.alive() || day !== list.day) return;
+    const el = byId('ended-sessions');
+    if (r.error) { el.innerHTML = errorHtml(r.error, 'The sessions of that day could not be listed.'); return; }
+    const everyone = hasRole('state_viewer');
+    const rows = (r.data.sessions || []).slice().sort((a, b) => String(b.ended_at).localeCompare(String(a.ended_at)));
+    byId('ended-meta').textContent = rows.length ? `${fmtInt(rows.length)} ended` : '';
+    dataTable(el, `No session ended on ${day}.`,
+      ['Session', 'Kind', 'Outcome', ...(everyone ? ['Opened by'] : []), 'Started', 'Ended'], rows,
+      s => sessionRowHtml(s, everyone) + timeCellHtml(s.ended_at));
+  });
 }
 
 function renderList(ctx) {

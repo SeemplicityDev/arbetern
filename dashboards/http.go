@@ -19,7 +19,7 @@ import (
 //	DELETE /api/dashboards/<label>/<id>         → delete
 //	PATCH  /api/dashboards/<label>/<id>         → move to a new label / set run_as and skills of a prompt dashboard
 //	POST   /api/dashboards/<label>/<id>/render  → render a prompt instance
-func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(req *http.Request, label, id string) bool) {
+func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.Request, label, id string) bool) {
 	crud.Mount(apiMux, crud.Spec{
 		Kind:       "dashboard",
 		KindPlural: "dashboards",

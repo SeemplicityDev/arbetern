@@ -149,17 +149,18 @@ function paintPerf(sum) {
   byId('p-slow-meta').textContent = (sum.slowest || []).length ? `${sum.slowest.length} shown` : '';
 }
 
-async function load(ctx, tab) {
+function load(ctx, tab) {
   const url = tab === 'performance' ? '/api/metrics/summary' : '/api/billing/summary';
-  const r = await api.settle(api.cached(`${url}?days=${state.days}`, 4000));
-  if (!ctx.alive()) return;
-  const body = byId('usage-body');
-  if (r.error) {
-    body.innerHTML = errorHtml(r.error, tab === 'performance' ? 'The performance figures could not be read.' : 'The usage figures could not be read.');
-    return;
-  }
-  if (!byId(tab === 'performance' ? 'perf-p50' : 'total-cost')) body.innerHTML = tab === 'performance' ? PERF_HTML : COST_HTML;
-  if (tab === 'performance') paintPerf(r.data); else paintCost(r.data);
+  return api.swr(`${url}?days=${state.days}`, r => {
+    if (!ctx.alive()) return;
+    const body = byId('usage-body');
+    if (r.error) {
+      body.innerHTML = errorHtml(r.error, tab === 'performance' ? 'The performance figures could not be read.' : 'The usage figures could not be read.');
+      return;
+    }
+    if (!byId(tab === 'performance' ? 'perf-p50' : 'total-cost')) body.innerHTML = tab === 'performance' ? PERF_HTML : COST_HTML;
+    if (tab === 'performance') paintPerf(r.data); else paintCost(r.data);
+  });
 }
 
 export default {

@@ -8,7 +8,7 @@ import { openForm, formField, formValue, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc, renderRichText, renderCellValue } from '../lib/markdown.js';
 import { renderMetricsPayload, copyMetricsQuery } from '../lib/metrics.js';
 import {
-  itemPath, itemApi, loadGitops, gitopsLineHtml, gitopsWarningsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
+  itemPath, itemApi, gitopsApi, loadGitops, gitopsLineHtml, gitopsWarningsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
   labelPillsHtml, groupedRowsHtml, searchRank, runSearch, searchNoteText, confirmDelete, detailHeadHtml, skillPickerHtml,
   pickedSkills, runAsText,
 } from '../lib/automation.js';
@@ -91,13 +91,14 @@ function paintList() {
   el.innerHTML = head + (view.search.q ? rows.map(rowHtml).join('') : groupedRowsHtml(rows, 7, rowHtml)) + '</tbody></table>';
 }
 
-async function loadList(ctx) {
-  const [list, gitops] = await Promise.all([api.settle(api.get('/api/dashboards')), loadGitops('dashboards')]);
-  if (!ctx.alive()) return;
-  if (list.error) { byId('dash-list').innerHTML = errorHtml(list.error, 'The dashboards could not be listed.'); return; }
-  view.list = list.data || [];
-  view.gitops = gitops;
-  paintList();
+function loadList(ctx) {
+  return api.swr(['/api/dashboards', gitopsApi('dashboards')], ([list, gitops]) => {
+    if (!ctx.alive()) return;
+    if (list.error) { byId('dash-list').innerHTML = errorHtml(list.error, 'The dashboards could not be listed.'); return; }
+    view.list = list.data || [];
+    view.gitops = gitops.data || null;
+    paintList();
+  });
 }
 
 function renderList(ctx) {
@@ -299,7 +300,7 @@ async function editForm() {
   const isInstance = !!d.template_id;
   const ownRun = d.kind === 'prompt' && !isInstance;
   const [skills, tmpl] = await Promise.all([
-    ownRun ? api.settle(api.cached('/api/skills', 10000)) : null,
+    ownRun ? api.settle(api.get('/api/skills')) : null,
     isInstance ? api.settle(api.get(itemApi('dashboard', d.label, d.template_id))) : null,
   ]);
   if (!ctx.alive()) return;

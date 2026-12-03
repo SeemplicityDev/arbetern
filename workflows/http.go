@@ -21,7 +21,7 @@ import (
 //	PATCH  /api/workflows/<label>/<id>       → partial update; a new "label" moves it
 //	DELETE /api/workflows/<label>/<id>       → delete
 //	POST   /api/workflows/<label>/<id>/run   → run now (returns 202)
-func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(req *http.Request, label, id string) bool) {
+func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.Request, label, id string) bool) {
 	crud.Mount(apiMux, crud.Spec{
 		Kind:       "workflow",
 		KindPlural: "workflows",
@@ -60,9 +60,7 @@ func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label,
 		// the tick completes. The caller polls GET /api/workflows/<label>/<id>
 		// to see results in run history. runOnce still prevents concurrent
 		// runs of the same workflow.
-		var body struct {
-			Inputs map[string]string `json:"inputs"`
-		}
+		var body runRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxRunBytes)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 			http.Error(w, "the body must be a JSON object, optionally with \"inputs\": {\"<name>\": \"<value>\"}", http.StatusBadRequest)
 			return true
@@ -103,6 +101,10 @@ func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label,
 const maxUpdateBytes = 256 << 10
 
 const maxRunBytes = 16 << 10
+
+type runRequest struct {
+	Inputs map[string]string `json:"inputs"`
+}
 
 // handleAPIUpdate applies a partial edit to a workflow from the UI. Body is a
 // JSON object; only the keys actually present in the payload are treated as

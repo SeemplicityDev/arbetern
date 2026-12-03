@@ -62,14 +62,15 @@ async function renderAudit(ctx, root) {
       <div id="audit-body">${emptyHtml('Loading…', true)}</div>
       <div class="rows-note">Every access decision and policy change, by UTC day.</div>
     </section>`;
-  const r = await api.settle(api.get('/api/access/audit?day=' + encodeURIComponent(audit.day)));
-  if (!ctx.alive()) return;
-  if (r.error) {
-    byId('audit-body').innerHTML = errorHtml(r.error, r.error.status === 403 ? 'The server refused: the audit log is for access admins.' : 'The audit log could not be read.');
-    return;
-  }
-  audit.entries = (r.data.entries || []).slice().reverse();
-  paintAudit();
+  await api.swr('/api/access/audit?day=' + encodeURIComponent(audit.day), r => {
+    if (!ctx.alive()) return;
+    if (r.error) {
+      byId('audit-body').innerHTML = errorHtml(r.error, r.error.status === 403 ? 'The server refused: the audit log is for access admins.' : 'The audit log could not be read.');
+      return;
+    }
+    audit.entries = (r.data.entries || []).slice().reverse();
+    paintAudit();
+  });
 }
 
 function shiftDay(day, by) {

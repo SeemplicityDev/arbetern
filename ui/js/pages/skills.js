@@ -59,18 +59,22 @@ function paintSkills() {
   byId('skills-builtin').innerHTML = builtin.length ? builtin.map(skillCard).join('') : emptyHtml('No built-in skill.', true);
 }
 
-async function loadSkills(ctx) {
-  const r = await api.settle(api.get('/api/skills'));
-  if (!ctx.alive()) return;
-  if (r.error) { byId('skills-stored').innerHTML = errorHtml(r.error, 'The skills could not be listed.'); return; }
-  view.skills = r.data || [];
-  paintSkills();
+function loadSkills(ctx) {
+  return api.swr('/api/skills', r => {
+    if (!ctx.alive()) return;
+    if (r.error) { byId('skills-stored').innerHTML = errorHtml(r.error, 'The skills could not be listed.'); return; }
+    view.skills = r.data || [];
+    paintSkills();
+  });
 }
 
-async function loadInstructions(ctx) {
-  const el = byId('instructions');
-  const r = await api.settle(api.cached('/api/instructions', 60000));
+function loadInstructions(ctx) {
+  return api.swr('/api/instructions', r => paintInstructions(ctx, r));
+}
+
+function paintInstructions(ctx, r) {
   if (!ctx.alive()) return;
+  const el = byId('instructions');
   if (r.error) { el.innerHTML = errorHtml(r.error, 'The instructions could not be read.'); return; }
   const blocks = r.data.blocks || [];
   const output = r.data.output || {};

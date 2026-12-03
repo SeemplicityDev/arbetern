@@ -179,3 +179,8 @@ func SafeClient(timeout time.Duration, maxRedirects int) *http.Client {
 		},
 	}
 }
+
+// Router is what an API registration needs from a mux.
+type Router interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}

@@ -47,6 +47,9 @@ type runtime struct {
 	entry     *entry.Entry
 	listener  *slack.Listener
 	local     *supervisor.LocalRunner
+
+	sessionLists *dayCache[[]sessions.Summary]
+	auditDays    *dayCache[[]access.Entry]
 }
 
 type runtimeDeps struct {

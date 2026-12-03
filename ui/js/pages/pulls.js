@@ -57,15 +57,16 @@ function paint() {
     }).join('')}</tbody></table>`;
 }
 
-async function load(ctx) {
-  const r = await api.settle(api.cached('/api/pulls', 10000));
-  if (!ctx.alive()) return;
-  if (r.error) {
-    byId('pr-list').innerHTML = errorHtml(r.error, r.error.status === 503 ? 'GitHub is not configured, so pull requests are unavailable.' : 'Pull requests are unavailable right now.');
-    return;
-  }
-  view.list = r.data || [];
-  paint();
+function load(ctx) {
+  return api.swr('/api/pulls', r => {
+    if (!ctx.alive()) return;
+    if (r.error) {
+      byId('pr-list').innerHTML = errorHtml(r.error, r.error.status === 503 ? 'GitHub is not configured, so pull requests are unavailable.' : 'Pull requests are unavailable right now.');
+      return;
+    }
+    view.list = r.data || [];
+    paint();
+  });
 }
 
 export default {

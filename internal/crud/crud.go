@@ -75,7 +75,7 @@ func (spec Spec) permit(w http.ResponseWriter, req *http.Request, label, id stri
 //	GET    /api/<plural>/<label>/<id>      → Get
 //	DELETE /api/<plural>/<label>/<id>      → Delete (403 if src == "gitops")
 //	*      /api/<plural>/<label>/<id>/...  → Spec.Custom
-func Mount(apiMux *http.ServeMux, spec Spec) {
+func Mount(apiMux httpx.Router, spec Spec) {
 	apiMux.HandleFunc("/api/"+spec.KindPlural, func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

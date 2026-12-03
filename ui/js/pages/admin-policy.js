@@ -333,7 +333,7 @@ async function load(ctx) {
   const [doc, catalog, cards, connectors, workflows, dashboards, projects] = await Promise.all([
     get('/api/access/policy'),
     get('/api/access/catalog'),
-    api.settle(api.cached('/api/integrations', 30000)),
+    get('/api/integrations'),
     get('/api/mcp'),
     get('/api/workflows'),
     get('/api/dashboards'),

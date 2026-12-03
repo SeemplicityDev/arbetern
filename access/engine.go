@@ -445,6 +445,11 @@ func (e *Engine) current(ctx context.Context, p Principal) (Principal, error) {
 	return entry.principal, nil
 }
 
+// InChannel reports whether p is in the Slack channel, from the membership cache the policy checks use.
+func (e *Engine) InChannel(ctx context.Context, p Principal, channel string) bool {
+	return e.member(ctx, inChannel, channel, p.ID)
+}
+
 func (e *Engine) member(ctx context.Context, kind memberKind, container, user string) bool {
 	if e.dir == nil || container == "" || user == "" {
 		return false

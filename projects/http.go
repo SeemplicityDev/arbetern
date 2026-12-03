@@ -25,7 +25,7 @@ type consoleAPI struct {
 }
 
 // RegisterRoutes mounts the projects console API; authorize gates every change.
-func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(*http.Request) bool, userFor func(*http.Request) string) {
+func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(*http.Request) bool, userFor func(*http.Request) string) {
 	api := &consoleAPI{r: r, authorize: authorize, userFor: userFor}
 	apiMux.HandleFunc("GET /api/projects", api.list)
 	apiMux.HandleFunc("POST /api/projects", api.create)
@@ -38,7 +38,7 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, authorize func(*http.Re
 }
 
 // RegisterDisabledRoutes answers the projects API with 503 on deployments without the feature.
-func RegisterDisabledRoutes(apiMux *http.ServeMux) {
+func RegisterDisabledRoutes(apiMux httpx.Router) {
 	off := func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "projects are not enabled")
 	}
@@ -346,14 +346,16 @@ func (a *consoleAPI) run(w http.ResponseWriter, req *http.Request) {
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 }
 
+type noteRequest struct {
+	Text string `json:"text"`
+}
+
 func (a *consoleAPI) addNote(w http.ResponseWriter, req *http.Request) {
 	id, ok := projectID(w, req)
 	if !ok || !a.permit(w, req) {
 		return
 	}
-	var body struct {
-		Text string `json:"text"`
-	}
+	var body noteRequest
 	if status, err := decodeBody(w, req, &body); err != nil {
 		writeError(w, status, err.Error())
 		return

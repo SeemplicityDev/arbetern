@@ -22,6 +22,7 @@ const PAGES = {
   usage: { title: 'Usage', load: () => import('./pages/usage.js') },
   changelog: { title: 'Changelog', load: () => import('./pages/changelog.js') },
   admin: { title: 'Admin', load: () => import('./pages/admin.js') },
+  api: { title: 'API', load: () => import('./pages/api.js') },
 };
 
 // Paths are the ones the server answers with the shell; each maps to a page module and its route parameters.
@@ -47,6 +48,7 @@ const ROUTES = [
   [/^\/ui\/changelog\/?$/, 'changelog'],
   [/^\/ui\/access\/?$/, 'admin', [], { section: 'access' }],
   [/^\/ui\/backend\/?$/, 'admin', [], { section: 'state' }],
+  [/^\/ui\/api\/?$/, 'api'],
 ];
 
 const view = byId('view');
@@ -70,7 +72,7 @@ function setTitle(text) {
 }
 
 function markNav(page) {
-  $$('.nav-item').forEach(a => {
+  $$('.nav-item, .api-link').forEach(a => {
     const active = a.dataset.nav === page;
     a.classList.toggle('active', active);
     if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');

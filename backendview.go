@@ -43,6 +43,35 @@ type backendObject struct {
 	LastModified time.Time `json:"last_modified"`
 }
 
+type backendSummary struct {
+	State struct {
+		Bucket    string `json:"bucket"`
+		Prefix    string `json:"prefix"`
+		Region    string `json:"region"`
+		Objects   int    `json:"objects"`
+		Bytes     int64  `json:"bytes"`
+		Truncated bool   `json:"truncated"`
+	} `json:"state"`
+	Vectors *vectors.Info `json:"vectors"`
+}
+
+type backendObjects struct {
+	Objects   []backendObject `json:"objects"`
+	Truncated bool            `json:"truncated"`
+}
+
+type backendFile struct {
+	backendObject
+	Kind    string `json:"kind"`
+	Content string `json:"content,omitempty"`
+}
+
+type backendVectors struct {
+	Index     vectors.Info     `json:"index"`
+	Vectors   []vectors.Vector `json:"vectors"`
+	Truncated bool             `json:"truncated"`
+}
+
 func newBackendView(b *store.Backend, allow func(*http.Request) bool) *backendView {
 	v := &backendView{store: b, allow: allow}
 	v.listing = ttlcache.New(backendListingTTL, func(ctx context.Context) ([]store.Object, error) {
@@ -57,7 +86,7 @@ func (v *backendView) setIndex(ix *vectors.Index) {
 	}
 }
 
-func (v *backendView) mount(mux *http.ServeMux) {
+func (v *backendView) mount(mux httpx.Router) {
 	mux.HandleFunc("/api/backend", v.guard(v.handleSummary))
 	mux.HandleFunc("/api/backend/objects", v.guard(v.handleObjects))
 	mux.HandleFunc("/api/backend/object", v.guard(v.handleObject))
@@ -105,17 +134,7 @@ func (v *backendView) handleSummary(w http.ResponseWriter, r *http.Request) {
 	for _, o := range objs {
 		bytes += o.Size
 	}
-	out := struct {
-		State struct {
-			Bucket    string `json:"bucket"`
-			Prefix    string `json:"prefix"`
-			Region    string `json:"region"`
-			Objects   int    `json:"objects"`
-			Bytes     int64  `json:"bytes"`
-			Truncated bool   `json:"truncated"`
-		} `json:"state"`
-		Vectors *vectors.Info `json:"vectors"`
-	}{}
+	var out backendSummary
 	out.State.Bucket, out.State.Prefix, out.State.Region = v.store.Bucket(), v.store.Prefix(), v.store.Region()
 	out.State.Objects, out.State.Bytes, out.State.Truncated = len(objs), bytes, truncated
 	if ix := v.index.Load(); ix != nil {
@@ -135,10 +154,7 @@ func (v *backendView) handleObjects(w http.ResponseWriter, r *http.Request) {
 	for _, o := range objs {
 		list = append(list, backendObject{Key: o.Key, Size: o.Size, LastModified: o.LastModified})
 	}
-	v.writeJSON(w, struct {
-		Objects   []backendObject `json:"objects"`
-		Truncated bool            `json:"truncated"`
-	}{list, truncated})
+	v.writeJSON(w, backendObjects{list, truncated})
 }
 
 func validObjectKey(key string) bool {
@@ -175,11 +191,7 @@ func (v *backendView) handleObject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "object not found", http.StatusNotFound)
 		return
 	}
-	out := struct {
-		backendObject
-		Kind    string `json:"kind"`
-		Content string `json:"content,omitempty"`
-	}{Key: meta.Key, Size: meta.Size, LastModified: meta.LastModified}
+	out := backendFile{backendObject: backendObject{Key: meta.Key, Size: meta.Size, LastModified: meta.LastModified}}
 	if meta.Size > backendMaxObjectBytes {
 		out.Kind = "large"
 		v.writeJSON(w, out)
@@ -252,9 +264,5 @@ func (v *backendView) handleVectors(w http.ResponseWriter, r *http.Request) {
 			sample[i].Metadata = m
 		}
 	}
-	v.writeJSON(w, struct {
-		Index     vectors.Info     `json:"index"`
-		Vectors   []vectors.Vector `json:"vectors"`
-		Truncated bool             `json:"truncated"`
-	}{ix.Describe(), sample, truncated})
+	v.writeJSON(w, backendVectors{ix.Describe(), sample, truncated})
 }

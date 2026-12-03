@@ -95,11 +95,12 @@ export default {
       </div>
       <div class="integrations-grid" id="integrations-grid">${emptyHtml('Loading integrations…', true)}</div>
       <div id="integration-detail"></div>`;
-    const r = await api.settle(api.cached('/api/integrations', 30000));
-    if (!ctx.alive()) return;
-    if (r.error) { byId('integrations-grid').innerHTML = errorHtml(r.error, 'The integrations could not be listed.'); return; }
-    view.list = r.data || [];
-    paint();
+    await api.swr('/api/integrations', r => {
+      if (!ctx.alive()) return;
+      if (r.error) { byId('integrations-grid').innerHTML = errorHtml(r.error, 'The integrations could not be listed.'); return; }
+      view.list = r.data || [];
+      paint();
+    });
   },
 
   actions: {

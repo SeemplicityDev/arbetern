@@ -6,7 +6,7 @@ import {
 import { hasRole, mayStart } from '../state.js';
 import { openForm, formField, formValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
 import {
-  itemPath, itemApi, loadGitops, gitopsLineHtml, gitopsWarningsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
+  itemPath, itemApi, gitopsApi, loadGitops, gitopsLineHtml, gitopsWarningsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
   labelPillsHtml, groupedRowsHtml, searchRank, runSearch, searchNoteText, confirmDelete, detailHeadHtml, skillPickerHtml,
   pickedSkills, runAsText,
 } from '../lib/automation.js';
@@ -85,13 +85,14 @@ function paintList() {
   el.innerHTML = head + (view.search.q ? rows.map(rowHtml).join('') : groupedRowsHtml(rows, 6, rowHtml)) + '</tbody></table>';
 }
 
-async function loadList(ctx) {
-  const [list, gitops] = await Promise.all([api.settle(api.get('/api/workflows')), loadGitops('workflows')]);
-  if (!ctx.alive()) return;
-  if (list.error) { byId('wf-list').innerHTML = errorHtml(list.error, 'The workflows could not be listed.'); return; }
-  view.list = list.data || [];
-  view.gitops = gitops;
-  paintList();
+function loadList(ctx) {
+  return api.swr(['/api/workflows', gitopsApi('workflows')], ([list, gitops]) => {
+    if (!ctx.alive()) return;
+    if (list.error) { byId('wf-list').innerHTML = errorHtml(list.error, 'The workflows could not be listed.'); return; }
+    view.list = list.data || [];
+    view.gitops = gitops.data || null;
+    paintList();
+  });
 }
 
 function renderList(ctx) {
@@ -289,7 +290,7 @@ async function editForm() {
   const w = view.item;
   const ctx = view.ctx;
   if (!w) return;
-  const skills = await api.settle(api.cached('/api/skills', 10000));
+  const skills = await api.settle(api.get('/api/skills'));
   if (!ctx.alive()) return;
   const trig = w.trigger || {};
   view.editTasks = Array.isArray(w.tasks) ? w.tasks.map(t => ({ ...t, name: t.name || '', prompt: t.prompt || '' })) : [];

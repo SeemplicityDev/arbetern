@@ -25,8 +25,10 @@ function sourceRefToURL(ref) {
     '/blob/' + encodeURIComponent(m[3]) + '/' + m[4].split('/').map(encodeURIComponent).join('/');
 }
 
-export function loadGitops(plural_) {
-  return api.settle(api.cached(`/api/${plural_}/_gitops`, 2000)).then(r => r.data || null);
+export const gitopsApi = plural_ => `/api/${plural_}/_gitops`;
+
+export function loadGitops(plural_, revalidate = false) {
+  return api.settle(api.get(gitopsApi(plural_), { revalidate })).then(r => r.data || null);
 }
 
 /** The one-line GitOps status with its sync button, or '' when the kind is not synced from git. */
@@ -64,7 +66,7 @@ export function gitopsWarningFor(g, label, id) {
 export async function syncGitops(plural_, btn, alive, repaint) {
   btn.disabled = true;
   btn.textContent = 'Syncing…';
-  const first = await loadGitops(plural_);
+  const first = await loadGitops(plural_, true);
   const before = ((first || {}).status || {}).last_sync || '';
   try {
     await api.post(`/api/${plural_}/_gitops/sync`);
@@ -75,11 +77,11 @@ export async function syncGitops(plural_, btn, alive, repaint) {
   }
   for (let i = 0; i < GITOPS_POLL_LIMIT && alive(); i++) {
     await new Promise(done => setTimeout(done, GITOPS_POLL_MS));
-    api.invalidate(`/api/${plural_}/_gitops`);
-    const g = await loadGitops(plural_);
+    const g = await loadGitops(plural_, true);
     const s = g && g.status;
     if (!s || (!s.running && (s.last_sync || '') !== before)) break;
   }
+  api.invalidate(plural_);
   if (alive()) repaint();
 }
 

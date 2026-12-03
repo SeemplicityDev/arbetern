@@ -96,16 +96,17 @@ function paintList() {
     </tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table>`;
 }
 
-async function loadList(ctx) {
-  const r = await api.settle(api.get('/api/projects'));
-  if (!ctx.alive() || !byId('proj-list')) return;
-  if (r.error) {
-    byId('proj-summary').innerHTML = '';
-    byId('proj-list').innerHTML = errorHtml(r.error, r.error.status === 503 ? 'Projects are not enabled in this deployment.' : 'Projects are unavailable right now.');
-    return;
-  }
-  view.list = r.data || [];
-  paintList();
+function loadList(ctx) {
+  return api.swr('/api/projects', r => {
+    if (!ctx.alive() || !byId('proj-list')) return;
+    if (r.error) {
+      byId('proj-summary').innerHTML = '';
+      byId('proj-list').innerHTML = errorHtml(r.error, r.error.status === 503 ? 'Projects are not enabled in this deployment.' : 'Projects are unavailable right now.');
+      return;
+    }
+    view.list = r.data || [];
+    paintList();
+  });
 }
 
 function renderList(ctx) {
@@ -731,7 +732,7 @@ async function projectForm(p) {
   const isNew = !p;
   // A fresh list, so a skill created since the page loaded is not taken for a deleted one.
   const ctx = view.ctx;
-  const [sk, mc] = await Promise.all([api.settle(api.get('/api/skills')), api.settle(api.get('/api/mcp'))]);
+  const [sk, mc] = await Promise.all([api.settle(api.get('/api/skills', { revalidate: true })), api.settle(api.get('/api/mcp', { revalidate: true }))]);
   if (!ctx.alive()) return;
   skillsData = sk.error ? null : { list: sk.data || [] };
   mcpData = mc.error ? null : { list: mc.data || [] };
@@ -1034,7 +1035,7 @@ async function loadDetail(ctx, quiet) {
 }
 
 async function loadNames(ctx) {
-  const [sk, mc] = await Promise.all([api.settle(api.cached('/api/skills', 30000)), api.settle(api.cached('/api/mcp', 30000))]);
+  const [sk, mc] = await Promise.all([api.settle(api.get('/api/skills')), api.settle(api.get('/api/mcp'))]);
   if (!ctx.alive()) return;
   skillsData = sk.error ? null : { list: sk.data || [] };
   mcpData = mc.error ? null : { list: mc.data || [] };

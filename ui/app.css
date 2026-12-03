@@ -1497,3 +1497,67 @@ button.integration-card { font: inherit; color: inherit; width: 100%; }
 @media (max-width: 900px) {
   .profile-grid { grid-template-columns: 1fr; }
 }
+
+/* API reference */
+.api-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border-radius: 20px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.api-link svg { width: 13px; height: 13px; }
+.api-link:hover { color: var(--text); border-color: var(--border-accent); }
+.api-link.active { color: var(--accent); border-color: rgba(var(--accent-rgb), 0.5); }
+
+.api-auth { margin-bottom: 22px; }
+.api-steps { margin: 0 0 14px 18px; font-size: 13px; line-height: 1.7; color: var(--text); }
+.api-cookie-note { margin: 10px 0 0; }
+.api-group { margin-bottom: 24px; }
+.api-ops { display: flex; flex-direction: column; gap: 8px; }
+.api-op { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); min-width: 0; }
+.api-op[open] { border-color: var(--border-accent); }
+.api-op > summary { display: flex; align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer; list-style: none; min-width: 0; }
+.api-op > summary::-webkit-details-marker { display: none; }
+.api-op > summary:hover { background: rgba(var(--accent-rgb), 0.04); }
+.api-method { flex-shrink: 0; min-width: 60px; text-align: center; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px; padding: 3px 0; border-radius: 6px; border: 1px solid currentColor; }
+.api-method.m-get { color: var(--accent); background: rgba(var(--accent-rgb), 0.08); }
+.api-method.m-post { color: var(--green); background: color-mix(in srgb, var(--green) 9%, transparent); }
+.api-method.m-put { color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, transparent); }
+.api-method.m-patch { color: var(--cyan); background: color-mix(in srgb, var(--cyan) 9%, transparent); }
+.api-method.m-delete { color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
+.api-path { font-family: var(--font-mono); font-size: 12.5px; color: var(--text-bright); overflow-wrap: anywhere; }
+.api-summary { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.api-body { padding: 2px 16px 16px; border-top: 1px solid var(--border); }
+.api-body h4 { font-family: var(--font-display); font-size: 12.5px; font-weight: 600; color: var(--text-bright); margin: 14px 0 8px; }
+.api-body h4 small { font-family: var(--font-mono); font-weight: 400; color: var(--text-muted); margin-left: 6px; }
+.api-desc { font-size: 13px; line-height: 1.55; margin-top: 12px; white-space: pre-line; }
+.api-required { font-size: 10.5px; color: var(--amber); }
+pre.content.api-schema { max-height: 360px; }
+.api-try { display: flex; flex-direction: column; gap: 10px; }
+.api-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.api-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-muted); }
+.api-field small { font-family: var(--font-mono); font-size: 10.5px; }
+.form-textarea.api-json { min-height: 140px; }
+.api-try-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.api-curl { margin-top: 14px; }
+.api-curl-head { display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }
+.api-curl pre.content { max-height: 220px; }
+.api-result-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 8px; }
+
+@media (max-width: 760px) {
+  .api-link { padding: 0 6px; }
+  .api-link span { display: none; }
+  .api-op > summary { flex-wrap: wrap; gap: 8px 10px; }
+  .api-summary { flex-basis: 100%; white-space: normal; }
+}

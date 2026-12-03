@@ -53,15 +53,16 @@ function paint() {
     }).join('')}</tbody></table>`;
 }
 
-async function load(ctx) {
-  const r = await api.settle(api.cached('/api/tickets', 10000));
-  if (!ctx.alive()) return;
-  if (r.error) {
-    byId('ticket-list').innerHTML = errorHtml(r.error, r.error.status === 503 ? 'Jira is not configured, so tickets are unavailable.' : 'Tickets are unavailable right now.');
-    return;
-  }
-  view.list = r.data || [];
-  paint();
+function load(ctx) {
+  return api.swr('/api/tickets', r => {
+    if (!ctx.alive()) return;
+    if (r.error) {
+      byId('ticket-list').innerHTML = errorHtml(r.error, r.error.status === 503 ? 'Jira is not configured, so tickets are unavailable.' : 'Tickets are unavailable right now.');
+      return;
+    }
+    view.list = r.data || [];
+    paint();
+  });
 }
 
 export default {

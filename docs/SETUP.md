@@ -89,6 +89,18 @@ arbetern has no login of its own. An auth proxy in front signs people in and set
 
 The server chart can run oauth2-proxy for you (`oauth2-proxy.enabled`, with `console.trustedProxyCIDRs` set to the pod network). It then generates the proxy secret on the first install, keeps it in the Secret `<release>-proxy-secret` across upgrades, and gives it to both the proxy and arbetern; nothing needs to be set. See [ACCESS.md](ACCESS.md#console-identity), which also covers an auth proxy of your own and rotating the secret.
 
+### The console API
+
+The **API** button next to the theme switch opens a reference of every endpoint behind the console, served as OpenAPI 3.1 at `/api/openapi.json`, with a form to try each one with your own session. A script calls the same API with the session cookie the proxy set (`_oauth2_proxy` with the bundled oauth2-proxy), copied from the browser's developer tools:
+
+```sh
+curl -b "_oauth2_proxy=$ARBETERN_COOKIE" https://ai.example.local/api/me
+```
+
+The cookie acts as you, with your roles, until your sign-in expires. Startup logs a warning for any route the reference does not describe.
+
+The console keeps what it reads in memory, per tab: [`ui/js/cache.js`](../ui/js/cache.js) says how long each answer is served without asking, and which writes make which answers stale (in every open tab). An older answer is shown at once while it is asked for again with `If-None-Match`; the server tags each answer to a GET with an `ETag` and answers 304 when it has not changed. Nothing is written to the browser's disk cache: API answers stay `Cache-Control: no-store`.
+
 ## Integrations
 
 Each guide says how to obtain and set the credential. An integration without its credential is not offered to any session. Who may use an integration is granted in the access policy under the id in the second column.

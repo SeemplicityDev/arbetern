@@ -42,6 +42,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/postgres"
 	"github.com/justmike1/arbetern/integrations/salesforce"
 	"github.com/justmike1/arbetern/integrations/slack"
+	"github.com/justmike1/arbetern/internal/apidoc"
 	"github.com/justmike1/arbetern/internal/budget"
 	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/dbpolicy"
@@ -86,6 +87,7 @@ var uiPages = map[string]bool{
 	"performance":  true,
 	"context":      true,
 	"access":       true,
+	"api":          true,
 }
 
 // ── Integration permission types & cache ────────────────────────────────────
@@ -255,6 +257,8 @@ const (
 	gitOpsStatusStale = 10 * time.Minute
 	// gitOpsSyncTimeout bounds one out-of-band reconcile started from the UI.
 	gitOpsSyncTimeout = 5 * time.Minute
+	// gitOpsStatusTTL is how long one read of the shared status answers every console poll.
+	gitOpsStatusTTL = 2 * time.Second
 )
 
 type storedGitOpsStatus struct {
@@ -305,16 +309,17 @@ func sharedGitOpsStatus(b *store.Backend, kind string, local func() any) func() 
 //
 // Both paths are exact matches and therefore take precedence over the
 // crud package's `/api/<kindPlural>/` prefix handler.
-func registerGitOpsRoutes(apiMux *http.ServeMux, kindPlural string, authorize func(*http.Request) bool, statusFn func() any, syncFn func(context.Context) error) {
+func registerGitOpsRoutes(apiMux httpx.Router, kindPlural string, authorize func(*http.Request) bool, statusFn func() any, syncFn func(context.Context) error) {
 	// One reconcile at a time per kind, so a double-click cannot stack
 	// goroutines waiting on the syncer's own lock.
 	var syncing atomic.Bool
+	status := ttlcache.New(gitOpsStatusTTL, func(context.Context) (any, error) { return statusFn(), nil })
 	apiMux.HandleFunc("/api/"+kindPlural+"/_gitops", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		st := statusFn()
+		st, _ := status.Get(r.Context())
 		if st == nil {
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": false})
 			return
@@ -355,58 +360,13 @@ func registerGitOpsRoutes(apiMux *http.ServeMux, kindPlural string, authorize fu
 				}
 			})
 		}
+		status.Invalidate()
 		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"ok": true, "started": started, "status": st})
 	})
 }
 
 // lookupCacheMax bounds the Slack lookup caches: their keys arrive in events, which are not a closed set.
 const lookupCacheMax = 4096
-
-type userNameCache struct {
-	mu       sync.Mutex
-	names    map[string]userNameEntry
-	inflight map[string]bool
-	ttl      time.Duration
-}
-
-type userNameEntry struct {
-	name    string
-	fetched time.Time
-}
-
-func newUserNameCache(ttl time.Duration) *userNameCache {
-	return &userNameCache{names: make(map[string]userNameEntry), inflight: make(map[string]bool), ttl: ttl}
-}
-
-// resolve returns the cached display name for a Slack user ID, or "" while a
-// lookup is pending. Misses are fetched in the background so the summary
-// handler never waits on Slack; the name lands on the next refresh.
-func (c *userNameCache) resolve(slackClient *slack.Client, id string) string {
-	if slackClient == nil || !slack.IsUserID(id) {
-		return ""
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e, ok := c.names[id]; ok && time.Since(e.fetched) < c.ttl {
-		return e.name
-	}
-	if c.inflight[id] {
-		return ""
-	}
-	c.inflight[id] = true
-	safego.Go("billing: resolve user name "+id, func() {
-		user, err := slackClient.GetUserInfo(id)
-		if err != nil {
-			log.Printf("[billing] slack users.info %s failed: %v", id, err)
-		}
-		name := slack.DisplayName(user)
-		c.mu.Lock()
-		c.names[id] = userNameEntry{name: name, fetched: time.Now()}
-		delete(c.inflight, id)
-		c.mu.Unlock()
-	})
-	return ""
-}
 
 // slackPerson is one users.info answer, kept whole because the profile pass
 // wants both halves of it: who the person is and which other key they are
@@ -441,6 +401,18 @@ func (p *profileEnricher) lookup(ctx context.Context, id string) slackPerson {
 	}
 	person, _ := p.people.Get(ctx, id)
 	return person
+}
+
+// displayName is the cached Slack name of id, or "" while it is looked up in the background: the caller never waits on Slack.
+func (p *profileEnricher) displayName(id string) string {
+	if p.slack == nil || !slack.IsUserID(id) {
+		return ""
+	}
+	if person, ok := p.people.Cached(id); ok {
+		return person.facts.Name
+	}
+	safego.Go("resolve user name "+id, func() { p.lookup(context.Background(), id) })
+	return ""
 }
 
 // fetchPerson and fetchChannel never report an error, so a miss is cached like
@@ -1672,8 +1644,6 @@ func main() {
 	log.Printf("Usage & billing store: %sbilling/ (%d month(s))", backend, billingStore.Months())
 	billingStop := make(chan struct{})
 	billingDone := billingStore.StartFlusher(billingStop)
-	userNames := newUserNameCache(24 * time.Hour)
-	billingStore.SetUserNameResolver(func(id string) string { return userNames.resolve(slackClient, id) })
 	billing.StartPriceSync(billingStop)
 
 	// Kept apart from the usage ledger on purpose: it records no requester, channel or owner.
@@ -1724,7 +1694,9 @@ func main() {
 	if cfg.Runtime.PlannerProfilesPerHour == 0 {
 		profiles = nil
 	}
-	userContextStore.SetEnricher(newProfileEnricher(slackClient, profiles))
+	enricher := newProfileEnricher(slackClient, profiles)
+	userContextStore.SetEnricher(enricher)
+	billingStore.SetUserNameResolver(enricher.displayName)
 	userContextStore.SetSummaryBudget(cfg.Runtime.PlannerProfilesPerHour)
 	wfRegistry.SetExecutor(workflowRuns{rt})
 	items := itemSource{jira: jiraClient}
@@ -1866,8 +1838,9 @@ func main() {
 		http.NotFound(w, r)
 	})
 
-	apiMux := http.NewServeMux()
+	apiMux := apidoc.NewMux()
 	rt.registerAPI(apiMux)
+	apiMux.HandleFunc("GET /api/openapi.json", serveOpenAPI(apiMux, cfg.ProjectsEnabled))
 
 	// Reads only the documents keyed to the identities this request authenticated as, so it takes no role.
 	apiMux.HandleFunc("GET /api/me/context", func(w http.ResponseWriter, r *http.Request) {
@@ -1932,7 +1905,7 @@ func main() {
 			if pr.Origin.Name != "" {
 				return "", false
 			}
-			name := userNames.resolve(slackClient, pr.Origin.ID)
+			name := enricher.displayName(pr.Origin.ID)
 			return name, name != ""
 		},
 		github.OriginWorkflow: func(pr github.AutomatedPR) (string, bool) { return wfRegistry.Name(pr.Label, pr.Origin.ID) },
@@ -2030,7 +2003,7 @@ func main() {
 	safego.Go("warm: usage summary", func() { _ = billingStore.Summarize(30) })
 	safego.Go("warm: performance summary", func() { _ = perfStore.Summarize(30) })
 
-	http.Handle("/api/", rt.consoleGate(apiMux))
+	http.Handle("/api/", rt.consoleGate(httpx.Conditional(apiMux)))
 
 	dashRegistry.RegisterRoutes(apiMux, rt.startGate(func(label, id string) (string, bool) {
 		d, ok := dashRegistry.Get(label, id)
@@ -2143,6 +2116,7 @@ func main() {
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{"query": q, "kind": kind, "hits": hits})
 		})
 	}
+	checkAPICatalog(apiMux)
 
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()

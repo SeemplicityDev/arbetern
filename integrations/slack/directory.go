@@ -5,23 +5,20 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	slacklib "github.com/slack-go/slack"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 const (
-	groupMembersTTL = 2 * time.Minute
-	groupListTTL    = 5 * time.Minute
+	groupMembersTTL  = 2 * time.Minute
+	groupListTTL     = 5 * time.Minute
+	maxCachedGroups  = 1024
+	groupFetchBudget = 30 * time.Second
 )
-
-type groupMembers struct {
-	ids     []string
-	fetched time.Time
-}
 
 // Group is one Slack user group of the workspace.
 type Group struct {
@@ -33,18 +30,18 @@ type Group struct {
 
 // Directory answers the access engine's identity and membership questions from Slack.
 type Directory struct {
-	c      *Client
-	teamID string
-
-	mu       sync.Mutex
-	groups   map[string]groupMembers
-	listed   []Group
-	listedAt time.Time
+	c       *Client
+	teamID  string
+	members *ttlcache.Keyed[string, []string]
+	groups  *ttlcache.Cache[[]Group]
 }
 
 // NewDirectory returns a directory over the workspace the bot is installed in; teamID marks people of other workspaces as strangers.
 func NewDirectory(c *Client, teamID string) *Directory {
-	return &Directory{c: c, teamID: teamID, groups: map[string]groupMembers{}}
+	d := &Directory{c: c, teamID: teamID}
+	d.members = ttlcache.NewKeyed(groupMembersTTL, maxCachedGroups, ttlcache.Detached(groupFetchBudget, d.fetchMembers))
+	d.groups = ttlcache.New(groupListTTL, d.fetchGroups)
+	return d
 }
 
 func (d *Directory) identity(u *slacklib.User) access.Identity {
@@ -72,20 +69,19 @@ func (d *Directory) UserByEmail(ctx context.Context, email string) (access.Ident
 }
 
 func (d *Directory) InGroup(ctx context.Context, slackID, groupID string) (bool, error) {
-	d.mu.Lock()
-	cached, ok := d.groups[groupID]
-	d.mu.Unlock()
-	if !ok || time.Since(cached.fetched) > groupMembersTTL {
-		ids, err := d.c.api.GetUserGroupMembersContext(ctx, groupID)
-		if err != nil {
-			return false, fmt.Errorf("slack user group %s: %w", groupID, err)
-		}
-		cached = groupMembers{ids: ids, fetched: time.Now()}
-		d.mu.Lock()
-		d.groups[groupID] = cached
-		d.mu.Unlock()
+	ids, err := d.members.Get(ctx, groupID)
+	if err != nil {
+		return false, err
 	}
-	return slices.Contains(cached.ids, slackID), nil
+	return slices.Contains(ids, slackID), nil
+}
+
+func (d *Directory) fetchMembers(ctx context.Context, groupID string) ([]string, error) {
+	ids, err := d.c.api.GetUserGroupMembersContext(ctx, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("slack user group %s: %w", groupID, err)
+	}
+	return ids, nil
 }
 
 func (d *Directory) InChannel(ctx context.Context, slackID, channelID string) (bool, error) {
@@ -94,12 +90,14 @@ func (d *Directory) InChannel(ctx context.Context, slackID, channelID string) (b
 
 // Groups lists the workspace's enabled user groups by name.
 func (d *Directory) Groups(ctx context.Context) ([]Group, error) {
-	d.mu.Lock()
-	listed, at := d.listed, d.listedAt
-	d.mu.Unlock()
-	if time.Since(at) < groupListTTL {
-		return slices.Clone(listed), nil
+	list, err := d.groups.Get(ctx)
+	if err != nil {
+		return nil, err
 	}
+	return slices.Clone(list), nil
+}
+
+func (d *Directory) fetchGroups(ctx context.Context) ([]Group, error) {
 	list, err := d.c.api.GetUserGroupsContext(ctx, slacklib.GetUserGroupsOptionIncludeCount(true))
 	if err != nil {
 		return nil, fmt.Errorf("slack user groups: %w", err)
@@ -109,8 +107,5 @@ func (d *Directory) Groups(ctx context.Context) ([]Group, error) {
 		out = append(out, Group{ID: g.ID, Name: g.Name, Handle: g.Handle, Members: g.UserCount})
 	}
 	slices.SortFunc(out, func(a, b Group) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
-	d.mu.Lock()
-	d.listed, d.listedAt = out, time.Now()
-	d.mu.Unlock()
-	return slices.Clone(out), nil
+	return out, nil
 }

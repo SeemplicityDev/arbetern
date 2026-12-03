@@ -71,12 +71,13 @@ function paint() {
   });
 }
 
-async function load(ctx) {
-  const r = await api.settle(api.get('/api/mcp'));
-  if (!ctx.alive()) return;
-  if (r.error) { byId('connector-list').innerHTML = errorHtml(r.error, 'The connectors could not be listed.'); return; }
-  view.list = r.data || [];
-  paint();
+function load(ctx) {
+  return api.swr('/api/mcp', r => {
+    if (!ctx.alive()) return;
+    if (r.error) { byId('connector-list').innerHTML = errorHtml(r.error, 'The connectors could not be listed.'); return; }
+    view.list = r.data || [];
+    paint();
+  });
 }
 
 const find = id => view.list.find(c => c.id === id);
@@ -85,8 +86,7 @@ async function test(id, btn) {
   if (btn) { btn.disabled = true; btn.textContent = 'Testing…'; }
   try {
     const c = await api.post(`/api/mcp/${encodeURIComponent(id)}/test`);
-    const i = view.list.findIndex(x => x.id === id);
-    if (i >= 0 && c) view.list[i] = c;
+    if (c) view.list = view.list.map(x => (x.id === id ? c : x));
   } catch (err) {
     await uiError('The connector test failed', err);
   }

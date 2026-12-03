@@ -466,6 +466,15 @@ func Humanize(key string) string {
 	return strings.Join(words, " ")
 }
 
+type createRequest struct {
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Instructions string   `json:"instructions"`
+	Audience     []string `json:"audience"`
+	Integrations []string `json:"integrations"`
+	Enabled      bool     `json:"enabled"`
+}
+
 // RegisterRoutes mounts the skills API; every verb but GET goes through the authorizer, and userFor may be nil.
 //
 //	GET    /api/skills          → list (built-in, then stored)
@@ -473,7 +482,7 @@ func Humanize(key string) string {
 //	GET    /api/skills/{id}     → one skill
 //	PATCH  /api/skills/{id}     → partial update
 //	DELETE /api/skills/{id}     → delete
-func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Request) string) {
+func (r *Registry) RegisterRoutes(apiMux httpx.Router, userFor func(*http.Request) string) {
 	apiMux.HandleFunc("/api/skills", func(w http.ResponseWriter, req *http.Request) {
 		if err := httpx.CheckSameOrigin(req); err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
@@ -487,14 +496,7 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 				http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
 				return
 			}
-			var in struct {
-				Name         string   `json:"name"`
-				Description  string   `json:"description"`
-				Instructions string   `json:"instructions"`
-				Audience     []string `json:"audience"`
-				Integrations []string `json:"integrations"`
-				Enabled      bool     `json:"enabled"`
-			}
+			var in createRequest
 			if err := decodeBody(req, &in); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return

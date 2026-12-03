@@ -574,6 +574,16 @@ func withNameSuffix(base, suffix string) string {
 	return base[:min(len(base), maxLLMToolName-len(suffix))] + suffix
 }
 
+type createRequest struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	URL         string            `json:"url"`
+	Headers     map[string]string `json:"headers"`
+	OAuth       *OAuth            `json:"oauth"`
+	Enabled     bool              `json:"enabled"`
+	Sensitive   bool              `json:"sensitive"`
+}
+
 // RegisterRoutes mounts the connector API:
 //
 //	GET    /api/mcp             → list connectors (header values masked)
@@ -585,7 +595,7 @@ func withNameSuffix(base, suffix string) string {
 //
 // Every verb but GET is subject to the authorizer installed with
 // SetAuthorizer. userFor resolves the requesting user for created_by; may be nil.
-func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Request) string) {
+func (r *Registry) RegisterRoutes(apiMux httpx.Router, userFor func(*http.Request) string) {
 	apiMux.HandleFunc("/api/mcp", func(w http.ResponseWriter, req *http.Request) {
 		if err := httpx.CheckSameOrigin(req); err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
@@ -599,15 +609,7 @@ func (r *Registry) RegisterRoutes(apiMux *http.ServeMux, userFor func(*http.Requ
 				http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
 				return
 			}
-			var in struct {
-				Name        string            `json:"name"`
-				Description string            `json:"description"`
-				URL         string            `json:"url"`
-				Headers     map[string]string `json:"headers"`
-				OAuth       *OAuth            `json:"oauth"`
-				Enabled     bool              `json:"enabled"`
-				Sensitive   bool              `json:"sensitive"`
-			}
+			var in createRequest
 			if err := decodeBody(req, &in); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return

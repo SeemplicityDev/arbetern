@@ -1,18 +1,27 @@
 package metrics
 
 import (
+	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
-// RegisterRoutes mounts the read-only performance API:
+const (
+	summaryTTL       = 10 * time.Second
+	maxCachedWindows = 8
+)
+
+// RegisterRoutes mounts the read-only performance API behind the console gate:
 //
 //	GET /api/metrics/summary?days → aggregated latency/throughput JSON
-//
-// Access control is enforced upstream by the global IP gate in main.
-func (s *Store) RegisterRoutes(apiMux *http.ServeMux) {
+func (s *Store) RegisterRoutes(apiMux httpx.Router) {
+	summaries := ttlcache.NewKeyed(summaryTTL, maxCachedWindows, func(_ context.Context, days int) (Summary, error) {
+		return s.Summarize(days), nil
+	})
 	apiMux.HandleFunc("/api/metrics/summary", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -24,6 +33,10 @@ func (s *Store) RegisterRoutes(apiMux *http.ServeMux) {
 				days = n
 			}
 		}
-		httpx.WriteJSON(w, http.StatusOK, s.Summarize(days))
+		sum, err := summaries.Get(r.Context(), days)
+		if err != nil {
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, sum)
 	})
 }

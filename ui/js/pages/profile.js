@@ -163,14 +163,12 @@ export default {
         <section class="panel span-all"><h2>Your access <small>per integration</small></h2><div id="profile-access" class="scroll-x">${emptyHtml('Loading…')}</div></section>
         <section class="panel span-all"><h2>What the assistant remembers about you</h2><div id="profile-memory">${memoryHtml()}</div></section>
       </div>`;
-    const [integrations, profile] = await Promise.all([
-      api.settle(api.cached('/api/integrations', 30000)),
-      api.settle(api.get('/api/me/context')),
-    ]);
-    if (!ctx.alive()) return;
-    byId('profile-access').innerHTML = accessHtml(me, integrations.data);
-    view.profile = profile.error ? { error: profile.error } : profile.data;
-    paintMemory();
+    await api.swr(['/api/integrations', '/api/me/context'], ([integrations, profile]) => {
+      if (!ctx.alive()) return;
+      byId('profile-access').innerHTML = accessHtml(me, integrations.data);
+      view.profile = profile.error ? { error: profile.error } : profile.data;
+      paintMemory();
+    });
   },
 
   actions: {

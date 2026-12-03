@@ -1,6 +1,7 @@
 package ttlcache
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"sync"
@@ -10,28 +11,42 @@ import (
 var errFetchPanicked = errors.New("ttlcache: fetch panicked")
 
 // Keyed caches one value per key for a TTL, single-flighting concurrent
-// misses on the same key. Failures are not cached: the entry is dropped so a
-// transient error does not stick for the whole TTL.
+// misses on the same key and evicting the least recently used key beyond its
+// bound. Failures are not cached: the entry is dropped so a transient error
+// does not stick for the whole TTL.
 type Keyed[K comparable, V any] struct {
 	ttl   time.Duration
 	max   int
 	fetch func(ctx context.Context, key K) (V, error)
 
 	mu      sync.Mutex
-	entries map[K]*keyedEntry[V]
+	entries map[K]*keyedEntry[K, V]
+	recency *list.List
 }
 
-type keyedEntry[V any] struct {
+type keyedEntry[K comparable, V any] struct {
+	key       K
 	ready     chan struct{}
 	val       V
 	err       error
 	expiresAt time.Time
+	elem      *list.Element
 }
 
 // NewKeyed returns a cache holding at most max entries, each refreshed by
 // fetch once it is older than ttl. A max of 0 or less means unbounded.
 func NewKeyed[K comparable, V any](ttl time.Duration, max int, fetch func(ctx context.Context, key K) (V, error)) *Keyed[K, V] {
-	return &Keyed[K, V]{ttl: ttl, max: max, fetch: fetch, entries: make(map[K]*keyedEntry[V])}
+	return &Keyed[K, V]{ttl: ttl, max: max, fetch: fetch, entries: make(map[K]*keyedEntry[K, V]), recency: list.New()}
+}
+
+// Detached wraps a fetch so the caller that starts it cannot cancel it for the
+// callers waiting on the same key; timeout bounds it instead.
+func Detached[K comparable, V any](timeout time.Duration, fetch func(ctx context.Context, key K) (V, error)) func(ctx context.Context, key K) (V, error) {
+	return func(ctx context.Context, key K) (V, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		return fetch(ctx, key)
+	}
 }
 
 // Get returns the cached value for key, fetching it when absent or stale.
@@ -39,6 +54,7 @@ func NewKeyed[K comparable, V any](ttl time.Duration, max int, fetch func(ctx co
 func (c *Keyed[K, V]) Get(ctx context.Context, key K) (V, error) {
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok && time.Now().Before(e.expiresAt) {
+		c.recency.MoveToFront(e.elem)
 		c.mu.Unlock()
 		select {
 		case <-e.ready:
@@ -48,9 +64,8 @@ func (c *Keyed[K, V]) Get(ctx context.Context, key K) (V, error) {
 			return zero, ctx.Err()
 		}
 	}
-	e := &keyedEntry[V]{ready: make(chan struct{}), expiresAt: time.Now().Add(c.ttl)}
-	c.entries[key] = e
-	c.evictLocked()
+	e := &keyedEntry[K, V]{key: key, ready: make(chan struct{}), expiresAt: time.Now().Add(c.ttl)}
+	c.putLocked(e)
 	c.mu.Unlock()
 
 	// Waiters may hold a context that never ends, so a fetch that panics must
@@ -59,25 +74,41 @@ func (c *Keyed[K, V]) Get(ctx context.Context, key K) (V, error) {
 	defer func() {
 		if !fetched {
 			e.err = errFetchPanicked
-			c.finish(key, e)
+			c.finish(e)
 		}
 	}()
 	e.val, e.err = c.fetch(ctx, key)
 	fetched = true
-	c.finish(key, e)
+	c.finish(e)
 	return e.val, e.err
 }
 
-func (c *Keyed[K, V]) finish(key K, e *keyedEntry[V]) {
+func (c *Keyed[K, V]) putLocked(e *keyedEntry[K, V]) {
+	if old, ok := c.entries[e.key]; ok {
+		c.recency.Remove(old.elem)
+	}
+	e.elem = c.recency.PushFront(e)
+	c.entries[e.key] = e
+	for c.max > 0 && len(c.entries) > c.max {
+		c.removeLocked(c.recency.Back().Value.(*keyedEntry[K, V]))
+	}
+}
+
+func (c *Keyed[K, V]) removeLocked(e *keyedEntry[K, V]) {
+	// Only drop e itself: a later miss may already have replaced it.
+	if cur, ok := c.entries[e.key]; ok && cur == e {
+		delete(c.entries, e.key)
+	}
+	c.recency.Remove(e.elem)
+}
+
+func (c *Keyed[K, V]) finish(e *keyedEntry[K, V]) {
 	close(e.ready)
 	if e.err == nil {
 		return
 	}
 	c.mu.Lock()
-	// Only drop our own entry: a later miss may already have replaced it.
-	if cur, ok := c.entries[key]; ok && cur == e {
-		delete(c.entries, key)
-	}
+	c.removeLocked(e)
 	c.mu.Unlock()
 }
 
@@ -85,8 +116,12 @@ func (c *Keyed[K, V]) finish(key K, e *keyedEntry[V]) {
 func (c *Keyed[K, V]) Cached(key K) (V, bool) {
 	c.mu.Lock()
 	e, ok := c.entries[key]
+	fresh := ok && time.Now().Before(e.expiresAt)
+	if fresh {
+		c.recency.MoveToFront(e.elem)
+	}
 	c.mu.Unlock()
-	if !ok || time.Now().After(e.expiresAt) {
+	if !fresh {
 		var zero V
 		return zero, false
 	}
@@ -99,27 +134,12 @@ func (c *Keyed[K, V]) Cached(key K) (V, bool) {
 	}
 }
 
-// evictLocked keeps the map under max, dropping expired entries first and
-// then whichever entry expires soonest.
-func (c *Keyed[K, V]) evictLocked() {
-	if c.max <= 0 || len(c.entries) <= c.max {
-		return
+// Invalidate drops key so the next Get fetches it again. A fetch already
+// running still answers its own callers but is not kept.
+func (c *Keyed[K, V]) Invalidate(key K) {
+	c.mu.Lock()
+	if e, ok := c.entries[key]; ok {
+		c.removeLocked(e)
 	}
-	now := time.Now()
-	for k, e := range c.entries {
-		if now.After(e.expiresAt) {
-			delete(c.entries, k)
-		}
-	}
-	for len(c.entries) > c.max {
-		var oldestKey K
-		var oldest time.Time
-		first := true
-		for k, e := range c.entries {
-			if first || e.expiresAt.Before(oldest) {
-				oldestKey, oldest, first = k, e.expiresAt, false
-			}
-		}
-		delete(c.entries, oldestKey)
-	}
+	c.mu.Unlock()
 }

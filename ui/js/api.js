@@ -1,3 +1,5 @@
+import * as cache from './cache.js';
+
 /** An API failure: status is the HTTP status (0 when the server was not reached), message is the server's own words. */
 export class ApiError extends Error {
   constructor(status, message, data) {
@@ -9,7 +11,7 @@ export class ApiError extends Error {
 }
 
 const listeners = { unauthorized: [], forbidden: [] };
-const cache = new Map();
+const sharedReads = new Map();
 
 /** Registers a handler for "unauthorized" (401) or "forbidden" (403) answers from any call. */
 export function onStatus(kind, fn) { listeners[kind].push(fn); }
@@ -19,52 +21,145 @@ function parse(text) {
   try { return JSON.parse(text); } catch (e) { return undefined; }
 }
 
-async function request(method, url, body) {
-  const init = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
+function requestInit(method, body, etag) {
+  const init = { method, credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = typeof body === 'string' ? body : JSON.stringify(body);
   }
+  if (etag) init.headers['If-None-Match'] = etag;
+  return init;
+}
+
+async function send(method, url, body, etag) {
   let res;
   try {
-    res = await fetch(url, init);
+    res = await fetch(url, requestInit(method, body, etag));
   } catch (e) {
     throw new ApiError(0, 'The server could not be reached.');
   }
+  if (res.status === 304) return { notModified: true };
   const text = res.status === 204 ? '' : await res.text();
   if (!res.ok) {
     const data = parse(text);
     const message = (data && typeof data.error === 'string' && data.error) || (data === undefined && text.trim().slice(0, 600)) || `The server answered ${res.status}.`;
     const err = new ApiError(res.status, message, data);
-    if (res.status === 401) listeners.unauthorized.forEach(fn => fn(err));
+    if (res.status === 401) {
+      cache.clear();
+      listeners.unauthorized.forEach(fn => fn(err));
+    }
     if (res.status === 403) listeners.forbidden.forEach(fn => fn(err));
     throw err;
   }
   const data = parse(text);
   if (data === undefined) throw new ApiError(res.status, 'The server answered with something that is not JSON.');
-  return data;
+  return { data, etag: res.headers.get('ETag') || '', bytes: text.length };
 }
 
-export const get = url => request('GET', url);
-export const post = (url, body) => request('POST', url, body);
-export const put = (url, body) => request('PUT', url, body);
-export const patch = (url, body) => request('PATCH', url, body);
-export const del = url => request('DELETE', url);
-
-/** GET that reuses an answer younger than maxAgeMs; concurrent callers share one request. */
-export function cached(url, maxAgeMs = 5000) {
-  const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < maxAgeMs) return hit.promise;
-  const entry = { at: Date.now(), promise: get(url) };
-  entry.promise.catch(() => { if (cache.get(url) === entry) cache.delete(url); });
-  cache.set(url, entry);
-  return entry.promise;
+function revalidate(key, e) {
+  const gen = e.gen;
+  const flight = send('GET', key, undefined, e.data === undefined ? '' : e.etag).then(res => {
+    const current = e.gen === gen;
+    if (res.notModified) {
+      if (current) { e.at = Date.now(); e.invalid = false; }
+      return e.data;
+    }
+    if (current && cache.answers.peek(key) === e) {
+      if (res.bytes > cache.MAX_ENTRY_BYTES) {
+        cache.answers.delete(key);
+      } else {
+        Object.assign(e, { data: res.data, etag: res.etag, at: Date.now(), invalid: false });
+        cache.answers.set(key, e, res.bytes);
+      }
+    }
+    return res.data;
+  }).finally(() => { if (e.flight === flight) e.flight = null; });
+  e.flight = flight;
+  return flight;
 }
 
-/** Forgets cached answers whose URL starts with prefix. */
-export function invalidate(prefix) {
-  for (const key of [...cache.keys()]) if (key.startsWith(prefix)) cache.delete(key);
+function sharedRead(key) {
+  let p = sharedReads.get(key);
+  if (!p) {
+    p = send('GET', key).then(res => res.data).finally(() => sharedReads.delete(key));
+    sharedReads.set(key, p);
+  }
+  return p;
 }
+
+/**
+ * GET through the console cache: an answer younger than its path's lifetime comes from memory, an older one is asked
+ * for again with If-None-Match, and callers asking at the same time share one request. revalidate always asks.
+ */
+export function get(url, { revalidate: force = false } = {}) {
+  const key = cache.keyOf(url);
+  const fresh = cache.freshFor(key);
+  if (fresh === null) return sharedRead(key);
+  let e = cache.answers.get(key);
+  if (e && !force && e.data !== undefined && Date.now() - e.at < fresh) return Promise.resolve(e.data);
+  if (e && e.flight) return e.flight;
+  if (!e) {
+    e = cache.newEntry();
+    cache.answers.set(key, e);
+  }
+  return revalidate(key, e);
+}
+
+/** The kept answer for url as {data, fresh}, or null when there is none worth painting. Never asks the server. */
+export function peek(url) {
+  const key = cache.keyOf(url);
+  const fresh = cache.freshFor(key);
+  const e = fresh === null ? undefined : cache.answers.peek(key);
+  if (!e || e.data === undefined || e.invalid || Date.now() - e.at > cache.SHOW_STALE_MS) return null;
+  return { data: e.data, fresh: Date.now() - e.at < fresh };
+}
+
+/**
+ * Stale-while-revalidate for one URL or a list of them: show gets the kept answers at once when every one is kept,
+ * then, unless all of them were fresh, the server's. Each answer is {data} or {error}; kept ones also carry stale.
+ */
+export async function swr(urls, show) {
+  const many = Array.isArray(urls);
+  const list = many ? urls : [urls];
+  const deliver = results => show(many ? results : results[0]);
+  const kept = list.map(peek);
+  if (kept.every(Boolean)) {
+    deliver(kept.map(k => ({ data: k.data, stale: !k.fresh })));
+    if (kept.every(k => k.fresh)) return;
+  }
+  deliver(await Promise.all(list.map(u => settle(get(u)))));
+}
+
+async function write(method, url, body) {
+  try {
+    return (await send(method, url, body)).data;
+  } finally {
+    cache.staleAfterWrite(cache.keyOf(url));
+  }
+}
+
+export const post = (url, body) => write('POST', url, body);
+export const put = (url, body) => write('PUT', url, body);
+export const patch = (url, body) => write('PATCH', url, body);
+export const del = url => write('DELETE', url);
+
+/** One request past the cache, answered raw and timed, for the API page; a write still makes kept answers stale. */
+export async function call(method, url, body) {
+  const started = performance.now();
+  const took = () => Math.round(performance.now() - started);
+  try {
+    const res = await fetch(url, requestInit(method, body));
+    const text = await res.text();
+    return { status: res.status, statusText: res.statusText, type: res.headers.get('Content-Type') || '', text, ms: took() };
+  } catch (e) {
+    return { status: 0, statusText: 'The server could not be reached.', type: '', text: '', ms: took() };
+  } finally {
+    if (method !== 'GET') cache.staleAfterWrite(cache.keyOf(url));
+  }
+}
+
+/** Marks the kept answers of these collections (the segment after /api/) stale in every open console tab. */
+export function invalidate(...collections) { cache.markStale(collections); }
 
 /** Resolves to {data} or {error} so a page can load several things and show each on its own. */
 export function settle(promise) {
