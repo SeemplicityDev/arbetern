@@ -222,23 +222,48 @@ var submitResultSpec = sessions.Tool{
 	Schema:      json.RawMessage(`{"type":"object","properties":{"result":{"type":"object","description":"The task's result, matching the JSON Schema in its instructions."}},"required":["result"]}`),
 }
 
-// workflowHooks give the sessions of runs whose steps end with a result the tool that checks it.
+var sessionUsageSpec = sessions.Tool{
+	Name:        "session_usage",
+	Description: "What this session has spent so far: its model calls, tool calls and tokens, and their cost at the prices of arbetern's Usage page. Call it when a message or report says what the run cost.",
+	Schema:      json.RawMessage(`{"type":"object","properties":{}}`),
+}
+
+// workflowHooks give every workflow session the tool that reports its spend, and runs whose steps end with a result the tool that checks it.
 func (rt *runtime) workflowHooks() sessions.Hooks {
 	return sessions.Hooks{
 		Tools: func(s *sessions.Session) []sessions.Tool {
-			if s.Harness == nil || !slices.Contains(s.Harness.Tools, sessions.SubmitResultTool) {
-				return nil
+			tools := []sessions.Tool{sessionUsageSpec}
+			if s.Harness != nil && slices.Contains(s.Harness.Tools, sessions.SubmitResultTool) {
+				tools = append(tools, submitResultSpec)
 			}
-			return []sessions.Tool{submitResultSpec}
+			return tools
 		},
-		Call: rt.submitResult,
+		Call: func(ctx context.Context, s *sessions.Session, name string, args json.RawMessage) (string, bool, bool) {
+			switch name {
+			case sessions.SubmitResultTool:
+				return rt.submitResult(ctx, s, args)
+			case sessionUsageSpec.Name:
+				return usageText(s), false, true
+			}
+			return "", false, false
+		},
 	}
 }
 
-func (rt *runtime) submitResult(ctx context.Context, s *sessions.Session, name string, args json.RawMessage) (string, bool, bool) {
-	if name != sessions.SubmitResultTool {
-		return "", false, false
+func usageText(s *sessions.Session) string {
+	u := s.Usage
+	cost := "$" + text.Commify(u.CostUSD) + ", at the prices of arbetern's Usage page"
+	switch {
+	case u.Unpriced > 0 && u.Unpriced >= u.Requests:
+		cost = "unknown: no price is known for its model"
+	case u.Unpriced > 0:
+		cost = fmt.Sprintf("at least %s; %d of the model calls were to a model with no price", cost, u.Unpriced)
 	}
+	return fmt.Sprintf("This session so far:\nModel calls: %d\nTool calls: %d\nCost: %s\nTokens: %d input, %d output, %d cache reads, %d cache writes",
+		u.Requests, s.ToolCalls, cost, u.Input, u.Output, u.CacheRead, u.CacheWrite)
+}
+
+func (rt *runtime) submitResult(ctx context.Context, s *sessions.Session, args json.RawMessage) (string, bool, bool) {
 	if s.Turn == nil || len(s.Turn.Result) == 0 {
 		return "This task takes no result: finish it in text.", true, true
 	}

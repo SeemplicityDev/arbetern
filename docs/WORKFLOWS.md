@@ -100,6 +100,8 @@ Three task fields shape a run that investigates first and writes afterwards:
 - `result_schema`: the task ends by calling the session tool `submit_result` with `{"result": {...}}`. The result is checked against this JSON Schema (draft 2020-12, regular expressions in Go's RE2 syntax) when it is submitted, and a refusal lists every violation with the nearest `description` in the schema, so give each rule one that says what it asks for. After 3 refusals the task fails. A task that ends without an accepted result is reminded twice, then fails. The schema must describe an object and cannot refer to other documents; arbetern adds it and these rules to the task's prompt. arbetern records only whether a result was accepted; the next task reads the result from the session's conversation. The call's arguments reach the audit log like any tool call's, withheld once the session has read a sensitive integration.
 - `continue_on_error`: when the task fails, the run goes on, and the next task's prompt starts with `The previous task, <name>, did not finish: <reason>.` The run succeeds if the remaining tasks do.
 
+A task that reports on its run can say what the run cost: the session tool `session_usage`, listed in every workflow session, answers with the model calls, tool calls and tokens so far, and their cost at the prices of the Usage page.
+
 Routes:
 
 | Method and path | Behaviour |

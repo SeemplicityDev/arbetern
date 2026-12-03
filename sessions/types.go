@@ -131,6 +131,9 @@ type Usage struct {
 	CacheRead  int64 `json:"cache_read,omitempty"`
 	CacheWrite int64 `json:"cache_write,omitempty"`
 	ModelMS    int64 `json:"model_ms,omitempty"`
+	// CostUSD is priced as each request is made; Unpriced counts the requests whose model had no price, which it leaves out.
+	CostUSD  float64 `json:"cost_usd,omitempty"`
+	Unpriced int64   `json:"unpriced,omitempty"`
 }
 
 // Total is every token counted.
@@ -330,6 +333,7 @@ type Session struct {
 	Relaying    *relayClaim       `json:"relaying,omitempty"`
 	Turns       int               `json:"turns"`
 	Usage       Usage             `json:"usage"`
+	ToolCalls   int64             `json:"tool_calls,omitempty"`
 }
 
 // Withholds reports whether the session has read sensitive data, so its events are stored without their text.

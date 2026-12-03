@@ -442,10 +442,16 @@ func (g *gateway) recordUsage(c *caller, model string, u apiUsage, took time.Dur
 	s := c.s
 	ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 	defer cancel()
-	err := g.c.AddUsage(ctx, s.ID, sessions.Usage{
+	cost, priced := billing.Cost(model, u.InputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.OutputTokens)
+	spent := sessions.Usage{
 		Requests: 1, Input: int64(u.InputTokens), Output: int64(u.OutputTokens),
 		CacheRead: int64(u.CacheReadInputTokens), CacheWrite: int64(u.CacheCreationInputTokens), ModelMS: took.Milliseconds(),
-	})
+		CostUSD: cost,
+	}
+	if !priced {
+		spent.Unpriced = 1
+	}
+	err := g.c.AddUsage(ctx, s.ID, spent)
 	if err != nil {
 		log.Printf("[gateway] usage of %s: %v", s.ID, err)
 	}
@@ -465,6 +471,8 @@ func (g *gateway) recordUsage(c *caller, model string, u apiUsage, took time.Dur
 		CachedPromptTokens: u.CacheReadInputTokens,
 		CompletionTokens:   u.OutputTokens,
 		TotalTokens:        u.total(),
+		CostUSD:            cost,
+		Unpriced:           !priced,
 	}
 	if e.Label == "" {
 		e.Label = string(s.Kind)

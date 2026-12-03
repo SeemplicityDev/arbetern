@@ -99,6 +99,8 @@ A tool call runs for at most its tool's own timeout (60 seconds unless the tool 
 
 A workflow session whose run has a task with a `result_schema` also lists `submit_result`. It checks the result against the schema of the task in progress and records only whether it was accepted, as a mark on the session, never the result itself.
 
+Every workflow session also lists `session_usage`. It answers with what the session has spent so far: its model calls, tool calls and tokens, and their cost at the prices of the Usage page. Each model call is priced when it is made; a call to a model with no price makes the cost a lower bound, which the answer says.
+
 ## The session image
 
 [runner/Dockerfile](../runner/Dockerfile) builds the image a session pod runs. Build it from the repository root:
@@ -246,7 +248,7 @@ A session's page shows:
 - **Pod**: the state, the end reason, and the detail the cluster gave when something went wrong.
 - **Runner**: the Job name. Empty means no Job was created.
 - **Opened by**, **Speaking now** or **Last spoke**, and where the session comes from (a thread, a workflow, a project).
-- **Turns** and the step limit, and **Model use**: calls and tokens in, out and cached.
+- **Turns** and the step limit, **Model use**: calls, tokens in, out and cached, and their cost, and **Tool calls**.
 - **May reach** (the ceiling) and **Has used** (the integrations it actually called).
 - **The harness**: whether the planner or the default produced it, the model, the pod size, the brief, the tools and skills offered, the context and the full instructions. Notes say why something was left out, for example a planner that did not answer in time.
 - **The transcript**: every turn with its text and tool calls, and any confirmation waiting for an answer.

@@ -1,7 +1,7 @@
 import * as api from '../api.js';
 import {
   byId, escapeHtml, emptyHtml, errorHtml, statusPillHtml, timeCellHtml, tagHtml, chipsHtml, personLabel, hasTime,
-  fmtDateTime, timeAgo, fmtInt, tok, utcDay, safeId, sessionPath, dataTable,
+  fmtDateTime, timeAgo, fmtInt, tok, money, utcDay, safeId, sessionPath, dataTable,
 } from '../dom.js';
 import { state, hasRole } from '../state.js';
 import { uiConfirm } from '../lib/dialog.js';
@@ -216,7 +216,8 @@ function factsHtml(s) {
     hasTime(s.ended_at) ? ['Ended', escapeHtml(fmtDateTime(s.ended_at))] : ['Last activity', hasTime(s.active_at) ? escapeHtml(timeAgo(s.active_at)) : '—'],
     isOpen(s.state) && hasTime(s.expires_at) ? ['Lifetime ends', escapeHtml(fmtDateTime(s.expires_at))] : null,
     ['Turns', `${fmtInt(s.turns)}${s.max_steps ? ` <small>up to ${fmtInt(s.max_steps)} steps each</small>` : ''}`],
-    ['Model use', `${fmtInt(u.requests)} calls · ${tok(u.input)} in · ${tok(u.output)} out${u.cache_read ? ` · ${tok(u.cache_read)} cached` : ''}`],
+    ['Model use', `${fmtInt(u.requests)} calls · ${tok(u.input)} in · ${tok(u.output)} out${u.cache_read ? ` · ${tok(u.cache_read)} cached` : ''}${u.cost_usd ? ` · ${u.unpriced ? 'at least ' : ''}${money(u.cost_usd)}` : ''}`],
+    s.tool_calls ? ['Tool calls', fmtInt(s.tool_calls)] : null,
     ['May reach', `<div class="tool-chips">${grantHtml(s.ceiling)}</div>`],
     ['Has used', `<div class="tool-chips">${grantHtml(s.used)}</div>`],
     (s.sensitive || []).length ? ['Read sensitive', `<div class="tool-chips">${s.sensitive.map(i => `<code class="tool-chip">${escapeHtml(i)}</code>`).join('')}</div><small>Its text from then on is not stored.</small>`] : null,
