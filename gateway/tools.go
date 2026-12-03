@@ -260,10 +260,15 @@ func resources(spec sessions.ToolSpec, s *sessions.Session, fields map[string]js
 	return res, true
 }
 
-func (g *gateway) auditArgs(tool string, args json.RawMessage) string {
+// Arguments can carry what a sensitive read returned, so a sensitive call, and any call after one, keeps them only
+// in the shape a recorder gives them, such as a statement's fingerprint.
+func (g *gateway) auditArgs(s *sessions.Session, tool string, sensitive bool, args json.RawMessage) string {
 	shown := string(args)
 	if r, ok := g.o.Toolbox.(sessions.ArgRecorder); ok {
 		shown = r.RecordArgs(tool, args)
+	}
+	if (sensitive || s.Withholds()) && shown == string(args) {
+		return fmt.Sprintf("<%d bytes withheld>", len(args))
 	}
 	return text.Truncate(redact.Text(shown), maxAuditArgs)
 }
@@ -313,7 +318,7 @@ func (g *gateway) callIntegration(ctx context.Context, s *sessions.Session, spec
 	if !ok {
 		return "Name the channel and the repository once each, as text.", true
 	}
-	entry := access.Entry{Session: s.ID, Principal: speaker.ID, Tool: spec.Name, Integration: spec.Integration, Action: action(spec), Args: g.auditArgs(spec.Name, args)}
+	entry := access.Entry{Session: s.ID, Principal: speaker.ID, Tool: spec.Name, Integration: spec.Integration, Action: action(spec), Args: g.auditArgs(s, spec.Name, spec.Sensitive, args)}
 	r := access.Request{Integration: spec.Integration, Action: action(spec), Tool: spec.Name, Resource: res}
 	d, denied := g.authorize(ctx, s, speaker, r)
 	if req, ok := g.o.Toolbox.(sessions.Requirer); ok && d.Allow {
@@ -430,7 +435,7 @@ func (g *gateway) callHook(ctx context.Context, s *sessions.Session, name string
 	if !handled {
 		return name + " is not available in this session.", true
 	}
-	entry := access.Entry{Session: s.ID, Principal: s.Speaker().ID, Kind: access.AuditTool, Tool: name, Allowed: true, Args: g.auditArgs(name, args), TookMS: time.Since(start).Milliseconds()}
+	entry := access.Entry{Session: s.ID, Principal: s.Speaker().ID, Kind: access.AuditTool, Tool: name, Allowed: true, Args: g.auditArgs(s, name, false, args), TookMS: time.Since(start).Milliseconds()}
 	if failed {
 		entry.Detail = "failed"
 	}

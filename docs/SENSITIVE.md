@@ -28,12 +28,16 @@ the answer.
 
 ## What changes
 
-**Only Slack threads are offered their tools.** A Slack thread relays its
-answers straight from memory. The console's chat, workflows, dashboards and
-projects read their output back from the bucket, or store it by design, so
-their sessions are never offered a sensitive tool. A dashboard source that
-reads a sensitive integration fails with an error on its next sync and keeps no
-data.
+**Only Slack threads and workflows are offered their tools.**
+- A Slack thread relays its answers straight from memory.
+- A workflow delivers through its own tools, such as `post_slack_message`. When
+  a run reads a sensitive integration, the workflow's history keeps "(Not kept:
+  this answer used data from a sensitive integration.)" as that run's result.
+- The console's chat, dashboards and projects read their output back from the
+  bucket, or store it by design. Their sessions are never offered a sensitive
+  tool.
+- A dashboard source that reads a sensitive integration fails with an error on
+  its next sync and keeps no data.
 
 **A session that reads one is marked before the read.** The gateway records
 the integration's id in the session's `sensitive` list before it runs the call.
@@ -52,6 +56,12 @@ for the rest of the session.
 **Answers still reach the thread.** The replica that receives the session's
 events posts the answer from memory, as before.
 
+**The audit log keeps arguments by shape.** A sensitive call, and every later
+call of a session that made one, records its arguments as `<N bytes
+withheld>`, because they can carry what the read returned: the figures a later
+`post_slack_message` sends, for example. The SQL tools record a statement's
+fingerprint instead.
+
 **Per-person memory keeps the question only.** The turn is remembered with
 "(Not kept: this answer used data from a sensitive integration.)" in place of
 the answer, and that is what the vector index embeds. A follow-up's rewrite
@@ -64,12 +74,10 @@ does not find it.
 
 ## What it does not cover
 
-- The answer posted in the Slack thread: Slack keeps it.
+- What reaches Slack, a thread's answer or a workflow's posts: Slack keeps it.
 - The model provider, which receives tool results the way it receives any
   other.
 - The session pod, which holds its conversation on its own volumes until the
   pod ends.
-- The [audit log](ACCESS.md#audit-log), which keeps every call's arguments,
-  such as the SQL a query ran.
 - What was stored before the integration was marked. Unmarking one applies to
   new sessions; a session already marked stays marked.

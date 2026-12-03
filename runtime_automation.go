@@ -109,7 +109,11 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 			failed := fmt.Errorf("task %d ended as %s: %s", i+1, ev.Outcome, text.Truncate(reason, 500))
 			return append(answers, answer{Err: failed, Duration: time.Since(started)}), nil
 		}
-		answers = append(answers, answer{Text: ev.Text, Duration: time.Since(started)})
+		result := ev.Text
+		if ev.Withheld {
+			result = sessions.WithheldResult
+		}
+		answers = append(answers, answer{Text: result, Duration: time.Since(started)})
 	}
 	return answers, nil
 }

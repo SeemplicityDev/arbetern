@@ -216,7 +216,7 @@ Every tool call a session makes is recorded, and so is every refusal, every conf
 
 | Kind | Recorded when |
 |---|---|
-| `tool` | A tool call ran. Carries the session, the principal, the tool, the integration, read or write, the arguments and how long it took. Credentials in the arguments are redacted, the text is cut at 2,000 characters, and arguments that carry content rather than control data (sheet rows and ranges, Drive file names, knowledge-base search terms) are recorded as their shape only. |
+| `tool` | A tool call ran. Carries the session, the principal, the tool, the integration, read or write, the arguments and how long it took. Credentials in the arguments are redacted, the text is cut at 2,000 characters, and arguments that carry content rather than control data (sheet rows and ranges, Drive file names, knowledge-base search terms) are recorded as their shape only. SQL is recorded as its fingerprint, and a [sensitive](SENSITIVE.md) call, or any call after one in the same session, keeps none of its arguments. |
 | `deny` | A call was refused, with the reason. |
 | `confirm` | A confirmation was answered or expired. |
 | `policy` | The policy was saved. |

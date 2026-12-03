@@ -278,7 +278,7 @@ state:
     dimensions: ""        # must equal the index dimension; defaults per model (Titan v2 = 1024)
   # Integrations whose results never reach the bucket, by access-policy id
   # (postgres, clickhouse, databricks, ...). Their tools are offered in Slack
-  # threads only, and a session that reads them stores no transcript text.
+  # threads and workflows only, and a session that reads them stores no transcript text.
   # MCP connectors carry their own Sensitive flag. See docs/SENSITIVE.md.
   sensitiveIntegrations: []
 
