@@ -60,6 +60,7 @@ export const fact = {
   service: name => key('service', name),
   reach: (service, integration) => key('reach', service, integration),
   owner: service => key('owner', service),
+  channel: (service, channel) => key('channel', service, channel),
   confirm: tool => key('confirm', tool),
   derived: integration => key('derived', integration),
 };
@@ -68,7 +69,7 @@ export const fact = {
 export const partsOf = k => JSON.parse(k);
 
 const SUBJECT_AT = { use: 1, role: 2, grant: 2, start: 2 };
-const SERVICE_KINDS = ['service', 'reach', 'start', 'owner'];
+const SERVICE_KINDS = ['service', 'reach', 'start', 'owner', 'channel'];
 
 /** The subject a fact grants something to, or '' for facts about services, tools and checks. */
 export function subjectIn(k) {
@@ -99,6 +100,7 @@ export function factsOf(doc) {
     f.set(fact.service(name), true);
     addLevels(f, rule, id => fact.reach(name, id));
     for (const s of rule.trigger || []) f.set(fact.start(name, s), true);
+    for (const c of rule.channels || []) f.set(fact.channel(name, c), true);
     if (rule.owner) f.set(fact.owner(name), rule.owner);
   }
   for (const tool of doc.confirm || []) f.set(fact.confirm(tool), true);
@@ -138,6 +140,17 @@ export function dropService(facts, name) {
   for (const k of [...facts.keys()]) if (serviceIn(k) === name) facts.delete(k);
 }
 
+/** The Slack channels a service may post in; empty means any. */
+export function channelsOf(facts, service) {
+  return [...facts.keys()].map(partsOf).filter(p => p[0] === 'channel' && p[1] === service).map(p => p[2]);
+}
+
+/** Replaces a service's Slack channels with the ids one typed line names, separated by commas or spaces. */
+export function setChannels(facts, service, text) {
+  for (const c of channelsOf(facts, service)) facts.delete(fact.channel(service, c));
+  for (const c of String(text || '').toUpperCase().split(/[\s,]+/).filter(Boolean)) facts.set(fact.channel(service, c), true);
+}
+
 /** Every fact whose value differs between two sets, as {key, from, to}; undefined means not granted. */
 export function diff(before, after) {
   const out = [];
@@ -162,7 +175,7 @@ export function rebase(fresh, ops) {
 
 function shapeOf(facts) {
   const s = { use: [], roles: {}, grants: {}, services: {}, confirm: [], derived: {} };
-  for (const name of servicesOf(facts)) s.services[name] = { read: [], write: [], trigger: [], owner: facts.get(fact.owner(name)) || '' };
+  for (const name of servicesOf(facts)) s.services[name] = { read: [], write: [], trigger: [], channels: [], owner: facts.get(fact.owner(name)) || '' };
   for (const [k, v] of facts) {
     const [kind, a, b] = partsOf(k);
     switch (kind) {
@@ -173,6 +186,7 @@ function shapeOf(facts) {
       case 'derived': s.derived[a] = v; break;
       case 'reach': if (s.services[a]) s.services[a][v].push(b); break;
       case 'start': if (s.services[a]) s.services[a].trigger.push(b); break;
+      case 'channel': if (s.services[a]) s.services[a].channels.push(b); break;
     }
   }
   return s;
@@ -208,7 +222,9 @@ export function docOf(base, facts) {
     confirm: touched(['confirm']) ? keepOrder(base.confirm, now.confirm) : base.confirm,
     roles: mapOf(base.roles, now.roles, role => touched(['role'], role), keepOrder),
     services: mapOf(base.services, now.services, name => touched(SERVICE_KINDS, name), (old = {}, s, name) => compact({
+      ...old,
       ...(touched(['reach'], name) ? levels(old, s) : { read: old.read, write: old.write }),
+      channels: touched(['channel'], name) ? keepOrder(old.channels, s.channels) : old.channels,
       trigger: touched(['start'], name) ? keepOrder(old.trigger, s.trigger) : old.trigger,
       owner: touched(['owner'], name) ? s.owner : old.owner,
     })),

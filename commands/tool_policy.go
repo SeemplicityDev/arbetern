@@ -144,6 +144,7 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolDatadogQueryMetrics:   reads(integrationDatadog).within(chainedToolTimeout),
 	ToolDatadogDBMTopQueries:  reads(integrationDatadog).within(chainedToolTimeout),
 	ToolDatadogDBMSamples:     reads(integrationDatadog).within(chainedToolTimeout),
+	ToolDatadogGetOnCall:      reads(integrationDatadog),
 
 	ToolAWSGetCostAndUsage:     reads(integrationAWS),
 	ToolAWSGetCostForecast:     reads(integrationAWS),

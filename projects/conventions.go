@@ -277,7 +277,7 @@ func (j jiraTickets) FileTicket(_ context.Context, req TicketRequest) (string, s
 }
 
 func (j jiraTickets) AddToActiveSprint(_ context.Context, project, key string) error {
-	sprint, err := j.c.GetActiveSprintForProject(project)
+	sprint, err := j.c.GetActiveSprintForProject(project, 0)
 	if err != nil {
 		return fmt.Errorf("finding the active sprint of %s: %w", project, err)
 	}

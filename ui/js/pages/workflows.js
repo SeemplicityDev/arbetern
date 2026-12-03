@@ -59,7 +59,7 @@ function rowHtml(w) {
       ${timeCellHtml(w.last_run)}
       <td><div class="actions">
         <a class="btn-mini" href="${url}">Open</a>
-        ${mayStart(w) ? `<button class="btn-mini" type="button" data-action="wf-run" data-label="${escapeHtml(w.label)}" data-id="${escapeHtml(w.id)}"${w.running || !w.enabled ? ' disabled' : ''} title="${w.enabled ? 'Run now, outside the schedule' : 'Paused; resume it from its page first'}">Run</button>` : ''}
+        ${mayStart(w) ? `<button class="btn-mini" type="button" data-action="wf-run" data-label="${escapeHtml(w.label)}" data-id="${escapeHtml(w.id)}"${w.running ? ' disabled' : ''} title="${w.enabled ? 'Run now, outside the schedule' : 'Paused: it runs only when started by hand'}">Run</button>` : ''}
         ${manage && !managed ? `<button class="btn-mini danger" type="button" data-action="wf-delete" data-label="${escapeHtml(w.label)}" data-id="${escapeHtml(w.id)}">Delete</button>` : ''}
       </div></td>
     </tr>`;
@@ -122,11 +122,40 @@ const search = debounce(async (q, ctx) => {
 
 /* Detail */
 
+function taskFlagsHtml(t) {
+  return [
+    t.read_only ? '<span class="tag" title="Tools that change anything are refused while it runs.">read-only</span>' : '',
+    t.result_schema ? '<span class="tag" title="It ends by submitting a result that must pass its JSON Schema.">result checked</span>' : '',
+    t.continue_on_error ? '<span class="tag" title="When it fails, the next task still runs and is told why.">continues on error</span>' : '',
+  ].join('');
+}
+
 function taskRowHtml(t, i, isLast) {
   return `<div class="task-row">
       <div class="task-index"><div class="num">${i + 1}</div>${isLast ? '' : '<div class="bar"></div>'}</div>
-      <div class="task-body"><div class="task-name">${escapeHtml(t.name)}</div><div class="task-prompt">${escapeHtml(t.prompt)}</div></div>
+      <div class="task-body"><div class="task-name">${escapeHtml(t.name)} ${taskFlagsHtml(t)}</div><div class="task-prompt">${escapeHtml(t.prompt)}</div></div>
     </div>`;
+}
+
+function inputsText(values) {
+  return Object.entries(values || {}).map(([k, v]) => `${k} ${v}`).join(' · ');
+}
+
+function itemsText(items) {
+  const when = [items.once ? 'each item once' : '', items.within ? `created within ${items.within}` : ''].filter(Boolean).join(', ');
+  return `A run without a value for ${items.input} takes the oldest due item of ${items.source}${when ? ` (${when})` : ''}.`;
+}
+
+function inputsPanelHtml(w) {
+  const inputs = Array.isArray(w.inputs) ? w.inputs : [];
+  if (!inputs.length && !w.items) return '';
+  const rows = inputs.map(i => `<tr><td><code>${escapeHtml(i.name)}</code></td><td>${i.default ? `<code>${escapeHtml(i.default)}</code>` : '—'}</td><td>${escapeHtml(i.description || '')}</td></tr>`).join('');
+  const items = w.items
+    ? `<div class="rows-note">${escapeHtml(itemsText(w.items))}</div><pre class="prompt">${escapeHtml(w.items.query || '')}</pre>`
+    : '';
+  return `<section class="panel"><h2>Inputs <small>${plural(inputs.length, 'input')}</small></h2>
+      ${rows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Default</th><th>Meaning</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+      ${items}</section>`;
 }
 
 function runHtml(r, open) {
@@ -139,6 +168,7 @@ function runHtml(r, open) {
         <span class="run-time">${escapeHtml(fmtDateTime(r.started_at))}</span>
         <span class="run-duration">${escapeHtml(fmtDuration(r.duration_ms))}</span>
         ${r.triggered_by ? `<span class="tag">${escapeHtml(r.triggered_by)}</span>` : ''}
+        ${r.inputs ? `<span class="tag" title="inputs">${escapeHtml(inputsText(r.inputs))}</span>` : ''}
         <span class="status-pill ${ok ? 'ok' : 'failed'}">${ok ? 'ok' : 'error'}</span>
       </summary>
       <div class="run-body">
@@ -170,7 +200,7 @@ function paintDetail() {
     ${managed ? '<span class="tag gitops" title="Managed from git; read-only here">gitops</span>' : ''}
     <span class="tag" title="workflow id">${escapeHtml(w.id)}</span>`;
   const actions = `
-    ${mayStart(w) ? `<button class="btn-mini primary" type="button" data-action="wfd-run"${w.running || !w.enabled ? ' disabled' : ''} title="${w.enabled ? 'Trigger this workflow now, outside its schedule.' : 'Resume the workflow before running it.'}">${w.running ? 'Running…' : 'Run now'}</button>` : ''}
+    ${mayStart(w) ? `<button class="btn-mini primary" type="button" data-action="wfd-run"${w.running ? ' disabled' : ''} title="${w.enabled ? 'Trigger this workflow now, outside its schedule.' : 'Paused: it does not run by itself, and this starts one run.'}">${w.running ? 'Running…' : 'Run now'}</button>` : ''}
     ${manage ? `<button class="btn-mini" type="button" data-action="wfd-toggle" title="${w.enabled ? 'Stop ticking and stop reacting to triggers until resumed.' : 'Start ticking and reacting to triggers again.'}">${w.enabled ? 'Pause' : 'Resume'}</button>` : ''}
     ${manage && !managed ? '<button class="btn-mini" type="button" data-action="wfd-edit">Edit</button><button class="btn-mini danger" type="button" data-action="wfd-delete">Delete</button>' : ''}`;
 
@@ -202,6 +232,7 @@ function paintDetail() {
       <div class="detail-stack">
         <section class="panel"><h2>Pinned skills <small>${skills.length ? plural(skills.length, 'skill') : 'none'}</small></h2>
           ${skills.length ? `<div class="tool-chips">${chipsHtml(skills)}</div><div class="rows-note">Every run is given these on top of what the planner picks.</div>` : '<div class="empty">No skill is pinned: each run gets what the planner picks for it.</div>'}</section>
+        ${inputsPanelHtml(w)}
         ${body}
         <section class="panel"><h2>Run history <small>${plural(runs.length, 'run')}</small></h2>${runs.length ? runs.map((r, i) => runHtml(r, i === 0 && first)).join('') : '<div class="empty">No runs yet.</div>'}</section>
       </div>
@@ -261,7 +292,7 @@ async function editForm() {
   const skills = await api.settle(api.cached('/api/skills', 10000));
   if (!ctx.alive()) return;
   const trig = w.trigger || {};
-  view.editTasks = Array.isArray(w.tasks) ? w.tasks.map(t => ({ name: t.name || '', prompt: t.prompt || '' })) : [];
+  view.editTasks = Array.isArray(w.tasks) ? w.tasks.map(t => ({ ...t, name: t.name || '', prompt: t.prompt || '' })) : [];
   const mode = view.editTasks.length ? 'tasks' : 'prompt';
   openForm({
     title: 'Edit workflow',
@@ -298,7 +329,7 @@ async function editForm() {
       const active = document.querySelector('.wfd-mode.active');
       if (active && active.dataset.value === 'tasks') {
         syncTasks();
-        const cleaned = view.editTasks.map(t => ({ name: t.name.trim(), prompt: t.prompt.trim() })).filter(t => t.name || t.prompt);
+        const cleaned = view.editTasks.map(t => ({ ...t, name: t.name.trim(), prompt: t.prompt.trim() })).filter(t => t.name || t.prompt);
         if (!cleaned.length) throw new Error('At least one task is required in subflow mode.');
         cleaned.forEach((t, i) => { if (!t.name || !t.prompt) throw new Error(`Task ${i + 1} needs both a name and a prompt.`); });
         body.tasks = cleaned;
@@ -320,15 +351,42 @@ async function editForm() {
   });
 }
 
-async function confirmRun(label, id, btn) {
-  if (!(await uiConfirm(RUN_NOTE, { title: 'Run this workflow now?', okLabel: 'Run now' }))) return false;
+function queued(btn) {
   if (btn) { btn.disabled = true; btn.textContent = 'Queued…'; }
-  try {
-    await api.post(itemApi('workflow', label, id) + '/run', {});
-  } catch (err) {
-    await uiError('The workflow did not start', err);
+}
+
+// A workflow with inputs asks for their values; one left at its default is not sent.
+async function confirmRun(w, btn, after) {
+  const inputs = Array.isArray(w.inputs) ? w.inputs : [];
+  const url = itemApi('workflow', w.label, w.id) + '/run';
+  if (!inputs.length) {
+    if (!(await uiConfirm(RUN_NOTE, { title: 'Run this workflow now?', okLabel: 'Run now' }))) return;
+    queued(btn);
+    try {
+      await api.post(url, {});
+    } catch (err) {
+      await uiError('The workflow did not start', err);
+    }
+    after();
+    return;
   }
-  return true;
+  openForm({
+    title: 'Run this workflow now?',
+    subtitle: w.name || w.id,
+    saveLabel: 'Run now',
+    html: `<div class="form-hint">${escapeHtml(RUN_NOTE)}${w.items ? ' ' + escapeHtml(itemsText(w.items)) : ''}</div>`
+      + inputs.map(i => formField(escapeHtml(i.name), `<input class="form-input" id="wfr-${escapeHtml(i.name)}" maxlength="200" value="${escapeHtml(i.default || '')}" autocapitalize="off" spellcheck="false">`, escapeHtml(i.description || ''))).join(''),
+    onSave: async () => {
+      const values = {};
+      inputs.forEach(i => {
+        const v = formValue('wfr-' + i.name);
+        if (v && v !== (i.default || '')) values[i.name] = v;
+      });
+      await api.post(url, { inputs: values });
+      queued(btn);
+      after();
+    },
+  });
 }
 
 export default {
@@ -344,14 +402,15 @@ export default {
     'wf-search': (el, e, ctx) => search(el.value, ctx),
     'gitops-sync': (el, e, ctx) => syncGitops('workflows', el, ctx.alive, () => (view.item ? loadDetail(ctx, true) : loadList(ctx))),
     async 'wf-run'(el, e, ctx) {
-      if (await confirmRun(el.dataset.label, el.dataset.id, el)) ctx.later(1500, () => loadList(ctx));
+      const w = view.list.find(x => x.label === el.dataset.label && x.id === el.dataset.id);
+      if (w) await confirmRun(w, el, () => ctx.later(1500, () => loadList(ctx)));
     },
     async 'wf-delete'(el, e, ctx) {
       if (await confirmDelete('workflow', el.dataset.label, el.dataset.id, DELETE_NOTE)) await loadList(ctx);
     },
     async 'wfd-run'(el, e, ctx) {
       const w = view.item;
-      if (w && await confirmRun(w.label, w.id, el)) ctx.later(1500, () => loadDetail(ctx, true));
+      if (w) await confirmRun(w, el, () => ctx.later(1500, () => loadDetail(ctx, true)));
     },
     async 'wfd-toggle'(el, e, ctx) {
       const w = view.item;

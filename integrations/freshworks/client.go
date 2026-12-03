@@ -237,15 +237,14 @@ func (d *DeskClient) FindAgents(ctx context.Context, email, name string) ([]Agen
 	return matched, nil
 }
 
-// GetTicket returns a single ticket. When includeConversations is true the
-// ticket's replies and notes are embedded via the `include` parameter.
-func (d *DeskClient) GetTicket(ctx context.Context, ticketID int64, includeConversations bool) (*Ticket, error) {
+// GetTicket returns a single ticket with what include names embedded, such as conversations or company; each costs an extra API credit.
+func (d *DeskClient) GetTicket(ctx context.Context, ticketID int64, include ...string) (*Ticket, error) {
 	if !d.Ready() {
 		return nil, fmt.Errorf("freshdesk not configured")
 	}
 	q := url.Values{}
-	if includeConversations {
-		q.Set("include", "conversations")
+	if len(include) > 0 {
+		q.Set("include", strings.Join(include, ","))
 	}
 	var ticket Ticket
 	if err := d.get(ctx, fmt.Sprintf("/api/v2/tickets/%d", ticketID), q, &ticket); err != nil {
@@ -340,7 +339,7 @@ func (d *DeskClient) AddTags(ctx context.Context, ticketID int64, tags []string)
 	if ticketID <= 0 {
 		return nil, false, fmt.Errorf("ticket id is required")
 	}
-	current, err := d.GetTicket(ctx, ticketID, false)
+	current, err := d.GetTicket(ctx, ticketID)
 	if err != nil {
 		return nil, false, err
 	}

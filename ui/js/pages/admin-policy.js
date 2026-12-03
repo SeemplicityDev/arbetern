@@ -6,7 +6,7 @@ import { openForm, formField, formValue, checkRow, uiConfirm } from '../lib/dial
 import { runAsText, PROJECT_RUN_AS } from '../lib/automation.js';
 import {
   EVERYONE, fact, partsOf, subjectIn, serviceIn, factsOf, subjectsOf, servicesOf, integrationsOf, dropSubject, dropService,
-  diff, rebase, docOf, subjectOf, serviceError,
+  channelsOf, setChannels, diff, rebase, docOf, subjectOf, serviceError,
 } from '../lib/policy.js';
 
 const ROLES = Object.keys(ROLE_LABELS).filter(role => role !== 'access_admin');
@@ -15,7 +15,7 @@ const LEVEL_LEGEND = 'R read · W write, which includes read';
 const DERIVED_MODES = ['off', 'shadow', 'enforce'];
 const KIND_ORDER = [EVERYONE, 'domain', 'group', 'email', 'user'];
 const KIND_NAMES = { group: 'Slack group', user: 'Slack user', email: 'email', domain: 'email domain' };
-const CHANGE_ORDER = ['service', 'use', 'role', 'start', 'grant', 'reach', 'owner', 'confirm', 'derived'];
+const CHANGE_ORDER = ['service', 'use', 'role', 'start', 'grant', 'reach', 'owner', 'channel', 'confirm', 'derived'];
 
 const ed = { ctx: null, base: null, before: null, facts: null, columns: [], info: null, showAll: false, fresh: '' };
 
@@ -172,8 +172,12 @@ function servicesHtml(services, rows) {
     const k = fact.owner(name);
     return `<input class="m-input" data-input="policy-owner" data-fact="${escapeHtml(k)}" value="${escapeHtml(ed.facts.get(k) || '')}" maxlength="200" aria-label="${escapeHtml('Owner of ' + name)}">`;
   };
+  const channels = name => `<input class="m-input" data-input="policy-channels" data-key="${escapeHtml(name)}" value="${escapeHtml(channelsOf(ed.facts, name).join(', '))}" maxlength="400" placeholder="any" autocapitalize="characters" spellcheck="false" aria-label="${escapeHtml('Slack channels ' + name + ' may post in')}">`;
   const groups = [
-    { title: 'Service', rows: [{ head: rowHead('Owner', 'Free text for whoever reads the policy'), cell: owner }] },
+    { title: 'Service', rows: [
+      { head: rowHead('Owner', 'Free text for whoever reads the policy'), cell: owner },
+      { head: rowHead('Slack channels', 'Channel ids it may post in, comma-separated; empty means any'), cell: channels },
+    ] },
     { title: 'Integrations', legend: LEVEL_LEGEND, rows: rows.map(r => ({ head: integrationHead(r), cell: name => levelHtml(fact.reach(name, r.id), name, r.name) })) },
   ];
   return warn + matrixHtml('policy-services', columns, groups);
@@ -242,6 +246,7 @@ function opHtml(op) {
     case 'service': return `${svc} ${on ? 'added' : 'removed'}`;
     case 'reach': return `${svc} on ${escapeHtml(intName(b))}: ${arrow(levelText(op.from), levelText(op.to))}`;
     case 'owner': return `${svc} owner: ${arrow(op.from || 'none', op.to || 'none')}`;
+    case 'channel': return `${svc} Slack channel <code>${escapeHtml(b)}</code> ${on ? 'added' : 'removed'}`;
     case 'confirm': return `<code>${escapeHtml(a)}</code> ${on ? 'asks to confirm first' : 'no longer asks to confirm'}`;
     case 'derived': return `Derived check on ${escapeHtml(intName(a))}: ${arrow(op.from || 'not set', op.to || 'not set')}`;
   }
@@ -470,6 +475,7 @@ export const policyActions = {
     paintChanges();
   },
   'policy-owner': el => { setFact(el.dataset.fact, el.value.trim()); paintChanges(); },
+  'policy-channels': el => { setChannels(ed.facts, el.dataset.key, el.value); paintChanges(); },
   'policy-derived': el => { setFact(el.dataset.fact, el.value); paintChanges(); },
   'policy-show-all': el => { ed.showAll = el.checked; paint(); },
   'policy-subject-add': () => audienceForm(),

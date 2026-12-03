@@ -20,7 +20,7 @@ The policy is one JSON object stored in the state bucket at `policy/guardrail.js
 Access admins edit it in the console under **Admin → Access policy**, without writing JSON:
 
 - **People and groups** is a grid of checkboxes with one column per audience (everyone, a domain, a Slack group picked by name, an email address or a Slack user): whether it may use the assistant, its console roles, the services whose runs it may start, and read (R) or write (W) on each integration.
-- **Service principals** has one column per service, with its owner, how many workflows, dashboards and projects run as it, and read or write on each integration. Services that runs name but the policy does not declare are listed with an **Add** button.
+- **Service principals** has one column per service, with its owner, the Slack channels it may post in, how many workflows, dashboards and projects run as it, and read or write on each integration. Services that runs name but the policy does not declare are listed with an **Add** button.
 - **Confirm first** lists the write tools this deployment offers, per integration; the tools that always ask are shown apart.
 
 Changes are staged until **Save policy**, and the bar above the grids lists them. A save writes the same document, rebuilding only the parts you changed and keeping the rest exactly as it was stored.
@@ -56,6 +56,7 @@ Changes are staged until **Save policy**, and the bar above the grids lists them
     "reports": {
       "read":  ["aws", "datadog", "slack"],
       "write": ["slack"],
+      "channels": ["C0123456789"],
       "trigger": ["group:S0123456789"],
       "owner": "U0123456789"
     }
@@ -71,7 +72,7 @@ Changes are staged until **Save policy**, and the bar above the grids lists them
 | `integrations` | Per integration id, the subjects who may `read` and who may `write`. Write includes read. An integration that is not listed is denied to every person. |
 | `confirm` | Tool names whose writes ask the person to confirm first, in addition to the tools that always ask. See [Confirmations](#confirmations). |
 | `roles` | Console roles and the subjects who hold them. See [Roles](#roles). |
-| `services` | Service principals: the integration ids each may `read` and `write`, plus `trigger` (subjects) and `owner` (free text). See [Service principals](#service-principals-and-run_as). |
+| `services` | Service principals: the integration ids each may `read` and `write`, plus `channels` (Slack channel ids it may post in), `trigger` (subjects) and `owner` (free text). See [Service principals](#service-principals-and-run_as). |
 | `derived` | Per integration `off`, `shadow` or `enforce`: whether the person must also hold the access in the integration itself. No integration ships such a check yet. Leave it out; `enforce` on an integration without a check denies every call to it. |
 
 ### Subjects
@@ -180,6 +181,8 @@ Unattended work runs as a service principal, never as the person who set it up.
 The name must be declared under `services` in the policy. A service reaches exactly the integration ids in its `read` and `write` lists (write includes read); the `integrations` section does not apply to it. A run whose service is not declared fails with `no service principal "<name>" in the access policy: add it under services, or set run_as to one that exists`.
 
 A service is never asked to confirm anything, because nobody is present to answer. Its rule is what was reviewed when the policy was saved, so keep each service's lists as short as its work needs.
+
+`channels` limits where a service with `slack` write may post: a Slack write that names no channel, or a channel the list does not hold, is refused. Each entry is a channel id (`C…`, `G…` or `D…`), not a name. Without `channels` the service may post wherever the Slack app is a member. Reading is not limited by it.
 
 `trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `automation_admin` role: **Run now** on a workflow, **Render** and **Re-render** on a prompt dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with `automation_admin`. Projects do not read it: who may change or run a project is the `project_admin` role. `owner` is free text for whoever reads the policy.
 

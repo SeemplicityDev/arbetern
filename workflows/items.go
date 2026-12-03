@@ -1,0 +1,209 @@
+package workflows
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/justmike1/arbetern/internal/resultschema"
+	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/text"
+)
+
+const (
+	maxInputs           = 8
+	maxInputValue       = 200
+	maxInputDescription = 300
+	maxItemsQuery       = 4000
+	maxWithin           = 30 * 24 * time.Hour
+	itemRetention       = 30 * 24 * time.Hour
+	maxItemRuns         = 1000
+
+	noItemsResult = "Nothing to do: the item source holds no item that is due."
+)
+
+var inputNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// inputValues is every declared input: what the run was given, else the default.
+func (w *Workflow) inputValues(given map[string]string) map[string]string {
+	out := make(map[string]string, len(w.Inputs))
+	for _, in := range w.Inputs {
+		out[in.Name] = in.Default
+		if v := strings.TrimSpace(given[in.Name]); v != "" {
+			out[in.Name] = v
+		}
+	}
+	return out
+}
+
+// checkGiven refuses values for inputs the workflow does not declare, and values that are not one short line.
+func (w *Workflow) checkGiven(given map[string]string) error {
+	for name, v := range given {
+		if !slices.ContainsFunc(w.Inputs, func(in Input) bool { return in.Name == name }) {
+			return fmt.Errorf("the workflow has no input %q", name)
+		}
+		if err := checkValue(name, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkValue(name, v string) error {
+	if strings.ContainsAny(v, "\r\n") || len(v) > maxInputValue {
+		return fmt.Errorf("input %q takes one line of at most %d characters", name, maxInputValue)
+	}
+	return nil
+}
+
+func validateInputs(inputs []Input) error {
+	if len(inputs) > maxInputs {
+		return fmt.Errorf("a workflow takes at most %d inputs", maxInputs)
+	}
+	seen := map[string]bool{}
+	for _, in := range inputs {
+		switch {
+		case !inputNameRe.MatchString(in.Name):
+			return fmt.Errorf("input name %q must be lower-case letters, digits and underscores, starting with a letter", in.Name)
+		case seen[in.Name]:
+			return fmt.Errorf("input %q is declared twice", in.Name)
+		case len(in.Description) > maxInputDescription:
+			return fmt.Errorf("the description of input %q is longer than %d characters", in.Name, maxInputDescription)
+		}
+		if err := checkValue(in.Name, in.Default); err != nil {
+			return err
+		}
+		seen[in.Name] = true
+	}
+	return nil
+}
+
+func validateItems(items *Items, inputs []Input) error {
+	if items == nil {
+		return nil
+	}
+	switch items.Source {
+	case ItemsJira, ItemsFreshdesk:
+	default:
+		return fmt.Errorf("items.source must be %q or %q", ItemsJira, ItemsFreshdesk)
+	}
+	if q := strings.TrimSpace(items.Query); q == "" || len(q) > maxItemsQuery {
+		return fmt.Errorf("items.query is required, at most %d characters", maxItemsQuery)
+	}
+	if !slices.ContainsFunc(inputs, func(in Input) bool { return in.Name == items.Input }) {
+		return fmt.Errorf("items.input %q must name a declared input", items.Input)
+	}
+	if items.Within == "" {
+		if items.Source == ItemsFreshdesk {
+			return errors.New("items.within is required for a freshdesk source, which can only search by date")
+		}
+		return nil
+	}
+	d, err := time.ParseDuration(items.Within)
+	if err != nil || d < time.Minute || d > maxWithin {
+		return fmt.Errorf("items.within must be a Go duration from 1m to %s, such as 6h", maxWithin)
+	}
+	return nil
+}
+
+func validateTasks(tasks []Task) error {
+	for i, t := range tasks {
+		if strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.Prompt) == "" {
+			return fmt.Errorf("task %d requires non-empty name and prompt", i+1)
+		}
+		if len(t.ResultSchema) == 0 {
+			continue
+		}
+		if _, err := resultschema.Compile(t.ResultSchema); err != nil {
+			return fmt.Errorf("task %q: %w", t.Name, err)
+		}
+	}
+	return nil
+}
+
+// validateRun checks the parts of a workflow that shape what each run receives.
+func validateRun(inputs []Input, items *Items, tasks []Task) error {
+	if err := validateInputs(inputs); err != nil {
+		return err
+	}
+	if err := validateItems(items, inputs); err != nil {
+		return err
+	}
+	return validateTasks(tasks)
+}
+
+// nextItem is the oldest item of the workflow's source that is due, or "" when there is none.
+func (r *Registry) nextItem(ctx context.Context, w *Workflow) (string, error) {
+	r.mu.RLock()
+	src := r.items
+	r.mu.RUnlock()
+	if src == nil {
+		return "", errors.New("this deployment cannot read workflow items")
+	}
+	var since time.Time
+	if d, err := time.ParseDuration(w.Items.Within); err == nil && w.Items.Within != "" {
+		since = time.Now().Add(-d)
+	}
+	items, err := src.Items(ctx, w.Items.Source, w.Items.Query, since)
+	if err != nil {
+		return "", err
+	}
+	for _, it := range items {
+		if it.ID == "" || checkValue(w.Items.Input, it.ID) != nil {
+			continue
+		}
+		if !since.IsZero() && !it.Created.IsZero() && it.Created.Before(since) {
+			continue
+		}
+		if _, done := w.ItemRuns[it.ID]; w.Items.Once && done {
+			continue
+		}
+		return it.ID, nil
+	}
+	return "", nil
+}
+
+func (r *Registry) noteItemRun(ctx context.Context, label, id, item string) error {
+	now := time.Now().UTC()
+	_, err := r.docs.Update(ctx, store.Key(label, id), func(w *Workflow) error {
+		if w.ItemRuns == nil {
+			w.ItemRuns = map[string]string{}
+		}
+		for k, at := range w.ItemRuns {
+			if t, err := time.Parse(time.RFC3339, at); err != nil || now.Sub(t) > itemRetention {
+				delete(w.ItemRuns, k)
+			}
+		}
+		for len(w.ItemRuns) >= maxItemRuns {
+			oldest := ""
+			for k, at := range w.ItemRuns {
+				if oldest == "" || at < w.ItemRuns[oldest] {
+					oldest = k
+				}
+			}
+			delete(w.ItemRuns, oldest)
+		}
+		w.ItemRuns[item] = now.Format(time.RFC3339)
+		return nil
+	})
+	return err
+}
+
+// A source that cannot be read is shown on the workflow, but is not a failed run: an outage of the source must not pause it.
+func (r *Registry) noteItemsError(label, id string, err error) {
+	log.Printf("[workflows] %s/%s: reading its items: %v", label, id, err)
+	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
+	defer cancel()
+	msg := "reading the items failed: " + text.Truncate(err.Error(), 500)
+	if _, uerr := r.docs.Update(ctx, store.Key(label, id), func(w *Workflow) error {
+		w.LastError = msg
+		return nil
+	}); uerr != nil && !errors.Is(uerr, store.ErrNotFound) {
+		log.Printf("[workflows] %s/%s: noting the items error: %v", label, id, uerr)
+	}
+}

@@ -103,9 +103,25 @@ type Prompt struct {
 	MessageTS string           `json:"message_ts,omitempty"`
 	At        time.Time        `json:"at"`
 	NotBefore time.Time        `json:"not_before,omitzero"`
+	// ReadOnly refuses every tool that writes while this prompt is the turn in progress.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// Result is the JSON Schema of the result this turn submits; see SubmitResultTool.
+	Result json.RawMessage `json:"result,omitempty"`
 	// Tally is kept only while the prompt is the turn in progress.
 	Tally *Tally `json:"tally,omitempty"`
 }
+
+// SubmitResultTool is the tool a turn with a Result schema ends with.
+const SubmitResultTool = "submit_result"
+
+// ResultMark names the session mark that records how a turn's result submissions went.
+func ResultMark(turn string) string { return "result:" + turn }
+
+// Values of a turn's ResultMark: accepted, or refused after the given number of tries.
+const (
+	ResultAccepted = "accepted"
+	ResultRefused  = "refused"
+)
 
 // Usage is what a session has spent at the model.
 type Usage struct {

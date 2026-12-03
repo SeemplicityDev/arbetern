@@ -274,7 +274,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 								"properties":{
 									"repo":{"type":"string","description":"Repository name (without owner)"},
 									"path":{"type":"string","description":"File path within the repo"},
-									"branch":{"type":"string","description":"Optional branch (default: repo default branch)"}
+									"branch":{"type":"string","description":"Optional branch, tag or commit SHA (default: the repo's default branch)"}
 								},
 								"required":["repo","path"]
 							}
@@ -294,7 +294,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 					"properties":{
 						"repo":{"type":"string","description":"Repository name (without owner)"},
 						"path":{"type":"string","description":"File path within the repository"},
-						"branch":{"type":"string","description":"Branch name (optional, uses default branch if empty)"},
+						"branch":{"type":"string","description":"A branch, a tag or a commit SHA (optional, uses the default branch if empty)"},
 						"start_line":{"type":"integer","description":"Optional 1-indexed first line to return. When set, only this window is returned (padded with ~30 lines of context on each side and line-numbered) instead of the file head. Use this for a cited line number; a stale line number is clamped, not rejected."},
 						"end_line":{"type":"integer","description":"Optional 1-indexed last line to return (inclusive). Defaults to start_line when omitted. The returned window is capped at 800 lines."}
 					},
@@ -793,6 +793,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 					"properties":{
 						"channel_id":{"type":"string","description":"Slack channel ID (e.g. 'C0123456789'). NOT a channel name."},
 						"oldest":{"type":"string","description":"Slack ts (e.g. '1776940344.123456') — only return messages strictly newer than this. Leave empty or omit to return the most recent 'limit' messages regardless of age."},
+						"latest":{"type":"string","description":"Slack ts — only return messages strictly older than this. To read further back than one call returns, pass the ts of the oldest message the last call returned."},
 						"limit":{"type":"integer","description":"Maximum number of messages to return (default 20, max 100)."}
 					},
 					"required":["channel_id"]
@@ -1151,7 +1152,8 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 					"type":"object",
 					"properties":{
 						"issue_key":{"type":"string","description":"Jira issue key (e.g. 'ENG-123')."},
-						"project":{"type":"string","description":"Optional project key. Defaults to the issue's project (derived from issue_key prefix) when omitted."}
+						"project":{"type":"string","description":"Optional project key. Defaults to the issue's project (derived from issue_key prefix) when omitted."},
+						"board_id":{"type":"integer","description":"Optional scrum board id whose sprints to use. Without it the project's scrum boards are read in order, which is ambiguous when several teams run boards on one project."}
 					},
 					"required":["issue_key"]
 				}`),
@@ -1165,7 +1167,8 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 					"type":"object",
 					"properties":{
 						"issue_key":{"type":"string","description":"Jira issue key (e.g. 'ENG-123')."},
-						"project":{"type":"string","description":"Optional project key. Defaults to the issue's project (derived from issue_key prefix) when omitted."}
+						"project":{"type":"string","description":"Optional project key. Defaults to the issue's project (derived from issue_key prefix) when omitted."},
+						"board_id":{"type":"integer","description":"Optional scrum board id whose sprints to use. Without it the project's scrum boards are read in order, which is ambiguous when several teams run boards on one project."}
 					},
 					"required":["issue_key"]
 				}`),
@@ -1849,7 +1852,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 					Type: "function",
 					Function: llm.ToolFunction{
 						Name:        ToolFreshdeskGetTicket,
-						Description: "Get a single Freshdesk ticket by its numeric ID, including its full description and (optionally) its conversation thread of replies and private notes. Use after freshdesk_list_tickets or freshdesk_search_tickets to drill into a ticket.",
+						Description: "Get a single Freshdesk ticket by its numeric ID, including its full description, its requester's company, the custom fields that hold a value (cf_ names, such as a customer name field) and (optionally) its conversation thread of replies and private notes. Use after freshdesk_list_tickets or freshdesk_search_tickets to drill into a ticket.",
 						Parameters: json.RawMessage(`{
 							"type":"object",
 							"properties":{
@@ -2488,6 +2491,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 	tools = append(tools, h.workflowTools()...)
 	tools = append(tools, h.figmaTools()...)
 	tools = append(tools, h.postgresTools()...)
+	tools = append(tools, h.onCallTools()...)
 
 	if h.mcp != nil {
 		h.mcpTools = map[string]mcp.ConnectorTool{}
@@ -2634,6 +2638,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		return out
 	}
 	if out, handled := h.executePostgresTool(ctx, userID, channelID, name, argsJSON); handled {
+		return out
+	}
+	if out, handled := h.executeOnCallTool(ctx, userID, channelID, name, argsJSON); handled {
 		return out
 	}
 	switch name {
@@ -3931,6 +3938,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		args, errMsg := parseToolArgs[struct {
 			ChannelID string `json:"channel_id"`
 			Oldest    string `json:"oldest"`
+			Latest    string `json:"latest"`
 			Limit     int    `json:"limit"`
 		}](argsJSON)
 		if errMsg != "" {
@@ -3946,16 +3954,16 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		if limit > 100 {
 			limit = 100
 		}
-		msgs, err := h.slackClient.FetchChannelHistoryWindow(args.ChannelID, strings.TrimSpace(args.Oldest), limit)
+		msgs, err := h.slackClient.FetchChannelHistoryWindow(args.ChannelID, strings.TrimSpace(args.Oldest), strings.TrimSpace(args.Latest), limit)
 		if err != nil {
 			return fmt.Sprintf("Error fetching channel history for %s: %v", args.ChannelID, err)
 		}
 		if len(msgs) == 0 {
-			return fmt.Sprintf("No messages found in channel %s after oldest=%q.", args.ChannelID, args.Oldest)
+			return fmt.Sprintf("No messages found in channel %s (oldest=%q, latest=%q).", args.ChannelID, args.Oldest, args.Latest)
 		}
 		formatted := formatMessages(msgs)
-		log.Printf("[user=%s channel=%s] fetched %d messages from %s (oldest=%q)", userID, channelID, len(msgs), args.ChannelID, args.Oldest)
-		return fmt.Sprintf("Channel history (channel_id=%s, count=%d, oldest_requested=%q):\n\n%s", args.ChannelID, len(msgs), args.Oldest, formatted)
+		log.Printf("[user=%s channel=%s] fetched %d messages from %s (oldest=%q, latest=%q)", userID, channelID, len(msgs), args.ChannelID, args.Oldest, args.Latest)
+		return fmt.Sprintf("Channel history (channel_id=%s, count=%d, oldest_requested=%q, latest_requested=%q):\n\n%s", args.ChannelID, len(msgs), args.Oldest, args.Latest, formatted)
 
 	case ToolSlackConversationsReplies:
 		args, errMsg := parseToolArgs[struct {
@@ -4231,7 +4239,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		// instances; the update path is the reliable one.
 		var sprintLine string
 		if args.UseActiveSprint || args.UseNextSprint {
-			sprint, which, err := h.lookupJiraSprint(args.Project, args.UseNextSprint)
+			sprint, which, err := h.lookupJiraSprint(args.Project, 0, args.UseNextSprint)
 			switch {
 			case err != nil:
 				log.Printf("[user=%s channel=%s] %s sprint lookup failed for %s: %v", userID, channelID, which, issue.Key, err)
@@ -4509,8 +4517,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			return errMsg
 		}
 		args, errMsg := parseToolArgs[struct {
-			IssueKey string `json:"issue_key"`
-			Project  string `json:"project"`
+			IssueKey string  `json:"issue_key"`
+			Project  string  `json:"project"`
+			BoardID  flexInt `json:"board_id"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
@@ -4528,7 +4537,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		if project == "" {
 			return "Error: could not determine project from issue_key; pass project explicitly."
 		}
-		sprint, which, err := h.lookupJiraSprint(project, name == ToolAssignJiraNextSprint)
+		sprint, which, err := h.lookupJiraSprint(project, int(args.BoardID), name == ToolAssignJiraNextSprint)
 		if err != nil {
 			return fmt.Sprintf("Error resolving %s sprint for project %s: %v", which, project, err)
 		}
@@ -6018,11 +6027,11 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		if args.TicketID <= 0 {
 			return "Error: ticket_id is required."
 		}
-		include := true
-		if args.IncludeConversations != nil {
-			include = *args.IncludeConversations
+		include := []string{"company"}
+		if args.IncludeConversations == nil || *args.IncludeConversations {
+			include = append(include, "conversations")
 		}
-		ticket, err := h.freshworksClient.Desk.GetTicket(ctx, args.TicketID, include)
+		ticket, err := h.freshworksClient.Desk.GetTicket(ctx, args.TicketID, include...)
 		if err != nil {
 			return fmt.Sprintf("Error fetching Freshdesk ticket: %v", err)
 		}
@@ -7118,12 +7127,12 @@ func jiraTransitionList(ts []atlassian.IssueTransition) string {
 	return strings.Join(out, ", ")
 }
 
-func (h *GeneralHandler) lookupJiraSprint(project string, next bool) (*atlassian.Sprint, string, error) {
+func (h *GeneralHandler) lookupJiraSprint(project string, board int, next bool) (*atlassian.Sprint, string, error) {
 	if next {
-		sprint, err := h.jiraClient.GetNextSprintForProject(project)
+		sprint, err := h.jiraClient.GetNextSprintForProject(project, board)
 		return sprint, "next", err
 	}
-	sprint, err := h.jiraClient.GetActiveSprintForProject(project)
+	sprint, err := h.jiraClient.GetActiveSprintForProject(project, board)
 	return sprint, "active", err
 }
 

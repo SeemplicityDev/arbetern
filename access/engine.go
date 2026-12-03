@@ -595,10 +595,13 @@ func authorizeService(pol Policy, p Principal, r Request) Decision {
 	if !ok {
 		return deny("The service %q is not declared in the access policy.", name)
 	}
-	if slices.Contains(rule.Write, r.Integration) || (r.Action == Read && slices.Contains(rule.Read, r.Integration)) {
-		return Decision{Allow: true}
+	if !slices.Contains(rule.Write, r.Integration) && (r.Action != Read || !slices.Contains(rule.Read, r.Integration)) {
+		return deny("The service %q does not declare %s access to %s; add it to the service's capabilities.", name, r.Action, r.Integration)
 	}
-	return deny("The service %q does not declare %s access to %s; add it to the service's capabilities.", name, r.Action, r.Integration)
+	if r.Integration == slackChannels && r.Action == Write && len(rule.Channels) > 0 && !slices.Contains(rule.Channels, r.Resource[ResourceChannel]) {
+		return deny("The service %q may write only to the Slack channels its rule lists; name one of them, or add the channel to the service in the access policy.", name)
+	}
+	return Decision{Allow: true}
 }
 
 func ruleSubjects(rule Rule, a Action) []string {

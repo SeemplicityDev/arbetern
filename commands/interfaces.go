@@ -16,7 +16,7 @@ type PerfRecorder interface {
 // SlackClient is what the tools call on Slack.
 type SlackClient interface {
 	FetchChannelHistory(channelID string, limit int) ([]slacklib.Message, error)
-	FetchChannelHistoryWindow(channelID, oldest string, limit int) ([]slacklib.Message, error)
+	FetchChannelHistoryWindow(channelID, oldest, latest string, limit int) ([]slacklib.Message, error)
 	FetchThreadReplies(channelID, threadTS string, limit int) ([]slacklib.Message, error)
 	PostMessageInThread(channelID, threadTS, text string) (string, error)
 	PostThreadReply(channelID, threadTS, text string) error

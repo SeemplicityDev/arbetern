@@ -1,6 +1,6 @@
 ---
 name: datadog-observability
-description: Use when the request mentions Datadog, logs, monitors, alerts, hosts, CPU, memory, latency or other metrics, slow PostgreSQL queries, or asks to build a dashboard from Datadog metrics, monitors or logs.
+description: Use when the request mentions Datadog, logs, monitors, alerts, hosts, CPU, memory, latency or other metrics, slow PostgreSQL queries, who is on call, or asks to build a dashboard from Datadog metrics, monitors or logs.
 integrations: [datadog]
 ---
 
@@ -16,6 +16,7 @@ integrations: [datadog]
 - Query syntax: `pod_name:prefix*`, `service:name status:error`, `env:prod source:kubernetes @http.status_code:>499`.
 - datadog_logs_aggregate counts log events per interval and group; use it to see when a workload's rate changed.
 - datadog_list_hosts shows infrastructure health and which hosts run a service. datadog_get_dashboard and datadog_list_dashboards show what a team tracks.
+- datadog_get_on_call says who is on call now for a Datadog On-Call schedule, by the schedule's UUID from its link (`.../on-call/schedules/<id>`). Use it to route work to the person on shift.
 - After finding errors in logs, search the code for the message to understand the cause.
 
 ## Metrics

@@ -103,7 +103,7 @@ Each guide says how to obtain and set the credential. An integration without its
 | Chorus | `chorus` | [CHORUS.md](CHORUS.md) |
 | ClickHouse | `clickhouse`, `clickhouse-lookup`, `clickhouse-diagnose` | [CLICKHOUSE.md](CLICKHOUSE.md), [DATABASES.md](DATABASES.md) |
 | Databricks SQL | `databricks` | [DATABRICKS.md](DATABRICKS.md) |
-| Datadog | `datadog` | `DD_API_KEY_US` / `DD_APP_KEY_US`, `DD_API_KEY_EU` / `DD_APP_KEY_EU` |
+| Datadog | `datadog` | `DD_API_KEY_US` / `DD_APP_KEY_US`, `DD_API_KEY_EU` / `DD_APP_KEY_EU`; `datadog_get_on_call` needs the On-Call Read scope (`on_call_read`) on the application key |
 | Document360 | `document360` | [DOCUMENT360.md](DOCUMENT360.md) |
 | Figma | `figma` | [FIGMA.md](FIGMA.md) |
 | Freshdesk, Freshchat, Freshworks CRM | `freshworks` | [FRESHWORKS.md](FRESHWORKS.md) |

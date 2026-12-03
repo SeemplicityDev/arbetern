@@ -66,13 +66,21 @@ type fileSpec struct {
 	// PromptPath, when set, loads the prompt from a companion file via the
 	// gitops fetcher. See docs/GITOPS.md for the supported reference forms.
 	PromptPath string            `json:"prompt_path"`
-	Tasks      []workflows.Task  `json:"tasks"`
+	Tasks      []taskSpec        `json:"tasks"`
 	Model      string            `json:"model"`
 	Trigger    workflows.Trigger `json:"trigger"`
 	RunAs      string            `json:"run_as"`
 	Skills     []string          `json:"skills"`
+	Inputs     []workflows.Input `json:"inputs"`
+	Items      *workflows.Items  `json:"items"`
 	CreatedBy  string            `json:"created_by"`
 	Enabled    *bool             `json:"enabled"`
+}
+
+// taskSpec is a task as a descriptor writes it; prompt_path loads its prompt like the workflow's own.
+type taskSpec struct {
+	workflows.Task
+	PromptPath string `json:"prompt_path"`
 }
 
 func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch core.FetchFunc) (string, string, core.UpsertFunc, error) {
@@ -97,6 +105,17 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 		}
 		spec.Prompt = content
 	}
+	var tasks []workflows.Task
+	for i, t := range spec.Tasks {
+		if pp := strings.TrimSpace(t.PromptPath); pp != "" {
+			content, err := fetch(ctx, pp)
+			if err != nil {
+				return "", spec.ID, nil, fmt.Errorf("resolve tasks[%d].prompt_path %q: %w", i, pp, err)
+			}
+			t.Prompt = content
+		}
+		tasks = append(tasks, t.Task)
+	}
 	upsert := func(ctx context.Context, sourceRef string) (bool, string, error) {
 		// Preserve a UI-driven pause across reconciles: when the descriptor
 		// doesn't pin `enabled` explicitly, fall back to the current registry
@@ -116,11 +135,13 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 			Description: spec.Description,
 			Cron:        spec.Cron,
 			Prompt:      spec.Prompt,
-			Tasks:       spec.Tasks,
+			Tasks:       tasks,
 			Model:       spec.Model,
 			Trigger:     spec.Trigger,
 			RunAs:       spec.RunAs,
 			Skills:      spec.Skills,
+			Inputs:      spec.Inputs,
+			Items:       spec.Items,
 			CreatedBy:   spec.CreatedBy,
 			Enabled:     effective,
 			Source:      SourceMarker,

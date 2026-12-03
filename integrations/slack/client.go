@@ -84,13 +84,12 @@ func (c *Client) FetchChannelHistory(channelID string, limit int) ([]slack.Messa
 // `oldest` Slack timestamp (exclusive). Pass an empty string or "0" for
 // `oldest` to return the most recent `limit` messages regardless of age.
 // Slack returns messages newest-first.
-func (c *Client) FetchChannelHistoryWindow(channelID, oldest string, limit int) ([]slack.Message, error) {
+func (c *Client) FetchChannelHistoryWindow(channelID, oldest, latest string, limit int) ([]slack.Message, error) {
 	params := &slack.GetConversationHistoryParameters{
 		ChannelID: channelID,
 		Limit:     limit,
-	}
-	if oldest != "" {
-		params.Oldest = oldest
+		Oldest:    oldest,
+		Latest:    latest,
 	}
 
 	resp, err := c.api.GetConversationHistory(params)

@@ -89,12 +89,15 @@ What the gateway refuses:
 - **Model features that reach beyond the conversation.** Server-side tools, remote MCP servers, fallbacks to another model, a faster price tier, stored files, and any request field the gateway does not know. The refusal names what was refused.
 - **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests and 16 tool calls. More gets a 429.
 - **A partial confirmation.** A write that needs confirmation is shown to the person whole, with every argument, or it is not asked and does not run. A call that carries arguments its tool does not declare is not asked either.
+- **Writes during a read-only task.** A workflow task marked `read_only` has every tool that writes refused while it runs, and the audit log records the refusal. See [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results).
 - **Pushes that are not plain branch updates.** Deleting a ref, pushing a tag, a signed push, or more refs than one push may carry.
 - **Pushes to a branch the conversation did not create.** Whoever created it: another conversation, a workflow, a person. A push that names an existing branch as new counts as an update. git prints the refusal and what to do instead: push a new branch and open a pull request into that one. Project sessions follow their work order instead: they push only its branch.
 - **Requests that look like a browser.** Anything with an `Origin`, `Sec-Fetch-Site` or `Cookie` header.
 - **A spent budget.** Model calls once the session's token limit is reached.
 
 A tool call runs for at most its tool's own timeout (60 seconds unless the tool says otherwise, never more than 15 minutes). A confirmation waits up to 10 minutes.
+
+A workflow session whose run has a task with a `result_schema` also lists `submit_result`. It checks the result against the schema of the task in progress and records only whether it was accepted, as a mark on the session, never the result itself.
 
 ## The session image
 

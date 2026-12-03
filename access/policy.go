@@ -58,15 +58,18 @@ type Rule struct {
 
 // ServiceRule declares what a service principal may reach and who may trigger it.
 type ServiceRule struct {
-	Read    []string `json:"read,omitempty"`
-	Write   []string `json:"write,omitempty"`
-	Trigger []string `json:"trigger,omitempty"`
-	Owner   string   `json:"owner,omitempty"`
+	Read  []string `json:"read,omitempty"`
+	Write []string `json:"write,omitempty"`
+	// Channels, when set, are the only Slack channels the service may write to.
+	Channels []string `json:"channels,omitempty"`
+	Trigger  []string `json:"trigger,omitempty"`
+	Owner    string   `json:"owner,omitempty"`
 }
 
 var (
 	groupIDRe     = regexp.MustCompile(`^S[A-Z0-9]{2,}$`)
 	userIDRe      = regexp.MustCompile(`^[UW][A-Z0-9]{2,}$`)
+	channelIDRe   = regexp.MustCompile(`^[CGD][A-Z0-9]{2,}$`)
 	domainRe      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 	localPartRe   = regexp.MustCompile(`^[^\s@*]+$`)
 	integrationRe = regexp.MustCompile(`^(mcp:)?[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -116,6 +119,15 @@ func checkSubjects(where string, subjects []string) error {
 	for _, s := range subjects {
 		if !validSubject(s) {
 			return fmt.Errorf("%s: %q is not a subject (use *, group:<id>, user:<id>, email:<address> or domain:<domain>)", where, s)
+		}
+	}
+	return nil
+}
+
+func checkChannels(where string, ids []string) error {
+	for _, id := range ids {
+		if !channelIDRe.MatchString(id) {
+			return fmt.Errorf("%s: %q is not a Slack channel id (C…, G… or D…, upper case)", where, id)
 		}
 	}
 	return nil
@@ -175,6 +187,9 @@ func Validate(p Policy) error {
 		if err := checkIntegrations("services."+name+".write", rule.Write); err != nil {
 			return err
 		}
+		if err := checkChannels("services."+name+".channels", rule.Channels); err != nil {
+			return err
+		}
 		if err := checkSubjects("services."+name+".trigger", rule.Trigger); err != nil {
 			return err
 		}
@@ -209,7 +224,7 @@ func (p Policy) clone() Policy {
 	if p.Services != nil {
 		out.Services = make(map[string]ServiceRule, len(p.Services))
 		for name, r := range p.Services {
-			out.Services[name] = ServiceRule{Read: slices.Clone(r.Read), Write: slices.Clone(r.Write), Trigger: slices.Clone(r.Trigger), Owner: r.Owner}
+			out.Services[name] = ServiceRule{Read: slices.Clone(r.Read), Write: slices.Clone(r.Write), Channels: slices.Clone(r.Channels), Trigger: slices.Clone(r.Trigger), Owner: r.Owner}
 		}
 	}
 	if p.Derived != nil {

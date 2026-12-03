@@ -187,7 +187,7 @@ func formatMessages(messages []slacklib.Message) string {
 		}
 		ts := msg.Timestamp
 		if t, err := tsToTime(ts); err == nil {
-			ts = t.Format("15:04:05")
+			ts = t.UTC().Format("2006-01-02 15:04:05")
 		}
 		sender := msg.User
 		if sender == "" && msg.Username != "" {

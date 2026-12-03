@@ -34,18 +34,71 @@ A workflow is a prompt, or an ordered list of task prompts, with a trigger.
 | `name`, `short_name`, `description` | What the console shows. |
 | `cron` | For scheduled workflows: a 5-field cron expression in UTC (`0 5 * * *`, `*/15 * * * *`, `0 5 * * 0-4`), or `@daily`, `@hourly`, `@every 1h`. |
 | `prompt` | The work, in plain language. Say where the result goes, for example a Slack channel id. |
-| `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run. |
+| `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run, unless it continues on error. A task can also be read-only and end with a checked result: see [Read-only tasks and checked results](#read-only-tasks-and-checked-results). |
+| `inputs` | Values a run takes, each `{ "name", "description", "default" }`. See [Inputs](#inputs). |
+| `items` | Where a run finds its own input when it is given none. See [Items](#items). |
 | `trigger` | `{ "type": "schedule" }` (the default), `{ "type": "manual" }`, or `{ "type": "on_success", "ref": "<label>/<id>" }` / `on_failure` to run after another workflow. |
 | `model` | A label (`haiku`, `sonnet`, `opus`, `fable`) or an Anthropic model ID for this workflow's runs; an older ID runs on its family's current model. Empty uses the general tier (`MODEL_GENERAL`). |
 | `run_as`, `skills` | As above. |
-| `enabled` | `false` pauses it. |
+| `enabled` | `false` pauses it: no schedule, no catch-up and no run started by another workflow. Run now still starts it, so a workflow can be tried before it is enabled. |
 
 Behaviour:
 
 - **Scheduling** happens on the replica that holds the scheduling lease. When that replica starts and a workflow's most recent expected run is later than its last run, it runs once to catch up.
 - **Failures.** After 3 failed runs in a row a workflow disables itself and records why; re-enabling it clears that. A run that ended because its pod was lost or never started is not counted as a failure.
 - **History.** Each workflow keeps its last 20 runs (`WORKFLOW_RUN_HISTORY`), with the result and duration of each task.
-- **Run now.** The button on the workflow's page, or `POST /api/workflows/<label>/<id>/run`, which answers 202 and runs in the background.
+- **Run now.** The button on the workflow's page, or `POST /api/workflows/<label>/<id>/run`, which answers 202 and runs in the background, also while the workflow is paused. A workflow with inputs asks for their values first.
+
+### Inputs
+
+`inputs` lists the values a run takes, at most 8:
+
+```json
+"inputs": [
+  { "name": "issue", "description": "One Jira key to work on instead of the oldest new one.", "default": "" },
+  { "name": "dry_run", "description": "true writes nothing.", "default": "true" }
+]
+```
+
+- A name is lower-case letters, digits and underscores, starting with a letter.
+- `{{name}}` in the prompt and in every task prompt is replaced by the run's value. Other `{{…}}` text is left as it is.
+- Run now sets the values: the console asks for them, and the API takes `{"inputs": {"issue": "SUP-1"}}`. A value is one line of at most 200 characters. A name the workflow does not declare is refused with 400.
+- A scheduled run, a run started by another workflow and a value left empty use the default.
+- The run history shows the values each run was given or found, without the defaults. A run cut short and resumed keeps them.
+
+### Items
+
+`items` lets a run that has no value for one input find it, without a model and without a session:
+
+```json
+"items": { "source": "jira", "query": "project = SUP AND labels IS EMPTY ORDER BY created ASC", "input": "issue", "once": false, "within": "48h" }
+```
+
+| Field | Meaning |
+|---|---|
+| `source` | `jira` (a JQL query) or `freshdesk` (a ticket search in Freshdesk's own syntax, such as `type:'Incident'`). arbetern reads it with the deployment's own credentials. |
+| `query` | The query. For Jira, order it in the JQL, oldest first. Freshdesk tickets are taken oldest first. |
+| `input` | The declared input each item fills: a Jira key, or a Freshdesk ticket number. |
+| `once` | `true` runs each item once: it is remembered when its run starts, for 30 days. Leave it `false` when the work itself marks the item, for example with a Jira label the query excludes. |
+| `within` | A Go duration such as `6h`: items created longer ago are left out, so a new workflow does not sweep a backlog. Required for `freshdesk`, whose search takes whole days. |
+
+A run without a value for `input` reads the source first and takes the first item that is due. With none, nothing runs: a scheduled tick records nothing, and Run now records that there was nothing to do. One item per run; the next tick takes the next. A source that cannot be read shows on the workflow as its last error, but does not count as a failed run. A run given a value, for example by Run now, does not read the source.
+
+### Read-only tasks and checked results
+
+Three task fields shape a run that investigates first and writes afterwards:
+
+```json
+"tasks": [
+  { "name": "investigate", "prompt": "…", "read_only": true, "continue_on_error": true,
+    "result_schema": { "type": "object", "required": ["verdict"], "properties": { "verdict": { "enum": ["bug", "not_a_bug"] } } } },
+  { "name": "write-back", "prompt": "Write the accepted result to …" }
+]
+```
+
+- `read_only`: while the task runs, every tool that writes is refused, connector tools included. Reads work as usual.
+- `result_schema`: the task ends by calling the session tool `submit_result` with `{"result": {...}}`. The result is checked against this JSON Schema (draft 2020-12, regular expressions in Go's RE2 syntax) when it is submitted, and a refusal lists every violation with the nearest `description` in the schema, so give each rule one that says what it asks for. After 3 refusals the task fails. A task that ends without an accepted result is reminded twice, then fails. The schema must describe an object and cannot refer to other documents; arbetern adds it and these rules to the task's prompt. arbetern records only whether a result was accepted; the next task reads the result from the session's conversation. The call's arguments reach the audit log like any tool call's, withheld once the session has read a sensitive integration.
+- `continue_on_error`: when the task fails, the run goes on, and the next task's prompt starts with `The previous task, <name>, did not finish: <reason>.` The run succeeds if the remaining tasks do.
 
 Routes:
 
@@ -55,7 +108,7 @@ Routes:
 | `GET /api/workflows/<label>/<id>` | One workflow with its run history. |
 | `PATCH /api/workflows/<label>/<id>` | Change fields; a new `label` moves it. |
 | `DELETE /api/workflows/<label>/<id>` | Delete. |
-| `POST /api/workflows/<label>/<id>/run` | Run now. |
+| `POST /api/workflows/<label>/<id>/run` | Run now, optionally with `{"inputs": {...}}`. |
 
 New workflows come from a git repository: see [GITOPS.md](GITOPS.md). A session cannot create, change, start or delete a workflow. It can list and find them (`arbetern` read), and each one synced from git shows the file it came from, so a session asked for a new workflow writes its descriptor next to the others and opens a pull request. One workflow starts another through an `on_success` or `on_failure` trigger.
 

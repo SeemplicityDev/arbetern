@@ -1681,6 +1681,9 @@ func jiraTime(s string) time.Time {
 	return t
 }
 
+// CreatedAt is when the issue was created, or the zero time when Jira gave none.
+func (s IssueSummary) CreatedAt() time.Time { return jiraTime(s.Created) }
+
 // GetIssue fetches a single Jira issue by key with full details; extra names further fields, by id or name.
 func (c *Client) GetIssue(issueKey string, extra ...string) (*IssueSummary, error) {
 	refs, err := c.resolveFields(extra)
@@ -2779,18 +2782,28 @@ func (c *Client) SprintFieldID() string {
 
 // GetActiveSprintForProject locates the scrum board associated with a project
 // and returns its currently active sprint, if any. projectKey defaults to the
-// client's configured default project. Returns (nil, nil) when no scrum board
-// or active sprint exists — that's a normal state, not an error.
-func (c *Client) GetActiveSprintForProject(projectKey string) (*Sprint, error) {
-	return c.projectSprint(projectKey, false)
+// client's configured default project; boardID, when positive, names the board
+// instead. Returns (nil, nil) when no scrum board or active sprint exists —
+// that's a normal state, not an error.
+func (c *Client) GetActiveSprintForProject(projectKey string, boardID int) (*Sprint, error) {
+	return c.projectSprint(projectKey, boardID, false)
 }
 
 // GetNextSprintForProject returns the first future sprint on the board running the project's active sprint (any board's when none is active), or nil when there is none.
-func (c *Client) GetNextSprintForProject(projectKey string) (*Sprint, error) {
-	return c.projectSprint(projectKey, true)
+func (c *Client) GetNextSprintForProject(projectKey string, boardID int) (*Sprint, error) {
+	return c.projectSprint(projectKey, boardID, true)
 }
 
-func (c *Client) projectSprint(projectKey string, next bool) (*Sprint, error) {
+type sprintBoard struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+func (c *Client) projectSprint(projectKey string, boardID int, next bool) (*Sprint, error) {
+	if boardID > 0 {
+		return c.boardsSprint([]sprintBoard{{ID: boardID}}, next)
+	}
 	if strings.TrimSpace(projectKey) == "" {
 		projectKey = c.projectKey
 	}
@@ -2819,11 +2832,7 @@ func (c *Client) projectSprint(projectKey string, next bool) (*Sprint, error) {
 		return nil, fmt.Errorf("board lookup HTTP %d: %s", resp.StatusCode, string(body))
 	}
 	var boards struct {
-		Values []struct {
-			ID   int    `json:"id"`
-			Name string `json:"name"`
-			Type string `json:"type"`
-		} `json:"values"`
+		Values []sprintBoard `json:"values"`
 	}
 	if err := json.Unmarshal(body, &boards); err != nil {
 		return nil, fmt.Errorf("unmarshal boards: %w", err)
@@ -2831,6 +2840,10 @@ func (c *Client) projectSprint(projectKey string, next bool) (*Sprint, error) {
 	if len(boards.Values) == 0 {
 		return nil, nil
 	}
+	return c.boardsSprint(boards.Values, next)
+}
+
+func (c *Client) boardsSprint(boards []sprintBoard, next bool) (*Sprint, error) {
 
 	// Walk scrum boards in order; first active sprint wins. Multiple boards
 	// per project is rare but real (e.g. team-specific scrum boards under
@@ -2842,7 +2855,7 @@ func (c *Client) projectSprint(projectKey string, next bool) (*Sprint, error) {
 	}
 	var failed error
 	var firstFuture *Sprint
-	for _, b := range boards.Values {
+	for _, b := range boards {
 		sprintURL := fmt.Sprintf("%s/rest/agile/1.0/board/%d/sprint?state=%s",
 			c.baseURL, b.ID, states)
 		sreq, err := http.NewRequest(http.MethodGet, sprintURL, nil)

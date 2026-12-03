@@ -3,7 +3,9 @@ package workflows
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -58,7 +60,23 @@ func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label,
 		// the tick completes. The caller polls GET /api/workflows/<label>/<id>
 		// to see results in run history. runOnce still prevents concurrent
 		// runs of the same workflow.
-		if err := r.Trigger(req.Context(), label, id, "manual:api"); err != nil {
+		var body struct {
+			Inputs map[string]string `json:"inputs"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxRunBytes)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "the body must be a JSON object, optionally with \"inputs\": {\"<name>\": \"<value>\"}", http.StatusBadRequest)
+			return true
+		}
+		wf, ok := r.Get(label, id)
+		if !ok {
+			http.Error(w, fmt.Sprintf("workflow %s/%s not found", label, id), http.StatusNotFound)
+			return true
+		}
+		if err := wf.checkGiven(body.Inputs); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return true
+		}
+		if err := r.Trigger(req.Context(), label, id, "manual:api", body.Inputs); err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return true
 		}
@@ -83,6 +101,8 @@ func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label,
 // and a task list, so it is larger than a typical form post but nowhere near
 // unbounded.
 const maxUpdateBytes = 256 << 10
+
+const maxRunBytes = 16 << 10
 
 // handleAPIUpdate applies a partial edit to a workflow from the UI. Body is a
 // JSON object; only the keys actually present in the payload are treated as

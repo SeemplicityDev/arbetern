@@ -36,6 +36,7 @@ const (
 	notRecordedText   = "The session is ending, or this change could not be recorded before it ran, so it was not made."
 	notConfirmedText  = "The person did not confirm this call, so it was not made. Do not repeat it unless they ask again."
 	notMarkedText     = "This integration's data is marked sensitive, and that this session reads it could not be recorded, so the call was not made. Call it again."
+	readOnlyText      = "This task is read-only, so tools that change anything are refused. Finish it with what you can read; a later task does the writing."
 )
 
 func (g *gateway) handleMCP(w http.ResponseWriter, req *http.Request) {
@@ -319,6 +320,12 @@ func (g *gateway) callIntegration(ctx context.Context, s *sessions.Session, spec
 		return "Name the channel and the repository once each, as text.", true
 	}
 	entry := access.Entry{Session: s.ID, Principal: speaker.ID, Tool: spec.Name, Integration: spec.Integration, Action: action(spec), Args: g.auditArgs(s, spec.Name, spec.Sensitive, args)}
+	if s.Turn.ReadOnly && action(spec) == access.Write {
+		e := entry
+		e.Kind, e.Reason = access.AuditDeny, "read-only task"
+		g.audit(e)
+		return readOnlyText, true
+	}
 	r := access.Request{Integration: spec.Integration, Action: action(spec), Tool: spec.Name, Resource: res}
 	d, denied := g.authorize(ctx, s, speaker, r)
 	if req, ok := g.o.Toolbox.(sessions.Requirer); ok && d.Allow {

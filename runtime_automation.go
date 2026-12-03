@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +17,7 @@ import (
 	"github.com/justmike1/arbetern/harness"
 	"github.com/justmike1/arbetern/internal/journal"
 	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/resultschema"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/workflows"
@@ -33,7 +38,7 @@ type unattended struct {
 	Ref     map[string]string
 	Skills  []string
 	Model   string
-	Prompts []string
+	Steps   []workflows.Step
 }
 
 func (rt *runtime) checkService(name string) error {
@@ -49,9 +54,42 @@ type answer struct {
 	Duration time.Duration
 }
 
-// One answer per prompt it ran, none after the first that fails.
+const (
+	maxResultTries  = 3
+	maxResultNudges = 2
+
+	readOnlyNote = "This task is read-only: tools that change anything are refused while it runs."
+	resultNudge  = "You ended this task without an accepted result. Call submit_result now with your complete result, from what you have found; say in the result what you could not check."
+)
+
+func resultNote(schema json.RawMessage) string {
+	var compact bytes.Buffer
+	if json.Compact(&compact, schema) != nil {
+		compact.Reset()
+		compact.Write(schema)
+	}
+	return "End this task by calling submit_result with {\"result\": <your result>}, where the result is a JSON object that matches this JSON Schema:\n```json\n" +
+		compact.String() + "\n```\n" + fmt.Sprintf("A result that does not match is refused with the reasons: fix them and call again with the complete result. After %d refusals the task fails. Once a result is accepted, end the task with one short line.", maxResultTries)
+}
+
+// stepText is what the session is told for one step: why the step before it failed when the run went on anyway, and the rules of its turn.
+func stepText(st workflows.Step, carried string) string {
+	parts := []string{st.Prompt}
+	if carried != "" {
+		parts = append([]string{carried}, parts...)
+	}
+	if st.ReadOnly {
+		parts = append(parts, readOnlyNote)
+	}
+	if len(st.ResultSchema) > 0 {
+		parts = append(parts, resultNote(st.ResultSchema))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// One answer per step it ran; after a failed step only when that step lets the run go on.
 func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer, error) {
-	if len(job.Prompts) == 0 {
+	if len(job.Steps) == 0 {
 		return nil, errors.New("nothing to run")
 	}
 	principal, ok := rt.access.Service(job.Service)
@@ -60,19 +98,24 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	}
 	grant := rt.access.Grant(ctx, principal)
 	h, _ := rt.compiler.Static(harness.Request{
-		Dest: job.Source, Grant: grant, Text: job.Prompts[0], Now: time.Now(),
+		Dest: job.Source, Grant: grant, Text: job.Steps[0].Prompt, Now: time.Now(),
 		Instructions: rt.catalog.Instructions(job.Source), Tools: rt.catalog.Tools(), Skills: rt.catalog.Skills(),
 		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model},
 	})
 	sh := entry.SessionHarness(h)
+	if slices.ContainsFunc(job.Steps, func(st workflows.Step) bool { return len(st.ResultSchema) > 0 }) {
+		sh.Tools = append(sh.Tools, sessions.SubmitResultTool)
+	}
 	if job.Key != "" {
 		if err := rt.settleEarlier(ctx, job.Key); err != nil {
 			return nil, err
 		}
 	}
-	started := time.Now()
 	key := func(i int) string { return "task-" + strconv.Itoa(i+1) }
-	first := sessions.Prompt{Key: key(0), Text: job.Prompts[0], Original: job.Prompts[0], Speaker: principal}
+	prompt := func(k, text string, st workflows.Step) sessions.Prompt {
+		return sessions.Prompt{Key: k, Text: text, Original: text, Speaker: principal, ReadOnly: st.ReadOnly, Result: st.ResultSchema}
+	}
+	first := prompt(key(0), stepText(job.Steps[0], ""), job.Steps[0])
 	s, created, err := rt.ctrl.Open(ctx, sessions.Spec{
 		Kind: job.Kind, Key: job.Key, Source: job.Source, Opener: principal, Ceiling: grant, Title: job.Title, Ref: job.Ref,
 		Harness: &sh, First: &first, IdleTimeout: unattendedIdle, MaxLifetime: unattendedLifetime,
@@ -90,32 +133,150 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 		_ = rt.ctrl.Close(context.WithoutCancel(ctx), s.ID, sessions.ReasonCompleted)
 	}()
 	var answers []answer
-	for i, prompt := range job.Prompts {
+	carried := ""
+	for i, st := range job.Steps {
+		started := time.Now()
 		if i > 0 {
-			started = time.Now()
-			if _, err := rt.ctrl.Deliver(ctx, s.ID, sessions.Prompt{Key: key(i), Text: prompt, Original: prompt, Speaker: principal}); err != nil {
+			if _, err := rt.ctrl.Deliver(ctx, s.ID, prompt(key(i), stepText(st, carried), st)); err != nil {
 				return answers, rt.runError(ctx, s.ID, err)
 			}
 		}
-		ev, err := rt.ctrl.Wait(ctx, s.ID, key(i))
+		a, err := rt.runStep(ctx, s.ID, i, key(i), st, prompt)
 		if err != nil {
-			return answers, rt.runError(ctx, s.ID, err)
+			return answers, err
+		}
+		a.Duration = time.Since(started)
+		answers = append(answers, a)
+		carried = ""
+		if a.Err != nil {
+			if !st.ContinueOnError {
+				return answers, nil
+			}
+			name := st.Name
+			if name == "" {
+				name = key(i)
+			}
+			carried = fmt.Sprintf("The previous task, %s, did not finish: %s.", name, strings.TrimSuffix(a.Err.Error(), "."))
+		}
+	}
+	return answers, nil
+}
+
+// runStep waits for one step's turn and, for a step that ends with a result, reminds the session until a result is accepted or the reminders run out.
+func (rt *runtime) runStep(ctx context.Context, id string, i int, k string, st workflows.Step, prompt func(string, string, workflows.Step) sessions.Prompt) (answer, error) {
+	turns := []string{k}
+	for {
+		turn := turns[len(turns)-1]
+		ev, err := rt.ctrl.Wait(ctx, id, turn)
+		if err != nil {
+			return answer{}, rt.runError(ctx, id, err)
 		}
 		if ev.Outcome != sessions.OutcomeSucceeded {
-			reason := rt.lastNote(ctx, s.ID, key(i))
+			reason := rt.lastNote(ctx, id, turn)
 			if reason == "" {
 				reason = strings.TrimSpace(ev.Text)
 			}
-			failed := fmt.Errorf("task %d ended as %s: %s", i+1, ev.Outcome, text.Truncate(reason, 500))
-			return append(answers, answer{Err: failed, Duration: time.Since(started)}), nil
+			return answer{Err: fmt.Errorf("task %d ended as %s: %s", i+1, ev.Outcome, text.Truncate(reason, 500))}, nil
 		}
 		result := ev.Text
 		if ev.Withheld {
 			result = sessions.WithheldResult
 		}
-		answers = append(answers, answer{Text: result, Duration: time.Since(started)})
+		if len(st.ResultSchema) == 0 {
+			return answer{Text: result}, nil
+		}
+		switch rt.resultState(ctx, id, turns) {
+		case sessions.ResultAccepted:
+			return answer{Text: result}, nil
+		case sessions.ResultRefused:
+			return answer{Err: fmt.Errorf("task %d: its result was refused %d times", i+1, maxResultTries)}, nil
+		}
+		if len(turns) > maxResultNudges {
+			return answer{Err: fmt.Errorf("task %d ended without an accepted result", i+1)}, nil
+		}
+		next := k + "-again-" + strconv.Itoa(len(turns))
+		if _, err := rt.ctrl.Deliver(ctx, id, prompt(next, resultNudge, st)); err != nil {
+			return answer{}, rt.runError(ctx, id, err)
+		}
+		turns = append(turns, next)
 	}
-	return answers, nil
+}
+
+// resultState is how the result submissions of a step's turns went: accepted, refused, or "" when none was accepted yet.
+func (rt *runtime) resultState(ctx context.Context, id string, turns []string) string {
+	s, err := rt.ctrl.Get(context.WithoutCancel(ctx), id)
+	if err != nil {
+		return ""
+	}
+	for _, t := range turns {
+		if s.Marks[sessions.ResultMark(t)] == sessions.ResultAccepted {
+			return sessions.ResultAccepted
+		}
+	}
+	return s.Marks[sessions.ResultMark(turns[len(turns)-1])]
+}
+
+var submitResultSpec = sessions.Tool{
+	Name:        sessions.SubmitResultTool,
+	Description: "End a task that asks for a structured result. The result must match the JSON Schema in the task's instructions. A result that does not is refused with the reasons, and nothing of it is kept: call again with the complete, corrected result. Only an accepted result counts.",
+	Schema:      json.RawMessage(`{"type":"object","properties":{"result":{"type":"object","description":"The task's result, matching the JSON Schema in its instructions."}},"required":["result"]}`),
+}
+
+// workflowHooks give the sessions of runs whose steps end with a result the tool that checks it.
+func (rt *runtime) workflowHooks() sessions.Hooks {
+	return sessions.Hooks{
+		Tools: func(s *sessions.Session) []sessions.Tool {
+			if s.Harness == nil || !slices.Contains(s.Harness.Tools, sessions.SubmitResultTool) {
+				return nil
+			}
+			return []sessions.Tool{submitResultSpec}
+		},
+		Call: rt.submitResult,
+	}
+}
+
+func (rt *runtime) submitResult(ctx context.Context, s *sessions.Session, name string, args json.RawMessage) (string, bool, bool) {
+	if name != sessions.SubmitResultTool {
+		return "", false, false
+	}
+	if s.Turn == nil || len(s.Turn.Result) == 0 {
+		return "This task takes no result: finish it in text.", true, true
+	}
+	mark := sessions.ResultMark(s.Turn.Key)
+	switch s.Marks[mark] {
+	case sessions.ResultAccepted:
+		return "A result for this task was already accepted. End the task.", false, true
+	case sessions.ResultRefused:
+		return fmt.Sprintf("This task has failed: its result was refused %d times. End the task.", maxResultTries), true, true
+	}
+	schema, err := resultschema.Compile(s.Turn.Result)
+	if err != nil {
+		return "This task's result schema cannot be used, so no result can be accepted: " + err.Error(), true, true
+	}
+	problems := []string{`send the result as {"result": {...}}`}
+	var in struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if json.Unmarshal(args, &in) == nil && len(in.Result) > 0 {
+		problems = schema.Check(in.Result)
+	}
+	if len(problems) == 0 {
+		if err := rt.ctrl.Mark(ctx, s.ID, mark, sessions.ResultAccepted); err != nil {
+			log.Printf("[workflows] %s: recording an accepted result: %v", s.ID, err)
+			return "The result passed but could not be recorded. Call submit_result again with the same result.", true, true
+		}
+		return "Result accepted. End the task with one short line.", false, true
+	}
+	tries, _ := strconv.Atoi(s.Marks[mark])
+	tries++
+	value, head, tail := strconv.Itoa(tries), fmt.Sprintf("Result refused (try %d of %d); nothing of it was kept:", tries, maxResultTries), "Fix every point and call submit_result again with the complete result."
+	if tries >= maxResultTries {
+		value, head, tail = sessions.ResultRefused, fmt.Sprintf("Result refused %d times, so this task has failed:", tries), "End the task."
+	}
+	if err := rt.ctrl.Mark(ctx, s.ID, mark, value); err != nil {
+		log.Printf("[workflows] %s: recording a refused result: %v", s.ID, err)
+	}
+	return head + "\n- " + strings.Join(problems, "\n- ") + "\n" + tail, true, true
 }
 
 func (rt *runtime) lastNote(ctx context.Context, id, turn string) string {
@@ -176,14 +337,14 @@ func (rt *runtime) runError(ctx context.Context, id string, err error) error {
 
 type workflowRuns struct{ rt *runtime }
 
-func (e workflowRuns) Run(ctx context.Context, w *workflows.Workflow, prompts []string) ([]workflows.Outcome, error) {
+func (e workflowRuns) Run(ctx context.Context, w *workflows.Workflow, steps []workflows.Step) ([]workflows.Outcome, error) {
 	name := w.ShortName
 	if name == "" {
 		name = w.Name
 	}
 	answers, err := e.rt.runUnattended(ctx, unattended{
 		Kind: sessions.KindWorkflow, Key: "workflow:" + w.Label + "/" + w.ID, Source: origin.Workflow, Service: w.ServiceName(), Title: name,
-		Model: w.Model, Skills: w.Skills, Prompts: prompts,
+		Model: w.Model, Skills: w.Skills, Steps: steps,
 		Ref: map[string]string{"workflow": w.ID, "workflow_name": name, "label": w.Label},
 	})
 	out := make([]workflows.Outcome, len(answers))
@@ -202,7 +363,7 @@ var _ dashboards.PromptRenderer = dashboardRuns{}
 
 func (e dashboardRuns) RenderPrompt(ctx context.Context, d *dashboards.Dashboard, prompt string) (string, error) {
 	answers, err := e.rt.runUnattended(ctx, unattended{
-		Kind: sessions.KindDashboard, Source: origin.Dashboard, Service: d.ServiceName(), Title: d.Name, Skills: d.Skills, Prompts: []string{prompt},
+		Kind: sessions.KindDashboard, Source: origin.Dashboard, Service: d.ServiceName(), Title: d.Name, Skills: d.Skills, Steps: []workflows.Step{{Prompt: prompt}},
 		Ref: map[string]string{"workflow": d.ID, "workflow_name": d.Name, "label": d.Label},
 	})
 	if err != nil {

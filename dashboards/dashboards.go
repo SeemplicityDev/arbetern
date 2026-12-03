@@ -30,7 +30,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +38,7 @@ import (
 	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/text"
 )
 
 const (
@@ -1024,44 +1024,6 @@ func newID() (string, error) { return store.NewID() }
 
 func slugify(s string) string { return store.Slugify(s, "dashboard") }
 
-// promptInputRe matches a {{VAR}} placeholder. Names are [A-Za-z0-9_].
-var promptInputRe = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_]+)\s*\}\}`)
-
-// PromptInputs returns the distinct {{VAR}} placeholder names in a prompt, in
-// first-seen order. Case-insensitive dedupe (TENANT and tenant are one input),
-// preserving the first spelling seen.
-func PromptInputs(prompt string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, m := range promptInputRe.FindAllStringSubmatch(prompt, -1) {
-		name := m[1]
-		key := strings.ToUpper(name)
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// SubstitutePromptInputs replaces every {{VAR}} in prompt with the matching
-// value from inputs (case-insensitive on the name). Unmatched placeholders are
-// left untouched.
-func SubstitutePromptInputs(prompt string, inputs map[string]string) string {
-	if len(inputs) == 0 {
-		return prompt
-	}
-	return promptInputRe.ReplaceAllStringFunc(prompt, func(tok string) string {
-		name := promptInputRe.FindStringSubmatch(tok)[1]
-		for k, v := range inputs {
-			if strings.EqualFold(k, name) {
-				return v
-			}
-		}
-		return tok
-	})
-}
-
 // InstanceSlug builds the id suffix for a rendered instance from its input
 // values (sorted by key for determinism). Falls back to "default" when there
 // are no inputs.
@@ -1173,7 +1135,7 @@ func (r *Registry) RenderInstance(ctx context.Context, label, templateID string,
 	if err := r.CheckService(tmpl.ServiceName()); err != nil {
 		return nil, err
 	}
-	required := PromptInputs(tmpl.Prompt)
+	required := text.Placeholders(tmpl.Prompt)
 	for _, name := range required {
 		found := false
 		for k, v := range inputs {
@@ -1220,8 +1182,8 @@ func (r *Registry) syncPrompt(ctx context.Context, label, id string, d *Dashboar
 			}
 			d.RunAs, d.Skills = tmpl.RunAs, tmpl.Skills
 		}
-		prompt = SubstitutePromptInputs(prompt, d.Inputs)
-	} else if len(PromptInputs(prompt)) > 0 {
+		prompt = text.FillPlaceholders(prompt, d.Inputs)
+	} else if len(text.Placeholders(prompt)) > 0 {
 		// Template with declared inputs — rendered per-instance, not in place.
 		return
 	}

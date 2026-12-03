@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"sort"
 	"strconv"
@@ -110,6 +111,56 @@ func resolveMaxRunHistory() int {
 type Task struct {
 	Name   string `json:"name"`
 	Prompt string `json:"prompt"`
+	// ReadOnly refuses every tool that writes while the task runs.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// ResultSchema makes the task end with a result, submitted through the session and checked against this JSON Schema.
+	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+	// ContinueOnError runs the next task even when this one fails, and tells it why.
+	ContinueOnError bool `json:"continue_on_error,omitempty"`
+}
+
+// Input is a value a run takes; {{name}} in the prompt and in every task prompt stands for it.
+type Input struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Default     string `json:"default,omitempty"`
+}
+
+// Item sources a workflow can draw its work from.
+const (
+	ItemsJira      = "jira"
+	ItemsFreshdesk = "freshdesk"
+)
+
+// Items lets a run that has no value for Input find one: the oldest item of a source that is due.
+type Items struct {
+	Source string `json:"source"`
+	Query  string `json:"query"`
+	Input  string `json:"input"`
+	// Once runs each item at most once; the item is remembered when its run starts.
+	Once bool `json:"once,omitempty"`
+	// Within, a Go duration, leaves out items created longer ago.
+	Within string `json:"within,omitempty"`
+}
+
+// Item is one piece of work an item source holds.
+type Item struct {
+	ID      string
+	Created time.Time
+}
+
+// ItemSource reads the items a query finds, oldest first; since, when set, bounds how far back they were created.
+type ItemSource interface {
+	Items(ctx context.Context, source, query string, since time.Time) ([]Item, error)
+}
+
+// Step is one prompt of a run with the rules its turn runs under.
+type Step struct {
+	Name            string
+	Prompt          string
+	ReadOnly        bool
+	ResultSchema    json.RawMessage
+	ContinueOnError bool
 }
 
 // Trigger describes how a workflow is fired.
@@ -137,6 +188,8 @@ type RunLog struct {
 	Error       string       `json:"error,omitempty"`
 	Tasks       []TaskResult `json:"tasks,omitempty"`
 	TriggeredBy string       `json:"triggered_by,omitempty"` // empty, "manual", "schedule", "on_success:<ref>", etc.
+	// Inputs are the values the run was given or found, without the defaults.
+	Inputs map[string]string `json:"inputs,omitempty"`
 }
 
 // Workflow is the on-disk descriptor.
@@ -166,6 +219,8 @@ type Workflow struct {
 	RunAs string `json:"run_as,omitempty"`
 	// Skills are the ids of the skills pinned into every tick's session.
 	Skills     []string `json:"skills,omitempty"`
+	Inputs     []Input  `json:"inputs,omitempty"`
+	Items      *Items   `json:"items,omitempty"`
 	Trigger    Trigger  `json:"trigger,omitempty"`
 	CreatedBy  string   `json:"created_by,omitempty"`
 	CreatedAt  string   `json:"created_at"`
@@ -190,6 +245,8 @@ type Workflow struct {
 	// for non-ui sources (e.g. "<owner>/<repo>@<branch>:<path>").
 	SourceRef string   `json:"source_ref,omitempty"`
 	Runs      []RunLog `json:"runs,omitempty"`
+	// ItemRuns maps each item a run started on, under Items.Once, to when it started.
+	ItemRuns map[string]string `json:"item_runs,omitempty"`
 	// Running is a transient, never-persisted flag populated by Get/List
 	// from the live runner state. True while a tick is in flight.
 	Running bool `json:"running,omitempty"`
@@ -207,6 +264,7 @@ func (w *Workflow) ViewURL() string {
 func (w *Workflow) Summary() *Workflow {
 	cp := *w
 	cp.Runs = nil
+	cp.ItemRuns = nil
 	cp.LastResult = ""
 	return &cp
 }
@@ -242,9 +300,10 @@ type Outcome struct {
 	Duration time.Duration
 }
 
-// Executor runs the prompts of one tick in order in one session: one Outcome per prompt it ran, none after the first failure, and an error for the run as a whole.
+// Executor runs the steps of one tick in order in one session: one Outcome per step it ran, none after a failure the
+// step does not continue past, and an error for the run as a whole.
 type Executor interface {
-	Run(ctx context.Context, w *Workflow, prompts []string) ([]Outcome, error)
+	Run(ctx context.Context, w *Workflow, steps []Step) ([]Outcome, error)
 }
 
 // runner owns the goroutine driving one workflow's tick loop.
@@ -279,18 +338,47 @@ type Registry struct {
 	// inflight, when set, records each run while it is in progress so a run
 	// cut short by a restart is found again. See UseJournal.
 	inflight *journal.Journal
+	items    ItemSource
+}
+
+// UseItems sets where workflows with Items find their work.
+func (r *Registry) UseItems(src ItemSource) {
+	r.mu.Lock()
+	r.items = src
+	r.mu.Unlock()
 }
 
 // QueueTopic is the deferred-work topic out-of-schedule runs travel through.
 const QueueTopic = "workflow-run"
 
-// queueRunTimeout bounds one queued run, matching the manual-run budget.
-const queueRunTimeout = 30 * time.Minute
+// queueRunTimeout bounds one queued run as long as a scheduled one may take: the lifetime of the session it opens.
+const queueRunTimeout = 90 * time.Minute
 
 type runTask struct {
-	Label   string `json:"label"`
-	ID      string `json:"id"`
-	Trigger string `json:"trigger"`
+	Label   string            `json:"label"`
+	ID      string            `json:"id"`
+	Trigger string            `json:"trigger"`
+	Inputs  map[string]string `json:"inputs,omitempty"`
+}
+
+// A run with inputs is journalled with them, so a resumed run takes the same item and values.
+func journalDetail(trigger string, inputs map[string]string) string {
+	if len(inputs) == 0 {
+		return trigger
+	}
+	b, err := json.Marshal(runTask{Trigger: trigger, Inputs: inputs})
+	if err != nil {
+		return trigger
+	}
+	return string(b)
+}
+
+func parseJournalDetail(detail string) (trigger string, inputs map[string]string) {
+	var t runTask
+	if strings.HasPrefix(detail, "{") && json.Unmarshal([]byte(detail), &t) == nil {
+		return t.Trigger, t.Inputs
+	}
+	return detail, nil
 }
 
 // UseQueue routes manual and event-triggered runs through the durable queue, so
@@ -313,7 +401,7 @@ func (r *Registry) runQueued(ctx context.Context, payload []byte) error {
 	if err := json.Unmarshal(payload, &t); err != nil {
 		return err
 	}
-	_, err := r.runOnce(ctx, r.labelNow(t.Label, t.ID), t.ID, t.Trigger)
+	_, err := r.runOnce(ctx, r.labelNow(t.Label, t.ID), t.ID, t.Trigger, t.Inputs)
 	return err
 }
 
@@ -352,10 +440,13 @@ func (r *Registry) UseJournal(j *journal.Journal) {
 				return fmt.Errorf("malformed journal target %q", e.Target)
 			}
 			label = r.labelNow(label, id)
-			if w, found := r.docs.Get(store.Key(label, id)); !found || !w.Enabled {
+			trigger, inputs := parseJournalDetail(e.Detail)
+			// A paused workflow still takes runs started by hand, so one cut short is resumed too.
+			byHand := strings.HasPrefix(strings.TrimPrefix(trigger, "resumed:"), "manual")
+			if w, found := r.docs.Get(store.Key(label, id)); !found || (!w.Enabled && !byHand) {
 				return fmt.Errorf("workflow %s is gone or disabled", e.Target)
 			}
-			return r.Trigger(ctx, label, id, resumedTrigger(e.Detail))
+			return r.Trigger(ctx, label, id, resumedTrigger(trigger), inputs)
 		},
 		Abandon: func(ctx context.Context, e journal.Entry, reason string) {
 			label, id, ok := strings.Cut(e.Target, "/")
@@ -382,13 +473,22 @@ func resumedTrigger(detail string) string {
 // count towards the auto-disable budget: the workflow did not fail, the
 // process it was running in went away.
 func (r *Registry) recordInterrupted(ctx context.Context, label, id string, e journal.Entry, reason string) {
+	trigger, inputs := parseJournalDetail(e.Detail)
 	entry := RunLog{
 		StartedAt:   e.StartedAt.UTC().Format(time.RFC3339),
-		TriggeredBy: e.Detail,
+		TriggeredBy: trigger,
+		Inputs:      inputs,
 		Error:       "interrupted before it finished and not resumed: " + reason,
 	}
+	r.record(ctx, label, id, entry)
+}
+
+// record adds a run to the history without counting it for or against the auto-disable budget.
+func (r *Registry) record(ctx context.Context, label, id string, entry RunLog) {
 	_, err := r.docs.Update(ctx, store.Key(label, id), func(w *Workflow) error {
-		w.LastError = entry.Error
+		if entry.Error != "" {
+			w.LastError = entry.Error
+		}
 		w.Runs = append([]RunLog{entry}, w.Runs...)
 		if len(w.Runs) > MaxRunHistory {
 			w.Runs = w.Runs[:MaxRunHistory]
@@ -396,22 +496,26 @@ func (r *Registry) recordInterrupted(ctx context.Context, label, id string, e jo
 		return nil
 	})
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("[workflows] recording interrupted run of %s/%s: %v", label, id, err)
+		log.Printf("[workflows] recording a run of %s/%s: %v", label, id, err)
 	}
 }
 
 // Trigger schedules a run outside the workflow's cron and returns as soon as it
 // is durably recorded. With no queue attached it falls back to running on this
-// replica in the background.
-func (r *Registry) Trigger(ctx context.Context, label, id, trigger string) error {
-	if _, ok := r.docs.Get(store.Key(label, id)); !ok {
+// replica in the background. inputs are values for the workflow's declared inputs.
+func (r *Registry) Trigger(ctx context.Context, label, id, trigger string, inputs map[string]string) error {
+	w, ok := r.docs.Get(store.Key(label, id))
+	if !ok {
 		return fmt.Errorf("workflow %s/%s not found", label, id)
+	}
+	if err := w.checkGiven(inputs); err != nil {
+		return err
 	}
 	r.mu.RLock()
 	q := r.tasks
 	r.mu.RUnlock()
 	if q != nil {
-		err := q.Enqueue(ctx, QueueTopic, runTask{Label: label, ID: id, Trigger: trigger})
+		err := q.Enqueue(ctx, QueueTopic, runTask{Label: label, ID: id, Trigger: trigger, Inputs: inputs})
 		if err == nil {
 			return nil
 		}
@@ -420,7 +524,7 @@ func (r *Registry) Trigger(ctx context.Context, label, id, trigger string) error
 	safego.Go("workflows: run "+label+"/"+id, func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queueRunTimeout)
 		defer cancel()
-		_, _ = r.runOnce(rctx, label, id, trigger)
+		_, _ = r.runOnce(rctx, label, id, trigger, inputs)
 	})
 	return nil
 }
@@ -777,10 +881,8 @@ func applyUpdate(updated *Workflow, opts UpdateOpts) error {
 		updated.Prompt = *opts.Prompt
 	}
 	if opts.Tasks != nil {
-		for i, t := range *opts.Tasks {
-			if strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.Prompt) == "" {
-				return fmt.Errorf("task %d requires non-empty name and prompt", i+1)
-			}
+		if err := validateTasks(*opts.Tasks); err != nil {
+			return err
 		}
 		updated.Tasks = *opts.Tasks
 	}
@@ -846,6 +948,8 @@ type UpsertSpec struct {
 	Trigger     Trigger
 	RunAs       string
 	Skills      []string
+	Inputs      []Input
+	Items       *Items
 	CreatedBy   string // applied only on first create
 	Enabled     bool
 	Source      string
@@ -872,12 +976,8 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 	if !hasPrompt && !hasTasks {
 		return nil, false, fmt.Errorf("workflow requires either prompt or at least one task")
 	}
-	if hasTasks {
-		for i, t := range spec.Tasks {
-			if strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.Prompt) == "" {
-				return nil, false, fmt.Errorf("task %d requires non-empty name and prompt", i+1)
-			}
-		}
+	if err := validateRun(spec.Inputs, spec.Items, spec.Tasks); err != nil {
+		return nil, false, err
 	}
 	cronExpr := strings.TrimSpace(spec.Cron)
 	if cronExpr == "" {
@@ -920,6 +1020,8 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 			Trigger:     trig,
 			RunAs:       spec.RunAs,
 			Skills:      spec.Skills,
+			Inputs:      spec.Inputs,
+			Items:       spec.Items,
 			CreatedBy:   spec.CreatedBy,
 			CreatedAt:   time.Now().UTC().Format(time.RFC3339),
 			Enabled:     spec.Enabled,
@@ -957,6 +1059,8 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 		w.Trigger = trig
 		w.RunAs = spec.RunAs
 		w.Skills = spec.Skills
+		w.Inputs = spec.Inputs
+		w.Items = spec.Items
 		w.Enabled = spec.Enabled
 		w.Source = spec.Source
 		w.SourceRef = spec.SourceRef
@@ -1005,6 +1109,8 @@ func upsertFingerprint(spec UpsertSpec, cron, shortName string, trig Trigger) st
 		Enabled                                                              bool
 		RunAs                                                                string
 		Skills                                                               []string
+		Inputs                                                               []Input
+		Items                                                                *Items
 	}
 	body, _ := json.Marshal(fp{
 		Name:        spec.Name,
@@ -1021,6 +1127,8 @@ func upsertFingerprint(spec UpsertSpec, cron, shortName string, trig Trigger) st
 		Enabled:     spec.Enabled,
 		RunAs:       spec.RunAs,
 		Skills:      spec.Skills,
+		Inputs:      spec.Inputs,
+		Items:       spec.Items,
 	})
 	return string(body)
 }
@@ -1039,6 +1147,8 @@ func specFromWorkflow(w *Workflow) UpsertSpec {
 		Trigger:     w.Trigger,
 		RunAs:       w.RunAs,
 		Skills:      w.Skills,
+		Inputs:      w.Inputs,
+		Items:       w.Items,
 		CreatedBy:   w.CreatedBy,
 		Enabled:     w.Enabled,
 		Source:      w.Source,
@@ -1279,7 +1389,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 			// Guarded separately from the runner: this call is inline, so a
 			// panic here would abandon the schedule loop below.
 			safego.Run("workflows: first run "+label+"/"+id, func() {
-				_, _ = r.runOnce(ctx, label, id, "schedule:first")
+				_, _ = r.runOnce(ctx, label, id, "schedule:first", nil)
 			})
 		case startCatchUp:
 			if reason := overdue(w, schedule, time.Now().UTC()); reason != "" {
@@ -1287,7 +1397,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 				// Through the queue rather than inline: a restart makes every
 				// overdue workflow catch up at once, and the queue spreads
 				// them over the fleet instead of starting them all here.
-				if err := r.Trigger(ctx, label, id, "schedule:catchup"); err != nil {
+				if err := r.Trigger(ctx, label, id, "schedule:catchup", nil); err != nil {
 					log.Printf("[workflows] %s/%s catchup not started: %v", label, id, err)
 				}
 			}
@@ -1313,7 +1423,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 			// workflow so an overlapping tick is skipped rather than run
 			// concurrently.
 			safego.Go("workflows: tick "+label+"/"+id, func() {
-				_, _ = r.runOnce(ctx, label, id, "schedule")
+				_, _ = r.runOnce(ctx, label, id, "schedule", nil)
 			})
 		}
 	}()
@@ -1328,7 +1438,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 // a logged warning — this protects against double-posts, double-PRs, and
 // write races that would otherwise happen if a slow tick (or manual /run)
 // overlapped another trigger.
-func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (string, error) {
+func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, given map[string]string) (string, error) {
 	orig, ok := r.docs.Get(store.Key(label, id))
 	if !ok {
 		return "", fmt.Errorf("workflow %s/%s not found", label, id)
@@ -1370,11 +1480,36 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (
 	if triggeredBy == "" {
 		triggeredBy = w.triggerType()
 	}
+	given = maps.Clone(given)
+	values := w.inputValues(given)
+	if w.Items != nil && values[w.Items.Input] == "" {
+		item, err := r.nextItem(ctx, &w)
+		if err != nil {
+			r.noteItemsError(label, id, err)
+			return "", err
+		}
+		if item == "" {
+			log.Printf("[workflows] %s/%s (%s): no new items", label, id, triggeredBy)
+			if strings.HasPrefix(triggeredBy, "manual") {
+				r.record(ctx, label, id, RunLog{StartedAt: time.Now().UTC().Format(time.RFC3339), TriggeredBy: triggeredBy, Result: noItemsResult})
+			}
+			return "", nil
+		}
+		if given == nil {
+			given = map[string]string{}
+		}
+		given[w.Items.Input], values[w.Items.Input] = item, item
+		if w.Items.Once {
+			if err := r.noteItemRun(ctx, label, id, item); err != nil {
+				return "", fmt.Errorf("workflow %s/%s: recording item %s: %w", label, id, item, err)
+			}
+		}
+	}
 
 	r.mu.RLock()
 	jr := r.inflight
 	r.mu.RUnlock()
-	ctx, inflight := jr.Begin(ctx, JournalKind, label+"/"+id, triggeredBy)
+	ctx, inflight := jr.Begin(ctx, JournalKind, label+"/"+id, journalDetail(triggeredBy, given))
 
 	start := time.Now()
 	log.Printf("[workflows] run %s/%s (%q, pattern=%s, trigger=%s)", label, id, w.Name, w.Pattern(), triggeredBy)
@@ -1382,6 +1517,7 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (
 	entry := RunLog{
 		StartedAt:   start.UTC().Format(time.RFC3339),
 		TriggeredBy: triggeredBy,
+		Inputs:      given,
 	}
 
 	var (
@@ -1389,11 +1525,11 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (
 		firstError  error
 	)
 
-	prompts := tickPrompts(&w)
-	outcomes, runErr := exec.Run(ctx, &w, prompts)
+	steps := runSteps(&w, values)
+	outcomes, runErr := exec.Run(ctx, &w, steps)
 	ran := 0
 	for _, o := range outcomes {
-		if ran == len(prompts) {
+		if ran == len(steps) {
 			break
 		}
 		if len(w.Tasks) > 0 {
@@ -1407,8 +1543,11 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (
 		}
 		ran++
 		if o.Err != nil {
-			// The first failed task ends the chain: whatever the executor
-			// reports after it is not part of this tick.
+			if steps[ran-1].ContinueOnError {
+				continue
+			}
+			// A failed task ends the chain: whatever the executor reports
+			// after it is not part of this tick.
 			firstError = o.Err
 			break
 		}
@@ -1421,8 +1560,8 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string) (
 		if ran < len(w.Tasks) {
 			entry.Tasks = append(entry.Tasks, TaskResult{Name: w.Tasks[ran].Name, Error: runErr.Error()})
 		}
-	case ran < len(prompts):
-		firstError = fmt.Errorf("the executor answered %d of %d prompts", ran, len(prompts))
+	case ran < len(steps):
+		firstError = fmt.Errorf("the executor answered %d of %d steps", ran, len(steps))
 	}
 
 	// A run that failed with its context cancelled (shutdown, lost lease) keeps its journal entry for the next replica; one
@@ -1525,7 +1664,7 @@ func (r *Registry) fireListeners(parent context.Context, srcLabel, srcID string,
 	// tick's context is already winding down, and a chain of listeners would
 	// otherwise all execute on whichever replica happened to run the source.
 	for _, l := range listeners {
-		if err := r.Trigger(context.WithoutCancel(parent), l.label, l.id, wantType+":"+ref); err != nil {
+		if err := r.Trigger(context.WithoutCancel(parent), l.label, l.id, wantType+":"+ref, nil); err != nil {
 			log.Printf("[workflows] listener %s/%s not started: %v", l.label, l.id, err)
 		}
 	}
@@ -1533,17 +1672,17 @@ func (r *Registry) fireListeners(parent context.Context, srcLabel, srcID string,
 
 // Tasks share a session, so a later task reads the earlier answers from the
 // conversation and its prompt carries no summary of them.
-func tickPrompts(w *Workflow) []string {
+func runSteps(w *Workflow, values map[string]string) []Step {
 	if len(w.Tasks) == 0 {
-		return []string{withClock(w.Prompt)}
+		return []Step{{Prompt: withClock(text.FillPlaceholders(w.Prompt, values))}}
 	}
-	out := make([]string, len(w.Tasks))
+	out := make([]Step, len(w.Tasks))
 	for i, t := range w.Tasks {
-		p := t.Prompt
+		p := text.FillPlaceholders(t.Prompt, values)
 		if i > 0 {
-			p = "Current task: " + t.Name + "\n" + t.Prompt
+			p = "Current task: " + t.Name + "\n" + p
 		}
-		out[i] = withClock(p)
+		out[i] = Step{Name: t.Name, Prompt: withClock(p), ReadOnly: t.ReadOnly, ResultSchema: t.ResultSchema, ContinueOnError: t.ContinueOnError}
 	}
 	return out
 }

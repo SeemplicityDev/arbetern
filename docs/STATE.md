@@ -34,7 +34,7 @@ the access policy and the IAM role allow.
 | `session-keys/<hash>.json` | Maps a conversation key (a Slack thread, a console conversation) to its open session, so a follow-up reaches the same session from any replica |
 | `session-branches/<hash>.json` | The branches a conversation created, at most 200: the only ones its sessions may push to or commit onto. Without it a later session of the conversation opens pull requests into them instead |
 | `session-index/open.json`, `session-index/done/<YYYY-MM-DD>.json` | Summaries of the open sessions, and of the sessions that ended on each UTC day. The Sessions page lists from these |
-| `workflows/<label>/<id>.json` | Workflow descriptors including run history |
+| `workflows/<label>/<id>.json` | Workflow descriptors including run history, and the items a workflow with `items.once` has started on |
 | `dashboards/<label>/<id>.json` | Dashboard descriptors including the latest data or markdown |
 | `projects/<id>.json` | [Project](PROJECTS.md) descriptors: goal, skills, repository (or owner and repository patterns), signal, session settings, limits, status and the latest statistics |
 | `project-state/<id>/ledger.json` | A project's work record: scan cursors, tasks with their sessions, pull requests and follow-up rounds, candidate error groups or metric series with redacted samples, per-error history, totals and daily counters. Changed only by conditional read-modify-write, one transition at a time |
@@ -232,7 +232,7 @@ server, its record is in the bucket, and its pod keeps polling the gateway,
 which every replica serves. A server rollout does not end open sessions.
 
 **Workflow runs** are tracked in `journal/workflow-run/<label>/<id>.json`. The
-entry is written when a run starts and deleted when it ends, and its holder
+entry, which keeps the run's inputs and the item it took, is written when a run starts and deleted when it ends, and its holder
 rewrites it every 20 seconds. An entry whose heartbeat has been silent for two
 minutes is a run whose replica went away, and the replica holding the
 scheduling lease sweeps for those once a minute and starts the run again

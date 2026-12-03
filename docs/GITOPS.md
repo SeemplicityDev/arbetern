@@ -3,7 +3,7 @@
 arbetern can keep both its workflow and dashboard registries in sync with a
 directory of JSON descriptors checked into a GitHub repository. Once
 enabled, the running pod polls the configured remote on a fixed interval
-and reconciles every JSON descriptor directly under `<basePath>` into
+and reconciles every JSON descriptor under `<basePath>` into
 the registry: creating new entries, applying edits to existing
 ones, and (optionally) pruning entries that have been removed from git.
 
@@ -34,7 +34,10 @@ arbetern/
 │   ├── aws-daily-cost.json
 │   ├── jira-bug-autofix.json
 │   ├── jira-bug-autofix-prompt.md
-│   └── ticket-triage.json
+│   ├── ticket-triage.json
+│   └── support/
+│       ├── refund-review.json
+│       └── refund-review-prompt.md
 └── dashboards/
     ├── account-summary.json
     └── infra-overview.json
@@ -43,43 +46,41 @@ arbetern/
 - Top-level paths default to `arbetern/workflows` and `arbetern/dashboards`
   but can be relocated via `basePath` / `*_GITOPS_BASE_PATH`. The two
   syncers can target different base paths and even different repos.
-- Each `*.json` file directly under the base path is one workflow or
-  dashboard. The file *name* is purely cosmetic — the syncer keys off
-  the item's label and its JSON `id` field. Other files, such as prompt
+- Each `*.json` file under the base path, directly or in a folder, is one
+  workflow or dashboard. The file *name* is purely cosmetic — the syncer keys
+  off the item's label and its JSON `id` field. Other files, such as prompt
   files or a README, are read only when a descriptor references them.
 - Each item has a label (`platform`, `support`, …): a free-form group name,
   set in the descriptor's `label` field. It is also the service principal the
   item runs as, unless the descriptor sets `run_as`. See [Labels](#labels).
-- Subdirectories of the base path are not read. See
-  [Subdirectories](#subdirectories).
+- Folders group descriptors for the people who read the repository. See
+  [Folders](#folders).
 
-### Subdirectories
+### Folders
 
-Only the files directly under the base path are read. A subdirectory of it,
-such as `arbetern/workflows/support/`, is neither listed nor read, so a
-descriptor in it is not synced. Each poll names the subdirectories it
-ignored in one log line:
+Descriptors may sit in folders below the base path, up to three levels deep,
+such as `arbetern/workflows/support/`. A folder means nothing to arbetern: its
+name is not a label, and each descriptor still names its own `label`. A
+relative `prompt_path` resolves against the descriptor's own folder, so keep a
+prompt file beside its descriptor.
+
+- When two files name the same label and `id`, the one nearer the base path
+  wins.
+- A poll lists at most 32 folders. One deeper than three levels, one past that
+  count, or one GitHub would not list is not read, and while a folder is unread
+  no item is pruned or reported missing, with `prune` on or off. The poll names
+  such folders, and the items they hold back, in one log line:
 
 ```
-[gitopssync] ignored arbetern/workflows/support/: descriptors are read only directly under arbetern/workflows
+[gitopssync] did not read arbetern/workflows/a/b/c/d/: folders are read up to 3 levels below arbetern/workflows, at most 32 of them, when they can be listed; kept while a folder is unread: <label>/<id>, ...
 ```
 
-A poll cannot tell what a subdirectory holds, so while the base path has
-one, no item is pruned or reported missing: an item that git no longer
-names directly under the base path is kept as it is, with `prune` on or off,
-and the same line names it:
-`...; kept while a subdirectory is there: <label>/<id>, ...`. Once the
-base path has no subdirectory, the next poll prunes as usual. Keep prompt
-files beside their descriptors, or outside the base path, so that no
-subdirectory holds pruning back.
-
-Earlier releases also read one directory per label (`<basePath>/<label>/`),
-whose name was the label of every descriptor in it. To bring such a
-descriptor directly under the base path, move it there, set `label` to the
-directory's name, and move its prompt file in the same change: the next poll
-updates the stored item in place, with its run history and enabled state,
-and changes its `source_ref`. While its label directory is there, an item
-synced from it is kept as it was.
+Earlier releases took the label of a descriptor in `<basePath>/<label>/` from
+the folder's name. A descriptor written for that layout has no `label`, so it
+is skipped with a `parse <path>: ...` line, and the item it synced is kept as
+it was. Set `label` to the folder's name, in place or after moving the file:
+the next poll updates the stored item, with its run history and enabled state,
+and changes its `source_ref`.
 
 ### Labels
 
@@ -101,8 +102,8 @@ state as long as its label and `id` stay the same: the next poll updates its
 `source_ref` and prunes nothing. A label that changes moves the item, as
 the next section describes. A file whose `id` changes is a different item:
 the old one is pruned (with `prune` on) and a new one starts without
-history. A descriptor moved into a subdirectory is no longer synced: see
-[Subdirectories](#subdirectories).
+history. Moving a descriptor into or out of a folder is a rename: see
+[Folders](#folders).
 
 ### Changing a label
 
@@ -112,9 +113,9 @@ has: its run history, its enabled or paused state, its last run and result,
 its creation fields and, for a prompt dashboard, the instances rendered from
 it. Nothing is pruned and nothing is created twice, with `prune` on or off,
 and the file may be renamed in the same change. An item synced from a label
-directory by an earlier release moves the same way when a descriptor
-directly under the base path names its `id` under another label, whether or
-not its old file is still in that directory.
+folder by an earlier release moves the same way once its old file there is
+gone or names its label: while that file is there without a label, it cannot
+be used, and the move waits as described below.
 
 A poll moves an item when the descriptor names an `id` under a label that
 holds no item yet, and exactly one item synced from git has that `id` under
@@ -145,10 +146,10 @@ To change the label of an item made in the console, see
 
 Paths are not rewritten when files move:
 
-- A relative `prompt_path` resolves against the directory the descriptor is
-  in, the base path, so a descriptor brought out of a label directory needs
-  its prompt file moved in the same change. Until it is found, the
-  descriptor is skipped and the item it names is kept as it was.
+- A relative `prompt_path` resolves against the folder the descriptor is in,
+  so a descriptor moved to another folder needs its prompt file moved in the
+  same change. Until it is found, the descriptor is skipped and the item it
+  names is kept as it was.
 - A repository path written out in full, in a repo-absolute `prompt_path` or
   inside a prompt (for example a prompt that reads another file with
   `get_file_content`), still points at the old location. Update it in the
@@ -189,7 +190,9 @@ reconciles).
 | `cron`        | optional          | Standard 5-field UTC cron expression (e.g. `0 9 * * *`) or `@daily` / `@hourly` / `@every 1h`. Empty means `@every 5m`. |
 | `prompt`      | yes\*             | Natural-language prompt; `\*` either `prompt`, `prompt_path`, or `tasks` is required.              |
 | `prompt_path` | optional          | Load the prompt from a companion file. See [Prompt files](#prompt-files) below. Wins over `prompt` if both are set. |
-| `tasks`       | yes\*             | Ordered list of `{name, prompt}` for multi-step (subflows) workflows.                              |
+| `tasks`       | yes\*             | Ordered list of `{name, prompt}` for multi-step (subflows) workflows. A task may set `prompt_path` instead of `prompt`, resolved like the workflow's own, and `read_only`, `result_schema` and `continue_on_error`: see [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results). |
+| `inputs`      | optional          | Values a run takes, `{name, description, default}` each. See [WORKFLOWS.md](WORKFLOWS.md#inputs). |
+| `items`       | optional          | Where a run finds its own input. See [WORKFLOWS.md](WORKFLOWS.md#items). |
 | `model`       | optional          | Model for this workflow's runs: a label (`opus`, `sonnet`, `haiku`, `fable`) or an Anthropic model ID; an older ID runs on its family's current model. Empty uses the general tier (`MODEL_GENERAL`). |
 | `run_as`      | optional          | Service principal the workflow runs as. Empty means the label. It must be declared under `services` in the access policy. It is also the label when `label` is not set. |
 | `skills`      | optional          | Ids of skills pinned into every run's session.                                                     |
@@ -295,10 +298,9 @@ placeholder-free prompt dashboards) **auto-refresh** on their `sync_interval`.
 
 Every poll the syncer:
 
-1. Lists `<basePath>`. Its subdirectories are not read: see
-   [Subdirectories](#subdirectories).
-2. Reads every `*.json` directly under the base path, parses it, and keys
-   the result by `(label, id)`.
+1. Lists `<basePath>` and its folders: see [Folders](#folders).
+2. Reads every `*.json` it found, parses it, and keys the result by
+   `(label, id)`.
 3. Moves every item whose label changed in git to its new label. See
    [Changing a label](#changing-a-label).
 4. For each desired workflow, calls `Registry.Upsert` — either creating a
@@ -312,8 +314,8 @@ Every poll the syncer:
    longer present in git, and deletes it. A workflow whose file could not
    be read or parsed on this poll is not deleted, and neither is one whose
    `id` is named by a file that could not be used: it is kept as it is until
-   a poll reads its file again or finds it gone. While the base path has a
-   subdirectory, nothing is deleted. With `prune` disabled, missing-from-git
+   a poll reads its file again or finds it gone. While a folder is unread,
+   nothing is deleted. With `prune` disabled, missing-from-git
    workflows are left in place and a warning is logged.
 
 If GitHub answers 404 for the base path, the poll creates, changes and
@@ -323,9 +325,8 @@ which the sync status shows. GitHub gives that answer for a path or a
 branch that does not exist, and also for a repository that arbetern's
 GitHub access can no longer read, for example after the GitHub App was
 removed from it, so a 404 is never taken to mean that every item left git.
-To remove every item, keep the base path with no descriptor and no
-subdirectory in it, for example with only a README: git does not keep an
-empty directory.
+To remove every item, keep the base path with no descriptor in it, for
+example with only a README: git does not keep an empty directory.
 
 Workflows created by the syncer are tagged `source = "gitops"` and
 `source_ref = "<owner>/<repo>@<branch>:<path-in-repo>"`. The UI surfaces
@@ -433,9 +434,9 @@ spec:
 - A failed read of an individual file (bad JSON, a missing `id` or label, an
   error from GitHub, and so on) does not abort the rest of the tick: that
   file is logged and skipped, and what it last synced stays stored.
-- A base path with subdirectories gets one `ignored <path>/...` line per
-  reconcile, naming them and the items they keep from being pruned. See
-  [Subdirectories](#subdirectories).
+- A folder a poll did not read gets one `did not read <path>/...` line per
+  reconcile, naming it and the items it keeps from being pruned. See
+  [Folders](#folders).
 - Reconciles run on the replica that holds the scheduling lease. The first
   one runs as soon as that replica takes the lease.
 - Status: `GET /api/workflows/_gitops` and `GET /api/dashboards/_gitops`

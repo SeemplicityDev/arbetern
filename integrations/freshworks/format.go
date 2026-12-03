@@ -2,6 +2,8 @@ package freshworks
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +21,8 @@ const (
 	maxChatMessages = 25
 	// maxItemBody truncates a single reply / note / chat message body.
 	maxItemBody = 350
+	// maxFieldChars truncates one custom field value.
+	maxFieldChars = 120
 )
 
 // truncateTrimmed trims surrounding whitespace before shortening, so a padded
@@ -66,6 +70,12 @@ func FormatTicket(t *Ticket) string {
 	if t.Type != "" {
 		fmt.Fprintf(&sb, "Type: %s\n", t.Type)
 	}
+	if t.Company != nil && strings.TrimSpace(t.Company.Name) != "" {
+		fmt.Fprintf(&sb, "Company: %s\n", truncateTrimmed(t.Company.Name, 200))
+	}
+	if fields := customFields(t.CustomFields); fields != "" {
+		fmt.Fprintf(&sb, "Custom fields: %s\n", fields)
+	}
 	fmt.Fprintf(&sb, "Created: %s · Updated: %s", t.CreatedAt, t.UpdatedAt)
 	if t.DueBy != "" {
 		fmt.Fprintf(&sb, " · Due: %s", t.DueBy)
@@ -82,6 +92,17 @@ func FormatTicket(t *Ticket) string {
 		sb.WriteString(formatConversations(t.Conversations))
 	}
 	return sb.String()
+}
+
+// customFields lists the fields that hold a value, by name; an unticked checkbox reads as false and is left out.
+func customFields(fields map[string]flexString) string {
+	var parts []string
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if v := strings.TrimSpace(fields[name].String()); v != "" && v != "false" {
+			parts = append(parts, name+": "+truncateTrimmed(v, maxFieldChars))
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 // FormatNoteAdded confirms a private-note write.

@@ -1727,6 +1727,12 @@ func main() {
 	userContextStore.SetEnricher(newProfileEnricher(slackClient, profiles))
 	userContextStore.SetSummaryBudget(cfg.Runtime.PlannerProfilesPerHour)
 	wfRegistry.SetExecutor(workflowRuns{rt})
+	items := itemSource{jira: jiraClient}
+	if freshworksClient != nil {
+		items.desk = freshworksClient.Desk
+	}
+	wfRegistry.UseItems(items)
+	rt.ctrl.Register(sessions.KindWorkflow, rt.workflowHooks())
 	dashRegistry.SetPromptRenderer(dashboardRuns{rt})
 	wfRegistry.SetServiceCheck(rt.checkService)
 	dashRegistry.SetServiceCheck(rt.checkService)

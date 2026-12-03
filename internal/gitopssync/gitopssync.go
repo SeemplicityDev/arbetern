@@ -383,14 +383,7 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 
 	want := make(map[string]desired, 16)
 	missed := unread{paths: map[string]bool{}, ids: map[string]bool{}}
-	for _, entry := range entries {
-		switch {
-		case strings.HasSuffix(entry, "/"):
-			missed.subdirs = append(missed.subdirs, entry)
-		case strings.HasSuffix(entry, ".json"):
-			s.collect(ctx, owner, branch, entry, want, missed)
-		}
-	}
+	s.walk(ctx, owner, branch, entries, want, &missed)
 	slices.Sort(missed.subdirs)
 
 	moves, failed := s.relabel(ctx, want, missed)
@@ -517,6 +510,50 @@ func (s *Syncer) warningOf(k string) string {
 	return s.warnings[k]
 }
 
+// Folders below the base path only group descriptors for people: each descriptor still names its own label.
+const (
+	maxFolderDepth = 3
+	maxFolders     = 32
+)
+
+// walk collects the descriptors of the base path and of its folders, breadth first, so a file nearer the base path wins
+// a duplicate id; a folder it does not list stays unread.
+func (s *Syncer) walk(ctx context.Context, owner, branch string, entries []string, want map[string]desired, missed *unread) {
+	type folder struct {
+		path  string
+		depth int
+	}
+	var queue []folder
+	listed := 0
+	take := func(entries []string, depth int) {
+		for _, entry := range entries {
+			switch {
+			case strings.HasSuffix(entry, "/"):
+				if depth < maxFolderDepth && listed+len(queue) < maxFolders {
+					queue = append(queue, folder{strings.TrimSuffix(entry, "/"), depth + 1})
+				} else {
+					missed.subdirs = append(missed.subdirs, entry)
+				}
+			case strings.HasSuffix(entry, ".json"):
+				s.collect(ctx, owner, branch, entry, want, *missed)
+			}
+		}
+	}
+	take(entries, 0)
+	for len(queue) > 0 {
+		f := queue[0]
+		queue = queue[1:]
+		listed++
+		got, err := s.gh.GetDirectoryContents(ctx, owner, s.cfg.Repo, f.path, branch)
+		if err != nil {
+			log.Printf("%s list %s/: %v", s.prefix, f.path, err)
+			missed.subdirs = append(missed.subdirs, f.path+"/")
+			continue
+		}
+		take(got, f.depth)
+	}
+}
+
 func (s *Syncer) collect(ctx context.Context, owner, branch, filePath string, want map[string]desired, missed unread) {
 	content, _, err := s.gh.GetFileContent(ctx, owner, s.cfg.Repo, filePath, branch)
 	if err != nil {
@@ -568,10 +605,10 @@ func (s *Syncer) logSubdirs(want map[string]desired, missed unread) {
 			kept = append(kept, k)
 		}
 	}
-	line := fmt.Sprintf("%s ignored %s: descriptors are read only directly under %s", s.prefix, strings.Join(missed.subdirs, ", "), s.cfg.BasePath)
+	line := fmt.Sprintf("%s did not read %s: folders are read up to %d levels below %s, at most %d of them, when they can be listed", s.prefix, strings.Join(missed.subdirs, ", "), maxFolderDepth, s.cfg.BasePath, maxFolders)
 	if len(kept) > 0 {
 		slices.Sort(kept)
-		line += "; kept while a subdirectory is there: " + strings.Join(kept, ", ")
+		line += "; kept while a folder is unread: " + strings.Join(kept, ", ")
 	}
 	log.Print(line)
 }

@@ -34,21 +34,29 @@ func (f flexString) String() string { return string(f) }
 
 // Ticket is a Freshdesk support ticket (subset of fields).
 type Ticket struct {
-	ID              int64                `json:"id"`
-	Subject         string               `json:"subject"`
-	DescriptionText string               `json:"description_text"`
-	Status          int                  `json:"status"`
-	Priority        int                  `json:"priority"`
-	Type            string               `json:"type"`
-	Source          int                  `json:"source"`
-	RequesterID     int64                `json:"requester_id"`
-	ResponderID     int64                `json:"responder_id"`
-	GroupID         int64                `json:"group_id"`
-	Tags            []string             `json:"tags"`
-	CreatedAt       string               `json:"created_at"`
-	UpdatedAt       string               `json:"updated_at"`
-	DueBy           string               `json:"due_by"`
-	Conversations   []TicketConversation `json:"conversations"`
+	ID              int64                 `json:"id"`
+	Subject         string                `json:"subject"`
+	DescriptionText string                `json:"description_text"`
+	Status          int                   `json:"status"`
+	Priority        int                   `json:"priority"`
+	Type            string                `json:"type"`
+	Source          int                   `json:"source"`
+	RequesterID     int64                 `json:"requester_id"`
+	ResponderID     int64                 `json:"responder_id"`
+	GroupID         int64                 `json:"group_id"`
+	Tags            []string              `json:"tags"`
+	CreatedAt       string                `json:"created_at"`
+	UpdatedAt       string                `json:"updated_at"`
+	DueBy           string                `json:"due_by"`
+	Conversations   []TicketConversation  `json:"conversations"`
+	Company         *TicketCompany        `json:"company"`
+	CustomFields    map[string]flexString `json:"custom_fields"`
+}
+
+// TicketCompany is the company of a ticket's requester, embedded on request.
+type TicketCompany struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 // TicketConversation is a single reply or note on a Freshdesk ticket.
