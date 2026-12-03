@@ -376,12 +376,14 @@ func (r *Registry) openPullRequest(ctx context.Context, s *workOrder, repo Repo,
 	log.Printf("[projects] %s task %s opened %s", p.ID, taskID, url)
 	r.refreshStats(p.ID, s.ledger)
 	r.notify(p, noteOpened(s.task, o))
-	key := s.task.Ticket
-	safego.Go("projects: after opening "+taskID, func() { r.afterOpening(p.ID, repo, taskID, key, sessionBranch, branch, url) })
+	key, labels := s.task.Ticket, slices.Clone(p.Conventions.Labels)
+	safego.Go("projects: after opening "+taskID, func() {
+		r.afterOpening(p.ID, repo, taskID, key, sessionBranch, branch, url, number, labels)
+	})
 	return "Opened pull request " + url + ". You can stop now.", false, nil
 }
 
-func (r *Registry) afterOpening(projectID string, repo Repo, taskID, ticket, sessionBranch, branch, url string) {
+func (r *Registry) afterOpening(projectID string, repo Repo, taskID, ticket, sessionBranch, branch, url string, number int, labels []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	if ticket != "" && r.deps.Tickets != nil {
@@ -389,13 +391,34 @@ func (r *Registry) afterOpening(projectID string, repo Repo, taskID, ticket, ses
 			log.Printf("[projects] %s task %s: linking %s from %s: %v", projectID, taskID, url, ticket, err)
 		}
 	}
-	if sessionBranch == branch || r.gh == nil {
+	if r.gh == nil {
+		return
+	}
+	if len(labels) > 0 {
+		r.labelPullRequest(ctx, projectID, taskID, repo, url, number, labels)
+	}
+	if sessionBranch == branch {
 		return
 	}
 	if other, err := r.gh.FindOpenPullRequestByHead(ctx, repo.Owner, repo.Name, sessionBranch); err == nil && other == nil {
 		if err := r.gh.DeleteBranch(ctx, repo.Owner, repo.Name, sessionBranch); err != nil {
 			log.Printf("[projects] %s task %s: deleting the session branch %s: %v", projectID, taskID, sessionBranch, err)
 		}
+	}
+}
+
+func (r *Registry) labelPullRequest(ctx context.Context, projectID, taskID string, repo Repo, url string, number int, labels []string) {
+	have, err := r.gh.RepoLabels(ctx, repo.Owner, repo.Name)
+	if err != nil {
+		log.Printf("[projects] %s task %s: labelling %s: %v", projectID, taskID, url, err)
+		return
+	}
+	found, missing := github.MatchLabels(have, labels)
+	if len(missing) > 0 {
+		log.Printf("[projects] %s task %s: %s opened without the labels %s/%s does not have: %s", projectID, taskID, url, repo.Owner, repo.Name, strings.Join(missing, ", "))
+	}
+	if err := r.gh.AddLabels(ctx, repo.Owner, repo.Name, number, found); err != nil {
+		log.Printf("[projects] %s task %s: labelling %s: %v", projectID, taskID, url, err)
 	}
 }
 

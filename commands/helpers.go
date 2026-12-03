@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -313,6 +314,73 @@ func intoNote(r *CommitResult) string {
 		return ""
 	}
 	return fmt.Sprintf(" It merges into %s: that branch was not created in this conversation, so the change was not committed onto it.", r.Into)
+}
+
+const (
+	maxPRLabels     = 10
+	maxListedLabels = 50
+)
+
+func resolvePRLabels(ctx context.Context, gh *github.Client, owner, repo string, labels []string) ([]string, error) {
+	switch {
+	case len(labels) == 0:
+		return nil, nil
+	case len(labels) > maxPRLabels:
+		return nil, fmt.Errorf("%d labels are more than the %d a pull request may get, so nothing was written", len(labels), maxPRLabels)
+	}
+	have, err := gh.RepoLabels(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	found, missing := github.MatchLabels(have, labels)
+	switch len(missing) {
+	case 0:
+		return found, nil
+	case 1:
+		return nil, fmt.Errorf("%s/%s has no label %s and arbetern never creates labels, so nothing was written. Pass only labels it has; %s", owner, repo, quoteLabels(missing), labelChoices(have))
+	default:
+		return nil, fmt.Errorf("%s/%s has no labels %s and arbetern never creates labels, so nothing was written. Pass only labels it has; %s", owner, repo, quoteLabels(missing), labelChoices(have))
+	}
+}
+
+func labelChoices(have []string) string {
+	if len(have) == 0 {
+		return "it has no labels at all"
+	}
+	sorted := slices.SortedFunc(slices.Values(have), func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	if len(sorted) > maxListedLabels {
+		return fmt.Sprintf("its labels include %s and %d more", quoteLabels(sorted[:maxListedLabels]), len(sorted)-maxListedLabels)
+	}
+	return "its labels are " + quoteLabels(sorted)
+}
+
+func quoteLabels(labels []string) string {
+	quoted := make([]string, len(labels))
+	for i, l := range labels {
+		quoted[i] = strconv.Quote(l)
+	}
+	return strings.Join(quoted, ", ")
+}
+
+func labelPR(ctx context.Context, gh *github.Client, prURL string, labels []string) error {
+	if len(labels) == 0 {
+		return nil
+	}
+	owner, repo, number, err := github.ParsePRURL(prURL)
+	if err == nil {
+		err = gh.AddLabels(ctx, owner, repo, number, labels)
+	}
+	if err != nil {
+		log.Printf("[github] labelling %s with %s: %v", prURL, strings.Join(labels, ", "), err)
+	}
+	return err
+}
+
+func labelNote(err error) string {
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf(" It opened without its labels: %v.", err)
 }
 
 // httpGetClient is shared by http_get. Its transport resolves each hostname

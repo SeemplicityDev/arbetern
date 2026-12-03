@@ -347,6 +347,7 @@ function pjdConventionsText(c) {
   if (c.title) parts.push(`title ${c.title}`);
   if (c.title_pattern) parts.push(`titles match ${c.title_pattern}`);
   if (c.description === 'session') parts.push('description written by the session');
+  if (c.labels && c.labels.length) parts.push(`labels ${c.labels.join(', ')}`);
   return parts.join(' · ');
 }
 

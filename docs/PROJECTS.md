@@ -160,7 +160,7 @@ deployment has projects enabled, and **New project** only to project admins.
 | `session.max_turns` | no | Model steps one prompt of a session may take, 10–500, default 200 |
 | `review` | no | Follow-through, see [Following the pull request](#following-the-pull-request). Off by default |
 | `notify.slack_channel` | no | Slack channel id (`C…` or `G…`) for [notifications](#notifications). Empty sends nothing |
-| `conventions` | no | The repository's rules for pull requests: a ticket per pull request, the branch and title layout, the title pattern and who writes the description. See [Repository conventions and tickets](#repository-conventions-and-tickets) |
+| `conventions` | no | The repository's rules for pull requests: a ticket per pull request, the branch and title layout, the title pattern, who writes the description and the labels. See [Repository conventions and tickets](#repository-conventions-and-tickets) |
 | `interval` | no | Tick interval, `15m` by default, from `5m` to `24h` |
 | `enabled` | no | `true` by default |
 
@@ -668,7 +668,7 @@ editing such a project fails when no repository matches.
   match; a task already bound to one keeps its repository and pull request.
   Changing `repo` on a project with unfinished tasks records the old repository
   on them, so their sessions, rounds and pull requests stay where they are.
-- **One conventions block** (branch, title, ticket, description) applies in
+- **One conventions block** (branch, title, ticket, description, labels) applies in
   every repository; say in `instructions` how repositories differ, such as a
   repository with its own pull request template.
 
@@ -686,6 +686,7 @@ Every key is optional.
 | `title` | The pull request title from `{title}` (the session's title) and `{ticket}`, such as `{title} \| {ticket}` |
 | `title_pattern` | RE2 the session's title must match, such as a conventional-commit pattern `^(feat\|fix\|chore)(\([^()]+\))?!?: \S.*$`. `report_outcome` refuses any other title and says why |
 | `description` | `session` posts the session's `summary`, up to 12,000 characters, as the whole pull request description, for repositories with a pull request template. `report_outcome` refuses a summary or round `description` that still holds an angle-bracket placeholder copied from the repository's template, such as `<why this file first>`, and names them. Sections the template reserves for a person are filled too: the session is the pull request's only author. Empty lays the description out from the summary and testing |
+| `labels` | Up to 10 GitHub labels added to every pull request the project opens, such as `["autofix"]`, matched to the repository's labels without regard to case. arbetern never creates a label: one the repository does not have is left off and logged |
 
 `{title}` in a branch is the session's title without a conventional-commit type,
 as a slug of up to 50 characters.
@@ -735,7 +736,8 @@ gets a `**Ticket:**` line. The task and the notifications link the ticket.
   "branch": "{ticket}/{title}",
   "title": "{title} | {ticket}",
   "title_pattern": "^(feat|fix|refactor|perf|style|docs|test|build|ci|chore)(\\([^()]+\\))?!?: \\S.*$",
-  "description": "session"
+  "description": "session",
+  "labels": ["autofix"]
 }
 ```
 

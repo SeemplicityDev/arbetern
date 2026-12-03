@@ -395,6 +395,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"description":{"type":"string","description":"What the change does as a whole: the commit message, and the pull request title when pr_title is empty"},
 						"pr_title":{"type":"string","description":"OPTIONAL pull request title, used verbatim. Only honoured when this call opens the pull request."},
 						"pr_body":{"type":"string","description":"OPTIONAL Markdown body for the pull request: the ticket, what changed and why, how it was checked. Only honoured when this call opens the pull request."},
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"OPTIONAL labels for the pull request, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created. Only honoured when this call opens the pull request."},
 						"pr_number":{"type":"integer","description":"OPTIONAL number of an open pull request this change belongs to, for every follow-up round on it. A pull request this conversation opened gets the commit on its branch; any other gets a new pull request into its branch. Leave empty to start a new pull request."},
 						"pr_url":{"type":"string","description":"OPTIONAL URL of an open pull request (https://github.com/<owner>/<repo>/pull/<n>), instead of pr_number."},
 						"branch_name":{"type":"string","description":"OPTIONAL head branch for the pull request. Leave empty to use this session's branch in the repository, or a new generated one. A new name opens a separate pull request for an independent change; an existing branch is committed onto only when this conversation created it."},
@@ -419,6 +420,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"description":{"type":"string","description":"Short description of what was changed (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Use this to give reviewers real context (Jira/ticket link, summary of the change, testing notes, applicable skills). Only the call that OPENS a PR establishes its body — later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name. When omitted, a short generic attribution line is used."},
 						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the description as the title."},
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"OPTIONAL labels for the PR, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it."},
 						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this change belongs to. Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X'. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The file is read from the PR's branch, so old_content must match the PR's current version of the file. Leave empty only when this change should start a NEW pull request."},
 						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
 						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR (e.g. 'ENG-1234/fix-timeout'). This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch, so separate fixes never stack on one another. Write all files of one fix consecutively before starting the next fix's branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works, including one the person or the repository's conventions ask for. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch is never written to: the change goes on a new branch cut from it, with a PR into it."},
@@ -442,6 +444,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"description":{"type":"string","description":"Short description of what was added (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Use this to give reviewers real context (Jira/ticket link, summary, testing notes). Only the call that OPENS a PR establishes its body; later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name."},
 						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the description as the title."},
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"OPTIONAL labels for the PR, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it."},
 						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this change belongs to. Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X'. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The file must not already exist on the PR's branch. Leave empty only when this change should start a NEW pull request."},
 						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
 						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch. Write all files of one fix consecutively before starting the next fix's branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works, including one the person or the repository's conventions ask for. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch is never written to: the change goes on a new branch cut from it, with a PR into it."},
@@ -464,6 +467,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"description":{"type":"string","description":"Short description of why the file is removed (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Only the call that OPENS a PR establishes its body; later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name."},
 						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Leave empty to use the description as the title."},
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"OPTIONAL labels for the PR, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it."},
 						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this deletion belongs to. Use this for every follow-up round on a PR that is already open. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The file must exist on the PR's branch. Leave empty only when this change should start a NEW pull request."},
 						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
 						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this deletion to that PR. Pass a NEW distinct name to open a separate branch and PR instead. Each new branch is cut from the base branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch gets a new branch cut from it, with a PR into it."},
@@ -487,6 +491,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"description":{"type":"string","description":"Short description of the rename (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Only the call that OPENS a PR establishes its body; later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name."},
 						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Leave empty to use the description as the title."},
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"OPTIONAL labels for the PR, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it."},
 						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this move belongs to. Use this for every follow-up round on a PR that is already open. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The file must exist at path on the PR's branch. Leave empty only when this change should start a NEW pull request."},
 						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
 						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this move to that PR. Pass a NEW distinct name to open a separate branch and PR instead. Each new branch is cut from the base branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch gets a new branch cut from it, with a PR into it."},
@@ -511,6 +516,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"description":{"type":"string","description":"Short description of what was changed (used as commit message and as the PR title when pr_title is not provided)"},
 						"pr_body":{"type":"string","description":"OPTIONAL full Markdown body for the pull request. Use this to give reviewers real context. Only the call that OPENS a PR establishes its body; later calls that group into that same PR ignore pr_body. Pass a fresh pr_body on the first call of each new branch_name."},
 						"pr_title":{"type":"string","description":"OPTIONAL full PR title. When provided, used VERBATIM as the PR title. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it. Pass a fresh pr_title on the first call of each new branch_name. Leave empty to use the description as the title."},
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"OPTIONAL labels for the PR, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created. Only honored on the call that OPENS a PR; later calls that group into that same PR ignore it."},
 						"pr_number":{"type":"integer","description":"OPTIONAL number of an EXISTING open pull request this change belongs to. Use this for every follow-up round on a PR that is already open — review feedback, requested changes, CI fixes, 'also change X'. A PR this conversation opened gets the commit on its branch. Any other PR is never written to: the change goes on a new branch cut from its branch, with a new PR into it, and later writes naming the same PR join that new PR. The pattern is matched against the PR's current version of the file. Leave empty only when this change should start a NEW pull request."},
 						"pr_url":{"type":"string","description":"OPTIONAL full URL of an existing open pull request (https://github.com/<owner>/<repo>/pull/<n>) — the same targeting as pr_number, for when you have the URL rather than the number. Pass only one of pr_number / pr_url. The PR must belong to the repo being changed and must still be open; who opened it decides where the change goes, as for pr_number."},
 						"branch_name":{"type":"string","description":"OPTIONAL custom HEAD branch name for the PR. This argument controls PR grouping. Omit it, or repeat the branch name of the MOST RECENT PR opened for this repo, to add this file to that PR. Pass a NEW distinct name to open a separate branch and PR instead — that is how you ship one PR per independent fix in a single repo. Each new branch is cut from the base branch. Write all files of one fix consecutively before starting the next fix's branch. Leave empty on every call to use the platform's auto-generated unique branch name. Any valid git branch name works, including one the person or the repository's conventions ask for. A name that ALREADY exists on the remote is committed onto only when this conversation created that branch; any other existing branch is never written to: the change goes on a new branch cut from it, with a PR into it."},
@@ -2521,7 +2527,8 @@ func pullRequestTools() []llm.Tool {
 						"base":{"type":"string","description":"Branch to merge into. Defaults to the repository's default branch."},
 						"title":{"type":"string","description":"Pull request title"},
 						"body":{"type":"string","description":"Description for the reviewer: what changed and why. A line naming who asked is added for you."},
-						"draft":{"type":"boolean","description":"Open as a draft. Default false."}
+						"draft":{"type":"boolean","description":"Open as a draft. Default false."},
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"Labels for the pull request, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created."}
 					},
 					"required":["repo","head","title"]
 				}`),
@@ -2923,17 +2930,18 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 
 	case ToolModifyFile:
 		args, errMsg := parseToolArgs[struct {
-			Repo        string `json:"repo"`
-			Path        string `json:"path"`
-			OldContent  string `json:"old_content"`
-			NewContent  string `json:"new_content"`
-			Description string `json:"description"`
-			PRBody      string `json:"pr_body"`
-			PRTitle     string `json:"pr_title"`
-			BranchName  string `json:"branch_name"`
-			PRNumber    int    `json:"pr_number"`
-			PRURL       string `json:"pr_url"`
-			Branch      string `json:"branch"`
+			Repo        string   `json:"repo"`
+			Path        string   `json:"path"`
+			OldContent  string   `json:"old_content"`
+			NewContent  string   `json:"new_content"`
+			Description string   `json:"description"`
+			PRBody      string   `json:"pr_body"`
+			PRTitle     string   `json:"pr_title"`
+			Labels      []string `json:"labels"`
+			BranchName  string   `json:"branch_name"`
+			PRNumber    int      `json:"pr_number"`
+			PRURL       string   `json:"pr_url"`
+			Branch      string   `json:"branch"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
@@ -2978,7 +2986,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated change requested via %s.\n\nChange: %s", h.attribution(userID, userName).Phrase(), args.Description))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{args.Path},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
 			func(branch string) error {
 				commitMsg := args.Description
 				return h.ghClient.UpdateFile(ctx, owner, args.Repo, args.Path, branch, commitMsg, []byte(updatedContent), fileSHA)
@@ -2988,22 +2996,23 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		log.Printf("[user=%s channel=%s] modify_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
 		if result.IsNew {
-			return fmt.Sprintf("Pull request created: %s", result.PrURL) + intoNote(result)
+			return fmt.Sprintf("Pull request created: %s", result.PrURL) + intoNote(result) + labelNote(result.LabelErr)
 		}
 		return fmt.Sprintf("Changes committed to existing PR: %s", result.PrURL)
 
 	case ToolCreateFile:
 		args, errMsg := parseToolArgs[struct {
-			Repo        string `json:"repo"`
-			Path        string `json:"path"`
-			Content     string `json:"content"`
-			Description string `json:"description"`
-			PRBody      string `json:"pr_body"`
-			PRTitle     string `json:"pr_title"`
-			BranchName  string `json:"branch_name"`
-			PRNumber    int    `json:"pr_number"`
-			PRURL       string `json:"pr_url"`
-			Branch      string `json:"branch"`
+			Repo        string   `json:"repo"`
+			Path        string   `json:"path"`
+			Content     string   `json:"content"`
+			Description string   `json:"description"`
+			PRBody      string   `json:"pr_body"`
+			PRTitle     string   `json:"pr_title"`
+			Labels      []string `json:"labels"`
+			BranchName  string   `json:"branch_name"`
+			PRNumber    int      `json:"pr_number"`
+			PRURL       string   `json:"pr_url"`
+			Branch      string   `json:"branch"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
@@ -3022,7 +3031,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file creation requested via %s.\n\nChange: %s\nNew file: `%s`", h.attribution(userID, userName).Phrase(), args.Description, args.Path))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{args.Path},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
 			func(branch string) error {
 				commitMsg := args.Description
 				return h.ghClient.CreateFile(ctx, owner, args.Repo, args.Path, branch, commitMsg, []byte(args.Content))
@@ -3032,21 +3041,22 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		log.Printf("[user=%s channel=%s] create_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
 		if result.IsNew {
-			return fmt.Sprintf("File created and pull request opened: %s", result.PrURL) + intoNote(result)
+			return fmt.Sprintf("File created and pull request opened: %s", result.PrURL) + intoNote(result) + labelNote(result.LabelErr)
 		}
 		return fmt.Sprintf("File created and committed to existing PR: %s", result.PrURL)
 
 	case ToolDeleteFile:
 		args, errMsg := parseToolArgs[struct {
-			Repo        string `json:"repo"`
-			Path        string `json:"path"`
-			Description string `json:"description"`
-			PRBody      string `json:"pr_body"`
-			PRTitle     string `json:"pr_title"`
-			BranchName  string `json:"branch_name"`
-			PRNumber    int    `json:"pr_number"`
-			PRURL       string `json:"pr_url"`
-			Branch      string `json:"branch"`
+			Repo        string   `json:"repo"`
+			Path        string   `json:"path"`
+			Description string   `json:"description"`
+			PRBody      string   `json:"pr_body"`
+			PRTitle     string   `json:"pr_title"`
+			Labels      []string `json:"labels"`
+			BranchName  string   `json:"branch_name"`
+			PRNumber    int      `json:"pr_number"`
+			PRURL       string   `json:"pr_url"`
+			Branch      string   `json:"branch"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
@@ -3071,7 +3081,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file deletion requested via %s.\n\nChange: %s\nDeleted file: `%s`", h.attribution(userID, userName).Phrase(), args.Description, args.Path))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{args.Path},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
 			func(branch string) error {
 				commitMsg := args.Description
 				return h.ghClient.DeleteFile(ctx, owner, args.Repo, args.Path, branch, commitMsg, fileSHA)
@@ -3081,22 +3091,23 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		log.Printf("[user=%s channel=%s] delete_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
 		if result.IsNew {
-			return fmt.Sprintf("File deleted and pull request opened: %s", result.PrURL) + intoNote(result)
+			return fmt.Sprintf("File deleted and pull request opened: %s", result.PrURL) + intoNote(result) + labelNote(result.LabelErr)
 		}
 		return fmt.Sprintf("File deleted and committed to existing PR: %s", result.PrURL)
 
 	case ToolMoveFile:
 		args, errMsg := parseToolArgs[struct {
-			Repo        string `json:"repo"`
-			Path        string `json:"path"`
-			NewPath     string `json:"new_path"`
-			Description string `json:"description"`
-			PRBody      string `json:"pr_body"`
-			PRTitle     string `json:"pr_title"`
-			BranchName  string `json:"branch_name"`
-			PRNumber    int    `json:"pr_number"`
-			PRURL       string `json:"pr_url"`
-			Branch      string `json:"branch"`
+			Repo        string   `json:"repo"`
+			Path        string   `json:"path"`
+			NewPath     string   `json:"new_path"`
+			Description string   `json:"description"`
+			PRBody      string   `json:"pr_body"`
+			PRTitle     string   `json:"pr_title"`
+			Labels      []string `json:"labels"`
+			BranchName  string   `json:"branch_name"`
+			PRNumber    int      `json:"pr_number"`
+			PRURL       string   `json:"pr_url"`
+			Branch      string   `json:"branch"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
@@ -3131,7 +3142,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file rename requested via %s.\n\nChange: %s\nRenamed: `%s` → `%s`", h.attribution(userID, userName).Phrase(), args.Description, fromPath, toPath))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{fromPath, toPath},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{fromPath, toPath},
 			func(branch string) error {
 				commitMsg := args.Description
 				return h.ghClient.MoveFile(ctx, owner, args.Repo, branch, fromPath, toPath, commitMsg)
@@ -3141,23 +3152,24 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		log.Printf("[user=%s channel=%s] move_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
 		if result.IsNew {
-			return fmt.Sprintf("File moved to %s and pull request opened: %s", toPath, result.PrURL) + intoNote(result)
+			return fmt.Sprintf("File moved to %s and pull request opened: %s", toPath, result.PrURL) + intoNote(result) + labelNote(result.LabelErr)
 		}
 		return fmt.Sprintf("File moved to %s and committed to existing PR: %s", toPath, result.PrURL)
 
 	case ToolRegexReplaceFile:
 		args, errMsg := parseToolArgs[struct {
-			Repo        string `json:"repo"`
-			Path        string `json:"path"`
-			Pattern     string `json:"pattern"`
-			Replacement string `json:"replacement"`
-			Description string `json:"description"`
-			PRBody      string `json:"pr_body"`
-			PRTitle     string `json:"pr_title"`
-			BranchName  string `json:"branch_name"`
-			PRNumber    int    `json:"pr_number"`
-			PRURL       string `json:"pr_url"`
-			Branch      string `json:"branch"`
+			Repo        string   `json:"repo"`
+			Path        string   `json:"path"`
+			Pattern     string   `json:"pattern"`
+			Replacement string   `json:"replacement"`
+			Description string   `json:"description"`
+			PRBody      string   `json:"pr_body"`
+			PRTitle     string   `json:"pr_title"`
+			Labels      []string `json:"labels"`
+			BranchName  string   `json:"branch_name"`
+			PRNumber    int      `json:"pr_number"`
+			PRURL       string   `json:"pr_url"`
+			Branch      string   `json:"branch"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
@@ -3194,7 +3206,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 
 		userName := h.slackUserName(userID)
 		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated regex replacement requested via %s.\n\nChange: %s\nPattern: `%s` → `%s`\nMatches replaced: %d", h.attribution(userID, userName).Phrase(), args.Description, args.Pattern, args.Replacement, matches))
-		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, []string{args.Path},
+		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
 			func(branch string) error {
 				commitMsg := args.Description
 				return h.ghClient.UpdateFile(ctx, owner, args.Repo, args.Path, branch, commitMsg, []byte(updatedContent), fileSHA)
@@ -3204,7 +3216,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		log.Printf("[user=%s channel=%s] regex_replace_file: PR %s (new=%t, matches=%d)", userID, channelID, result.PrURL, result.IsNew, matches)
 		if result.IsNew {
-			return fmt.Sprintf("Replaced %d matches. Pull request created: %s", matches, result.PrURL) + intoNote(result)
+			return fmt.Sprintf("Replaced %d matches. Pull request created: %s", matches, result.PrURL) + intoNote(result) + labelNote(result.LabelErr)
 		}
 		return fmt.Sprintf("Replaced %d matches. Changes committed to existing PR: %s", matches, result.PrURL)
 
@@ -3768,12 +3780,13 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 
 	case ToolOpenPullRequest:
 		args, errMsg := parseToolArgs[struct {
-			Repo  string `json:"repo"`
-			Head  string `json:"head"`
-			Base  string `json:"base"`
-			Title string `json:"title"`
-			Body  string `json:"body"`
-			Draft bool   `json:"draft"`
+			Repo   string   `json:"repo"`
+			Head   string   `json:"head"`
+			Base   string   `json:"base"`
+			Title  string   `json:"title"`
+			Body   string   `json:"body"`
+			Draft  bool     `json:"draft"`
+			Labels []string `json:"labels"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
@@ -3810,6 +3823,10 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		if existing != nil {
 			return fmt.Sprintf("Branch %s already has an open pull request: %s. Later pushes to the branch update it.", head, existing.URL)
 		}
+		labels, err := resolvePRLabels(ctx, h.ghClient, owner, args.Repo, args.Labels)
+		if err != nil {
+			return fmt.Sprintf("Error: %v", err)
+		}
 		userName := h.slackUserName(userID)
 		body := h.buildPRBody(userID, userName, args.Body, fmt.Sprintf("Automated change requested via %s.\n\nChange: %s", h.attribution(userID, userName).Phrase(), title))
 		open := h.ghClient.CreatePullRequest
@@ -3821,7 +3838,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			return fmt.Sprintf("Error opening the pull request: %v", err)
 		}
 		log.Printf("[user=%s channel=%s] open_pull_request: %s (head=%s base=%s draft=%t)", userID, channelID, prURL, head, base, args.Draft)
-		return fmt.Sprintf("Pull request created: %s", prURL)
+		return fmt.Sprintf("Pull request created: %s", prURL) + labelNote(labelPR(ctx, h.ghClient, prURL, labels))
 
 	case ToolCommentOnPullRequest:
 		args, errMsg := parseToolArgs[struct {

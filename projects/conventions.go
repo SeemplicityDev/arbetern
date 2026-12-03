@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/internal/store"
@@ -26,6 +27,8 @@ const (
 	maxSessionSummary  = 12000
 	maxBranchTitle     = 50
 	maxHeadlineChars   = 300
+	maxPRLabels        = 10
+	maxLabelChars      = 50
 )
 
 var (
@@ -40,11 +43,12 @@ var (
 
 // Conventions are the rules a repository sets for the pull requests a project opens.
 type Conventions struct {
-	Ticket       *Ticket `json:"ticket,omitempty"`        // an issue filed in the deployment's Jira with every pull request
-	Branch       string  `json:"branch,omitempty"`        // pull request branch from {ticket}, {title}, {task} and {project}; empty keeps the session's branch
-	Title        string  `json:"title,omitempty"`         // pull request title from {title} and {ticket}; empty uses the session's title
-	TitlePattern string  `json:"title_pattern,omitempty"` // RE2 the session's title must match
-	Description  string  `json:"description,omitempty"`   // "session" posts the session's summary as the whole description
+	Ticket       *Ticket  `json:"ticket,omitempty"`        // an issue filed in the deployment's Jira with every pull request
+	Branch       string   `json:"branch,omitempty"`        // pull request branch from {ticket}, {title}, {task} and {project}; empty keeps the session's branch
+	Title        string   `json:"title,omitempty"`         // pull request title from {title} and {ticket}; empty uses the session's title
+	TitlePattern string   `json:"title_pattern,omitempty"` // RE2 the session's title must match
+	Description  string   `json:"description,omitempty"`   // "session" posts the session's summary as the whole description
+	Labels       []string `json:"labels,omitempty"`        // added to every pull request whose repository has them
 }
 
 // Ticket configures the Jira issue a project files with each pull request.
@@ -98,6 +102,20 @@ func (c *Conventions) normalize(ticket bool) error {
 	default:
 		return invalidf("conventions.description must be empty or %q", descriptionSession)
 	}
+	if len(c.Labels) > maxPRLabels {
+		return invalidf("conventions.labels holds at most %d labels", maxPRLabels)
+	}
+	var labels []string
+	for _, l := range c.Labels {
+		l = strings.TrimSpace(l)
+		if l == "" || utf8.RuneCountInString(l) > maxLabelChars {
+			return invalidf("conventions.labels: %q is not a GitHub label name", l)
+		}
+		if !slices.ContainsFunc(labels, func(x string) bool { return strings.EqualFold(x, l) }) {
+			labels = append(labels, l)
+		}
+	}
+	c.Labels = labels
 	return nil
 }
 

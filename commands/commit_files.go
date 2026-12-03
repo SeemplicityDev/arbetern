@@ -39,6 +39,7 @@ func (h *GeneralHandler) commitFiles(ctx context.Context, channelID, userID, arg
 		Description string          `json:"description"`
 		PRBody      string          `json:"pr_body"`
 		PRTitle     string          `json:"pr_title"`
+		Labels      []string        `json:"labels"`
 		BranchName  string          `json:"branch_name"`
 		PRNumber    int             `json:"pr_number"`
 		PRURL       string          `json:"pr_url"`
@@ -79,7 +80,7 @@ func (h *GeneralHandler) commitFiles(ctx context.Context, channelID, userID, arg
 
 	userName := h.slackUserName(userID)
 	prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated change requested via %s.\n\nChange: %s\n\n%s", h.attribution(userID, userName).Phrase(), args.Description, fileList(changes)))
-	result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, paths,
+	result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, paths,
 		func(branch string) error {
 			return h.ghClient.CommitFiles(ctx, owner, args.Repo, branch, args.Description, changes)
 		})
@@ -95,7 +96,7 @@ func (h *GeneralHandler) commitFiles(ctx context.Context, channelID, userID, arg
 		count = "1 file"
 	}
 	if result.IsNew {
-		return fmt.Sprintf("Committed %s in one commit and opened pull request: %s", count, result.PrURL) + intoNote(result)
+		return fmt.Sprintf("Committed %s in one commit and opened pull request: %s", count, result.PrURL) + intoNote(result) + labelNote(result.LabelErr)
 	}
 	return fmt.Sprintf("Committed %s in one commit to existing PR: %s", count, result.PrURL)
 }

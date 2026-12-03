@@ -169,7 +169,8 @@ type CommitResult struct {
 	PrURL string
 	IsNew bool // true if a new PR was created, false if committed to existing
 	// Into is the branch the write named that the new pull request merges into, when the write could not commit onto it.
-	Into string
+	Into     string
+	LabelErr error
 }
 
 // CommitAndPR commits a file change where Target decided, cutting the branch and opening its pull request when it is new.
@@ -178,13 +179,13 @@ func (bm *BranchManager) CommitAndPR(
 	owner, repo string,
 	t WriteTarget,
 	description, prBody, prTitleOverride string,
-	changedFiles []string,
+	prLabels, changedFiles []string,
 	commitFn func(branch string) error,
 ) (*CommitResult, error) {
 	repoKey := owner + "/" + repo
 
 	if t.From == "" {
-		result, err := bm.commitToExisting(ctx, owner, repo, t, description, prBody, prTitleOverride, changedFiles, commitFn)
+		result, err := bm.commitToExisting(ctx, owner, repo, t, description, prBody, prTitleOverride, prLabels, changedFiles, commitFn)
 		if err != nil || result != nil {
 			return result, err
 		}
@@ -201,6 +202,9 @@ func (bm *BranchManager) CommitAndPR(
 	if err := bm.ensureNoDuplicatePR(ctx, owner, repo, t.Base, prTitle, prBody, changedFiles); err != nil {
 		return nil, err
 	}
+	if prLabels, err = resolvePRLabels(ctx, bm.ghClient, owner, repo, prLabels); err != nil {
+		return nil, err
+	}
 	if err := bm.ghClient.CreateBranch(ctx, owner, repo, t.From, t.Branch); err != nil {
 		return nil, fmt.Errorf("creating branch: %w", err)
 	}
@@ -215,7 +219,7 @@ func (bm *BranchManager) CommitAndPR(
 
 	bm.remember(repoKey, &ActiveBranchInfo{BranchName: t.Branch, BaseBranch: t.Base, PrURL: prURL, Into: t.Into})
 	log.Printf("[branch-manager] PR created on branch %s into %s: %s", t.Branch, t.Base, prURL)
-	return &CommitResult{PrURL: prURL, IsNew: true, Into: t.Into}, nil
+	return &CommitResult{PrURL: prURL, IsNew: true, Into: t.Into, LabelErr: labelPR(ctx, bm.ghClient, prURL, prLabels)}, nil
 }
 
 // A nil result with a nil error means the branch turned out to be gone and the caller should start a new one.
@@ -224,7 +228,7 @@ func (bm *BranchManager) commitToExisting(
 	owner, repo string,
 	t WriteTarget,
 	description, prBody, prTitleOverride string,
-	changedFiles []string,
+	prLabels, changedFiles []string,
 	commitFn func(branch string) error,
 ) (*CommitResult, error) {
 	// Resolved before the commit so a rejected PR cannot leave a stray commit
@@ -236,6 +240,9 @@ func (bm *BranchManager) commitToExisting(
 			return nil, err
 		}
 		if err := bm.ensureNoDuplicatePR(ctx, owner, repo, t.Base, prTitle, prBody, changedFiles); err != nil {
+			return nil, err
+		}
+		if prLabels, err = resolvePRLabels(ctx, bm.ghClient, owner, repo, prLabels); err != nil {
 			return nil, err
 		}
 	}
@@ -255,7 +262,7 @@ func (bm *BranchManager) commitToExisting(
 		if err != nil {
 			return nil, fmt.Errorf("changes committed to branch %s but PR creation failed: %w", t.Branch, err)
 		}
-		result = &CommitResult{PrURL: prURL, IsNew: true, Into: t.Into}
+		result = &CommitResult{PrURL: prURL, IsNew: true, Into: t.Into, LabelErr: labelPR(ctx, bm.ghClient, prURL, prLabels)}
 		log.Printf("[branch-manager] PR opened for existing branch %s: %s", t.Branch, prURL)
 	} else {
 		log.Printf("[branch-manager] additional commit to branch %s for PR: %s", t.Branch, t.PrURL)

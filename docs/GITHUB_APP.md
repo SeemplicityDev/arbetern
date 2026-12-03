@@ -44,7 +44,7 @@ repository permissions:
 | Permission | Access | Why arbetern needs it |
 |---|---|---|
 | **Contents** | Read and write | Read code, create branches and commits, merge pull requests; project sessions push through it |
-| **Pull requests** | Read and write | Open, edit, comment on, update and auto-merge pull requests |
+| **Pull requests** | Read and write | Open, edit, label, comment on, update and auto-merge pull requests |
 | **Actions** | Read and write | Read workflow runs, jobs and logs; re-run failed jobs |
 | **Checks** | Read-only | Read check runs and their annotations to surface CI errors |
 | **Commit statuses** | Read-only | Read the statuses a [project](PROJECTS.md#following-the-pull-request) waits on |
