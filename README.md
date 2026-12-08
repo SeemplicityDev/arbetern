@@ -11,7 +11,7 @@
 
 <p align="center"><em>Yiddish for "workers." (with a typo, but it's cooler)</em></p>
 
-arbetern is an engineering assistant for a Slack workspace. There is one bot and no commands: people mention it in a channel, reply in a thread it is working in, write to it directly, or use the composer in its console. Each conversation gets an agent assembled for the person who started it and what they asked, running in a pod of its own, and that agent never reaches further than its opener may.
+arbetern is an engineering assistant for a Slack workspace. There is one bot and no commands: people mention it in a channel or a thread, write to it directly, or use the composer in its console. Each conversation gets an agent assembled for the person who started it and what they asked, running in a pod of its own, and that agent never reaches further than its opener may.
 
 To install it, see [docs/SETUP.md](docs/SETUP.md). Every setting is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 

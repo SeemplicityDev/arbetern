@@ -22,7 +22,7 @@ What the planner reads for a plan, and why so little: on a CPU every token it re
 
 The answer is held to a grammar of one JSON object on one line, so the planner writes nothing but the fields.
 
-For a follow-up in a running session it only rewrites the message into one clear instruction, from the message and the start of the last exchange (300 characters). A clear message comes back unchanged.
+For a follow-up in a running session it only rewrites the message into one clear instruction, from the message and the start of the last exchange (300 characters). A clear message comes back unchanged. The replies posted in the thread since the previous request are added after the rewrite, so the planner does not read them.
 
 The planner picks from a catalogue arbetern gives it, and the catalogue holds only what the person's access covers. An id the planner invents is dropped. It cannot grant anything: the gateway checks every call against the access policy whatever the plan says.
 

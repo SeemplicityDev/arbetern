@@ -666,8 +666,8 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 		{Scope: "users:read.email", Description: "Match a console sign-in to its Slack member", Required: true},
 		{Scope: "usergroups:read", Description: "Read user group membership, which the access policy's group rules are checked against", Required: true},
 		{Scope: "app_mention", Description: "Event: a message mentions the bot", Required: true},
-		{Scope: "message.channels", Description: "Event: replies in the public-channel threads the bot answers in", Required: true},
-		{Scope: "message.groups", Description: "Event: the same for private channels", Required: true},
+		{Scope: "message.channels", Description: "Event: a deleted first message in a public channel closes its thread's session", Required: false},
+		{Scope: "message.groups", Description: "Event: the same for private channels", Required: false},
 		{Scope: "message.im", Description: "Event: direct messages to the bot", Required: true},
 		{Scope: "message.mpim", Description: "Event: group direct messages the bot is in", Required: false},
 	}

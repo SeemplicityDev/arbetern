@@ -233,8 +233,9 @@ func (e *Entry) compile(ctx context.Context, s *sessions.Session, a Ask, req har
 }
 
 func (e *Entry) followUp(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) (Outcome, error) {
+	missed := e.missedReplies(s, a)
 	prompt := sessions.Prompt{
-		Key: a.PromptKey, Text: a.Text, Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS,
+		Key: a.PromptKey, Text: withMissed(a.Text, missed), Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS,
 		NotBefore: time.Now().Add(e.o.RewriteWait),
 	}
 	queued, err := e.o.Sessions.Deliver(ctx, s.ID, prompt)
@@ -242,11 +243,11 @@ func (e *Entry) followUp(ctx context.Context, s *sessions.Session, a Ask, grant 
 		return Outcome{Session: s}, err
 	}
 	busy := s.Turn != nil || len(s.Pending) > 0
-	safego.Go("entry: rewrite follow-up", func() { e.rewrite(context.WithoutCancel(ctx), s, a, grant) })
+	safego.Go("entry: rewrite follow-up", func() { e.rewrite(context.WithoutCancel(ctx), s, a, grant, missed) })
 	return Outcome{Session: s, Queued: true, Busy: busy}, nil
 }
 
-func (e *Entry) rewrite(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) {
+func (e *Entry) rewrite(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant, missed string) {
 	ctx, cancel := context.WithTimeout(ctx, e.o.RewriteWait)
 	defer cancel()
 	req := e.request(ctx, a, grant)
@@ -254,7 +255,7 @@ func (e *Entry) rewrite(ctx context.Context, s *sessions.Session, a Ask, grant a
 		req.Profile = e.o.Memory.Profile(ctx, a.Speaker.ID)
 	}
 	p := e.o.Compiler.FollowUp(ctx, req, e.lastExchange(ctx, s))
-	if err := e.o.Sessions.Rewrite(context.WithoutCancel(ctx), s.ID, a.PromptKey, p.Text); err != nil {
+	if err := e.o.Sessions.Rewrite(context.WithoutCancel(ctx), s.ID, a.PromptKey, withMissed(p.Text, missed)); err != nil {
 		logf("session %s: release follow-up: %v", s.ID, err)
 	}
 }

@@ -40,12 +40,14 @@ One more scope is used but not checked by the Integrations page: `files:write`, 
 | Event | Why |
 |---|---|
 | `app_mention` | A message mentions the bot. |
-| `message.channels` | Replies in the public-channel threads the bot answers in, and deleted messages. |
-| `message.groups` | The same for private channels. |
+| `message.channels` | Deleted messages in public channels: deleting the first message of a thread closes its session. Optional. |
+| `message.groups` | The same for private channels. Optional. |
 | `message.im` | Direct messages to the bot. |
 | `message.mpim` | Group direct messages the bot is in. Optional. |
 
 Event subscriptions are not token scopes, so the Integrations page lists them but cannot confirm them.
+
+Without `message.channels` and `message.groups`, Slack sends arbetern only the channel messages that mention the bot, and a thread's session ends when it goes idle rather than when its first message is deleted. With them, Slack sends every message of the channels the bot is in, and arbetern drops each one that does not mention the bot as it arrives.
 
 ## Create the app
 
@@ -109,19 +111,19 @@ When arbetern has connected, its log shows `[slack] listener connected`. Every r
 - **In a group direct message**, mention the bot, as in a channel.
 - A mention with no text gets a short help message.
 
-A message that mentions the bot arrives twice from Slack, once as a mention and once as a message. arbetern handles it once.
+With the `message.channels` or `message.groups` event subscribed, a message that mentions the bot arrives twice from Slack, once as a mention and once as a message. arbetern handles it once.
 
 ### Threads
 
-A thread the bot answers in belongs to one session while that session is open.
+A thread the bot answers in belongs to one session while that session is open. Outside a direct message, the bot acts only on messages that mention it.
 
-- **A reply in that thread needs no mention.** It becomes the next request of the same session. If a request is still running the bot reacts with :hourglass_flowing_sand: and takes the new one when the current one ends.
-- **A reply that mentions other people and not the bot is left alone**, so people can talk to each other in the thread.
-- **A reply that is only thanks or only emoji is left alone** ("thanks!", "ty, perfect", 🎉). It does not start work. An approving emoji such as 👍 or ✅ still reaches the session, since it may answer a question.
-- **After the session has ended** (idle for 30 minutes by default, or stopped by a limit) a plain reply is not picked up any more. Mention the bot in the thread to continue: a new session opens and is given the thread so far as context: its first message and its latest replies, up to 200 messages and 16,000 characters, with a note where replies in between were left out.
-- **Another person can join.** Their replies run with their own access, and never with more than the opener's. Each reaches the session with a line naming its writer, so "assign it to me" means the person who wrote it. If their access does not cover what the session has already used, their message opens a session of their own in the same thread. The thread hears once that its sessions expired, from the last one to go idle. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
-- **Deleting the first message of the thread** closes its session.
-- Edited messages are not read again. Messages from bots, guests and people from other workspaces are ignored.
+- **A reply that mentions the bot** becomes the next request of the same session. If a request is still running the bot reacts with :hourglass_flowing_sand: and takes the new one when the current one ends.
+- **A reply that does not mention the bot is left alone**: no reaction, no answer and no work, so people can talk to each other in the thread. This includes answers to a question the bot asked: mention it in the reply.
+- **A request carries the replies the session has not seen** as context: those posted since its previous request, oldest first, up to 16,000 characters. The bot's own messages and other messages that mention it are left out.
+- **After the session has ended** (idle for 30 minutes by default, or stopped by a limit) mention the bot in the thread to continue: a new session opens and is given the thread so far as context: its first message and its latest replies, up to 200 messages and 16,000 characters, with a note where replies in between were left out.
+- **Another person can join** by mentioning the bot. Their requests run with their own access, and never with more than the opener's. Each reaches the session with a line naming its writer, so "assign it to me" means the person who wrote it. If their access does not cover what the session has already used, their message opens a session of their own in the same thread. The thread hears once that its sessions expired, from the last one to go idle. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
+- **Deleting the first message of the thread** closes its session, when the `message.channels` or `message.groups` event is subscribed.
+- Edited messages are not read again. Messages from bots, guests and people from other workspaces never start or continue work.
 
 ### While it works
 
@@ -131,7 +133,7 @@ The answer is posted in the thread. A long answer is split into several messages
 
 ### Stopping
 
-Write `stop`, `cancel` or `abort` in the thread (a trailing `.` or `!` is fine), or press **Stop** on the progress line. The request in progress is interrupted, the bot reacts with :octagonal_sign: and posts "Stopped." with whatever it had. The session stays open, so the next reply continues it.
+Mention the bot with `stop`, `cancel` or `abort` in the thread, for example `@Arbetern stop` (a trailing `.` or `!` is fine, and a direct message needs no mention), or press **Stop** on the progress line. The request in progress is interrupted, the bot reacts with :octagonal_sign: and posts "Stopped." with whatever it had. The session stays open, so the next request continues it.
 
 Only the person who opened the session, or the person whose request is running, can stop it. Anyone else is told so in a message only they see. With nothing running the bot answers "Nothing is running here."
 
@@ -153,7 +155,7 @@ Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
 | "I couldn't check who you are in Slack just now" | The profile lookup failed. Try again in a minute. |
 | "I can't start another session right now" | A limit on open sessions. See [SESSIONS.md](SESSIONS.md#limits). |
 | ":warning: I couldn't start a session for this." | The pod did not start. See [SESSIONS.md](SESSIONS.md#when-a-session-does-not-start). |
-| "I stopped here because this request reached its step limit. Reply to continue." | `SESSIONS_MAX_STEPS`. |
+| "I stopped here because this request reached its step limit. Mention me to continue." ("Reply to continue." in a direct message) | `SESSIONS_MAX_STEPS`. |
 | "This session reached its time limit." | `SESSIONS_MAX_LIFETIME`. The message says how to continue in a new session: mention the bot in a channel thread, reply in a thread of a direct message, or just write in the direct message. |
 | ":warning: The session behind this thread ended unexpectedly." | The pod was lost or failed. The message says how to continue in a new session, as above. |
 
@@ -162,7 +164,8 @@ Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
 - The console's **Integrations** page lists every scope above with whether the installed token has it.
 - `SOCKET_MODE_DEBUG=1` logs the Socket Mode connection at wire level.
 - No reaction on a mention: the bot is not in the channel, the `app_mention` event is not subscribed, or no replica is connected (look for `[slack] listener connected`).
-- Mentions work but thread replies do not: the `message.channels` or `message.groups` event, or the matching `*:history` scope, is missing.
+- A reply in a thread gets no answer: it does not mention the bot. Only direct messages need no mention.
+- A session does not know what was said in its thread: the matching `*:history` scope is missing, and the log has a `thread ... in ...` line with Slack's error.
 - Buttons do nothing: Interactivity is off.
 - `group:` subjects never match: `usergroups:read` is missing.
 - Nobody can sign in to the console although the proxy works: `users:read.email` is missing, so no address maps to a member.

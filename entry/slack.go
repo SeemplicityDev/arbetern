@@ -27,7 +27,7 @@ type Message struct {
 
 const (
 	channelDirect = "im"
-	helpText      = "Mention me with what you need, for example `@Arbetern why did the last deploy fail?`. Reply in the thread to continue, and say `stop` to cancel what I'm doing."
+	helpText      = "Mention me with what you need, for example `@Arbetern why did the last deploy fail?`. In a thread, mention me again to continue, or with `stop` to cancel what I'm doing."
 )
 
 var mentionRe = regexp.MustCompile(`<@([A-Z0-9]+)(?:\|[^>]*)?>`)
@@ -43,15 +43,6 @@ func mentions(text string) []string {
 func mentionsBot(text, bot string) bool {
 	for _, id := range mentions(text) {
 		if id == bot {
-			return true
-		}
-	}
-	return false
-}
-
-func addressedToOthers(text, bot string) bool {
-	for _, id := range mentions(text) {
-		if id != bot {
 			return true
 		}
 	}
@@ -90,7 +81,9 @@ func threadKey(m Message) (key, thread string) {
 	return "slack:" + m.Channel + ":" + thread, thread
 }
 
-func promptKey(m Message) string { return "slack:" + m.Channel + ":" + m.TS }
+func promptKey(m Message) string { return promptPrefix(m.Channel) + m.TS }
+
+func promptPrefix(channel string) string { return "slack:" + channel + ":" }
 
 func title(text string) string { return clip(strings.Join(strings.Fields(text), " "), 80) }
 
@@ -102,19 +95,11 @@ func (e *Entry) HandleMessage(ctx context.Context, m Message) error {
 	if m.User == "" || m.User == e.o.BotUserID || m.BotID != "" || !plainSubType(m.SubType) {
 		return nil
 	}
-	direct := m.ChannelType == channelDirect
-	mentioned := m.Mention || mentionsBot(m.Text, e.o.BotUserID)
+	if m.ChannelType != channelDirect && !m.Mention && !mentionsBot(m.Text, e.o.BotUserID) {
+		return nil
+	}
 	text := stripMention(m.Text, e.o.BotUserID)
 	key, thread := threadKey(m)
-	if !direct && !mentioned {
-		if m.ThreadTS == "" || addressedToOthers(m.Text, e.o.BotUserID) || onlyThanks(text) || onlyEmoji(text) {
-			return nil
-		}
-		s, err := e.sessionFor(ctx, key, m.User)
-		if err != nil || s == nil {
-			return err
-		}
-	}
 	p, err := e.o.Access.Principal(ctx, m.User)
 	if err != nil {
 		logf("message %s in %s: who is %s: %v", m.TS, m.Channel, m.User, err)
