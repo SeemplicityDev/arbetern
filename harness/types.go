@@ -6,6 +6,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/planner"
 )
 
 // Size is the kind of session pod a run needs.
@@ -99,4 +100,22 @@ type Prompt struct {
 	Text      string `json:"text"`
 	Original  string `json:"original"`
 	Rewritten bool   `json:"rewritten"`
+}
+
+// Outcomes of a planner call made for a request.
+const (
+	OutcomeUsed      = "used"
+	OutcomeBusy      = "busy"
+	OutcomeSlow      = "slow"
+	OutcomeDown      = "down"
+	OutcomeInvalid   = "invalid"
+	OutcomeCancelled = "cancelled"
+)
+
+// Inference is the planner call made for one request and how it went; Detail is the error of a call that failed.
+type Inference struct {
+	planner.Trace
+	Outcome string
+	Detail  string
+	Rewrote bool
 }

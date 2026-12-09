@@ -49,6 +49,24 @@ func block(name, body string) string {
 	return "<<<" + name + "\n" + fence.Replace(body) + "\n>>>\n\n"
 }
 
+func render(input []Block) string {
+	var b strings.Builder
+	for _, in := range input {
+		b.WriteString(block(in.Name, in.Text))
+	}
+	return b.String()
+}
+
+func data(blocks ...Block) []Block {
+	var out []Block
+	for _, b := range blocks {
+		if b.Text != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 func clean(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {

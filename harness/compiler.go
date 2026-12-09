@@ -48,14 +48,15 @@ type choice struct {
 	tier   string
 }
 
-// Compile builds the harness and prompt for a new interactive session, falling back to the default harness when the planner cannot help.
-func (c *Compiler) Compile(ctx context.Context, r Request) (Harness, Prompt) {
+// Compile builds a new interactive session's harness and prompt, falling back to the default; the inference is nil when the planner was not asked.
+func (c *Compiler) Compile(ctx context.Context, r Request) (Harness, Prompt, *Inference) {
 	if strings.TrimSpace(r.Text) == "" {
-		return c.Static(r)
+		h, p := c.Static(r)
+		return h, p, nil
 	}
 	tools := allowedTools(r.Grant, r.Tools)
 	skills := eligibleSkills(r)
-	plan, _, err := c.planner.Plan(ctx, planner.PlanInput{
+	plan, trace, err := c.planner.Plan(ctx, planner.PlanInput{
 		Request: r.Text,
 		Thread:  r.Thread,
 		Recent:  r.Recent,
@@ -64,19 +65,21 @@ func (c *Compiler) Compile(ctx context.Context, r Request) (Harness, Prompt) {
 	if err != nil {
 		h := c.assemble(r, tools, skills, choice{}, SourceDefault)
 		h.Notes = append(h.Notes, fallbackNote(err))
-		return h, verbatim(r.Text)
+		return h, verbatim(r.Text), failed(trace, err)
 	}
 	picked := choice{skills: plan.Skills, groups: plan.ToolGroups, tier: plan.Model}
-	return c.assemble(r, tools, skills, picked, SourcePlanner), rewritten(plan.Prompt, r.Text)
+	p := rewritten(plan.Prompt, r.Text)
+	return c.assemble(r, tools, skills, picked, SourcePlanner), p, used(trace, p)
 }
 
-// FollowUp rewrites a message in a running session; on any planner error, or when the message stands on its own, the person's words go through unchanged.
-func (c *Compiler) FollowUp(ctx context.Context, r Request, lastExchange string) Prompt {
-	text, _, err := c.planner.Rewrite(ctx, planner.RewriteInput{Request: r.Text, LastExchange: lastExchange})
+// FollowUp rewrites a follow-up, or keeps the person's words when the planner fails; the inference is nil when the planner was not asked.
+func (c *Compiler) FollowUp(ctx context.Context, r Request, lastExchange string) (Prompt, *Inference) {
+	text, trace, err := c.planner.Rewrite(ctx, planner.RewriteInput{Request: r.Text, LastExchange: lastExchange})
 	if err != nil {
-		return verbatim(r.Text)
+		return verbatim(r.Text), failed(trace, err)
 	}
-	return rewritten(text, r.Text)
+	p := rewritten(text, r.Text)
+	return p, used(trace, p)
 }
 
 // Static builds a harness without the planner, from the request's pin, for workflows, dashboards and projects.
@@ -286,19 +289,41 @@ func defaultSize(text string) Size {
 	return Light
 }
 
-func fallbackNote(err error) string {
-	const tail = " The default harness and the person's own words were used."
-	switch {
-	case errors.Is(err, planner.ErrDisabled):
-		return "The planner is switched off." + tail
-	case errors.Is(err, planner.ErrBusy):
-		return "The planner was busy." + tail
-	case errors.Is(err, planner.ErrSlow):
-		return "The planner did not answer in time." + tail
-	case errors.Is(err, planner.ErrDown):
-		return "The planner is not reachable." + tail
-	case errors.Is(err, planner.ErrInvalid):
-		return "The planner could not take this request, or its answer could not be used." + tail
+var fallbacks = []struct {
+	err     error
+	outcome string
+	note    string
+}{
+	{planner.ErrDisabled, "", "The planner is switched off."},
+	{planner.ErrBusy, OutcomeBusy, "The planner was busy."},
+	{planner.ErrSlow, OutcomeSlow, "The planner did not answer in time."},
+	{planner.ErrDown, OutcomeDown, "The planner is not reachable."},
+	{planner.ErrInvalid, OutcomeInvalid, "The planner could not take this request, or its answer could not be used."},
+	{nil, OutcomeCancelled, "The planner call was cancelled."},
+}
+
+func fallback(err error) (outcome, note string) {
+	for _, f := range fallbacks {
+		if f.err == nil || errors.Is(err, f.err) {
+			return f.outcome, f.note
+		}
 	}
-	return "The planner call was cancelled." + tail
+	return "", ""
+}
+
+func fallbackNote(err error) string {
+	_, note := fallback(err)
+	return note + " The default harness and the person's own words were used."
+}
+
+func used(t planner.Trace, p Prompt) *Inference {
+	return &Inference{Trace: t, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
+}
+
+func failed(t planner.Trace, err error) *Inference {
+	outcome, _ := fallback(err)
+	if outcome == "" {
+		return nil
+	}
+	return &Inference{Trace: t, Outcome: outcome, Detail: err.Error()}
 }

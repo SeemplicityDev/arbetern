@@ -72,6 +72,10 @@ type confirmationsAnswer struct {
 	Confirmations []sessions.Confirmation `json:"confirmations"`
 }
 
+type inferenceAnswer struct {
+	Inference []sessions.Inference `json:"inference"`
+}
+
 type confirmationRequest struct {
 	Approve bool `json:"approve"`
 }
@@ -137,6 +141,8 @@ func apiOps() []apidoc.Op {
 		{Method: http.MethodGet, Path: session, Tag: sessionsTag, Summary: "Read a session: its state, harness and usage", Answer: sessionView{}},
 		{Method: http.MethodGet, Path: session + "/events", Tag: sessionsTag, Summary: "The session's events after a sequence number",
 			Query: []apidoc.Param{{Name: "after", Type: "integer", Doc: "The last sequence number already read; 0 reads from the start."}}, Answer: eventsAnswer{}},
+		{Method: http.MethodGet, Path: session + "/inference", Tag: sessionsTag, Summary: "How the inference model prepared each request: what it read, what it answered and what the session got",
+			Notes: "For the person who opened the session and state viewers. The newest 100 records, oldest first.", Answer: inferenceAnswer{}},
 		{Method: http.MethodPost, Path: session + "/prompts", Tag: sessionsTag, Summary: "Send a follow-up to a console session you opened",
 			Body: composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
 		{Method: http.MethodPost, Path: session + "/stop", Tag: sessionsTag, Summary: "Stop the turn in progress",

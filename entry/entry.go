@@ -41,8 +41,8 @@ type Access interface {
 
 // Compiler builds harnesses; *harness.Compiler is one.
 type Compiler interface {
-	Compile(ctx context.Context, r harness.Request) (harness.Harness, harness.Prompt)
-	FollowUp(ctx context.Context, r harness.Request, lastExchange string) harness.Prompt
+	Compile(ctx context.Context, r harness.Request) (harness.Harness, harness.Prompt, *harness.Inference)
+	FollowUp(ctx context.Context, r harness.Request, lastExchange string) (harness.Prompt, *harness.Inference)
 	Static(r harness.Request) (harness.Harness, harness.Prompt)
 }
 
@@ -216,20 +216,50 @@ func (e *Entry) open(ctx context.Context, a Ask, grant access.Grant) (Outcome, e
 func (e *Entry) compile(ctx context.Context, s *sessions.Session, a Ask, req harness.Request) {
 	ctx, cancel := context.WithTimeout(ctx, e.o.CompileWait)
 	defer cancel()
+	quotesUs := false
 	if a.Channel != "" && a.ThreadTS != "" && a.ThreadTS != a.MessageTS {
-		req.Thread = e.threadSoFar(a.Channel, a.ThreadTS, a.MessageTS)
+		req.Thread, quotesUs = e.threadSoFar(a.Channel, a.ThreadTS, a.MessageTS)
 	}
 	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
 		req.Profile, req.Recent = e.o.Memory.Recall(ctx, a.Speaker.ID, a.Text)
 	}
-	h, p := e.o.Compiler.Compile(ctx, req)
+	h, p, inf := e.o.Compiler.Compile(ctx, req)
 	text := p.Text
 	if req.Thread != "" {
 		text += "\n\n" + threadHeading + "\n" + req.Thread
 	}
-	if err := e.o.Sessions.SetHarness(context.WithoutCancel(ctx), s.ID, SessionHarness(h), a.PromptKey, text); err != nil {
+	applied, err := e.o.Sessions.SetHarness(context.WithoutCancel(ctx), s.ID, SessionHarness(h), a.PromptKey, text)
+	if err != nil {
 		logf("session %s: attach harness: %v", s.ID, err)
 	}
+	// Our earlier answers in the thread may carry what a sensitive session read, so the record keeps none of their text.
+	e.keepInference(context.WithoutCancel(ctx), s.ID, a.PromptKey, inf, text, applied, quotesUs)
+}
+
+func (e *Entry) keepInference(ctx context.Context, id, key string, inf *harness.Inference, delivered string, applied, withhold bool) {
+	if inf == nil {
+		return
+	}
+	rec := sessionInference(*inf)
+	rec.Prompt, rec.Applied, rec.Withheld = key, applied, withhold
+	if applied {
+		rec.Delivered = delivered
+	}
+	if err := e.o.Sessions.AddInference(ctx, id, rec); err != nil {
+		logf("session %s: keep inference: %v", id, err)
+	}
+}
+
+func sessionInference(in harness.Inference) sessions.Inference {
+	out := sessions.Inference{
+		Task: in.Task, Outcome: in.Outcome, Detail: in.Detail, Sent: in.Sent, Rewritten: in.Rewrote, Model: in.Model,
+		TookMS: in.Took.Milliseconds(), Read: max(in.PromptTokens-in.CachedTokens, 0), Cached: in.CachedTokens, Wrote: in.OutputTokens,
+		Instructions: in.Instructions, Answer: in.Answer,
+	}
+	for _, b := range in.Input {
+		out.Input = append(out.Input, sessions.Block{Name: b.Name, Text: b.Text})
+	}
+	return out
 }
 
 func (e *Entry) followUp(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) (Outcome, error) {
@@ -254,10 +284,13 @@ func (e *Entry) rewrite(ctx context.Context, s *sessions.Session, a Ask, grant a
 	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
 		req.Profile = e.o.Memory.Profile(ctx, a.Speaker.ID)
 	}
-	p := e.o.Compiler.FollowUp(ctx, req, e.lastExchange(ctx, s))
-	if err := e.o.Sessions.Rewrite(context.WithoutCancel(ctx), s.ID, a.PromptKey, withMissed(p.Text, missed)); err != nil {
+	p, inf := e.o.Compiler.FollowUp(ctx, req, e.lastExchange(ctx, s))
+	text := withMissed(p.Text, missed)
+	applied, err := e.o.Sessions.Rewrite(context.WithoutCancel(ctx), s.ID, a.PromptKey, text)
+	if err != nil {
 		logf("session %s: release follow-up: %v", s.ID, err)
 	}
+	e.keepInference(context.WithoutCancel(ctx), s.ID, a.PromptKey, inf, text, applied, false)
 }
 
 func (e *Entry) lastExchange(ctx context.Context, s *sessions.Session) string {

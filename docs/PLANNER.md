@@ -28,6 +28,20 @@ The planner picks from a catalogue arbetern gives it, and the catalogue holds on
 
 The person's own words always travel with the rewritten prompt, and the session's page in the console shows whether the harness came from the planner or the default.
 
+## Seeing what it did
+
+Every plan and rewrite is kept with its session (see [STATE.md](STATE.md)). On the session's page in the console, where the planner is called the inference model, each request of a thread or console session shows:
+
+- How the call went: used, too late (it answered after the session had already taken the request), busy, too slow, unreachable, unusable or cancelled, with the error when there was one, and whether the request reached the planner at all.
+- For a follow-up, whether it rewrote the message or kept it as written.
+- How long it took and the tokens it read, found in its prompt cache and wrote, the same figures as the `[planner]` log line.
+- What it answered, as it wrote it, and the text the session was given because of it.
+- What it read: each data block of its user message in order, and its instructions with the catalogue.
+
+Only the person who opened the session and state viewers see these records. Records written after the session first reads a sensitive integration, and plans whose thread holds arbetern's own earlier messages (which may carry what a sensitive session read), are kept without their text.
+
+The **Usage** page's Performance tab lists the planner's calls under **Model backends**, one row per task named after `PLANNER_MODEL` (`planner · plan`, `planner · rewrite` and `planner · profile` with the default), with their latency and how many failed. A profile call's time includes its wait for a quiet planner. Calls that never reached the planner, because every slot was busy or the planner was being skipped as unreachable, are counted apart under the same name with `· not sent`, so they do not pull the latency of the others down; a busy one counts as rate-limited. Comparing those rows before and after a change of prompt, model or hardware shows whether the planner got faster and how often requests fell back to the default harness.
+
 Workflows, dashboards and projects do not use the planner. Their harness comes from their descriptor: the pinned skills, and the model a workflow or project names. A dashboard runs on the general tier.
 
 ## The profile of a person

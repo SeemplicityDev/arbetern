@@ -313,23 +313,25 @@ func (c *Controller) Find(ctx context.Context, key string) (*Session, error) {
 // Get returns a session by id.
 func (c *Controller) Get(ctx context.Context, id string) (*Session, error) { return c.load(ctx, id) }
 
-// SetHarness replaces the harness of a session whose pod has not checked in yet and lets the pod proceed; the pod size stays as started.
-func (c *Controller) SetHarness(ctx context.Context, id string, h Harness, key, text string) error {
-	_, err := c.update(ctx, id, func(s *Session) bool {
-		if !s.CheckedInAt.IsZero() {
+// SetHarness hands a waiting session its harness (pod size unchanged) and releases the pod; applied is false once the pod has checked in.
+func (c *Controller) SetHarness(ctx context.Context, id string, h Harness, key, text string) (applied bool, err error) {
+	_, err = c.update(ctx, id, func(s *Session) bool {
+		applied = s.CheckedInAt.IsZero()
+		if !applied {
 			return false
 		}
-		if s.Harness != nil && h.Size != s.Harness.Size {
-			h.Notes = append(slices.Clone(h.Notes), fmt.Sprintf("The pod was already started as %s, so it stays that size.", s.Harness.Size))
-			h.Size = s.Harness.Size
+		next := h
+		if s.Harness != nil && next.Size != s.Harness.Size {
+			next.Notes = append(slices.Clone(next.Notes), fmt.Sprintf("The pod was already started as %s, so it stays that size.", s.Harness.Size))
+			next.Size = s.Harness.Size
 		}
-		s.Harness = &h
+		s.Harness = &next
 		s.HarnessBy = time.Time{}
 		s.rewrite(key, text)
 		return true
 	})
 	c.wake(id)
-	return err
+	return applied && err == nil, err
 }
 
 func (s *Session) rewrite(key, text string) bool {
@@ -343,9 +345,10 @@ func (s *Session) rewrite(key, text string) bool {
 	return false
 }
 
-// Rewrite replaces the text of a prompt that is still waiting and releases it; a prompt already taken is left alone.
-func (c *Controller) Rewrite(ctx context.Context, id, key, text string) error {
-	_, err := c.update(ctx, id, func(s *Session) bool {
+// Rewrite replaces and releases a prompt still waiting; applied is false when it was already taken.
+func (c *Controller) Rewrite(ctx context.Context, id, key, text string) (applied bool, err error) {
+	_, err = c.update(ctx, id, func(s *Session) bool {
+		applied = false
 		for i := range s.Pending {
 			if s.Pending[i].Key != key {
 				continue
@@ -354,12 +357,13 @@ func (c *Controller) Rewrite(ctx context.Context, id, key, text string) error {
 				s.Pending[i].Text = text
 			}
 			s.Pending[i].NotBefore = time.Time{}
+			applied = true
 			return true
 		}
 		return false
 	})
 	c.wake(id)
-	return err
+	return applied && err == nil, err
 }
 
 // Deliver queues a prompt; queued is false when the session already has a prompt with that key.

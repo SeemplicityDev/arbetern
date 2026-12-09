@@ -51,6 +51,7 @@ type Config struct {
 	PlanTimeout    time.Duration
 	RewriteTimeout time.Duration
 	ProfileTimeout time.Duration
+	Observe        Observer
 }
 
 // Stats is what one call read and wrote, how long it took including every wait, and how often a background call gave way.
@@ -61,6 +62,26 @@ type Stats struct {
 	Took         time.Duration
 	Yields       int
 }
+
+// Block is one named piece of data a call hands the model.
+type Block struct {
+	Name string
+	Text string
+}
+
+// Trace is one call: the instructions and named data the model was given, in order, its answer as written, and whether it was sent at all.
+type Trace struct {
+	Stats
+	Task         string
+	Model        string
+	Instructions string
+	Input        []Block
+	Answer       string
+	Sent         bool
+}
+
+// Observer is told about every call once it is over; err is the call's error.
+type Observer func(t Trace, err error)
 
 // Client calls the planner with a cap on calls in flight and a breaker for a server that is away; background calls give way to plans and rewrites.
 type Client struct {
@@ -124,9 +145,15 @@ type call struct {
 	wait       bool
 	background bool
 	system     string
-	user       string
+	input      []Block
 	grammar    string
 	maxTokens  int
+}
+
+type exchanged struct {
+	Stats
+	answer string
+	sent   bool
 }
 
 type chatMessage struct {
@@ -180,6 +207,13 @@ func (r *chatResponse) stats() Stats {
 	return st
 }
 
+func (r *chatResponse) raw() string {
+	if len(r.Choices) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(r.Choices[0].Message.Content)
+}
+
 func (r *chatResponse) content() (string, error) {
 	if len(r.Choices) == 0 {
 		return "", fmt.Errorf("%w: no choices", ErrInvalid)
@@ -195,26 +229,29 @@ func (r *chatResponse) content() (string, error) {
 	return content, nil
 }
 
-func (c *Client) run(ctx context.Context, k call, out any) (Stats, error) {
+func (c *Client) run(ctx context.Context, k call, out any) (Trace, error) {
 	started := time.Now()
-	if !c.allow() {
-		return Stats{}, fmt.Errorf("%w: breaker open", ErrDown)
+	var r exchanged
+	err := fmt.Errorf("%w: breaker open", ErrDown)
+	if c.allow() {
+		if k.background {
+			r, err = c.background(ctx, k, out)
+		} else {
+			leave := c.enter()
+			r, err = c.timed(ctx, k, out)
+			leave()
+		}
+		r.Took = time.Since(started)
+		logCall(k.kind, r.Stats, err)
 	}
-	var st Stats
-	var err error
-	if k.background {
-		st, err = c.background(ctx, k, out)
-	} else {
-		leave := c.enter()
-		st, err = c.timed(ctx, k, out)
-		leave()
+	t := Trace{Stats: r.Stats, Task: k.kind, Model: c.cfg.Model, Instructions: k.system, Input: k.input, Answer: r.answer, Sent: r.sent}
+	if c.cfg.Observe != nil {
+		c.cfg.Observe(t, err)
 	}
-	st.Took = time.Since(started)
-	logCall(k.kind, st, err)
-	return st, err
+	return t, err
 }
 
-func (c *Client) timed(ctx context.Context, k call, out any) (Stats, error) {
+func (c *Client) timed(ctx context.Context, k call, out any) (exchanged, error) {
 	ctx, cancel := context.WithTimeout(ctx, k.timeout)
 	defer cancel()
 	return c.exchange(ctx, k, out)
@@ -242,43 +279,44 @@ func (c *Client) enter() func() {
 }
 
 // background runs one call at a time and only while the planner is quiet; a call cut short by a plan or rewrite starts again once it is quiet.
-func (c *Client) background(ctx context.Context, k call, out any) (Stats, error) {
+func (c *Client) background(ctx context.Context, k call, out any) (exchanged, error) {
 	select {
 	case c.solo <- struct{}{}:
 	case <-ctx.Done():
-		return Stats{}, waitError(ctx)
+		return exchanged{}, waitError(ctx)
 	}
 	defer func() { <-c.solo }()
-	yields := 0
+	yields, sent := 0, false
 	for {
 		if err := c.awaitQuiet(ctx); err != nil {
-			return Stats{Yields: yields}, err
+			return exchanged{Stats: Stats{Yields: yields}, sent: sent}, err
 		}
-		st, yielded, err := c.attempt(ctx, k, out)
+		r, yielded, err := c.attempt(ctx, k, out)
+		sent = sent || r.sent
 		if !yielded {
-			st.Yields = yields
+			r.Yields, r.sent = yields, sent
 			if err != nil && ctx.Err() != nil {
 				err = waitError(ctx)
 			}
-			return st, err
+			return r, err
 		}
 		yields++
 		// Two replicas that give way to each other would otherwise restart in step.
 		select {
 		case <-time.After(time.Duration(rand.Int64N(int64(c.poll)))):
 		case <-ctx.Done():
-			return Stats{Yields: yields}, waitError(ctx)
+			return exchanged{Stats: Stats{Yields: yields}, sent: sent}, waitError(ctx)
 		}
 	}
 }
 
-func (c *Client) attempt(ctx context.Context, k call, out any) (Stats, bool, error) {
+func (c *Client) attempt(ctx context.Context, k call, out any) (exchanged, bool, error) {
 	ctx, yield := context.WithCancelCause(ctx)
 	defer yield(nil)
 	c.mu.Lock()
 	if c.active > 0 {
 		c.mu.Unlock()
-		return Stats{}, true, nil
+		return exchanged{}, true, nil
 	}
 	c.preempt = yield
 	c.mu.Unlock()
@@ -290,8 +328,8 @@ func (c *Client) attempt(ctx context.Context, k call, out any) (Stats, bool, err
 	done := make(chan struct{})
 	defer close(done)
 	safego.Go("planner: watch for other calls", func() { c.watch(ctx, done, yield) })
-	st, err := c.timed(ctx, k, out)
-	return st, err != nil && errors.Is(context.Cause(ctx), errYield), err
+	r, err := c.timed(ctx, k, out)
+	return r, err != nil && errors.Is(context.Cause(ctx), errYield), err
 }
 
 // watch gives way when the server reports a second slot at work: a call from another replica, which enter cannot see.
@@ -385,25 +423,26 @@ func waitError(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (c *Client) exchange(ctx context.Context, k call, out any) (Stats, error) {
+func (c *Client) exchange(ctx context.Context, k call, out any) (exchanged, error) {
 	// A background call takes no slot: it runs only while none is taken and is cut short by the next call that takes one.
 	if !k.background {
 		if err := c.acquire(ctx, k.wait); err != nil {
-			return Stats{}, err
+			return exchanged{}, err
 		}
 		defer func() { <-c.slots }()
 	}
+	r := exchanged{sent: true}
 	resp, err := c.post(ctx, k)
 	c.record(err)
 	if err != nil {
-		return Stats{}, err
+		return r, err
 	}
-	st := resp.stats()
+	r.Stats, r.answer = resp.stats(), resp.raw()
 	content, err := resp.content()
 	if err != nil {
-		return st, err
+		return r, err
 	}
-	return st, decodeStrict(content, out)
+	return r, decodeStrict(content, out)
 }
 
 func (c *Client) acquire(ctx context.Context, wait bool) error {
@@ -428,7 +467,7 @@ func (c *Client) post(ctx context.Context, k call) (*chatResponse, error) {
 		Model: c.cfg.Model,
 		Messages: []chatMessage{
 			{Role: "system", Content: k.system},
-			{Role: "user", Content: k.user},
+			{Role: "user", Content: render(k.input)},
 		},
 		MaxTokens: k.maxTokens,
 		Grammar:   k.grammar,

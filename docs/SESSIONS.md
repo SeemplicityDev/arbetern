@@ -250,8 +250,8 @@ A session's page shows:
 - **Opened by**, **Speaking now** or **Last spoke**, and where the session comes from (a thread, a workflow, a project).
 - **Turns** and the step limit, **Model use**: calls, tokens in, out and cached, and their cost, and **Tool calls**.
 - **May reach** (the ceiling) and **Has used** (the integrations it actually called).
-- **The harness**: whether the planner or the default produced it, the model, the pod size, the brief, the tools and skills offered, the context and the full instructions. Notes say why something was left out, for example a planner that did not answer in time.
-- **The transcript**: every turn with its text and tool calls, and any confirmation waiting for an answer.
+- **The harness**: whether the planner, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets.
+- **The transcript**: every turn with its text and tool calls, and any confirmation waiting for an answer. Under each request of a thread or console session, the console calls the planner the inference model: how its call went, how long it took, what it read, what it answered and the text the session was given. Only the opener and a `state_viewer` see this part, since it carries the opener's earlier requests from other conversations.
 
 The opener, or the person a request runs for, can stop a running request from here.
 

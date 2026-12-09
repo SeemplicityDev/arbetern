@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,8 +17,8 @@ import (
 	"github.com/justmike1/arbetern/internal/store"
 )
 
-// State layout: one record per session, its events in batches beside it, an index of thread keys,
-// one index of open sessions and one of ended sessions per day, and the branches each conversation created.
+// State layout: one record per session, its events in batches and its inference records beside it, an index of thread
+// keys, one index of open sessions and one of ended sessions per day, and the branches each conversation created.
 const (
 	Prefix         = "sessions/"
 	KeyPrefix      = "session-keys/"
@@ -23,6 +26,7 @@ const (
 	openIndex      = "session-index/open.json"
 	donePrefix     = "session-index/done/"
 	seenKept       = 64
+	maxInferences  = 100
 )
 
 func recordKey(id string) string { return Prefix + id + ".json" }
@@ -34,6 +38,12 @@ func eventsKey(id string, first int64) string {
 }
 
 func stateKey(id, name string) string { return Prefix + id + "/state/" + name }
+
+func inferencePrefix(id string) string { return Prefix + id + "/inference/" }
+
+func inferenceKey(id string, at time.Time, name string) string {
+	return inferencePrefix(id) + fmt.Sprintf("%019d-%s", at.UnixNano(), name) + ".json"
+}
 
 func keyIndexKey(key string) string { return hashedKey(KeyPrefix, key) }
 
@@ -199,6 +209,63 @@ func (c *Controller) Events(ctx context.Context, id string, after int64) ([]Even
 				out = append(out, e)
 			}
 		}
+	}
+	return out, nil
+}
+
+// AddInference stores one inference record of a session, without its text when it is marked Withheld or the session withholds.
+func (c *Controller) AddInference(ctx context.Context, id string, in Inference) error {
+	cur, err := c.load(ctx, id)
+	if err != nil {
+		return err
+	}
+	if in.Withheld || cur.Withholds() {
+		in = in.withheld()
+	}
+	if in.At.IsZero() {
+		in.At = c.now().UTC()
+	}
+	name, err := store.NewID()
+	if err != nil {
+		return err
+	}
+	in.ID = ""
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	if _, err := c.b.Put(ctx, inferenceKey(id, in.At, name), body, "application/json", store.Condition{IfNoneMatch: true}); err != nil {
+		return err
+	}
+	_, err = c.update(ctx, id, func(s *Session) bool {
+		s.Inferences++
+		return true
+	})
+	return err
+}
+
+// Inferences returns the newest inference records of a session, oldest first.
+func (c *Controller) Inferences(ctx context.Context, id string) ([]Inference, error) {
+	if !ValidID(id) {
+		return nil, ErrNotFound
+	}
+	objs, err := c.b.List(ctx, inferencePrefix(id))
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(objs, func(a, b store.Object) int { return strings.Compare(a.Key, b.Key) })
+	objs = objs[max(0, len(objs)-maxInferences):]
+	out := make([]Inference, 0, len(objs))
+	for _, o := range objs {
+		in, _, err := store.GetJSON[Inference](ctx, c.b, o.Key)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		in.ID = strings.TrimSuffix(path.Base(o.Key), ".json")
+		out = append(out, *in)
 	}
 	return out, nil
 }

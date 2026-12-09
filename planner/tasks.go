@@ -85,14 +85,21 @@ type planAnswer struct {
 	Model      string   `json:"model"`
 }
 
+// Tasks a call can serve.
+const (
+	TaskPlan    = "plan"
+	TaskRewrite = "rewrite"
+	TaskProfile = "profile"
+)
+
 // Plan resolves a request's references and picks skills, tool groups and a model tier from the catalogue.
-func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Stats, error) {
+func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 	if !c.Enabled() {
-		return Plan{}, Stats{}, ErrDisabled
+		return Plan{}, Trace{}, ErrDisabled
 	}
 	request := clean(in.Request)
 	if request == "" {
-		return Plan{}, Stats{}, fmt.Errorf("%w: empty request", ErrInvalid)
+		return Plan{}, c.refused(TaskPlan), fmt.Errorf("%w: empty request", ErrInvalid)
 	}
 	label := "request"
 	view := text.TruncatePlain(request, requestViewMax)
@@ -103,17 +110,21 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Stats, error) {
 	catalog := in.Catalog.normalized()
 
 	var answer planAnswer
-	st, err := c.run(ctx, call{
-		kind:      "plan",
-		timeout:   c.cfg.PlanTimeout,
-		wait:      true,
-		system:    planSystem(catalog),
-		user:      block("earlier requests", bullets(newest(in.Recent))) + block("thread", tailLines(clean(in.Thread), threadViewMax)) + block(label, view),
+	tr, err := c.run(ctx, call{
+		kind:    TaskPlan,
+		timeout: c.cfg.PlanTimeout,
+		wait:    true,
+		system:  planSystem(catalog),
+		input: data(
+			Block{"earlier requests", bullets(newest(in.Recent))},
+			Block{"thread", tailLines(clean(in.Thread), threadViewMax)},
+			Block{label, view},
+		),
 		grammar:   planGrammar(catalog),
 		maxTokens: planMaxTokens,
 	}, &answer)
 	if err != nil {
-		return Plan{}, st, err
+		return Plan{}, tr, err
 	}
 	plan := Plan{
 		Prompt:     capRunes(clean(answer.Prompt), maxPromptChars),
@@ -128,71 +139,79 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Stats, error) {
 	if len(plan.Skills) > maxSkills {
 		plan.Skills = plan.Skills[:maxSkills]
 	}
-	return plan, st, nil
+	return plan, tr, nil
 }
 
 // Rewrite resolves what a follow-up refers to, or returns "" when it stands on its own; it fails at once with ErrBusy when no slot is free.
-func (c *Client) Rewrite(ctx context.Context, in RewriteInput) (string, Stats, error) {
+func (c *Client) Rewrite(ctx context.Context, in RewriteInput) (string, Trace, error) {
 	if !c.Enabled() {
-		return "", Stats{}, ErrDisabled
+		return "", Trace{}, ErrDisabled
 	}
 	request := clean(in.Request)
 	switch {
 	case request == "":
-		return "", Stats{}, fmt.Errorf("%w: empty request", ErrInvalid)
+		return "", c.refused(TaskRewrite), fmt.Errorf("%w: empty request", ErrInvalid)
 	case len(request) > followUpMax:
-		return "", Stats{}, fmt.Errorf("%w: follow-up of %d bytes is above the cap of %d", ErrInvalid, len(request), followUpMax)
+		return "", c.refused(TaskRewrite), fmt.Errorf("%w: follow-up of %d bytes is above the cap of %d", ErrInvalid, len(request), followUpMax)
 	}
 
 	var answer struct {
 		Prompt string `json:"prompt"`
 	}
-	st, err := c.run(ctx, call{
-		kind:      "rewrite",
-		timeout:   c.cfg.RewriteTimeout,
-		system:    rewriteSystem,
-		user:      block("last exchange", text.Truncate(clean(in.LastExchange), lastExchangeMax)) + block("message", request),
+	tr, err := c.run(ctx, call{
+		kind:    TaskRewrite,
+		timeout: c.cfg.RewriteTimeout,
+		system:  rewriteSystem,
+		input: data(
+			Block{"last exchange", text.Truncate(clean(in.LastExchange), lastExchangeMax)},
+			Block{"message", request},
+		),
 		grammar:   grammar([]field{{"prompt", stringRule(0, maxPromptChars)}}),
 		maxTokens: rewriteMaxTokens,
 	}, &answer)
 	if err != nil {
-		return "", st, err
+		return "", tr, err
 	}
-	return capRunes(clean(answer.Prompt), maxPromptChars), st, nil
+	return capRunes(clean(answer.Prompt), maxPromptChars), tr, nil
 }
 
 // Profile folds a person's newest requests into their profile of at most 1200 characters; it runs only while no plan or rewrite needs the planner.
-func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Stats, error) {
+func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Trace, error) {
 	if !c.Enabled() {
-		return "", Stats{}, ErrDisabled
+		return "", Trace{}, ErrDisabled
 	}
 	turns := renderTurns(in.Turns)
 	if len(turns) == 0 {
-		return "", Stats{}, fmt.Errorf("%w: no turns", ErrInvalid)
+		return "", c.refused(TaskProfile), fmt.Errorf("%w: no turns", ErrInvalid)
 	}
 
 	var answer struct {
 		Profile string `json:"profile"`
 	}
-	st, err := c.run(ctx, call{
-		kind:       "profile",
+	tr, err := c.run(ctx, call{
+		kind:       TaskProfile,
 		timeout:    c.cfg.ProfileTimeout,
 		wait:       true,
 		background: true,
 		system:     profileSystem,
-		user:       block("current profile", capRunes(clean(in.Current), maxProfileChars)) + block("requests, oldest first", strings.Join(turns, "\n")),
-		grammar:    grammar([]field{{"profile", stringRule(1, maxProfileChars)}}),
-		maxTokens:  profileMaxTokens,
+		input: data(
+			Block{"current profile", capRunes(clean(in.Current), maxProfileChars)},
+			Block{"requests, oldest first", strings.Join(turns, "\n")},
+		),
+		grammar:   grammar([]field{{"profile", stringRule(1, maxProfileChars)}}),
+		maxTokens: profileMaxTokens,
 	}, &answer)
 	if err != nil {
-		return "", st, err
+		return "", tr, err
 	}
 	profile := capRunes(clean(answer.Profile), maxProfileChars)
 	if profile == "" {
-		return "", st, fmt.Errorf("%w: empty profile", ErrInvalid)
+		return "", tr, fmt.Errorf("%w: empty profile", ErrInvalid)
 	}
-	return profile, st, nil
+	return profile, tr, nil
 }
+
+func (c *Client) refused(task string) Trace { return Trace{Task: task, Model: c.cfg.Model} }
 
 func newest(items []string) []string {
 	var out []string

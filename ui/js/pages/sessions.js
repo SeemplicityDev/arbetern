@@ -6,8 +6,10 @@ import {
 import { state, hasRole } from '../state.js';
 import { uiConfirm } from '../lib/dialog.js';
 import { Transcript } from '../lib/transcript.js';
+import { inferenceNode, inferenceLine } from '../lib/inference.js';
 
 const KINDS = { thread: 'Slack thread', console: 'Console', workflow: 'Workflow run', dashboard: 'Dashboard render', project: 'Project task' };
+const AUTOMATED = new Set(['workflow', 'dashboard', 'project']);
 const REASONS = {
   stopped: 'stopped by a person', idle: 'closed after being idle', lifetime: 'reached its maximum lifetime',
   completed: 'completed', error: 'ended with an error', 'interrupted:not_started': 'its pod never started',
@@ -225,12 +227,33 @@ function factsHtml(s) {
   return `<dl class="facts">${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }
 
-const HARNESS_SOURCES = {
-  planner: ['planner', 'The planner model read the request and chose these instructions, tools, skills, model and pod size for it.'],
-  default: ['default', 'The planner was skipped or did not answer in time, so the session got the default harness.'],
-};
+function mayInspect(s) {
+  return !!state.me && ((s.opener && s.opener.id === state.me.id) || hasRole('state_viewer'));
+}
 
-function harnessHtml(s) {
+function harnessSource(s, plan) {
+  const h = s.harness;
+  if (AUTOMATED.has(s.kind)) {
+    return ['descriptor', 'descriptor', 'It comes from what this run was set up with: its pinned skills and model. These runs do not go through the inference model.'];
+  }
+  const seen = !s.inferences ? ''
+    : mayInspect(s) ? ' What it read and answered is under each request in the transcript.'
+      : ' Only the person who opened the session and state viewers see what it read and answered.';
+  if (h.source === 'planner') {
+    return ['planner', 'inference model', `The inference model (the planner) read the opening request and chose the skills and model tier below.${seen}`];
+  }
+  if (h.source !== 'default') return ['', h.source || 'unknown', 'The record does not say how this harness was chosen.'];
+  if (isOpen(s.state) && hasTime(s.harness_by)) {
+    return ['default', 'preparing', 'The inference model (the planner) is still preparing the opening request; until it answers, the session holds the default harness.'];
+  }
+  const why = (h.notes || []).length ? ' The notes say why.'
+    : plan && plan.outcome === 'used' && !plan.applied ? ' It answered after the session had already started.' : '';
+  return ['default', 'default', `The inference model (the planner) did not shape this harness, so the session got the default one: every tool the person may use, no skills and the general model.${why}${seen}`];
+}
+
+const sectionTitles = text => [...String(text || '').matchAll(/^# (.+)$/gm)].map(m => m[1].trim());
+
+function harnessHtml(s, plan) {
   const h = s.harness;
   if (!h) {
     const why = isOpen(s.state)
@@ -238,23 +261,30 @@ function harnessHtml(s) {
       : 'This session ended before it was given a harness.';
     return `<div class="empty">${escapeHtml(why)}</div>`;
   }
-  const [srcLabel, srcWhy] = HARNESS_SOURCES[h.source] || [h.source || 'unknown', 'The record does not say how this harness was chosen.'];
+  const [srcClass, srcLabel, srcWhy] = harnessSource(s, plan);
   const tools = h.tools || [];
   const skills = h.skills || [];
   const notes = h.notes || [];
-  return `<div class="harness-source"><span class="tag ${escapeHtml(h.source || '')}">${escapeHtml(srcLabel)}</span><p>${escapeHtml(srcWhy)}</p></div>
+  const titles = sectionTitles(h.instructions);
+  return `<div class="harness-source">${tagHtml(srcLabel, srcClass)}<p>${escapeHtml(srcWhy)}</p></div>
+    ${plan ? `<div class="harness-plan"><span>Inference model</span>${inferenceLine(plan)}</div>` : ''}
+    ${notes.length ? `<ul class="harness-notes">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}
+    <h3 class="harness-group">Chosen when the session opened</h3>
     <dl class="facts">
       <dt>Model</dt><dd><code>${escapeHtml(h.model || '—')}</code></dd>
       <dt>Pod size</dt><dd>${escapeHtml(h.size || '—')}<small>${h.size === 'code' ? 'room for checkouts and builds' : h.size === 'light' ? 'no checkouts' : ''}</small></dd>
     </dl>
-    ${h.brief ? `<h3>Brief</h3><pre class="content brief">${escapeHtml(h.brief)}</pre>` : ''}
-    ${notes.length ? `<h3>Notes</h3><ul class="harness-notes">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}
-    <h3>Tools offered <small>${fmtInt(tools.length)}</small></h3>
-    ${tools.length ? `<div class="tool-chips">${chipsHtml(tools)}</div>` : '<div class="muted small">No tools: this session can only talk.</div>'}
+    ${h.context ? `<h3>Context given <small>about the asker and the place</small></h3><pre class="content brief">${escapeHtml(h.context)}</pre>` : ''}
+    ${h.brief ? `<h3>Brief <small>inferred from the person's earlier requests</small></h3><pre class="content brief">${escapeHtml(h.brief)}</pre>` : ''}
     <h3>Skills offered <small>${fmtInt(skills.length)}</small></h3>
     ${skills.length ? skills.map((k, i) => `<details class="harness-skill" data-key="skill-${i}"><summary><strong>${escapeHtml(k.name || k.id)}</strong>${k.description ? `<span>${escapeHtml(k.description)}</span>` : ''}</summary><pre class="content">${escapeHtml(k.body || '')}</pre></details>`).join('') : '<div class="muted small">No skills.</div>'}
-    ${h.context ? `<details class="harness-skill" data-key="context"><summary><strong>Context given</strong><span>what the assistant was told about the asker and the place</span></summary><pre class="content">${escapeHtml(h.context)}</pre></details>` : ''}
-    ${h.instructions ? `<details class="harness-skill" data-key="instructions"><summary><strong>Instructions</strong><span>the full text the session runs under</span></summary><pre class="content">${escapeHtml(h.instructions)}</pre></details>` : ''}`;
+    <h3>Tools offered <small>${fmtInt(tools.length)}</small></h3>
+    ${tools.length ? `<div class="tool-chips">${chipsHtml(tools)}</div>` : '<div class="muted small">No tools: this session can only talk.</div>'}
+    ${h.instructions ? `<h3 class="harness-group">Built in</h3>
+    <details class="harness-skill" data-key="instructions"><summary><strong>Instructions</strong><span>the same for every session of this kind${titles.length ? `: ${fmtInt(titles.length)} sections` : ''}</span></summary>
+      ${titles.length ? `<div class="tool-chips harness-titles">${chipsHtml(titles)}</div>` : ''}
+      <pre class="content">${escapeHtml(h.instructions)}</pre>
+    </details>` : ''}`;
 }
 
 function headHtml(s) {
@@ -293,16 +323,21 @@ function confirmationsHtml(listOf) {
   }).join('');
 }
 
+function paintHarness() {
+  const d = detail;
+  const harness = byId('session-harness');
+  const open = new Set([...harness.querySelectorAll('details[open]')].map(x => x.dataset.key));
+  harness.innerHTML = harnessHtml(d.record, d.inference.plan);
+  harness.querySelectorAll('details').forEach(x => { if (open.has(x.dataset.key)) x.open = true; });
+}
+
 function paintRecord() {
   const d = detail;
   const s = d.record;
   d.ctx.title(s.title || 'Session');
   byId('session-head').innerHTML = headHtml(s);
   byId('session-facts').innerHTML = factsHtml(s);
-  const harness = byId('session-harness');
-  const open = new Set([...harness.querySelectorAll('details[open]')].map(x => x.dataset.key));
-  harness.innerHTML = harnessHtml(s);
-  harness.querySelectorAll('details').forEach(x => { if (open.has(x.dataset.key)) x.open = true; });
+  paintHarness();
 
   const mine = state.me && s.opener && s.opener.id === state.me.id;
   const composer = byId('session-composer');
@@ -340,6 +375,33 @@ async function refreshRecord() {
   paintRecord();
 }
 
+async function syncInference() {
+  const d = detail;
+  const want = d.record.inferences || 0;
+  if (d.inference.busy) return;
+  if (want !== d.inference.count && mayInspect(d.record)) {
+    d.inference.busy = true;
+    try {
+      const r = await api.get(`/api/sessions/${encodeURIComponent(d.id)}/inference`);
+      if (detail !== d || !d.ctx.alive()) return;
+      for (const rec of r.inference || []) {
+        if (!rec.prompt || d.inference.shown.has(rec.id)) continue;
+        d.inference.shown.add(rec.id);
+        d.transcript.attach(rec.prompt, inferenceNode(rec), rec.at);
+        if (rec.task === 'plan' && !d.inference.plan) d.inference.plan = rec;
+      }
+      d.inference.count = want;
+      paintHarness();
+    } catch (err) {
+      if (detail === d && (err.status === 403 || err.status === 404)) d.inference.count = want;
+    } finally {
+      if (detail === d) d.inference.busy = false;
+    }
+    if (detail !== d || !d.ctx.alive()) return;
+  }
+  if (d.final) d.transcript.settle();
+}
+
 async function refreshConfirmations() {
   const d = detail;
   const r = await api.get(`/api/sessions/${encodeURIComponent(d.id)}/confirmations`);
@@ -370,12 +432,14 @@ async function tick() {
       if (detail !== d || !d.ctx.alive()) return;
       const nearEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
       const added = d.transcript.add(r.events);
+      if (!isOpen(r.state)) d.final = true;
       d.polls++;
       const boundary = wasRunning !== d.transcript.running;
       if (r.state !== d.record.state || boundary || (added && !d.record.harness) || d.polls % 5 === 0) await refreshRecord();
       if (detail !== d || !d.ctx.alive()) return;
       if (isOpen(d.record.state) || d.confirmations.length) await refreshConfirmations();
       if (detail !== d || !d.ctx.alive()) return;
+      syncInference();
       if (added) { paintEmpty(); if (nearEnd) window.scrollTo(0, document.body.scrollHeight); }
       setStale(null);
       d.failures = 0;
@@ -431,7 +495,10 @@ async function renderDetail(ctx) {
     </div>`;
   const transcript = new Transcript(byId('session-transcript'));
   for (const [key, text] of Object.entries(rememberedPrompts())) transcript.setPrompt(key, text, state.me);
-  detail = { id, ctx, record: rec, transcript, confirmations: [], confirmSig: '', polls: 0, failures: 0, timer: 0, done: false };
+  detail = {
+    id, ctx, record: rec, transcript, confirmations: [], confirmSig: '', polls: 0, failures: 0, timer: 0, done: false, final: false,
+    inference: { count: 0, busy: false, shown: new Set(), plan: null },
+  };
   paintRecord();
   tick();
 }

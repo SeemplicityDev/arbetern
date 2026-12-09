@@ -29,6 +29,7 @@ the access policy and the IAM role allow.
 | `audit/<YYYY-MM-DD>/<instance>-<time>.jsonl` | The [audit log](ACCESS.md#audit-log): one JSON line per tool call, refusal, confirmation and policy save, written every 10 seconds by each replica, grouped by UTC day |
 | `sessions/<id>.json` | One [session](SESSIONS.md)'s record: kind, opener, state, the harness it runs with, its grant, usage (model calls, tokens and their cost, tool calls) and the SHA-256 of its token. The gateway admits a pod only while the token it presents hashes to this record |
 | `sessions/<id>/events/<seq>.json` | The session's events in order (what was asked, model steps, tool calls, answers), in batches named by their first sequence number. The console's session page reads these |
+| `sessions/<id>/inference/<time>-<id>.json` | One call the [planner](PLANNER.md) made for a request of the session: what it read, what it answered, how long it took and the text the session was given. The console's session page reads these |
 | `sessions/<id>/state/<name>` | Small values the tool calls of one session share, and the lease that makes its writes to repositories run one at a time |
 | `sessions/<id>/confirm/<id>.json` | One confirmation asked of a person: the tool, the summary shown, a hash of the arguments and the answer |
 | `session-keys/<hash>.json` | Maps a conversation key (a Slack thread, a console conversation) to its open session, so a follow-up reaches the same session from any replica |
@@ -60,6 +61,14 @@ want them to expire.
 - `sessions/<id>/events/` holds what people asked, the model's text and answers,
   and the error text of failed tool calls. Tool results themselves are not
   stored there.
+- `sessions/<id>/inference/` holds what the planner read for a request: the
+  request, the newest part of its thread or the start of the session's last
+  answer, up to three of the person's earlier requests from any conversation,
+  its answer and the text the session was given. Records written after the
+  session first reads a sensitive integration, and plans whose thread holds
+  arbetern's own earlier messages, are kept without their text. The plan for a
+  session's first request is usually made before any tool call, so it keeps
+  its text.
 - `audit/` holds every tool call's arguments, cut at 2,000 characters with
   credentials redacted. Arguments that carry content rather than control data
   (sheet rows and ranges, Drive file names, knowledge-base search terms) are

@@ -338,11 +338,11 @@ func (e *Entry) answerConfirmation(ctx context.Context, a Action, p access.Princ
 	}
 }
 
-func (e *Entry) threadSoFar(channel, threadTS, currentTS string) string {
+func (e *Entry) threadSoFar(channel, threadTS, currentTS string) (text string, quotesUs bool) {
 	msgs, err := e.o.Slack.FetchThreadReplies(channel, threadTS, threadFetch)
 	if err != nil {
 		logf("thread %s in %s: %v", threadTS, channel, err)
-		return ""
+		return "", false
 	}
 	var lines []string
 	gap, budget := false, threadMaxChar
@@ -354,6 +354,7 @@ func (e *Entry) threadSoFar(channel, threadTS, currentTS string) string {
 		if line := renderMessage(root, e.o.BotUserID); line != "" && root.Timestamp != currentTS {
 			lines = append(lines, line)
 			budget -= utf8.RuneCountInString(line)
+			quotesUs = root.User == e.o.BotUserID
 		}
 	}
 	var newest []string
@@ -372,12 +373,13 @@ func (e *Entry) threadSoFar(channel, threadTS, currentTS string) string {
 		}
 		budget -= n
 		newest = append(newest, line)
+		quotesUs = quotesUs || msgs[i].User == e.o.BotUserID
 	}
 	if gap {
 		lines = append(lines, threadGap)
 	}
 	slices.Reverse(newest)
-	return strings.Join(append(lines, newest...), "\n")
+	return strings.Join(append(lines, newest...), "\n"), quotesUs
 }
 
 func (e *Entry) missedReplies(s *sessions.Session, a Ask) string {

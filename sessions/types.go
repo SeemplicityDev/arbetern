@@ -94,6 +94,45 @@ type Harness struct {
 	Notes        []string `json:"notes,omitempty"`
 }
 
+// Block is one named piece of text.
+type Block struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// Inference is one model call made for a session outside its pod, such as planning its harness or rewriting a prompt.
+type Inference struct {
+	ID      string    `json:"id,omitempty"`
+	At      time.Time `json:"at"`
+	Task    string    `json:"task"`
+	Prompt  string    `json:"prompt,omitempty"`
+	Outcome string    `json:"outcome"`
+	Detail  string    `json:"detail,omitempty"`
+	// Applied is false when the session went ahead before the call's result reached it.
+	Applied      bool    `json:"applied"`
+	Sent         bool    `json:"sent"`
+	Rewritten    bool    `json:"rewritten,omitempty"`
+	Model        string  `json:"model,omitempty"`
+	TookMS       int64   `json:"took_ms"`
+	Read         int     `json:"read,omitempty"`
+	Cached       int     `json:"cached,omitempty"`
+	Wrote        int     `json:"wrote,omitempty"`
+	Instructions string  `json:"instructions,omitempty"`
+	Input        []Block `json:"input,omitempty"`
+	Answer       string  `json:"answer,omitempty"`
+	Delivered    string  `json:"delivered,omitempty"`
+	Withheld     bool    `json:"withheld,omitempty"`
+}
+
+func (in Inference) withheld() Inference {
+	in.Input = slices.Clone(in.Input)
+	for i := range in.Input {
+		in.Input[i].Text = ""
+	}
+	in.Answer, in.Delivered, in.Withheld = "", "", true
+	return in
+}
+
 // Prompt is one message waiting for, or given to, a session. Key is unique within the session.
 type Prompt struct {
 	Key       string           `json:"key"`
@@ -334,6 +373,7 @@ type Session struct {
 	Turns       int               `json:"turns"`
 	Usage       Usage             `json:"usage"`
 	ToolCalls   int64             `json:"tool_calls,omitempty"`
+	Inferences  int               `json:"inferences,omitempty"`
 }
 
 // Withholds reports whether the session has read sensitive data, so its events are stored without their text.

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -28,6 +30,7 @@ import (
 )
 
 const (
+	plannerBackend      = "planner"
 	sessionsUserAgent   = "arbetern/sessions"
 	gatewayInstructions = "These are the integration tools of this deployment. Each call is checked against what the person asking may do; a refusal says why."
 	policyRefresh       = 30 * time.Second
@@ -108,6 +111,7 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	rt.planner = planner.New(planner.Config{
 		URL: cfg.PlannerURL, Model: cfg.PlannerModel, Slots: cfg.PlannerSlots,
 		PlanTimeout: cfg.PlannerPlanTimeout, RewriteTimeout: cfg.PlannerRewriteTimeout,
+		Observe: plannerCalls(d.calls),
 	})
 	rt.compiler = harness.NewCompiler(rt.planner, harness.Models{Fast: cfg.ModelFast, General: cfg.ModelGeneral, Code: cfg.ModelCode, Heavy: cfg.ModelHeavy})
 	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
@@ -151,6 +155,22 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		},
 	})
 	return rt, nil
+}
+
+func plannerCalls(record func(metrics.Call)) planner.Observer {
+	if record == nil {
+		return nil
+	}
+	return func(t planner.Trace, err error) {
+		key := cmp.Or(t.Model, plannerBackend) + " · " + t.Task
+		if !t.Sent {
+			key += " · not sent"
+		}
+		busy := errors.Is(err, planner.ErrBusy)
+		record(metrics.Call{
+			Model: key, Backend: plannerBackend, LatencyMS: t.Took.Milliseconds(), Attempts: 1, RateLimited: busy, Failed: err != nil && !busy,
+		})
+	}
 }
 
 func (rt *runtime) person(ctx context.Context, slackID string) harness.Person {

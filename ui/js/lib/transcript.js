@@ -21,11 +21,25 @@ export class Transcript {
     this.prompts = new Map();
     this.open = null;
     this.count = 0;
+    this.parked = new Map();
     root.innerHTML = '';
   }
 
   /** Whether a turn has started and not ended. */
   get running() { return !!this.open; }
+
+  /** Shows node in the turn of key, between what was asked and what happened, once that turn has begun. */
+  attach(key, node, at) {
+    const turn = this.turns.get(key);
+    if (turn) { turn.body.before(node); return; }
+    if (!this.parked.has(key)) this.parked.set(key, { at, nodes: [] });
+    this.parked.get(key).nodes.push(node);
+  }
+
+  /** Shows what is still waiting for a turn that will never begin, under a section of its own. */
+  settle() {
+    for (const [key, { at }] of this.parked) this.turn(key, at, 'Not run');
+  }
 
   /** Records what was asked in a turn, when the console knows it; events carry only the turn's key. */
   setPrompt(key, text, speaker) {
@@ -45,12 +59,12 @@ export class Transcript {
     turn.head.after(box);
   }
 
-  turn(key, at) {
+  turn(key, at, name) {
     let turn = this.turns.get(key);
     if (turn) return turn;
     const section = elem('section', 'turn');
     const head = elem('header', 'turn-head');
-    const label = key ? `Turn ${this.turns.size + 1}` : 'Session';
+    const label = name || (key ? `Turn ${this.turns.size + 1}` : 'Session');
     head.innerHTML = `<span class="turn-n">${escapeHtml(label)}</span><span class="turn-at" title="${escapeHtml(fmtDateTime(at))}">${escapeHtml(fmtClock(at))}</span><span class="turn-state"></span>`;
     const body = elem('div', 'turn-body');
     section.append(head, body);
@@ -58,6 +72,8 @@ export class Transcript {
     turn = { section, head, body, state: head.querySelector('.turn-state'), lastText: '', lastTextEl: null, prompted: false };
     this.turns.set(key, turn);
     if (key) this.fillPrompt(turn, key);
+    for (const node of this.parked.get(key)?.nodes || []) body.before(node);
+    this.parked.delete(key);
     return turn;
   }
 

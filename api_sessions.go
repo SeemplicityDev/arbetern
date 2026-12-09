@@ -107,6 +107,7 @@ func (rt *runtime) registerAPI(mux httpx.Router) {
 	mux.HandleFunc("POST /api/sessions", rt.handleCompose)
 	mux.HandleFunc("GET /api/sessions/{id}", rt.handleSession)
 	mux.HandleFunc("GET /api/sessions/{id}/events", rt.handleSessionEvents)
+	mux.HandleFunc("GET /api/sessions/{id}/inference", rt.handleSessionInference)
 	mux.HandleFunc("POST /api/sessions/{id}/prompts", rt.handleCompose)
 	mux.HandleFunc("POST /api/sessions/{id}/stop", rt.handleSessionStop)
 	mux.HandleFunc("GET /api/sessions/{id}/confirmations", rt.handleConfirmations)
@@ -190,6 +191,28 @@ func (rt *runtime) handleSessionEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": s.State, "events": events})
+}
+
+func (rt *runtime) handleSessionInference(w http.ResponseWriter, r *http.Request) {
+	p, s, ok := rt.session(w, r)
+	if !ok {
+		return
+	}
+	// Planner input carries the opener's earlier requests from other conversations, so the session's other viewers do not get it.
+	if s.Opener.ID != p.ID && !rt.access.HasRole(r.Context(), p, access.RoleStateViewer) {
+		apiError(w, http.StatusForbidden, "only the person who opened the session and state viewers see how its requests were prepared")
+		return
+	}
+	list, err := rt.ctrl.Inferences(r.Context(), s.ID)
+	if err != nil {
+		apiError(w, http.StatusBadGateway, "could not read how the session's requests were prepared")
+		return
+	}
+	if list == nil {
+		list = []sessions.Inference{}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"inference": list})
 }
 
 func (rt *runtime) handleCompose(w http.ResponseWriter, r *http.Request) {
