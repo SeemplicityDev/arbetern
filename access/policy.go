@@ -14,11 +14,13 @@ import (
 const PolicyKey = "policy/guardrail.json"
 
 const (
-	RoleAccessAdmin     = "access_admin"
-	RoleProjectAdmin    = "project_admin"
-	RoleConnectorAdmin  = "connector_admin"
-	RoleStateViewer     = "state_viewer"
-	RoleAutomationAdmin = "automation_admin"
+	RoleAccessAdmin    = "access_admin"
+	RoleProjectAdmin   = "project_admin"
+	RoleConnectorAdmin = "connector_admin"
+	RoleStateViewer    = "state_viewer"
+	RoleWorkflowAdmin  = "workflow_admin"
+	RoleDashboardAdmin = "dashboard_admin"
+	RoleSkillAdmin     = "skill_admin"
 )
 
 const (
@@ -77,7 +79,7 @@ var (
 	toolRe        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
 )
 
-var roleNames = []string{RoleAccessAdmin, RoleProjectAdmin, RoleConnectorAdmin, RoleStateViewer, RoleAutomationAdmin}
+var roleNames = []string{RoleAccessAdmin, RoleProjectAdmin, RoleConnectorAdmin, RoleStateViewer, RoleWorkflowAdmin, RoleDashboardAdmin, RoleSkillAdmin}
 
 func asciiLower(s string) string {
 	// strings.ToLower folds U+212A and U+0130 onto ASCII letters, which would make two different addresses equal.

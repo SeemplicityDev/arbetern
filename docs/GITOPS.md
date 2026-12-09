@@ -443,5 +443,5 @@ spec:
   return the last reconcile's result, and the console's Workflows and
   Dashboards pages show it. `POST /api/workflows/_gitops/sync` (and the
   dashboards equivalent) starts a reconcile at once; it needs the
-  `automation_admin` role.
+  `workflow_admin` role, or `dashboard_admin` for dashboards.
 - Failures are also in the log: watch for `[gitopssync] reconcile failed`.

@@ -1,6 +1,6 @@
 import * as api from '../api.js';
 import { escapeHtml, timeAgo, plural, hasTime, safeId } from '../dom.js';
-import { hasRole } from '../state.js';
+import { mayManage } from '../state.js';
 import { uiConfirm, uiError } from './dialog.js';
 
 const GITOPS_POLL_MS = 3000;
@@ -43,7 +43,7 @@ export function gitopsLineHtml(plural_, g) {
     <span>${s.running ? 'syncing…' : escapeHtml(synced)}</span>
     ${s.last_error ? `<span class="err" title="${escapeHtml(s.last_error)}">last sync failed</span>` : ''}
     ${warnings ? `<span class="warn">${plural(warnings, 'warning')}</span>` : ''}
-    ${hasRole('automation_admin') ? `<button class="btn-mini" type="button" data-action="gitops-sync" data-kind="${plural_}"${s.running ? ' disabled' : ''}>Sync now</button>` : ''}`;
+    ${mayManage(plural_) ? `<button class="btn-mini" type="button" data-action="gitops-sync" data-kind="${plural_}"${s.running ? ' disabled' : ''}>Sync now</button>` : ''}`;
 }
 
 /** Warnings of the last sync, keyed "<label>/<id>", as a list under the status line. */

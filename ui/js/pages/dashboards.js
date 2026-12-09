@@ -3,7 +3,7 @@ import {
   byId, escapeHtml, emptyHtml, errorHtml, statusPillHtml, timeCellHtml, fmtDateTime, fmtDuration, timeAgo, plural, debounce,
   keepOpen, chipsHtml,
 } from '../dom.js';
-import { hasRole, mayStart } from '../state.js';
+import { mayManage, mayStart } from '../state.js';
 import { openForm, formField, formValue, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc, renderRichText, renderCellValue } from '../lib/markdown.js';
 import { renderMetricsPayload, copyMetricsQuery } from '../lib/metrics.js';
@@ -67,7 +67,7 @@ function paintList() {
     el.innerHTML = emptyHtml(view.search.q ? 'No dashboard matches this search.' : view.list.length ? 'No dashboards under this label.' : 'No dashboards yet. Ask the assistant to create one, or add a descriptor to the GitOps repository.', true);
     return;
   }
-  const manage = hasRole('automation_admin');
+  const manage = mayManage('dashboards');
   const rowHtml = d => {
     const url = itemPath('dashboard', d.label, d.id);
     if (!url) return '';
@@ -182,7 +182,7 @@ function paintDetail() {
   const ctx = view.ctx;
   const root = ctx.root;
   const managed = d.source === 'gitops';
-  const manage = hasRole('automation_admin');
+  const manage = mayManage('dashboards');
   const isPrompt = d.kind === 'prompt';
   const isInstance = !!d.template_id;
   const template = isTemplate(d);
@@ -198,7 +198,7 @@ function paintDetail() {
     ${managed ? '<span class="tag gitops" title="Managed from git; read-only here">gitops</span>' : ''}
     <span class="tag" title="dashboard id">${escapeHtml(d.id)}</span>`;
   const actions = `
-    ${isInstance && mayStart(d) ? '<button class="btn-mini primary" type="button" data-action="dd-rerender" title="Rebuild this report now with its saved inputs and the current template prompt.">Re-render</button>' : ''}
+    ${isInstance && mayStart('dashboards', d) ? '<button class="btn-mini primary" type="button" data-action="dd-rerender" title="Rebuild this report now with its saved inputs and the current template prompt.">Re-render</button>' : ''}
     ${hasReport ? '<button class="btn-mini" type="button" data-action="dd-print" title="Print or save the report as PDF.">PDF</button>' : ''}
     ${manage && !managed ? '<button class="btn-mini" type="button" data-action="dd-edit">Edit</button><button class="btn-mini danger" type="button" data-action="dd-delete">Delete</button>' : ''}`;
 
@@ -222,11 +222,11 @@ function paintDetail() {
       <section class="panel">
         <h2>Render this dashboard</h2>
         <p class="panel-note">Fill in the inputs to render a live report. It refreshes on its own every ${escapeHtml(d.sync_interval || '5m')}.</p>
-        ${mayStart(d) ? `<form id="dd-form" class="dd-form" autocomplete="off" data-action="dd-render">
+        ${mayStart('dashboards', d) ? `<form id="dd-form" class="dd-form" autocomplete="off" data-action="dd-render">
           ${inputs.map(n => formField(escapeHtml(n), `<input class="form-input" data-name="${escapeHtml(n)}" placeholder="${escapeHtml(n)}">`)).join('')}
           ${formField('Refresh interval', `<input class="form-input" id="dd-interval" placeholder="${escapeHtml(d.sync_interval || '5m')}">`, 'Optional, for example 5m or 1h.')}
           <div class="form-actions"><button class="btn-mini primary" type="submit">Render</button><span class="form-error" id="dd-status"></span></div>
-        </form>` : '<div class="empty" id="dd-form">You may not render this report. It takes the automation_admin role, or a place on the trigger list of the service it runs as.</div>'}
+        </form>` : '<div class="empty" id="dd-form">You may not render this report. It takes the dashboard_admin role, or a place on the trigger list of the service it runs as.</div>'}
       </section>
       <section class="panel"><h2>Rendered instances <small id="dd-inst-meta"></small></h2><div id="dd-instances"><div class="empty">Loading…</div></div></section>`;
     loadInstances(d, ctx);

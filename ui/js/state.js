@@ -13,9 +13,14 @@ export function hasRole(role) {
   return !!(state.me && Array.isArray(state.me.roles) && state.me.roles.includes(role));
 }
 
-/** Whether the person may start runs of a workflow or dashboard: automation admins, and whoever its service lists under trigger. */
-export function mayStart(item) {
-  if (hasRole('automation_admin')) return true;
+const ADMIN_ROLES = { workflows: 'workflow_admin', dashboards: 'dashboard_admin', skills: 'skill_admin' };
+
+/** Whether the person may change the workflows, dashboards or skills that plural_ names. */
+export const mayManage = plural_ => hasRole(ADMIN_ROLES[plural_]);
+
+/** Whether the person may start runs of a workflow or dashboard: its admins, and whoever its service lists under trigger. */
+export function mayStart(plural_, item) {
+  if (mayManage(plural_)) return true;
   const service = item && (item.run_as || item.label);
   return !!(service && state.me && Array.isArray(state.me.start) && state.me.start.includes(service));
 }
@@ -38,7 +43,9 @@ export const ROLE_LABELS = {
   project_admin: ['Project admin', 'Creates, edits and runs projects.'],
   connector_admin: ['Connector admin', 'Adds, edits and tests connectors.'],
   state_viewer: ['State viewer', 'Sees every session and browses the stored state.'],
-  automation_admin: ['Automation admin', 'Manages workflows, dashboards and stored skills.'],
+  workflow_admin: ['Workflow admin', 'Edits, pauses, runs and deletes workflows, and starts their GitOps sync.'],
+  dashboard_admin: ['Dashboard admin', 'Edits, renders and deletes dashboards, and starts their GitOps sync.'],
+  skill_admin: ['Skill admin', 'Creates, edits and deletes stored skills.'],
 };
 
 // The catalogue shows Jira and Confluence as two cards over one policy integration; the model provider is not one.

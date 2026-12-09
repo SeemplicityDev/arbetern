@@ -64,9 +64,9 @@ func (rt *runtime) requireRole(role string) func(*http.Request) bool {
 	}
 }
 
-// startGate leaves changing workflows and dashboards to automation admins, and lets the people a service lists under trigger start its runs.
-func (rt *runtime) startGate(serviceOf func(label, id string) (string, bool)) func(r *http.Request, label, id string) bool {
-	admin := rt.requireRole(access.RoleAutomationAdmin)
+// startGate leaves changing an item to holders of role, and lets the people its service lists under trigger start its runs.
+func (rt *runtime) startGate(role string, serviceOf func(label, id string) (string, bool)) func(r *http.Request, label, id string) bool {
+	admin := rt.requireRole(role)
 	return func(r *http.Request, label, id string) bool {
 		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/run") || strings.HasSuffix(r.URL.Path, "/render")) {
 			if p, ok := rt.principalOf(r); ok {

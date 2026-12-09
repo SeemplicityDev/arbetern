@@ -128,7 +128,7 @@ func (rt *runtime) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var roles []string
-	for _, role := range []string{access.RoleAccessAdmin, access.RoleProjectAdmin, access.RoleConnectorAdmin, access.RoleStateViewer, access.RoleAutomationAdmin} {
+	for _, role := range []string{access.RoleAccessAdmin, access.RoleProjectAdmin, access.RoleConnectorAdmin, access.RoleStateViewer, access.RoleWorkflowAdmin, access.RoleDashboardAdmin, access.RoleSkillAdmin} {
 		if rt.access.HasRole(ctx, p, role) {
 			roles = append(roles, role)
 		}

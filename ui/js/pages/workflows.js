@@ -3,7 +3,7 @@ import {
   byId, escapeHtml, emptyHtml, errorHtml, statusPillHtml, timeCellHtml, pausedStatus, metaItemHtml, fmtDateTime, fmtDuration,
   plural, debounce, keepOpen, chipsHtml,
 } from '../dom.js';
-import { hasRole, mayStart } from '../state.js';
+import { mayManage, mayStart } from '../state.js';
 import { openForm, formField, formValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
 import {
   itemPath, itemApi, gitopsApi, loadGitops, gitopsLineHtml, gitopsWarningsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
@@ -47,7 +47,7 @@ function rowHtml(w) {
   const url = itemPath('workflow', w.label, w.id);
   if (!url) return '';
   const managed = w.source === 'gitops';
-  const manage = hasRole('automation_admin');
+  const manage = mayManage('workflows');
   const warning = gitopsWarningFor(view.gitops, w.label, w.id);
   const skills = w.skills || [];
   return `<tr>
@@ -59,7 +59,7 @@ function rowHtml(w) {
       ${timeCellHtml(w.last_run)}
       <td><div class="actions">
         <a class="btn-mini" href="${url}">Open</a>
-        ${mayStart(w) ? `<button class="btn-mini" type="button" data-action="wf-run" data-label="${escapeHtml(w.label)}" data-id="${escapeHtml(w.id)}"${w.running ? ' disabled' : ''} title="${w.enabled ? 'Run now, outside the schedule' : 'Paused: it runs only when started by hand'}">Run</button>` : ''}
+        ${mayStart('workflows', w) ? `<button class="btn-mini" type="button" data-action="wf-run" data-label="${escapeHtml(w.label)}" data-id="${escapeHtml(w.id)}"${w.running ? ' disabled' : ''} title="${w.enabled ? 'Run now, outside the schedule' : 'Paused: it runs only when started by hand'}">Run</button>` : ''}
         ${manage && !managed ? `<button class="btn-mini danger" type="button" data-action="wf-delete" data-label="${escapeHtml(w.label)}" data-id="${escapeHtml(w.id)}">Delete</button>` : ''}
       </div></td>
     </tr>`;
@@ -185,7 +185,7 @@ function paintDetail() {
   const w = view.item;
   const root = view.ctx.root;
   const managed = w.source === 'gitops';
-  const manage = hasRole('automation_admin');
+  const manage = mayManage('workflows');
   const hasTasks = Array.isArray(w.tasks) && w.tasks.length > 0;
   const trig = w.trigger || {};
   const trigType = trig.type || 'schedule';
@@ -201,7 +201,7 @@ function paintDetail() {
     ${managed ? '<span class="tag gitops" title="Managed from git; read-only here">gitops</span>' : ''}
     <span class="tag" title="workflow id">${escapeHtml(w.id)}</span>`;
   const actions = `
-    ${mayStart(w) ? `<button class="btn-mini primary" type="button" data-action="wfd-run"${w.running ? ' disabled' : ''} title="${w.enabled ? 'Trigger this workflow now, outside its schedule.' : 'Paused: it does not run by itself, and this starts one run.'}">${w.running ? 'Running…' : 'Run now'}</button>` : ''}
+    ${mayStart('workflows', w) ? `<button class="btn-mini primary" type="button" data-action="wfd-run"${w.running ? ' disabled' : ''} title="${w.enabled ? 'Trigger this workflow now, outside its schedule.' : 'Paused: it does not run by itself, and this starts one run.'}">${w.running ? 'Running…' : 'Run now'}</button>` : ''}
     ${manage ? `<button class="btn-mini" type="button" data-action="wfd-toggle" title="${w.enabled ? 'Stop ticking and stop reacting to triggers until resumed.' : 'Start ticking and reacting to triggers again.'}">${w.enabled ? 'Pause' : 'Resume'}</button>` : ''}
     ${manage && !managed ? '<button class="btn-mini" type="button" data-action="wfd-edit">Edit</button><button class="btn-mini danger" type="button" data-action="wfd-delete">Delete</button>' : ''}`;
 

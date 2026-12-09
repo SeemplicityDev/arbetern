@@ -1717,8 +1717,7 @@ func main() {
 	wfRegistry.SetServiceCheck(rt.checkService)
 	dashRegistry.SetServiceCheck(rt.checkService)
 
-	automationAdmin := rt.requireRole(access.RoleAutomationAdmin)
-	skillRegistry.SetAuthorizer(automationAdmin)
+	skillRegistry.SetAuthorizer(rt.requireRole(access.RoleSkillAdmin))
 	mcpRegistry.SetAuthorizer(rt.requireRole(access.RoleConnectorAdmin))
 
 	// The state bucket holds transcripts and connector settings, so its view takes a role.
@@ -2013,14 +2012,14 @@ func main() {
 
 	http.Handle("/api/", rt.consoleGate(httpx.Conditional(apiMux)))
 
-	dashRegistry.RegisterRoutes(apiMux, rt.startGate(func(label, id string) (string, bool) {
+	dashRegistry.RegisterRoutes(apiMux, rt.startGate(access.RoleDashboardAdmin, func(label, id string) (string, bool) {
 		d, ok := dashRegistry.Get(label, id)
 		if !ok {
 			return "", false
 		}
 		return d.ServiceName(), true
 	}))
-	wfRegistry.RegisterRoutes(apiMux, rt.startGate(func(label, id string) (string, bool) {
+	wfRegistry.RegisterRoutes(apiMux, rt.startGate(access.RoleWorkflowAdmin, func(label, id string) (string, bool) {
 		w, ok := wfRegistry.Get(label, id)
 		if !ok {
 			return "", false
@@ -2058,7 +2057,7 @@ func main() {
 			}
 		}
 	}
-	registerGitOpsRoutes(apiMux, "workflows", automationAdmin, sharedGitOpsStatus(backend, "workflows", func() any {
+	registerGitOpsRoutes(apiMux, "workflows", rt.requireRole(access.RoleWorkflowAdmin), sharedGitOpsStatus(backend, "workflows", func() any {
 		if wfSyncer == nil {
 			return nil
 		}
@@ -2091,7 +2090,7 @@ func main() {
 			}
 		}
 	}
-	registerGitOpsRoutes(apiMux, "dashboards", automationAdmin, sharedGitOpsStatus(backend, "dashboards", func() any {
+	registerGitOpsRoutes(apiMux, "dashboards", rt.requireRole(access.RoleDashboardAdmin), sharedGitOpsStatus(backend, "dashboards", func() any {
 		if dashSyncer == nil {
 			return nil
 		}

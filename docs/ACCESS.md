@@ -42,10 +42,12 @@ Changes are staged until **Save policy**, and the bar above the grids lists them
   },
   "confirm": ["open_pull_request", "post_slack_message"],
   "roles": {
-    "project_admin":    ["group:S0123456789"],
-    "connector_admin":  ["email:admin@example.com"],
-    "state_viewer":     ["email:admin@example.com"],
-    "automation_admin": ["group:S0123456789"]
+    "project_admin":   ["group:S0123456789"],
+    "connector_admin": ["email:admin@example.com"],
+    "state_viewer":    ["email:admin@example.com"],
+    "workflow_admin":  ["group:S0123456789"],
+    "dashboard_admin": ["group:S0234567890"],
+    "skill_admin":     ["email:admin@example.com"]
   },
   "services": {
     "projects": {
@@ -109,7 +111,9 @@ For `github`, a session may read a repository when the person has `github` read,
 | `project_admin` | Creating and changing projects. |
 | `connector_admin` | Creating and changing MCP connectors. |
 | `state_viewer` | The state view under Admin, and reading every session, not only one's own. |
-| `automation_admin` | Changing, pausing, deleting and running workflows and dashboards, starting a GitOps sync, and managing skills. Workflows and dashboards are created from git or, for a dashboard, by a session's `create_dashboard` tool. |
+| `workflow_admin` | Changing, pausing, deleting and running workflows, and starting their GitOps sync. Workflows are created from git. |
+| `dashboard_admin` | Changing, deleting and rendering dashboards, and starting their GitOps sync. Dashboards are created from git or by a session's `create_dashboard` tool. |
+| `skill_admin` | Creating, changing and deleting stored skills. |
 
 A role does not stand in for `use`: the console answers a person `use` does not list with 403 on every call but `/api/me` and `/api/settings`, whatever roles they hold. Only access admins get in without `use`.
 
@@ -184,7 +188,7 @@ A service is never asked to confirm anything, because nobody is present to answe
 
 `channels` limits where a service with `slack` write may post: a Slack write that names no channel, or a channel the list does not hold, is refused. Each entry is a channel id (`C…`, `G…` or `D…`), not a name. Without `channels` the service may post wherever the Slack app is a member. Reading is not limited by it.
 
-`trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `automation_admin` role: **Run now** on a workflow, **Render** and **Re-render** on a prompt dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with `automation_admin`. Projects do not read it: who may change or run a project is the `project_admin` role. `owner` is free text for whoever reads the policy.
+`trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `workflow_admin` or `dashboard_admin` role: **Run now** on a workflow, **Render** and **Re-render** on a prompt dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with those roles. Projects do not read it: who may change or run a project is the `project_admin` role. `owner` is free text for whoever reads the policy.
 
 ## A session never reaches further than its opener
 

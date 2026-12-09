@@ -1,6 +1,6 @@
 import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, errorHtml, timeAgo, plural, chipsHtml } from '../dom.js';
-import { hasRole } from '../state.js';
+import { mayManage } from '../state.js';
 import { openForm, formField, formValue, listValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
 
@@ -22,7 +22,7 @@ function audienceHtml(s) {
 
 function skillCard(s) {
   const custom = s.kind !== 'builtin';
-  const manage = custom && hasRole('automation_admin');
+  const manage = custom && mayManage('skills');
   const desc = s.description || (custom ? firstLine(s.instructions, 120) : '');
   const when = s.updated_at || s.created_at;
   const sub = custom ? (s.created_by ? 'by ' + s.created_by : 'stored skill') : (s.source || 'built in');
@@ -51,7 +51,7 @@ function skillCard(s) {
 function paintSkills() {
   const builtin = view.skills.filter(s => s.kind === 'builtin');
   const stored = view.skills.filter(s => s.kind !== 'builtin');
-  const manage = hasRole('automation_admin');
+  const manage = mayManage('skills');
   byId('skills-stored-meta').textContent = stored.length ? plural(stored.length, 'skill') : '';
   byId('skills-builtin-meta').textContent = builtin.length ? plural(builtin.length, 'skill') : '';
   byId('skills-stored').innerHTML = stored.length ? stored.map(skillCard).join('')
@@ -119,7 +119,7 @@ const find = id => view.skills.find(s => s.id === id);
 export default {
   render(ctx) {
     view.ctx = ctx;
-    const manage = hasRole('automation_admin');
+    const manage = mayManage('skills');
     ctx.root.innerHTML = `<div class="page-head">
         <div>
           <h1 class="page-title">Skills and instructions</h1>
@@ -127,7 +127,7 @@ export default {
         </div>
         <div class="page-actions">${manage ? '<button class="btn-mini primary" type="button" data-action="skill-new">New skill</button>' : ''}</div>
       </div>
-      ${manage ? '' : '<p class="page-note">Stored skills are managed by automation admins.</p>'}
+      ${manage ? '' : '<p class="page-note">Stored skills are managed by skill admins.</p>'}
       <h2 class="group-title">Stored skills <small id="skills-stored-meta"></small></h2>
       <div class="cards" id="skills-stored"><div class="empty tall">Loading skills…</div></div>
       <h2 class="group-title">Built-in skills <small id="skills-builtin-meta"></small></h2>

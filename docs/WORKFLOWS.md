@@ -22,7 +22,7 @@ A run whose principal is not declared fails with `no service principal "<name>" 
 
 Each run is one session of kind `workflow` or `dashboard`, visible on the console's Sessions page with its harness, transcript and tool calls. It is idle after 10 minutes, lives at most 90 minutes, and does not use the planner. See [SESSIONS.md](SESSIONS.md).
 
-Who may change, pause or delete workflows and dashboards in the console and over the API is the `automation_admin` role. Starting a run (**Run now**, **Render**, **Re-render**) is also open to the people the item's service principal lists under `trigger` in the access policy. Everyone who may use the console can read them.
+Who may change, pause or delete workflows in the console and over the API is the `workflow_admin` role, and for dashboards the `dashboard_admin` role. Starting a run (**Run now**, **Render**, **Re-render**) is also open to the people the item's service principal lists under `trigger` in the access policy. Everyone who may use the console can read them.
 
 ## Workflows
 
@@ -151,7 +151,7 @@ Each dashboard has a page at `/ui/<label>/dashboard/<id>`.
 A label is part of an item's address, so changing it moves the item to a new address. Everything else goes along: its run history, its enabled or paused state, its last run and result, its data or report, its creation fields, its source and, for a prompt dashboard, every instance rendered from it. Nothing is left under the old label.
 
 - **An item from git.** Change `label` in its descriptor and merge. The next sync moves it. See [GITOPS.md](GITOPS.md#changing-a-label). The console and the API refuse to change the label of an item from git, and say so.
-- **An item made in the console.** Open it, press **Edit**, change **Label** and save: the page then opens the item at its new address. Over the API, send `PATCH /api/workflows/<label>/<id>` or `PATCH /api/dashboards/<label>/<id>` with `{"label": "<new label>"}`, alone or with other changes; it takes the `automation_admin` role. An instance of a prompt dashboard moves with its template, and on its own only once its template is gone.
+- **An item made in the console.** Open it, press **Edit**, change **Label** and save: the page then opens the item at its new address. Over the API, send `PATCH /api/workflows/<label>/<id>` or `PATCH /api/dashboards/<label>/<id>` with `{"label": "<new label>"}`, alone or with other changes; it takes the `workflow_admin` or `dashboard_admin` role. An instance of a prompt dashboard moves with its template, and on its own only once its template is gone.
 
 A move is refused:
 
