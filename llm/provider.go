@@ -3,9 +3,12 @@ package llm
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -28,8 +31,8 @@ type Provider interface {
 	Name() string
 	// URL is the base the Messages API paths (/v1/messages, …) go under.
 	URL() *url.URL
-	// ModelName is the name the provider serves a Claude model ID under.
-	ModelName(id string) string
+	// Field returns a top-level request field as the provider takes it; ok is false when it goes unchanged.
+	Field(name string, value json.RawMessage) (adapted json.RawMessage, ok bool)
 	// Authorize sets the provider's credentials on an outgoing request.
 	Authorize(ctx context.Context, h http.Header) error
 	// AcceptsBetas reports whether anthropic-beta flags may reach the provider.
@@ -54,10 +57,11 @@ func NewAnthropic(apiKey, baseURL string) (Provider, error) {
 	return anthropicAPI{base: base, key: key}, nil
 }
 
-func (a anthropicAPI) Name() string               { return ProviderAnthropic }
-func (a anthropicAPI) URL() *url.URL              { return a.base }
-func (a anthropicAPI) ModelName(id string) string { return id }
-func (a anthropicAPI) AcceptsBetas() bool         { return true }
+func (a anthropicAPI) Name() string       { return ProviderAnthropic }
+func (a anthropicAPI) URL() *url.URL      { return a.base }
+func (a anthropicAPI) AcceptsBetas() bool { return true }
+
+func (a anthropicAPI) Field(string, json.RawMessage) (json.RawMessage, bool) { return nil, false }
 
 func (a anthropicAPI) Authorize(_ context.Context, h http.Header) error {
 	h.Set("X-Api-Key", a.key)
@@ -86,11 +90,35 @@ func NewDatabricks(host, modelPrefix string, token func(ctx context.Context, hos
 func (d databricksAPI) Name() string  { return ProviderDatabricks }
 func (d databricksAPI) URL() *url.URL { return d.base }
 
-func (d databricksAPI) ModelName(id string) string {
-	if strings.HasPrefix(id, d.prefix) {
-		return id
+func (d databricksAPI) Field(name string, value json.RawMessage) (json.RawMessage, bool) {
+	switch name {
+	case "model":
+		var id string
+		if json.Unmarshal(value, &id) != nil || strings.HasPrefix(id, d.prefix) {
+			return nil, false
+		}
+		named, err := json.Marshal(d.prefix + id)
+		return named, err == nil
+	case "thinking":
+		// Databricks rejects every thinking key it does not document, such as the block_binding the session engine sends.
+		return onlyKeys(value, "type", "budget_tokens")
 	}
-	return d.prefix + id
+	return nil, false
+}
+
+// onlyKeys keeps only the listed keys of an object; ok is false when nothing was dropped.
+func onlyKeys(value json.RawMessage, keep ...string) (json.RawMessage, bool) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(value, &obj) != nil || obj == nil {
+		return nil, false
+	}
+	n := len(obj)
+	maps.DeleteFunc(obj, func(k string, _ json.RawMessage) bool { return !slices.Contains(keep, k) })
+	if len(obj) == n {
+		return nil, false
+	}
+	kept, err := json.Marshal(obj)
+	return kept, err == nil
 }
 
 // Databricks documents the generally available Messages API only, so no beta flag is sent there.

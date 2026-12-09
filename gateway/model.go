@@ -241,7 +241,7 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (re
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "could not read the request body")
 		return nil, false
 	}
-	model, at, refused, ok := requestModel(body)
+	model, fields, refused, ok := requestModel(body)
 	switch {
 	case !ok:
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "the request must be a JSON object that names its model exactly once")
@@ -256,9 +256,7 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (re
 		return nil, false
 	}
 	c.model = model
-	if name := g.o.Provider.ModelName(model); name != model {
-		body = renameModel(body, at, name)
-	}
+	body = adapt(g.o.Provider, body, fields)
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
 	req.TransferEncoding = nil
@@ -266,31 +264,36 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (re
 	return give, true
 }
 
+// bodyField is a top-level field of a request and where its value sits in the body.
+type bodyField struct {
+	name       string
+	start, end int
+}
+
 // The top-level names are walked by hand: a struct decoder would accept a second "model", or one in another case, that upstream reads differently.
-// at is where the model's value sits in body.
-func requestModel(body []byte) (model string, at [2]int, refused string, ok bool) {
+func requestModel(body []byte) (model string, fields []bodyField, refused string, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return "", at, "", false
+		return "", nil, "", false
 	}
 	seen := 0
 	for dec.More() {
 		t, err := dec.Token()
 		name, isName := t.(string)
 		if err != nil || !isName {
-			return "", at, "", false
+			return "", nil, "", false
 		}
 		var v json.RawMessage
 		if err := dec.Decode(&v); err != nil {
-			return "", at, "", false
+			return "", nil, "", false
 		}
+		end := int(dec.InputOffset())
 		switch {
 		case strings.EqualFold(name, "model"):
 			if seen++; json.Unmarshal(v, &model) != nil {
-				return "", at, "", false
+				return "", nil, "", false
 			}
-			end := int(dec.InputOffset())
-			at = [2]int{end - len(v), end}
+			name = "model"
 		case !modelBodyFields[name]:
 			if refused == "" {
 				refused = "the field " + strconv.Quote(clean(name, maxEventField))
@@ -298,23 +301,32 @@ func requestModel(body []byte) (model string, at [2]int, refused string, ok bool
 		case name == "tools" && refused == "":
 			refused = refusedTool(v)
 		}
+		fields = append(fields, bodyField{name: name, start: end - len(v), end: end})
 	}
 	if _, err := dec.Token(); err != nil {
-		return "", at, "", false
+		return "", nil, "", false
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return "", at, "", false
+		return "", nil, "", false
 	}
-	return model, at, refused, seen == 1 && model != ""
+	return model, fields, refused, seen == 1 && model != ""
 }
 
-// renameModel swaps only the model's value, so the rest of the body goes upstream exactly as the pod sent it.
-func renameModel(body []byte, at [2]int, name string) []byte {
-	value, _ := json.Marshal(name)
-	out := make([]byte, 0, len(body)-(at[1]-at[0])+len(value))
-	out = append(out, body[:at[0]]...)
-	out = append(out, value...)
-	return append(out, body[at[1]:]...)
+// adapt swaps only the values the provider changes, so the rest of the body goes upstream exactly as the pod sent it.
+// Splicing from the last field back keeps the offsets of the earlier ones valid.
+func adapt(p llm.Provider, body []byte, fields []bodyField) []byte {
+	out := body
+	for _, f := range slices.Backward(fields) {
+		value, ok := p.Field(f.name, body[f.start:f.end])
+		if !ok {
+			continue
+		}
+		spliced := make([]byte, 0, len(out)-(f.end-f.start)+len(value))
+		spliced = append(spliced, out[:f.start]...)
+		spliced = append(spliced, value...)
+		out = append(spliced, out[f.end:]...)
+	}
+	return out
 }
 
 // refusedTool names the first tool that is not a plain client-side tool: one the API would run itself, or one that picks its own model.
