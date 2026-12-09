@@ -100,6 +100,7 @@ env:
   # UI_ALLOWED_CIDRS: "10.0.0.0/8,203.0.113.10/32"  # Comma-separated CIDRs that may reach the console and API at all; empty = no restriction. /healthz is exempt.
   # MCP_ALLOWED_ENV: "SOME_TOKEN,OTHER_TOKEN"  # Extra env vars an MCP connector header may expand via ${NAME}. MCP_* is always allowed (set them as secretValues mcp-<name>); nothing else is, so a connector cannot exfiltrate platform credentials.
   # ANTHROPIC_BASE_URL: ""  # Anthropic-compatible endpoint the session gateway sends model calls to instead of api.anthropic.com.
+  # DATABRICKS_MODEL_PREFIX: ""  # With models.provider databricks: what goes before a Claude model ID. Default system.ai. (Databricks' own model services); databricks- names its serving endpoints; <catalog>.<schema>. names model services of your own.
   # BEDROCK_REGION: "us-east-1"  # Region of the Bedrock embedding model (state.vectors). Credentials resolve via the standard AWS chain (IRSA / env), or secretValues.bedrock-api-key.
   # AWS_REGION: "us-east-1"   # Region used to sign Cost Explorer SigV4 calls. CE is global; leave as us-east-1 unless you have a reason not to.
   # The read-only Athena tools need no settings: each call names its own region, workgroup, catalog and database. Only the IAM permissions matter — see docs/AWS.md.
@@ -167,9 +168,13 @@ planner:
   narrowTools: false  # let the plan narrow the tools a session is offered
   profilesPerHour: "" # 6         profiles the hourly pass writes, only while no plan needs the planner; 0 turns it off
 
-# Models per tier: a label (haiku, sonnet, opus, fable) or an Anthropic model
-# ID (claude-...). Empty keeps the default named on each line.
+# Models per tier: a label (haiku, sonnet, opus, fable) or a Claude model ID
+# (claude-...). Empty keeps the default named on each line.
+# provider is where the session gateway sends model calls: anthropic (with
+# secretValues.anthropic-api-key) or databricks (the workspace's AI Gateway,
+# signed as the databricks-* service principal; see docs/DATABRICKS.md).
 models:
+  provider: ""  # anthropic
   fast: ""      # haiku
   general: ""   # sonnet
   code: ""      # sonnet
@@ -352,9 +357,10 @@ secretName: arbetern-secrets
 #     --from-literal=anthropic-api-key=sk-ant-... \
 #     --from-literal=github-app-id=123456 \
 #     --from-file=github-app-private-key=arbetern.private-key.pem
-# The three keys slack-bot-token, slack-app-token and anthropic-api-key are
-# always read from the Secret. Every other key is wired only when it is listed
-# below with any non-empty value, so list the ones your external Secret holds.
+# The keys slack-bot-token and slack-app-token are always read from the Secret,
+# and anthropic-api-key too unless models.provider is databricks. Every other
+# key is wired only when it is listed below with any non-empty value, so list
+# the ones your external Secret holds.
 createSecret: false
 
 secretValues:
@@ -364,8 +370,8 @@ secretValues:
   # mentions, replies and button clicks arrive over Socket Mode, so Slack
   # needs no inbound route to arbetern.
   slack-app-token: ""
-  # Required. The session gateway adds this key to every model call; session
-  # pods never see it.
+  # Required with models.provider anthropic (the default). The session gateway
+  # adds this key to every model call; session pods never see it.
   anthropic-api-key: ""
   # GitHub access as a GitHub App (recommended): GitHub shows the App's bot account as
   # the author of every comment, pull request and commit. See docs/GITHUB_APP.md.
@@ -426,7 +432,8 @@ secretValues:
   # azure-client-secret: ""           # Service principal client secret
   # azure-billing-account-id: ""      # EA enrollment number (e.g. 12345678). Wins over MG when set.
   # azure-management-group-id: ""     # Optional MG scope. Leave empty for tenant-wide (root MG = tenant ID)
-  # Databricks SQL warehouse (optional — enables the databricks_query tool).
+  # Databricks (optional — enables the databricks_query tool, and is the identity model calls are
+  # signed with when models.provider is databricks).
   # Auth is OAuth 2.0 machine-to-machine: create a workspace service principal, grant it CAN USE on the
   # target SQL warehouse plus SELECT on the catalogs/schemas you want queryable, then generate an OAuth
   # secret for it. Host + client ID + secret are required; the warehouse ID is optional.

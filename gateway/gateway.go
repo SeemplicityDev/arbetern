@@ -17,6 +17,7 @@ import (
 
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -29,7 +30,6 @@ const (
 	defaultConfirmWait = 10 * time.Minute
 	maxTokenLength     = 256
 	maxBodyBytes       = 2 << 20
-	defaultModelURL    = "https://api.anthropic.com"
 	defaultGitURL      = "https://github.com"
 )
 
@@ -43,11 +43,12 @@ type Options struct {
 	Audit      sessions.Auditor
 	Usage      func(billing.Event)
 	// Turns and Calls feed the performance series each finished turn and each messages round-trip to the model API; nil records none.
-	Turns            func(metrics.Turn)
-	Calls            func(metrics.Call)
-	APIKey           string
-	ModelURL, GitURL string
-	GitToken         func(context.Context) (string, error)
+	Turns func(metrics.Turn)
+	Calls func(metrics.Call)
+	// Provider serves the model routes; nil turns them off.
+	Provider llm.Provider
+	GitURL   string
+	GitToken func(context.Context) (string, error)
 	// GitAuthor is the commit identity sessions are told to use; nil leaves it to the pod.
 	GitAuthor        func(context.Context) (name, email string, err error)
 	Models           []string
@@ -90,10 +91,8 @@ func New(o Options) http.Handler {
 		o.ConfirmWait = defaultConfirmWait
 	}
 	g := &gateway{o: o, c: o.Controller, limits: newLimiter(), bodies: newReservoir(maxBufferedBodies)}
-	if o.APIKey != "" {
-		if u := upstream(o.ModelURL, defaultModelURL); u != nil {
-			g.models = g.newModelProxy(u)
-		}
+	if o.Provider != nil {
+		g.models = g.newModelProxy(o.Provider)
 	}
 	if o.GitToken != nil {
 		if u := upstream(o.GitURL, defaultGitURL); u != nil {

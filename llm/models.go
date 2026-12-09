@@ -80,19 +80,23 @@ func AnthropicModel(model string) string {
 	return name
 }
 
-// KnownModel reports whether model is a label arbetern maps or an Anthropic model ID.
+// KnownModel reports whether model is a label arbetern maps or a Claude model ID, bare or in a provider's form.
 func KnownModel(model string) bool {
 	key := strings.ToLower(strings.TrimSpace(model))
 	if _, ok := modelIDs[ModelLabel(key)]; ok {
 		return true
 	}
-	return strings.HasPrefix(key, "claude-")
+	return strings.HasPrefix(bareModelID(key), "claude-")
 }
 
-// bareModelID strips the "<region>.anthropic." prefix other providers put before a model ID.
+// bareModelID strips the prefix a provider puts before a model ID: "<region>.anthropic." on Bedrock,
+// "<catalog>.<schema>." or "databricks-" on Databricks.
 func bareModelID(id string) string {
 	if _, after, ok := strings.Cut(id, "anthropic."); ok {
 		return after
+	}
+	if i := strings.Index(id, "claude-"); i > 0 && (strings.HasSuffix(id[:i], ".") || id[:i] == "databricks-") {
+		return id[i:]
 	}
 	return id
 }

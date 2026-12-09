@@ -72,7 +72,7 @@ Every request carries the token of one session. The gateway reads that session f
 | Path | What it serves |
 |---|---|
 | `/v1/session/checkin`, `/poll`, `/events`, `/ended` | The session's own mailbox: harness in, prompts in, events out. |
-| `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | The model. arbetern adds `ANTHROPIC_API_KEY`; the pod never holds it. |
+| `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | The model, in the Anthropic Messages API on both providers (`MODEL_PROVIDER`). arbetern adds the provider's credential (`ANTHROPIC_API_KEY`, or a Databricks token) and, on Databricks, the served model name; the pod never holds either credential. |
 | `/mcp` | The integration tools, over MCP. |
 | `/git/<owner>/<repo>/...` | Git over smart HTTP to GitHub. arbetern adds its own GitHub credential. |
 

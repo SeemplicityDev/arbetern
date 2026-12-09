@@ -980,22 +980,28 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 	}
 
 	{
-		connected := cfg.AnthropicAPIKey != ""
 		rc := cfg.Runtime
 		active := map[string]string{"Fast model": rc.ModelFast, "General model": rc.ModelGeneral, "Code model": rc.ModelCode, "Heavy model": rc.ModelHeavy}
 		if rc.PlannerURL != "" {
 			active["Planner (self-hosted)"] = rc.PlannerModel
 		}
-		result = append(result, integration{
-			ID:         "anthropic",
-			Name:       "Anthropic",
-			Configured: connected,
-			AuthMode:   "API key",
-			Permissions: []permission{
+		models := integration{ID: "anthropic", ActiveModels: active}
+		if rc.ModelProvider == llm.ProviderDatabricks {
+			models.Name, models.Configured, models.AuthMode = "Claude on Databricks", cfg.DatabricksConfigured(), "OAuth M2M (service principal)"
+			models.Permissions = []permission{
+				{Scope: "model-services.query", Description: "Query the workspace's Claude model services through its AI Gateway (POST /ai-gateway/anthropic/v1/messages)", Required: true},
+			}
+			if clients.Databricks != nil {
+				active["Workspace"] = clients.Databricks.Host()
+			}
+		} else {
+			connected := cfg.AnthropicAPIKey != ""
+			models.Name, models.Configured, models.AuthMode = "Anthropic", connected, "API key"
+			models.Permissions = []permission{
 				{Scope: "messages", Description: "Create messages with the configured Claude models (POST /v1/messages)", Required: true, Granted: new(connected)},
-			},
-			ActiveModels: active,
-		})
+			}
+		}
+		result = append(result, models)
 	}
 
 	{
@@ -1448,11 +1454,13 @@ func main() {
 	// Databricks SQL warehouse client — OAuth 2.0 M2M (service principal)
 	// against the workspace token endpoint. NewClient probes connectivity in
 	// the background and retries, so the query tool becomes available once the
-	// first token exchange succeeds. Only attempted when host, credentials and
-	// warehouse ID are all present.
+	// first token exchange succeeds. The sign-in is shared with the model
+	// provider when MODEL_PROVIDER is databricks.
+	var databricksAuth *databricks.Auth
 	var databricksClient *databricks.Client
 	if cfg.DatabricksConfigured() {
-		databricksClient = databricks.NewClient(cfg.DatabricksHost, cfg.DatabricksClientID, cfg.DatabricksClientSecret, cfg.DatabricksWarehouseID, cfg.DatabricksAllowedHostList())
+		databricksAuth = databricks.NewAuth(cfg.DatabricksClientID, cfg.DatabricksClientSecret)
+		databricksClient = databricks.NewClient(databricksAuth, cfg.DatabricksHost, cfg.DatabricksWarehouseID, cfg.DatabricksAllowedHostList())
 		log.Printf("Databricks integration enabled (host: %s, warehouse: %s)", databricksClient.Host(), databricksClient.WarehouseID())
 	}
 
@@ -1685,7 +1693,7 @@ func main() {
 	rt, err := newRuntime(bootCtx, runtimeDeps{
 		cfg: cfg, backend: backend, slack: slackClient, github: ghClient, tools: tools, skills: skillRegistry,
 		memory: personMemory{store: userContextStore}, usage: billingStore.Record, turns: perfStore.RecordTurn, calls: perfStore.RecordCall,
-		sensitive: sensitive.Union{sensitiveIDs, mcpRegistry},
+		sensitive: sensitive.Union{sensitiveIDs, mcpRegistry}, databricks: databricksAuth,
 	})
 	if err != nil {
 		log.Fatalf("runtime: %v", err)

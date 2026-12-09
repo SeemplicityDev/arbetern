@@ -16,11 +16,13 @@ import (
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/gateway"
 	"github.com/justmike1/arbetern/harness"
+	"github.com/justmike1/arbetern/integrations/databricks"
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/kube"
 	"github.com/justmike1/arbetern/internal/sensitive"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/planner"
 	"github.com/justmike1/arbetern/sessions"
@@ -68,6 +70,18 @@ type runtimeDeps struct {
 	calls   func(metrics.Call)
 	// sensitive marks the integrations whose results sessions keep in memory only.
 	sensitive sensitive.Classifier
+	// databricks is the Databricks service principal's sign-in; nil when none is configured.
+	databricks *databricks.Auth
+}
+
+func modelProvider(c *config.Config, auth *databricks.Auth) (llm.Provider, error) {
+	if c.Runtime.ModelProvider != llm.ProviderDatabricks {
+		return llm.NewAnthropic(c.AnthropicAPIKey, c.Runtime.AnthropicBaseURL)
+	}
+	if auth == nil {
+		return nil, errors.New("the Databricks service principal is not configured")
+	}
+	return llm.NewDatabricks(databricks.NormalizeHost(c.DatabricksHost), c.Runtime.DatabricksModelPrefix, auth.Token)
 }
 
 func newRunner(cfg *config.Config) (sessions.Runner, *supervisor.LocalRunner, error) {
@@ -129,9 +143,14 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		StartDeadline: cfg.SessionsStartDeadline, StartGrace: cfg.SessionsStartGrace,
 		MaxOpen: cfg.SessionsMaxOpen, MaxPerPerson: cfg.SessionsMaxPerPerson, MaxSteps: cfg.SessionsMaxSteps,
 	})
+	provider, err := modelProvider(d.cfg, d.databricks)
+	if err != nil {
+		return nil, fmt.Errorf("model provider: %w", err)
+	}
+	log.Printf("Sessions call their models through %s (%s)", provider.Name(), provider.URL().Host)
 	opts := gateway.Options{
 		Controller: rt.ctrl, Toolbox: sessionTools{box: box, ctrl: rt.ctrl, sensitive: d.sensitive}, Access: rt.access, Audit: rt.audit, Usage: d.usage, Turns: d.turns, Calls: d.calls,
-		APIKey: d.cfg.AnthropicAPIKey, ModelURL: cfg.AnthropicBaseURL, MaxSessionTokens: cfg.SessionsMaxTokens, Instructions: gatewayInstructions,
+		Provider: provider, MaxSessionTokens: cfg.SessionsMaxTokens, Instructions: gatewayInstructions,
 	}
 	if d.github != nil {
 		opts.GitToken, opts.GitAuthor = d.github.Token, d.github.CommitAuthor

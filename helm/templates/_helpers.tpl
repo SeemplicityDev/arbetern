@@ -167,11 +167,18 @@ The variable a secretValues key mcp-<name> is exported as, MCP_<NAME>, which con
 {{- end }}
 
 {{/*
+Where the session gateway sends model calls: anthropic (the default) or databricks.
+*/}}
+{{- define "arbetern.modelProvider" -}}
+{{- .Values.models.provider | default "anthropic" | lower -}}
+{{- end }}
+
+{{/*
 Fails the render on values arbetern would reject at startup and on a console exposed without a trustworthy identity.
 */}}
 {{- define "arbetern.validate" -}}
 {{- $env := .Values.env | default dict }}
-{{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "TRUSTED_PROXY_SECRET" "console.proxySecret" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_FAST" "models.fast" "MODEL_GENERAL" "models.general" "MODEL_CODE" "models.code" "MODEL_HEAVY" "models.heavy" }}
+{{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "TRUSTED_PROXY_SECRET" "console.proxySecret" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_PROVIDER" "models.provider" "MODEL_FAST" "models.fast" "MODEL_GENERAL" "models.general" "MODEL_CODE" "models.code" "MODEL_HEAVY" "models.heavy" }}
 {{- range $name, $value := $env }}
 {{- if or (hasKey $owned $name) (regexMatch "^(SESSIONS_|PLANNER_|WORKFLOWS_GITOPS_|DASHBOARDS_GITOPS_)" $name) }}
 {{- fail (printf "env.%s is set by the chart from %s; set it there, not under env" $name (get $owned $name | default "its own block (sessions, planner, workflows.gitops or dashboards.gitops)")) }}
@@ -221,8 +228,23 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- fail (printf "access.admins entry %q must be group:<Slack user group ID>, user:<Slack user ID>, email:<address> or domain:<domain>" (toString .)) }}
 {{- end }}
 {{- end }}
+{{- $provider := include "arbetern.modelProvider" . }}
+{{- if not (has $provider (list "anthropic" "databricks")) }}
+{{- fail (printf "models.provider %q must be anthropic or databricks" $provider) }}
+{{- end }}
+{{- if eq $provider "databricks" }}
+{{- range $key := list "databricks-host" "databricks-client-id" "databricks-client-secret" }}
+{{- if not (get $.Values.secretValues $key) }}
+{{- fail (printf "models.provider databricks signs model calls as the Databricks service principal: list secretValues.%s" $key) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if .Values.createSecret }}
-{{- range $key := list "slack-bot-token" "slack-app-token" "anthropic-api-key" }}
+{{- $required := list "slack-bot-token" "slack-app-token" }}
+{{- if eq $provider "anthropic" }}
+{{- $required = append $required "anthropic-api-key" }}
+{{- end }}
+{{- range $key := $required }}
 {{- if not (get $.Values.secretValues $key) }}
 {{- fail (printf "secretValues.%s is required when createSecret is true" $key) }}
 {{- end }}

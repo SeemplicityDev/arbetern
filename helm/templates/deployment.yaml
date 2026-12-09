@@ -68,11 +68,13 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: slack-app-token
+            {{- if or (ne (include "arbetern.modelProvider" .) "databricks") (index .Values.secretValues "anthropic-api-key") }}
             - name: ANTHROPIC_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: anthropic-api-key
+            {{- end }}
             {{- if index .Values.secretValues "github-app-id" }}
             - name: GITHUB_APP_ID
               valueFrom:
@@ -279,6 +281,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: databricks-warehouse-id
+                  optional: true
             {{- if index .Values.secretValues "databricks-allowed-hosts" }}
             - name: DATABRICKS_ALLOWED_HOSTS
               valueFrom:
@@ -516,6 +519,8 @@ spec:
               value: {{ include "arbetern.envValue" $perHour | quote }}
             {{- end }}
             {{- end }}
+            - name: MODEL_PROVIDER
+              value: {{ include "arbetern.modelProvider" . | quote }}
             {{- range $name, $key := dict "MODEL_FAST" "fast" "MODEL_GENERAL" "general" "MODEL_CODE" "code" "MODEL_HEAVY" "heavy" }}
             {{- with get $.Values.models $key }}
             - name: {{ $name }}

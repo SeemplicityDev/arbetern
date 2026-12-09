@@ -54,6 +54,7 @@ type Credentials struct {
 	// Databricks SQL warehouse — OAuth 2.0 machine-to-machine (service
 	// principal) against the workspace token endpoint. The host is the
 	// workspace URL; the warehouse ID selects the compute that runs queries.
+	// With MODEL_PROVIDER=databricks the same principal signs model calls.
 	DatabricksHost         string // Default workspace URL, e.g. "https://dbc-1234.cloud.databricks.com".
 	DatabricksClientID     string // Service-principal OAuth client ID.
 	DatabricksClientSecret string // Service-principal OAuth client secret.

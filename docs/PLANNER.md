@@ -85,7 +85,7 @@ A session that fell back says why in the notes of its harness, for example "The 
 | `PLANNER_REWRITE_TIMEOUT` | `planner.rewriteTimeout` | `4s` | Longest wait for a follow-up rewrite. |
 | `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | Let the plan's tool groups cut down the tools a session is offered. |
 | `PLANNER_PROFILES_PER_HOUR` | `planner.profilesPerHour` | `6` | Profiles the hourly pass asks for; `0` turns profile writing off. |
-| `MODEL_FAST`, `MODEL_GENERAL`, `MODEL_CODE`, `MODEL_HEAVY` | `models.*` | `haiku`, `sonnet`, `sonnet`, `opus` | The model of each tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or an Anthropic model ID. |
+| `MODEL_FAST`, `MODEL_GENERAL`, `MODEL_CODE`, `MODEL_HEAVY` | `models.*` | `haiku`, `sonnet`, `sonnet`, `opus` | The model of each tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or a Claude model ID. |
 
 The slots are counted per replica. With two arbetern replicas and `PLANNER_SLOTS=2`, up to four calls can reach a planner that serves two at a time; the others queue inside the planner and may run into the timeout. Either accept that or raise `parallel`.
 

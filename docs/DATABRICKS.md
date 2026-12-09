@@ -6,6 +6,9 @@ return the results as a table — ad-hoc analytics over Unity Catalog tables and
 Databricks system tables (cost/DBU reporting from `system.billing.usage`, job
 run history, lineage, etc.).
 
+The same service principal can also serve the Claude models sessions run on;
+see [Model provider](#model-provider).
+
 ## Access
 
 The integration id is `databricks`. `databricks_query` is a read: a person
@@ -110,6 +113,43 @@ kubectl create secret generic arbetern-secrets \
 The chart only emits the `DATABRICKS_*` env vars when `databricks-host` is
 non-empty in `secretValues`, so leaving the block unset cleanly disables the
 integration.
+
+## Model provider
+
+With `MODEL_PROVIDER=databricks` (chart value `models.provider: databricks`)
+the session gateway sends every model call to the workspace's AI Gateway
+instead of the Anthropic API. Sessions notice no difference: both speak the
+Anthropic Messages API.
+
+| | |
+|---|---|
+| Endpoint | `{DATABRICKS_HOST}/ai-gateway/anthropic/v1/messages` |
+| Identity | The service principal above. Both uses share one cached OAuth token per workspace; `ANTHROPIC_API_KEY` is not needed. |
+| Model names | Sessions keep naming Claude model IDs; `claude-sonnet-5-5` is sent as `system.ai.claude-sonnet-5-5`. `DATABRICKS_MODEL_PREFIX` changes the prefix: `databricks-` for serving endpoints, `<catalog>.<schema>.` for model services of your own (for example with rate limits, guardrails or fallbacks). Tier and workflow models may also be written in these forms. |
+| Prompt caching | The `cache_control` blocks a session sends reach Databricks unchanged; cache reads and writes are counted from `usage` as on the Anthropic API. |
+| Thinking, effort, tools, images, streaming | Passed through unchanged. |
+| Context compaction | Done by the session engine before the context fills, the same on both providers. |
+| Beta flags | Not forwarded: Databricks documents the generally available Messages API only. |
+| Cost | The billing page prices calls at the model's public per-token rates; set `LLM_PRICE_OVERRIDES` to the rates Databricks bills you. |
+
+The workspace needs Unity Catalog and a region where its AI Gateway serves the
+Claude models. The service principal needs the **Workspace access** (or
+**Consumer access**) entitlement and permission to query the model services it
+is sent to. If the workspace has IP access lists, they must admit the
+addresses arbetern's pods connect from.
+
+```yaml
+models:
+  provider: databricks
+
+secretValues:
+  databricks-host: "https://dbc-1234abcd-5678.cloud.databricks.com"
+  databricks-client-id: "00000000-0000-0000-0000-000000000000"
+  databricks-client-secret: "REPLACE"
+```
+
+Switching back is `models.provider: anthropic` with `anthropic-api-key` in
+the Secret.
 
 ## Available Tool
 

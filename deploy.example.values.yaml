@@ -59,8 +59,10 @@ planner:
   # slots: "2"
   # narrowTools: false
 
-# Model per tier: haiku, sonnet, opus, fable, or an Anthropic model ID.
+# Model per tier: haiku, sonnet, opus, fable, or a Claude model ID.
+# provider: anthropic (anthropic-api-key) or databricks (the databricks-* keys).
 # models:
+#   provider: "anthropic"
 #   fast: "haiku"
 #   general: "sonnet"
 #   code: "sonnet"
@@ -130,7 +132,7 @@ createSecret: true
 secretName: arbetern-secrets
 
 secretValues:
-  # Required.
+  # Required; anthropic-api-key only with models.provider anthropic.
   slack-bot-token: "xoxb-REPLACE"
   slack-app-token: "xapp-REPLACE"
   anthropic-api-key: "sk-ant-REPLACE"
@@ -173,7 +175,7 @@ secretValues:
   # azure-client-secret: "REPLACE"
   # azure-billing-account-id: "12345678"
 
-  # Databricks (docs/DATABRICKS.md)
+  # Databricks (docs/DATABRICKS.md); also the model provider's identity with models.provider databricks.
   # databricks-host: "https://dbc-1234abcd-5678.cloud.databricks.com"
   # databricks-client-id: "REPLACE"
   # databricks-client-secret: "REPLACE"

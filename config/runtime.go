@@ -54,6 +54,11 @@ type Runtime struct {
 	ModelCode    string
 	ModelHeavy   string
 
+	// ModelProvider is where model calls go: llm.ProviderAnthropic or llm.ProviderDatabricks.
+	ModelProvider string
+	// DatabricksModelPrefix goes before a Claude model ID on Databricks; empty means its system.ai models.
+	DatabricksModelPrefix string
+
 	// AnthropicBaseURL and SlackAPIURL replace the public endpoints, for a proxy in between or for local runs.
 	AnthropicBaseURL string
 	SlackAPIURL      string
@@ -95,7 +100,7 @@ func envModel(name string, fallback llm.ModelLabel) (string, error) {
 		s = string(fallback)
 	}
 	if !llm.KnownModel(s) {
-		return "", fmt.Errorf("invalid %s %q: use a label (haiku, sonnet, opus, fable) or an Anthropic model ID", name, s)
+		return "", fmt.Errorf("invalid %s %q: use a label (haiku, sonnet, opus, fable) or a Claude model ID", name, s)
 	}
 	return llm.AnthropicModel(s), nil
 }
@@ -113,6 +118,8 @@ func loadRuntime() (Runtime, error) {
 		PlannerURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("PLANNER_URL")), "/"),
 		PlannerModel:          strings.TrimSpace(os.Getenv("PLANNER_MODEL")),
 		PlannerNarrowTools:    strings.EqualFold(strings.TrimSpace(os.Getenv("PLANNER_NARROW_TOOLS")), "true"),
+		ModelProvider:         strings.ToLower(strings.TrimSpace(os.Getenv("MODEL_PROVIDER"))),
+		DatabricksModelPrefix: strings.TrimSpace(os.Getenv("DATABRICKS_MODEL_PREFIX")),
 		AnthropicBaseURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL")), "/"),
 		SlackAPIURL:           strings.TrimSpace(os.Getenv("SLACK_API_URL")),
 		AccessAdmins:          splitList(os.Getenv("ACCESS_ADMINS")),
@@ -120,6 +127,9 @@ func loadRuntime() (Runtime, error) {
 	}
 	if r.SessionsRunner == "" {
 		r.SessionsRunner = RunnerKubernetes
+	}
+	if r.ModelProvider == "" {
+		r.ModelProvider = llm.ProviderAnthropic
 	}
 	if r.SessionsGatewayPort == "" {
 		r.SessionsGatewayPort = defaultSessionsGatewayPort
@@ -188,8 +198,12 @@ func (c *Config) validateRuntime() error {
 	r := c.Runtime
 	port, err := strconv.Atoi(r.SessionsGatewayPort)
 	switch {
-	case c.AnthropicAPIKey == "":
+	case r.ModelProvider != llm.ProviderAnthropic && r.ModelProvider != llm.ProviderDatabricks:
+		return fmt.Errorf("invalid MODEL_PROVIDER %q: must be %s or %s", r.ModelProvider, llm.ProviderAnthropic, llm.ProviderDatabricks)
+	case r.ModelProvider == llm.ProviderAnthropic && c.AnthropicAPIKey == "":
 		return fmt.Errorf("ANTHROPIC_API_KEY is required: the session gateway adds it to every model call")
+	case r.ModelProvider == llm.ProviderDatabricks && !c.DatabricksConfigured():
+		return fmt.Errorf("MODEL_PROVIDER=databricks needs DATABRICKS_HOST, DATABRICKS_CLIENT_ID and DATABRICKS_CLIENT_SECRET: the session gateway signs every model call as that service principal")
 	case c.SlackAppToken == "":
 		return fmt.Errorf("SLACK_APP_TOKEN is required: mentions and replies arrive over Socket Mode")
 	case err != nil || port < 1 || port > 65535:

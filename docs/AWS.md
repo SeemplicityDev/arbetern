@@ -16,7 +16,8 @@ arbetern uses AWS in four ways:
 All of them reuse the standard SDK credential chain, so adding more services
 later (CloudWatch, EC2, …) reuses the same auth plumbing.
 
-> **Bedrock is separate.** Model calls go to the Anthropic API, not to AWS.
+> **Bedrock is separate.** Model calls go to the model provider (the Anthropic
+> API or Databricks, see `MODEL_PROVIDER`), not to AWS.
 > Bedrock is used only for the embedding model behind the optional S3 Vectors
 > index: `BEDROCK_REGION` names its region, and the calls authenticate with a
 > Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`) or, when that is unset, with

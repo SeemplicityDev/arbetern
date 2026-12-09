@@ -5,7 +5,7 @@ This guide takes arbetern from nothing to a running deployment: a local trial fi
 ## What you need
 
 - A Slack app in Socket Mode, with its bot token and app-level token. [SLACK_BOT.md](SLACK_BOT.md) walks through it.
-- An Anthropic API key.
+- An Anthropic API key, or a Databricks workspace whose Claude models a service principal may query ([DATABRICKS.md](DATABRICKS.md#model-provider)).
 - An S3 bucket for state. A local trial can keep state in memory instead.
 - For a deployment, a Kubernetes cluster: every session runs as a Job. A local trial runs sessions as child processes and needs Go 1.27 and an `opencode` binary of the version the session image pins (`OPENCODE_VERSION` in [runner/Dockerfile](../runner/Dockerfile)).
 - Optional: somewhere to run the planner (CPU is enough, see [PLANNER.md](PLANNER.md)), an S3 Vectors index and Bedrock access for semantic memory ([STATE.md](STATE.md)), and the credentials of the integrations you want.

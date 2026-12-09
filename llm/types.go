@@ -1,4 +1,4 @@
-// Package llm holds the tool schema type, the model labels a deployment may name and the embedder; chat itself runs in sessions.
+// Package llm holds the tool schema type, the model labels a deployment may name, the providers that serve them and the embedder; chat itself runs in sessions.
 package llm
 
 import "encoding/json"

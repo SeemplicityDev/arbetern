@@ -2,10 +2,8 @@
 // (/api/2.0/sql/statements) so a session can run read-only SQL against a SQL
 // warehouse and get the rows inline.
 //
-// Auth is OAuth 2.0 machine-to-machine: a service-principal client ID/secret
-// are exchanged at {host}/oidc/v1/token (scope "all-apis") for a short-lived
-// bearer token, cached in-process and refreshed before expiry. A warehouse ID
-// selects the compute. All are supplied via config.Credentials.
+// Requests are signed by Auth, the service principal's OAuth machine-to-machine
+// sign-in, which the model provider shares. A warehouse ID selects the compute.
 package databricks
 
 import (
@@ -29,10 +27,6 @@ import (
 )
 
 const (
-	// oauthScope is the scope requested for workspace API access. "all-apis"
-	// is what the Databricks SDK requests for service-principal M2M tokens.
-	oauthScope = "all-apis"
-
 	// defaultWaitTimeout is how long the initial execute call blocks waiting
 	// for results before falling back to async polling. The API accepts 0s or
 	// 5s–50s; 30s lets most interactive queries return in a single round-trip.
@@ -51,9 +45,8 @@ const (
 	defaultRowLimit = 1000
 	maxRowLimit     = 10000
 
-	// Response body size limits for io.LimitReader.
-	maxResponseBody     = 64 << 20 // 64 MiB — result chunks can be large.
-	maxAuthResponseBody = 1 << 20  // 1 MiB — token responses are tiny.
+	// maxResponseBody limits a response read: result chunks can be large.
+	maxResponseBody = 64 << 20
 
 	// httpTimeout bounds a single HTTP round-trip. It must exceed
 	// defaultWaitTimeout so the synchronous execute call isn't cut off.
@@ -68,42 +61,30 @@ const (
 // default workspace + warehouse; a single query may target another allow-listed
 // workspace via QueryOptions. It is safe for concurrent use.
 type Client struct {
-	host         string // normalized default workspace base URL, e.g. "https://dbc-1234.cloud.databricks.com".
-	clientID     string
-	clientSecret string
+	auth         *Auth
+	host         string   // normalized default workspace base URL, e.g. "https://dbc-1234.cloud.databricks.com".
 	warehouseID  string   // default SQL warehouse, used when a query names none.
 	allowedHosts []string // normalized workspace hosts a per-query override may target.
 	httpClient   *http.Client
 
 	mu         sync.Mutex
-	tokens     map[string]*hostToken // OAuth token cache, keyed by workspace host.
-	warehouses map[string]string     // discovered warehouse ID, keyed by workspace host.
-	connected  bool                  // true once the DEFAULT host has yielded a token.
+	warehouses map[string]string // discovered warehouse ID, keyed by workspace host.
+	connected  bool              // true once the DEFAULT host has yielded a token.
 }
 
-// hostToken is one workspace's cached bearer token. Tokens are per-workspace —
-// each is minted at that workspace's own {host}/oidc/v1/token and rejected by
-// any other.
-type hostToken struct {
-	accessToken string
-	expiry      time.Time
-}
-
-// NewClient builds a Databricks client from a workspace URL and
-// service-principal OAuth credentials. host may be supplied with or without a
-// scheme/trailing slash. allowedHosts are the extra workspaces a per-query
-// override may target; empty pins every query to host. If the initial token
-// fetch fails the client is still returned in a disconnected state and a
-// background goroutine retries every 5 seconds, so startup never blocks.
-func NewClient(host, clientID, clientSecret, warehouseID string, allowedHosts []string) *Client {
+// NewClient builds a Databricks client that signs in through auth. host may be
+// supplied with or without a scheme/trailing slash. allowedHosts are the extra
+// workspaces a per-query override may target; empty pins every query to host.
+// If the initial token fetch fails the client is still returned in a
+// disconnected state and a background goroutine retries every 5 seconds, so
+// startup never blocks.
+func NewClient(auth *Auth, host, warehouseID string, allowedHosts []string) *Client {
 	c := &Client{
-		host:         normalizeHost(host),
-		clientID:     strings.TrimSpace(clientID),
-		clientSecret: strings.TrimSpace(clientSecret),
+		auth:         auth,
+		host:         NormalizeHost(host),
 		warehouseID:  strings.TrimSpace(warehouseID),
 		allowedHosts: normalizeHosts(allowedHosts),
 		httpClient:   &http.Client{Timeout: httpTimeout},
-		tokens:       make(map[string]*hostToken),
 		warehouses:   make(map[string]string),
 	}
 
@@ -167,7 +148,7 @@ func (c *Client) retryConnect() {
 // default workspace, and anything else is discovered from the target workspace.
 func (c *Client) resolveTarget(ctx context.Context, hostOverride, warehouseOverride string) (string, string, error) {
 	host := c.host
-	if h := normalizeHost(hostOverride); h != "" {
+	if h := NormalizeHost(hostOverride); h != "" {
 		if err := c.allowHost(h); err != nil {
 			return "", "", err
 		}
@@ -480,88 +461,17 @@ func (c *Client) doJSON(ctx context.Context, host, method, path string, body any
 	return nil
 }
 
-// token returns a cached OAuth access token for one workspace, refreshing it
-// when missing or within 60s of expiry. Uses that workspace's token endpoint
-// with the client-credentials grant and Basic auth, so the same service
-// principal must be a member of every workspace targeted.
+// token signs in to one workspace. Readiness tracks the DEFAULT workspace only:
+// an override workspace that authenticates must not mark an unreachable default
+// as healthy.
 func (c *Client) token(ctx context.Context, host string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if host == "" {
-		return "", fmt.Errorf("databricks host is not configured")
-	}
-	if c.tokens == nil {
-		c.tokens = make(map[string]*hostToken)
-	}
-	if t := c.tokens[host]; t != nil && t.accessToken != "" && time.Until(t.expiry) > 60*time.Second {
-		return t.accessToken, nil
-	}
-	if c.clientID == "" || c.clientSecret == "" {
-		return "", fmt.Errorf("databricks client ID and client secret are required")
-	}
-
-	form := url.Values{}
-	form.Set("grant_type", "client_credentials")
-	form.Set("scope", oauthScope)
-	endpoint := host + "/oidc/v1/token"
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", userAgent)
-	req.SetBasicAuth(c.clientID, c.clientSecret)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("databricks token request failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxAuthResponseBody))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("databricks token endpoint returned %s: %s", resp.Status, text.Truncate(string(body), 300))
-	}
-
-	var tr struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-		TokenType   string `json:"token_type"`
-	}
-	if err := json.Unmarshal(body, &tr); err != nil {
-		return "", fmt.Errorf("parse databricks token response: %w", err)
-	}
-	if tr.AccessToken == "" {
-		return "", fmt.Errorf("databricks token endpoint returned no access_token")
-	}
-
-	ttl := time.Duration(tr.ExpiresIn) * time.Second
-	if ttl <= 0 {
-		ttl = time.Hour
-	}
-	c.tokens[host] = &hostToken{accessToken: tr.AccessToken, expiry: time.Now().Add(ttl)}
-	// Readiness tracks the DEFAULT workspace only: an override workspace that
-	// happens to authenticate must not mark an unreachable default as healthy.
-	if host == c.host {
+	tok, err := c.auth.Token(ctx, host)
+	if err == nil && host == c.host {
+		c.mu.Lock()
 		c.connected = true
+		c.mu.Unlock()
 	}
-	return tr.AccessToken, nil
-}
-
-// normalizeHost ensures the workspace URL has an https scheme and no trailing
-// slash. Accepts bare hosts ("dbc-1234.cloud.databricks.com") and full URLs.
-func normalizeHost(raw string) string {
-	h := strings.TrimSpace(raw)
-	h = strings.TrimRight(h, "/")
-	if h == "" {
-		return ""
-	}
-	if !strings.HasPrefix(h, "http://") && !strings.HasPrefix(h, "https://") {
-		h = "https://" + h
-	}
-	return h
+	return tok, err
 }
 
 // normalizeHosts drops blanks, duplicates and unusable entries. A rejected
@@ -570,7 +480,7 @@ func normalizeHosts(raw []string) []string {
 	var out []string
 	seen := make(map[string]bool, len(raw))
 	for _, r := range raw {
-		h := normalizeHost(r)
+		h := NormalizeHost(r)
 		if h == "" || seen[h] {
 			continue
 		}

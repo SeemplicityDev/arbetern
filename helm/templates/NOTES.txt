@@ -36,7 +36,7 @@ arbetern runs as the Deployment {{ $full }} in {{ $ns }}. Every request becomes 
 
 2. What this release needs
 
-   - The Secret {{ .Values.secretName }} with slack-bot-token, slack-app-token and anthropic-api-key{{ if not .Values.createSecret }} (not created by the chart: createSecret is false){{ end }}.
+   - The Secret {{ .Values.secretName }} with slack-bot-token, slack-app-token{{ if eq (include "arbetern.modelProvider" .) "databricks" }}, databricks-host, databricks-client-id and databricks-client-secret{{ else }} and anthropic-api-key{{ end }}{{ if not .Values.createSecret }} (not created by the chart: createSecret is false){{ end }}.
      Slack reaches arbetern over Socket Mode only; there is no inbound Slack route.
    - state.s3.arn, and IAM access to that bucket for the service account {{ $sa }}.
    - access.admins: {{ if .Values.access.admins }}{{ join ", " .Values.access.admins }}{{ else }}EMPTY. Nobody can edit the access policy, so nobody can be granted anything. Set it.{{ end }}

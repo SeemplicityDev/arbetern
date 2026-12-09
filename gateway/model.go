@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -77,7 +79,8 @@ func modelError(w http.ResponseWriter, status int, kind, msg string) {
 	httpx.WriteJSON(w, status, map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": msg}})
 }
 
-func (g *gateway) newModelProxy(up *url.URL) *httputil.ReverseProxy {
+func (g *gateway) newModelProxy(p llm.Provider) *httputil.ReverseProxy {
+	up := p.URL()
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			query := ""
@@ -93,10 +96,9 @@ func (g *gateway) newModelProxy(up *url.URL) *httputil.ReverseProxy {
 					out[name] = slices.Clone(vals)
 				}
 			}
-			if betas := allowedBetas(pr.In.Header.Values("Anthropic-Beta")); betas != "" {
+			if betas := allowedBetas(pr.In.Header.Values("Anthropic-Beta")); betas != "" && p.AcceptsBetas() {
 				out.Set("Anthropic-Beta", betas)
 			}
-			out.Set("X-Api-Key", g.o.APIKey)
 			if pr.In.Method == http.MethodPost {
 				// The body was checked as plain JSON, so upstream must read it the same way.
 				out.Set("Content-Type", "application/json")
@@ -104,7 +106,7 @@ func (g *gateway) newModelProxy(up *url.URL) *httputil.ReverseProxy {
 			pr.Out.Header = out
 		},
 		FlushInterval: -1,
-		Transport:     upstreamTransport(),
+		Transport:     signed{p: p, next: upstreamTransport()},
 		ModifyResponse: func(resp *http.Response) error {
 			for name := range resp.Header {
 				if !modelResponseHeaders[name] {
@@ -121,11 +123,11 @@ func (g *gateway) newModelProxy(up *url.URL) *httputil.ReverseProxy {
 			status, billed := resp.StatusCode, resp.StatusCode == http.StatusOK
 			resp.Body = &answerTap{
 				ReadCloser: resp.Body, sse: strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"),
-				billed: billed, model: c.model, sent: sent,
-				done: func(model string, u apiUsage, took time.Duration, cut bool) {
+				billed: billed, sent: sent,
+				done: func(u apiUsage, took time.Duration, cut bool) {
 					g.recordCall(c.model, status, took, cut)
-					if billed && model != "" && u != (apiUsage{}) {
-						g.recordUsage(c, model, u, took)
+					if billed && u != (apiUsage{}) {
+						g.recordUsage(c, u, took)
 					}
 				},
 			}
@@ -143,6 +145,20 @@ func (g *gateway) newModelProxy(up *url.URL) *httputil.ReverseProxy {
 	}
 }
 
+// signed adds the provider's credentials once a request has passed the gateway's checks; a failed sign-in fails the call.
+type signed struct {
+	p    llm.Provider
+	next http.RoundTripper
+}
+
+func (s signed) RoundTrip(req *http.Request) (*http.Response, error) {
+	out := req.Clone(req.Context())
+	if err := s.p.Authorize(req.Context(), out.Header); err != nil {
+		return nil, fmt.Errorf("signing in to %s: %w", s.p.Name(), err)
+	}
+	return s.next.RoundTrip(out)
+}
+
 type sentKey struct{}
 
 func sentAt(req *http.Request) time.Time {
@@ -155,7 +171,7 @@ func (g *gateway) recordCall(model string, status int, took time.Duration, cut b
 		return
 	}
 	g.o.Calls(metrics.Call{
-		Model: model, Backend: "anthropic", LatencyMS: took.Milliseconds(), Attempts: 1, RateLimited: status == http.StatusTooManyRequests,
+		Model: model, Backend: g.o.Provider.Name(), LatencyMS: took.Milliseconds(), Attempts: 1, RateLimited: status == http.StatusTooManyRequests,
 		// An answer cut short failed whoever cut it: a stalled upstream looks the same as a pod that gave up on it.
 		Failed: cut || status == 0 || status >= 500,
 	})
@@ -225,7 +241,7 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (re
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "could not read the request body")
 		return nil, false
 	}
-	model, refused, ok := requestModel(body)
+	model, at, refused, ok := requestModel(body)
 	switch {
 	case !ok:
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "the request must be a JSON object that names its model exactly once")
@@ -240,6 +256,9 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (re
 		return nil, false
 	}
 	c.model = model
+	if name := g.o.Provider.ModelName(model); name != model {
+		body = renameModel(body, at, name)
+	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
 	req.TransferEncoding = nil
@@ -248,27 +267,30 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (re
 }
 
 // The top-level names are walked by hand: a struct decoder would accept a second "model", or one in another case, that upstream reads differently.
-func requestModel(body []byte) (model, refused string, ok bool) {
+// at is where the model's value sits in body.
+func requestModel(body []byte) (model string, at [2]int, refused string, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return "", "", false
+		return "", at, "", false
 	}
 	seen := 0
 	for dec.More() {
 		t, err := dec.Token()
 		name, isName := t.(string)
 		if err != nil || !isName {
-			return "", "", false
+			return "", at, "", false
 		}
 		var v json.RawMessage
 		if err := dec.Decode(&v); err != nil {
-			return "", "", false
+			return "", at, "", false
 		}
 		switch {
 		case strings.EqualFold(name, "model"):
 			if seen++; json.Unmarshal(v, &model) != nil {
-				return "", "", false
+				return "", at, "", false
 			}
+			end := int(dec.InputOffset())
+			at = [2]int{end - len(v), end}
 		case !modelBodyFields[name]:
 			if refused == "" {
 				refused = "the field " + strconv.Quote(clean(name, maxEventField))
@@ -278,12 +300,21 @@ func requestModel(body []byte) (model, refused string, ok bool) {
 		}
 	}
 	if _, err := dec.Token(); err != nil {
-		return "", "", false
+		return "", at, "", false
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return "", "", false
+		return "", at, "", false
 	}
-	return model, refused, seen == 1 && model != ""
+	return model, at, refused, seen == 1 && model != ""
+}
+
+// renameModel swaps only the model's value, so the rest of the body goes upstream exactly as the pod sent it.
+func renameModel(body []byte, at [2]int, name string) []byte {
+	value, _ := json.Marshal(name)
+	out := make([]byte, 0, len(body)-(at[1]-at[0])+len(value))
+	out = append(out, body[:at[0]]...)
+	out = append(out, value...)
+	return append(out, body[at[1]:]...)
 }
 
 // refusedTool names the first tool that is not a plain client-side tool: one the API would run itself, or one that picks its own model.
@@ -332,12 +363,11 @@ type answerTap struct {
 	billed  bool
 	sent    time.Time
 	buf     []byte
-	model   string
 	usage   apiUsage
 	stopped bool
 	eof     bool
 	once    sync.Once
-	done    func(model string, u apiUsage, took time.Duration, cut bool)
+	done    func(u apiUsage, took time.Duration, cut bool)
 }
 
 // Read reports the usage before it hands on the end of the answer, so the session's total is stored by the time the pod can ask again.
@@ -384,7 +414,6 @@ func (t *answerTap) event(data []byte) {
 	var ev struct {
 		Type    string `json:"type"`
 		Message struct {
-			Model string   `json:"model"`
 			Usage apiUsage `json:"usage"`
 		} `json:"message"`
 		Usage apiUsage `json:"usage"`
@@ -394,9 +423,6 @@ func (t *answerTap) event(data []byte) {
 	}
 	switch ev.Type {
 	case "message_start":
-		if ev.Message.Model != "" {
-			t.model = ev.Message.Model
-		}
 		t.usage.merge(ev.Message.Usage)
 	case "message_delta":
 		t.usage.merge(ev.Usage)
@@ -410,14 +436,10 @@ func (t *answerTap) finish() {
 		took := time.Since(t.sent)
 		if !t.sse && t.billed {
 			var msg struct {
-				Model string   `json:"model"`
 				Usage apiUsage `json:"usage"`
 			}
 			if json.Unmarshal(t.buf, &msg) == nil {
 				t.usage = msg.Usage
-				if msg.Model != "" {
-					t.model = msg.Model
-				}
 			}
 		}
 		t.buf = nil
@@ -425,7 +447,7 @@ func (t *answerTap) finish() {
 		if t.sse {
 			cut = !t.stopped
 		}
-		t.done(t.model, t.usage, took, cut)
+		t.done(t.usage, took, cut)
 	})
 }
 
@@ -438,8 +460,9 @@ func firstRef(ref map[string]string, names ...string) string {
 	return ""
 }
 
-func (g *gateway) recordUsage(c *caller, model string, u apiUsage, took time.Duration) {
-	s := c.s
+// recordUsage books the call under the model the session asked for, whatever name the provider served it under.
+func (g *gateway) recordUsage(c *caller, u apiUsage, took time.Duration) {
+	s, model := c.s, c.model
 	ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 	defer cancel()
 	cost, priced := billing.Cost(model, u.InputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.OutputTokens)

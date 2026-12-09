@@ -10,7 +10,7 @@ How to install arbetern is in [SETUP.md](SETUP.md); the guide of each subject ex
 |---|---|---|---|
 | `SLACK_BOT_TOKEN` | Bot token of the Slack app. | none, required | `secretValues.slack-bot-token` |
 | `SLACK_APP_TOKEN` | App-level token for Socket Mode. | none, required | `secretValues.slack-app-token` |
-| `ANTHROPIC_API_KEY` | The session gateway adds it to every model call. Pods never see it. | none, required | `secretValues.anthropic-api-key` |
+| `ANTHROPIC_API_KEY` | The session gateway adds it to every model call. Pods never see it. Required with `MODEL_PROVIDER=anthropic` only. | none | `secretValues.anthropic-api-key` |
 | `S3_BACKEND_ARN` | State bucket with an optional key prefix: `arn:aws:s3:::bucket[/prefix]`, `s3://bucket[/prefix]` or `bucket[/prefix]`. `memory` keeps state in the process, for local runs. | none, required | `state.s3.arn` |
 
 ## Server and console
@@ -66,7 +66,9 @@ See [PLANNER.md](PLANNER.md).
 | `PLANNER_REWRITE_TIMEOUT` | Longest wait for the rewrite of a follow-up. | `4s` | `planner.rewriteTimeout` |
 | `PLANNER_NARROW_TOOLS` | `true` lets the plan cut down the tools a session is offered. | `false` | `planner.narrowTools` |
 | `PLANNER_PROFILES_PER_HOUR` | Profiles the planner may write in one hourly pass; `0` writes none. | `6` | `planner.profilesPerHour` |
-| `MODEL_FAST` | Model of the fast tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or an Anthropic model ID. | `haiku` | `models.fast` |
+| `MODEL_PROVIDER` | Where the session gateway sends model calls: `anthropic` (the Anthropic API with `ANTHROPIC_API_KEY`) or `databricks` (the AI Gateway of `DATABRICKS_HOST`, signed as the `DATABRICKS_CLIENT_ID` service principal; see [DATABRICKS.md](DATABRICKS.md#model-provider)). | `anthropic` | `models.provider` |
+| `DATABRICKS_MODEL_PREFIX` | With `MODEL_PROVIDER=databricks`, what goes before a Claude model ID: `system.ai.` for Databricks' own model services, `databricks-` for its serving endpoints, `<catalog>.<schema>.` for model services of your own. | `system.ai.` | `env.DATABRICKS_MODEL_PREFIX` |
+| `MODEL_FAST` | Model of the fast tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or a Claude model ID. | `haiku` | `models.fast` |
 | `MODEL_GENERAL` | Model of the general tier. | `sonnet` | `models.general` |
 | `MODEL_CODE` | Model of the code tier. | `sonnet` | `models.code` |
 | `MODEL_HEAVY` | Model of the heavy tier. | `opus` | `models.heavy` |

@@ -21,6 +21,7 @@ require (
 	github.com/slack-go/slack v0.36.0
 	github.com/wasilibs/go-pgquery v0.0.0-20261201015026-6cf36888cb11
 	go.yaml.in/yaml/v4 v4.0.0
+	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.12
 )
@@ -45,6 +46,5 @@ require (
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/wasilibs/wazero-helpers v0.0.0-20250123031827-cd30c44769bb // indirect
-	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 )
