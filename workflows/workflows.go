@@ -1484,9 +1484,12 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 	values := w.inputValues(given)
 	if w.Items != nil && values[w.Items.Input] == "" {
 		item, err := r.nextItem(ctx, &w)
-		if err != nil {
+		switch {
+		case err != nil:
 			r.noteItemsError(label, id, err)
 			return "", err
+		case strings.HasPrefix(w.LastError, itemsErrorPrefix):
+			r.setItemsError(label, id, "")
 		}
 		if item == "" {
 			log.Printf("[workflows] %s/%s (%s): no new items", label, id, triggeredBy)

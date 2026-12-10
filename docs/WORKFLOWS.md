@@ -82,7 +82,7 @@ Behaviour:
 | `once` | `true` runs each item once: it is remembered when its run starts, for 30 days. Leave it `false` when the work itself marks the item, for example with a Jira label the query excludes. |
 | `within` | A Go duration such as `6h`: items created longer ago are left out, so a new workflow does not sweep a backlog. Required for `freshdesk`, whose search takes whole days. |
 
-A run without a value for `input` reads the source first and takes the first item that is due. With none, nothing runs: a scheduled tick records nothing, and Run now records that there was nothing to do. One item per run; the next tick takes the next. A source that cannot be read shows on the workflow as its last error, but does not count as a failed run. A run given a value, for example by Run now, does not read the source.
+A run without a value for `input` reads the source first and takes the first item that is due. With none, nothing runs: a scheduled tick records nothing, and Run now records that there was nothing to do. One item per run; the next tick takes the next. A source that cannot be read shows on the workflow as its last error, with the time and the cause, until a later read succeeds. It does not count as a failed run. A run given a value, for example by Run now, does not read the source.
 
 ### Read-only tasks and checked results
 

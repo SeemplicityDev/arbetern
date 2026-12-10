@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,7 +25,8 @@ const (
 	itemRetention       = 30 * 24 * time.Hour
 	maxItemRuns         = 1000
 
-	noItemsResult = "Nothing to do: the item source holds no item that is due."
+	noItemsResult    = "Nothing to do: the item source holds no item that is due."
+	itemsErrorPrefix = "reading the items failed"
 )
 
 var inputNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
@@ -197,13 +199,31 @@ func (r *Registry) noteItemRun(ctx context.Context, label, id, item string) erro
 // A source that cannot be read is shown on the workflow, but is not a failed run: an outage of the source must not pause it.
 func (r *Registry) noteItemsError(label, id string, err error) {
 	log.Printf("[workflows] %s/%s: reading its items: %v", label, id, err)
+	at := time.Now().UTC().Format("2006-01-02 15:04 UTC")
+	r.setItemsError(label, id, fmt.Sprintf("%s at %s: %s", itemsErrorPrefix, at, text.Truncate(withoutURL(err), 500)))
+}
+
+func (r *Registry) setItemsError(label, id, msg string) {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
-	msg := "reading the items failed: " + text.Truncate(err.Error(), 500)
-	if _, uerr := r.docs.Update(ctx, store.Key(label, id), func(w *Workflow) error {
-		w.LastError = msg
+	if _, err := r.docs.Update(ctx, store.Key(label, id), func(w *Workflow) error {
+		if msg != "" || strings.HasPrefix(w.LastError, itemsErrorPrefix) {
+			w.LastError = msg
+		}
 		return nil
-	}); uerr != nil && !errors.Is(uerr, store.ErrNotFound) {
-		log.Printf("[workflows] %s/%s: noting the items error: %v", label, id, uerr)
+	}); err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Printf("[workflows] %s/%s: noting the items error: %v", label, id, err)
 	}
+}
+
+func withoutURL(err error) string {
+	var uerr *url.Error
+	if !errors.As(err, &uerr) {
+		return err.Error()
+	}
+	op := uerr.Op
+	if u, perr := url.Parse(uerr.URL); perr == nil && u.Host != "" {
+		op += " " + u.Host
+	}
+	return strings.Replace(err.Error(), uerr.Error(), fmt.Sprintf("%s: %v", op, uerr.Err), 1)
 }
