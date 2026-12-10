@@ -9,6 +9,8 @@
 
 packages:
   - nodejs
+  - python3
+  - python3-venv
 
 build_packages:
   - curl
