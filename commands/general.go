@@ -1354,11 +1354,13 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolGetConfluencePage,
-				Description: "Retrieve the full content of a Confluence page. Accepts a numeric page ID, a full Confluence page URL, or a Confluence short/tiny link (e.g. https://site.atlassian.net/wiki/x/AQAF3Q). Returns the page title, body (in storage/XHTML format), and a web link. Use search_confluence_pages first if you need to find a page by title or content.",
+				Description: "Retrieve a Confluence page. Accepts a numeric page ID, a full Confluence page URL, or a Confluence short/tiny link (e.g. https://site.atlassian.net/wiki/x/AQAF3Q). Returns the page title, a web link and the body in storage/XHTML format. A long body comes in parts: each part ends with the characters it holds and, while the page goes on, the offset_chars that reads the next part. What is past a part's end is not missing; read on before concluding something is not on the page. Use search_confluence_pages first if you need to find a page by title or content.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"page_id":{"type":"string","description":"Confluence page ID (numeric), full page URL, or tiny/short link URL (e.g. 'https://site.atlassian.net/wiki/x/AQAF3Q')"}
+						"page_id":{"type":"string","description":"Confluence page ID (numeric), full page URL, or tiny/short link URL (e.g. 'https://site.atlassian.net/wiki/x/AQAF3Q')"},
+						"offset_chars":{"type":"integer","description":"Characters of the body to skip, to read on from where an earlier part ended. Pass the offset_chars that part gave."},
+						"max_chars":{"type":"integer","description":"Most characters of the body returned (default 12000, at most 50000)."}
 					},
 					"required":["page_id"]
 				}`),
@@ -4986,7 +4988,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			return errMsg
 		}
 		args, errMsg := parseToolArgs[struct {
-			PageID string `json:"page_id"`
+			PageID      string  `json:"page_id"`
+			OffsetChars flexInt `json:"offset_chars"`
+			MaxChars    flexInt `json:"max_chars"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg
@@ -5003,16 +5007,13 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		if err != nil {
 			return fmt.Sprintf("Error fetching Confluence page: %v", err)
 		}
-		body := page.Body
-		if len(body) > 12000 {
-			body = text.TruncatePlain(body, 12000) + "\n... (truncated — page content is longer than shown)"
-		}
 		link := page.WebURL
 		if link == "" {
 			link = "(no link)"
 		}
 		log.Printf("[user=%s channel=%s] fetched Confluence page %s (%q)", userID, channelID, page.ID, page.Title)
-		return fmt.Sprintf("Page: %s (id: %s, v%d)\nLink: %s\n\n%s", page.Title, page.ID, page.Version, link, body)
+		return fmt.Sprintf("Page: %s (id: %s, v%d)\nLink: %s\n\n%s", page.Title, page.ID, page.Version, link,
+			confluenceBodyPart(page.Body, int(args.OffsetChars), int(args.MaxChars)))
 
 	case ToolListConfluenceSpaces:
 		if errMsg := requireReady("Atlassian", h.jiraClient); errMsg != "" {

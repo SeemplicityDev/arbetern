@@ -500,6 +500,33 @@ func sliceFileLines(path, content string, start, end int) string {
 	return sb.String()
 }
 
+const (
+	confluencePartChars    = 12000
+	maxConfluencePartChars = 50000
+)
+
+func confluenceBodyPart(body string, offset, maxChars int) string {
+	if maxChars <= 0 {
+		maxChars = confluencePartChars
+	}
+	maxChars = min(maxChars, maxConfluencePartChars)
+	chars := []rune(body)
+	total := len(chars)
+	offset = max(offset, 0)
+	if offset == 0 && total <= maxChars {
+		return body
+	}
+	if offset >= total {
+		return fmt.Sprintf("(The body has %d characters, so nothing is left from offset_chars=%d.)", total, offset)
+	}
+	end := min(offset+maxChars, total)
+	part := string(chars[offset:end])
+	if end == total {
+		return fmt.Sprintf("%s\n... (characters %d to %d of %d: the end of the page)", part, offset, end, total)
+	}
+	return fmt.Sprintf("%s\n... (characters %d to %d of %d; the page goes on: call again with offset_chars=%d)", part, offset, end, total, end)
+}
+
 // stateSuffix renders an optional PR-state filter for inclusion in a tool
 // result, so the model can tell "nothing matched" from "nothing matched in
 // this state" — the second is not evidence that no PR exists.

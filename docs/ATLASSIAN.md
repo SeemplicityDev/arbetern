@@ -229,7 +229,7 @@ Once configured, sessions are offered these tools, each only to a person the pol
 | **get_jira_label_author** | Read from the issue history who added or removed a label |
 | **get_jira_dashboard**, **get_jira_filter** | Read a Jira dashboard or a saved filter |
 | **search_confluence_pages** | Search for Confluence pages by keyword |
-| **get_confluence_page** | Fetch the full content of a Confluence page by ID |
+| **get_confluence_page** | Fetch a Confluence page by ID. A long body comes in parts of `max_chars` characters (default 12,000, at most 50,000); each part ends with the `offset_chars` that reads the next |
 | **list_confluence_spaces** | List available Confluence spaces |
 | **create_confluence_page** | Create a Confluence page |
 
