@@ -8,10 +8,14 @@ import (
 	"sync"
 
 	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/text"
 )
 
 //go:embed blocks/*.md
 var files embed.FS
+
+//go:embed browser.md
+var browserText string
 
 const (
 	blocksDir    = "blocks"
@@ -97,6 +101,16 @@ func outputFor(dest origin.Source) origin.Source {
 	default:
 		return origin.Slack
 	}
+}
+
+// Browser returns the section a session with a browser gets: the hosts it reaches and, with an origin, where it starts signed in.
+func Browser(hosts []string, origin string) string {
+	signIn := "It starts signed out: no account is set up for it."
+	if origin != "" {
+		signIn = "It starts signed in to " + origin + " as a test account. When a page there shows the sign-in screen, the sign-in has run out: " +
+			"close the browser with `playwright_browser_close` and open the page again, since arbetern renews the sign-in at the start of each request and before it runs out."
+	}
+	return text.FillPlaceholders(strings.TrimSpace(browserText), map[string]string{"hosts": strings.Join(hosts, ", "), "sign_in": signIn})
 }
 
 // Text returns every block joined by blank lines, with the output rules for dest last.

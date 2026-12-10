@@ -51,6 +51,16 @@ sessions:
   # maxPerPerson: "4"
   # maxSteps: "200"
   # maxTokens: "60000000"
+  # A browser for code sessions (docs/BROWSER.md), signed in as a test account.
+  # browser:
+  #   hosts:
+  #     - app.example.com
+  #     - api.example.com=api.example.com:8443
+  #   login:
+  #     origin: https://app.example.com
+  #     cognitoPool: eu-central-1_REPLACE
+  #     cognitoClient: REPLACE
+  #     username: qa@example.com
 
 # The planner (helm-planner). Leave url empty to run without one.
 planner:
@@ -211,6 +221,9 @@ secretValues:
   # Figma (docs/FIGMA.md)
   # figma-api-token: "REPLACE"
   # figma-team-ids: "REPLACE"
+
+  # Browser sign-in (docs/BROWSER.md), with sessions.browser.login
+  # browser-login-password: "REPLACE"
 
   # Google Drive and Sheets (docs/GOOGLE.md)
   # google-credentials-json: "REPLACE-base64-of-the-key-file"

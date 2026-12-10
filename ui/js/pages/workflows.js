@@ -214,6 +214,7 @@ function paintDetail() {
     ['Runs as', runAsText(w) + (w.run_as ? '' : ' (its label)')],
     ['Pattern', pattern(w)],
     ['Model', w.model || 'chosen per run'],
+    ['Pod size', w.size === 'code' ? 'code: a shell and a workspace' : 'light'],
     ['Cron (UTC)', trigType === 'schedule' ? (w.cron || '—') : '—'],
     ['Trigger', trigType + (trig.ref ? ' · ' + trig.ref : '')],
     ['Enabled', w.enabled ? 'yes' : 'no'],

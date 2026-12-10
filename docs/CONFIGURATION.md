@@ -53,6 +53,16 @@ See [SESSIONS.md](SESSIONS.md).
 | `SESSIONS_MAX_STEPS` | Model steps in one request of a session. | `200` | `sessions.maxSteps` |
 | `SESSIONS_MAX_TOKENS` | Model tokens one session may spend, cached input included. `0` removes the cap. | `60000000` | `sessions.maxTokens` |
 
+## Browser
+
+A browser for code sessions; see [BROWSER.md](BROWSER.md).
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `BROWSER_HOSTS` | Hosts the browser may reach through the gateway: host names, `*.` suffixes, optional ports, and `host=other:port` to dial another address for a host. Empty turns the browser off. | none | `sessions.browser.hosts` |
+| `BROWSER_LOGIN_ORIGIN`, `BROWSER_LOGIN_COGNITO_POOL`, `BROWSER_LOGIN_COGNITO_CLIENT`, `BROWSER_LOGIN_USERNAME` | Sign the browser in to the app at the origin, through its Cognito user pool and app client, as the test account. All of them with the password, or none. | none | `sessions.browser.login` |
+| `BROWSER_LOGIN_PASSWORD` | The test account's password. | none | `secretValues.browser-login-password` |
+
 ## Planner and models
 
 See [PLANNER.md](PLANNER.md).

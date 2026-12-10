@@ -77,8 +77,20 @@ func modelID(h *sessions.Harness) string {
 	return strings.TrimPrefix(strings.TrimSpace(h.Model), "anthropic/")
 }
 
-func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skill, shell bool) map[string]any {
+func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skill, shell bool, b *browser) map[string]any {
 	provider := map[string]any{"settings": map[string]any{"baseURL": gatewayURL + sessions.PathModel + "/v1"}}
+	system := systemText(h)
+	servers := map[string]any{mcpServer: map[string]any{
+		"type":     "remote",
+		"url":      gatewayURL + sessions.PathMCP,
+		"oauth":    false,
+		"codemode": false,
+		"headers":  map[string]string{"Authorization": "Bearer {env:" + tokenEnv + "}"},
+	}}
+	if b != nil {
+		servers[browserServer] = map[string]any{"type": "local", "command": b.command, "codemode": false}
+		system += "\n\n" + strings.TrimSpace(b.note)
+	}
 	cfg := map[string]any{
 		"update":        "disable",
 		"snapshots":     false,
@@ -86,16 +98,10 @@ func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skil
 		"default_agent": agentID,
 		"providers":     map[string]any{"anthropic": provider},
 		"agents": map[string]any{
-			agentID: map[string]any{"description": "Arbetern session", "mode": "primary", "system": systemText(h)},
+			agentID: map[string]any{"description": "Arbetern session", "mode": "primary", "system": system},
 			"title": map[string]any{"disabled": true},
 		},
-		"mcp": map[string]any{"servers": map[string]any{mcpServer: map[string]any{
-			"type":     "remote",
-			"url":      gatewayURL + sessions.PathMCP,
-			"oauth":    false,
-			"codemode": false,
-			"headers":  map[string]string{"Authorization": "Bearer {env:" + tokenEnv + "}"},
-		}}},
+		"mcp":         map[string]any{"servers": servers},
 		"permissions": permissionRules(skills, shell),
 		// "-" removes a built-in plugin. opencode.tools offers worktree_remove under the edit action, which code sessions allow.
 		"plugins": []string{"-opencode.tools"},
@@ -117,7 +123,7 @@ func skillFile(s sessions.Skill) string {
 	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n%s\n", name, desc, strings.TrimSpace(s.Body))
 }
 
-func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool) (notes []string, err error) {
+func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool, b *browser) (notes []string, err error) {
 	skills, notes := usableSkills(h)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -131,7 +137,7 @@ func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool) (
 			return nil, err
 		}
 	}
-	raw, err := json.MarshalIndent(engineConfig(gatewayURL, h, skills, shell), "", "  ")
+	raw, err := json.MarshalIndent(engineConfig(gatewayURL, h, skills, shell, b), "", "  ")
 	if err != nil {
 		return nil, err
 	}

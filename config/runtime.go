@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/browser"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -68,6 +69,14 @@ type Runtime struct {
 
 	// SensitiveIntegrations are the integrations whose results are kept in memory only and never stored.
 	SensitiveIntegrations []string
+
+	// BrowserHosts are where the browsers of code sessions may connect through the gateway; empty turns the browser off.
+	BrowserHosts []string
+	// The BrowserLogin settings sign those browsers in to the app at BrowserLoginOrigin, through its Cognito user pool.
+	BrowserLoginOrigin   string
+	BrowserLoginPool     string
+	BrowserLoginClient   string
+	BrowserLoginUsername string
 }
 
 func envDuration(name string, fallback time.Duration) (time.Duration, error) {
@@ -124,6 +133,11 @@ func loadRuntime() (Runtime, error) {
 		SlackAPIURL:           strings.TrimSpace(os.Getenv("SLACK_API_URL")),
 		AccessAdmins:          splitList(os.Getenv("ACCESS_ADMINS")),
 		SensitiveIntegrations: splitList(os.Getenv("SENSITIVE_INTEGRATIONS")),
+		BrowserHosts:          splitList(os.Getenv("BROWSER_HOSTS")),
+		BrowserLoginOrigin:    strings.TrimSpace(os.Getenv("BROWSER_LOGIN_ORIGIN")),
+		BrowserLoginPool:      strings.TrimSpace(os.Getenv("BROWSER_LOGIN_COGNITO_POOL")),
+		BrowserLoginClient:    strings.TrimSpace(os.Getenv("BROWSER_LOGIN_COGNITO_CLIENT")),
+		BrowserLoginUsername:  strings.TrimSpace(os.Getenv("BROWSER_LOGIN_USERNAME")),
 	}
 	if r.SessionsRunner == "" {
 		r.SessionsRunner = RunnerKubernetes
@@ -230,6 +244,28 @@ func (c *Config) validateRuntime() error {
 		}
 	default:
 		return fmt.Errorf("invalid SESSIONS_RUNNER %q: must be kubernetes or local", r.SessionsRunner)
+	}
+	return c.validateBrowser()
+}
+
+func (c *Config) validateBrowser() error {
+	r := c.Runtime
+	if _, err := browser.ParseHosts(r.BrowserHosts); err != nil {
+		return fmt.Errorf("invalid BROWSER_HOSTS: %w", err)
+	}
+	login := 0
+	for _, v := range []string{r.BrowserLoginOrigin, r.BrowserLoginPool, r.BrowserLoginClient, r.BrowserLoginUsername, c.BrowserLoginPassword} {
+		if v != "" {
+			login++
+		}
+	}
+	switch {
+	case login == 0:
+		return nil
+	case login < 5:
+		return fmt.Errorf("BROWSER_LOGIN_ORIGIN, BROWSER_LOGIN_COGNITO_POOL, BROWSER_LOGIN_COGNITO_CLIENT, BROWSER_LOGIN_USERNAME and BROWSER_LOGIN_PASSWORD go together: set all of them or none")
+	case len(r.BrowserHosts) == 0:
+		return fmt.Errorf("the BROWSER_LOGIN settings need BROWSER_HOSTS, which lists the hosts the browser may reach")
 	}
 	return nil
 }

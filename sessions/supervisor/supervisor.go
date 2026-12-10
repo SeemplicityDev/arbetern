@@ -42,6 +42,7 @@ type tuning struct {
 	readyLimit   time.Duration
 	exitWait     time.Duration
 	drainLimit   time.Duration
+	signInRetry  time.Duration
 }
 
 func (t tuning) withDefaults() tuning {
@@ -58,6 +59,7 @@ func (t tuning) withDefaults() tuning {
 	def(&t.readyLimit, time.Minute)
 	def(&t.exitWait, 15*time.Second)
 	def(&t.drainLimit, 10*time.Second)
+	def(&t.signInRetry, time.Minute)
 	return t
 }
 
@@ -115,6 +117,7 @@ type supervisor struct {
 	maxSteps int
 	turn     *turn
 	lastDone string
+	browser  *browser
 }
 
 // Run serves one session until the gateway ends it, the engine dies or ctx is cancelled.
@@ -195,10 +198,19 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 		s.cfg.GitName, s.cfg.GitEmail = in.GitName, in.GitEmail
 	}
 	cfg := s.cfg
-	notes, err := writeEngineFiles(cfg.ConfigDir, cfg.Gateway, in.Harness, in.Shell)
+	var notes []string
+	if in.Browser != nil {
+		b, err := setUpBrowser(cfg, in.Browser)
+		if err != nil {
+			notes = append(notes, "the browser was left out: "+err.Error())
+		}
+		s.browser = b
+	}
+	engineNotes, err := writeEngineFiles(cfg.ConfigDir, cfg.Gateway, in.Harness, in.Shell, s.browser)
 	if err != nil {
 		return fmt.Errorf("write the engine config: %w", err)
 	}
+	notes = append(notes, engineNotes...)
 	if err := os.MkdirAll(cfg.Workspace, 0o755); err != nil {
 		return fmt.Errorf("create the workspace: %w", err)
 	}
@@ -298,6 +310,7 @@ func (s *supervisor) loop(ctx context.Context) error {
 			s.flushText()
 			s.release()
 			s.watch()
+			s.renewSignIn()
 		}
 	}
 }

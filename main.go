@@ -20,6 +20,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/billing"
+	"github.com/justmike1/arbetern/browser"
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/config"
@@ -1174,6 +1175,33 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 			AuthMode:     "API key / Bearer token",
 			Permissions:  fwPerms,
 			ActiveModels: activeFW,
+		})
+	}
+
+	// --- Browser (code sessions, through the session gateway) ---
+	{
+		rc := cfg.Runtime
+		hosts, _ := browser.ParseHosts(rc.BrowserHosts)
+		signedIn := !hosts.Empty() && rc.BrowserLoginOrigin != ""
+		active := map[string]string{}
+		auth := "Session gateway proxy"
+		if !hosts.Empty() {
+			active["Hosts"] = strings.Join(hosts.Names(), ", ")
+		}
+		if signedIn {
+			active["Signs in to"], active["As"] = rc.BrowserLoginOrigin, rc.BrowserLoginUsername
+			auth += " + Cognito SRP sign-in"
+		}
+		result = append(result, integration{
+			ID:         browser.Integration,
+			Name:       "Browser",
+			Configured: !hosts.Empty(),
+			AuthMode:   auth,
+			Permissions: []permission{
+				{Scope: "hosts", Description: "Code sessions open TLS tunnels to the listed hosts through the session gateway, only while a request runs (BROWSER_HOSTS)", Required: true, Granted: new(!hosts.Empty())},
+				{Scope: "sign-in", Description: "The gateway signs the browser in as one test account; the pod gets short-lived tokens, never the password or a refresh token", Required: false, Granted: new(signedIn)},
+			},
+			ActiveModels: active,
 		})
 	}
 

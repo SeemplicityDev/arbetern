@@ -91,10 +91,11 @@ Group and user ids are Slack ids: a group id starts with `S`, a user id with `U`
 
 ### Integration ids
 
-The ids are the ones the tools are filed under: `slack`, `github`, `atlassian`, `datadog`, `aws`, `azure`, `databricks`, `clickhouse`, `grafana`, `salesforce`, `chorus`, `freshworks`, `google`, `document360`, `figma`, `postgres`, `nvd`, `pypi`, and three that are not external products:
+The ids are the ones the tools are filed under: `slack`, `github`, `atlassian`, `datadog`, `aws`, `azure`, `databricks`, `clickhouse`, `grafana`, `salesforce`, `chorus`, `freshworks`, `google`, `document360`, `figma`, `postgres`, `nvd`, `pypi`, and four that are not external products:
 
 - `web` is fetching a public URL. It reaches no system of yours, but a fetch can carry what a session has read in its address, so it is granted like any other integration.
 - `arbetern` is the tools that act on arbetern itself: listing and finding workflows and dashboards (read), creating and deleting a dashboard (write).
+- `browser` is the browser of code sessions ([BROWSER.md](BROWSER.md)). It takes write access, since a browser can change data through the app it opens; a read-only task cannot use it, and the `confirm` list does not apply to it.
 - `mcp:<connector id>` is one MCP connector. A tool its server marks read-only is a read; every other tool is a write that the person confirms.
 
 `aws` covers Cost Explorer, the Athena tools and the S3 object tools. The bucket that holds arbetern's own state is out of reach of every tool, whatever the policy says.

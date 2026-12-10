@@ -194,6 +194,7 @@ reconciles).
 | `inputs`      | optional          | Values a run takes, `{name, description, default}` each. See [WORKFLOWS.md](WORKFLOWS.md#inputs). |
 | `items`       | optional          | Where a run finds its own input. See [WORKFLOWS.md](WORKFLOWS.md#items). |
 | `model`       | optional          | Model for this workflow's runs: a label (`opus`, `sonnet`, `haiku`, `fable`) or a Claude model ID; an older ID runs on its family's current model. Empty uses the general tier (`MODEL_GENERAL`). |
+| `size`        | optional          | Pod size of the workflow's runs: `code` (a shell and a workspace) or `light`, the default. See [WORKFLOWS.md](WORKFLOWS.md). |
 | `run_as`      | optional          | Service principal the workflow runs as. Empty means the label. It must be declared under `services` in the access policy. It is also the label when `label` is not set. |
 | `skills`      | optional          | Ids of skills pinned into every run's session.                                                     |
 | `trigger`     | optional          | `{ "type": "schedule" }` (default), `manual`, `on_success`/`on_failure` (with `"ref":"<label>/<id>"`). |

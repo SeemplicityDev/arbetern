@@ -2,7 +2,9 @@ package sessions
 
 import (
 	"cmp"
+	"encoding/json"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/justmike1/arbetern/access"
@@ -17,6 +19,8 @@ const (
 	PathMCP     = "/mcp"
 	PathModel   = "/anthropic"
 	PathGit     = "/git"
+	// PathBrowserLogin hands a session's browser its sign-in; the browser's own traffic reaches the gateway as CONNECT requests.
+	PathBrowserLogin = "/v1/session/browser/login"
 )
 
 // Controls a poll can answer with.
@@ -53,6 +57,22 @@ type CheckInResponse struct {
 	// GitName and GitEmail are who commits made in the session are attributed to, unless the pod was given its own.
 	GitName  string `json:"git_name,omitempty"`
 	GitEmail string `json:"git_email,omitempty"`
+	// Browser is set when the session may drive a browser through the gateway.
+	Browser *Browser `json:"browser,omitempty"`
+}
+
+// Browser tells the supervisor how to set up the session's browser; the gateway is its proxy and the session token its password.
+type Browser struct {
+	// Login says that PathBrowserLogin hands out a sign-in.
+	Login bool `json:"login"`
+	// Note is added to the session's instructions.
+	Note string `json:"note"`
+}
+
+// BrowserLogin is a sign-in in Playwright's storage-state form and the time it stops working.
+type BrowserLogin struct {
+	State     json.RawMessage `json:"state"`
+	ExpiresAt time.Time       `json:"expires_at"`
 }
 
 // PollRequest asks for the next prompt; Ack names the prompt the supervisor finished.

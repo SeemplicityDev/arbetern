@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/browser"
 	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/instructions"
@@ -411,6 +412,9 @@ func (rt *runtime) handlePolicyCatalog(w http.ResponseWriter, r *http.Request) {
 	tools := []catalogTool{}
 	for _, t := range rt.catalog.box.Catalog() {
 		tools = append(tools, catalogTool{Name: t.Name, Integration: t.Policy.Integration, Write: t.Policy.Write, Confirm: t.Policy.Confirm})
+	}
+	if rt.browser {
+		tools = append(tools, catalogTool{Name: browser.Integration, Integration: browser.Integration, Write: true})
 	}
 	out := map[string]any{"tools": tools, "labels": commands.CapabilityLabels()}
 	ctx, cancel := context.WithTimeout(r.Context(), groupListWait)

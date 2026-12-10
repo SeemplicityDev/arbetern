@@ -38,6 +38,7 @@ type unattended struct {
 	Ref     map[string]string
 	Skills  []string
 	Model   string
+	Size    harness.Size
 	Steps   []workflows.Step
 }
 
@@ -100,7 +101,7 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	h, _ := rt.compiler.Static(harness.Request{
 		Dest: job.Source, Grant: grant, Text: job.Steps[0].Prompt, Now: time.Now(),
 		Instructions: rt.catalog.Instructions(job.Source), Tools: rt.catalog.Tools(), Skills: rt.catalog.Skills(),
-		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model},
+		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model, Size: job.Size},
 	})
 	sh := entry.SessionHarness(h)
 	if slices.ContainsFunc(job.Steps, func(st workflows.Step) bool { return len(st.ResultSchema) > 0 }) {
@@ -369,7 +370,7 @@ func (e workflowRuns) Run(ctx context.Context, w *workflows.Workflow, steps []wo
 	}
 	answers, err := e.rt.runUnattended(ctx, unattended{
 		Kind: sessions.KindWorkflow, Key: "workflow:" + w.Label + "/" + w.ID, Source: origin.Workflow, Service: w.ServiceName(), Title: name,
-		Model: w.Model, Skills: w.Skills, Steps: steps,
+		Model: w.Model, Size: harness.Size(w.Size), Skills: w.Skills, Steps: steps,
 		Ref: map[string]string{"workflow": w.ID, "workflow_name": name, "label": w.Label},
 	})
 	out := make([]workflows.Outcome, len(answers))

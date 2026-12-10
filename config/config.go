@@ -108,6 +108,9 @@ type Credentials struct {
 	FigmaAPIToken string   // Figma personal or plan access token, sent as X-Figma-Token.
 	FigmaTeamIDs  []string // Optional. Team ids or links the folder tools list when a request names no team.
 
+	// BrowserLoginPassword is the password the gateway signs code sessions' browsers in with; see Runtime.BrowserLoginUsername.
+	BrowserLoginPassword string
+
 	// Google Drive / Sheets — a service-account key with the JWT-bearer grant
 	// (arbetern is headless, so there is no interactive OAuth flow and no
 	// domain-wide delegation; the account acts as itself).
@@ -423,6 +426,8 @@ func Load() (*Config, error) {
 
 			FigmaAPIToken: os.Getenv("FIGMA_API_TOKEN"),
 			FigmaTeamIDs:  splitList(os.Getenv("FIGMA_TEAM_IDS")),
+
+			BrowserLoginPassword: os.Getenv("BROWSER_LOGIN_PASSWORD"),
 
 			GoogleCredentialsJSON: os.Getenv("GOOGLE_CREDENTIALS_JSON"),
 			GoogleDriveFolderIDs:  os.Getenv("GOOGLE_DRIVE_FOLDER_IDS"),

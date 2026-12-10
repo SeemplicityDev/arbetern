@@ -75,11 +75,13 @@ Every request carries the token of one session. The gateway reads that session f
 | `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | The model, in the Anthropic Messages API on both providers (`MODEL_PROVIDER`). arbetern adds the provider's credential (`ANTHROPIC_API_KEY`, or a Databricks token) and, on Databricks, the served model name; the pod never holds either credential. |
 | `/mcp` | The integration tools, over MCP. |
 | `/git/<owner>/<repo>/...` | Git over smart HTTP to GitHub. arbetern adds its own GitHub credential. |
+| `CONNECT <host>:<port>`, `/v1/session/browser/login` | The browser of a code session: a TLS tunnel to a listed host, with the session token as the proxy password, and its sign-in. See [BROWSER.md](BROWSER.md). |
 
 What a pod can do through it:
 
 - Call the model its harness names.
 - List and call the tools its harness lists, as far as the session's ceiling covers them. Each call is checked against the access policy for the person the request runs for, and for the session's opener. See [ACCESS.md](ACCESS.md).
+- In a code session, drive a browser to the hosts the deployment lists, when the policy gives that person `browser` ([BROWSER.md](BROWSER.md)).
 - Clone and fetch the repositories that person may read, and push to the repositories that person may write: a new branch of any name, or an update to a branch its conversation created. The conversation is the thread or direct-message conversation, the console conversation or the workflow, across all of its sessions; a session without one is its own. A branch a push creates becomes the conversation's once GitHub shows it at the pushed commit, before the push is answered.
 
 What the gateway refuses:
@@ -87,7 +89,8 @@ What the gateway refuses:
 - **Anything outside a request in progress.** Tool calls and pushes are refused between requests, so a pod cannot act on its own.
 - **Another model.** A model request must name its model exactly once and it must be the harness's model.
 - **Model features that reach beyond the conversation.** Server-side tools, remote MCP servers, fallbacks to another model, a faster price tier, stored files, and any request field the gateway does not know. The refusal names what was refused.
-- **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests and 16 tool calls. More gets a 429.
+- **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests, 16 tool calls and 24 browser tunnels. More gets a 429.
+- **A browser tunnel outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a read-only task, or a person without `browser` write access. A tunnel ends with its request.
 - **A partial confirmation.** A write that needs confirmation is shown to the person whole, with every argument, or it is not asked and does not run. A call that carries arguments its tool does not declare is not asked either.
 - **Writes during a read-only task.** A workflow task marked `read_only` has every tool that writes refused while it runs, and the audit log records the refusal. See [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results).
 - **Pushes that are not plain branch updates.** Deleting a ref, pushing a tag, a signed push, or more refs than one push may carry.
@@ -115,7 +118,7 @@ It contains:
 - `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode and reports events.
 - `opencode`, at the version and checksum pinned in the Dockerfile (`OPENCODE_VERSION` and the two integrity arguments). To move to another version, change all of them together.
 - `git`, `ripgrep` and CA certificates on Debian slim.
-- The tools [runner/tools.yaml](../runner/tools.yaml) lists, `prek` among them.
+- The tools [runner/tools.yaml](../runner/tools.yaml) lists, among them `prek` and the browser: Chromium's headless shell with Playwright ([BROWSER.md](BROWSER.md#the-session-image)).
 
 ### Tools
 

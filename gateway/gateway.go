@@ -55,6 +55,10 @@ type Options struct {
 	MaxSessionTokens int64
 	ConfirmWait      time.Duration
 	Instructions     string
+	// Browser lets code sessions drive a browser through the gateway; nil, or no hosts, turns it off.
+	Browser *Browser
+
+	tunnelCheck time.Duration
 }
 
 type gateway struct {
@@ -66,6 +70,7 @@ type gateway struct {
 	gitRefs *http.Client
 	limits  *limiter
 	bodies  *reservoir
+	tunnels *tunnels
 }
 
 type caller struct {
@@ -90,7 +95,13 @@ func New(o Options) http.Handler {
 	if o.ConfirmWait <= 0 {
 		o.ConfirmWait = defaultConfirmWait
 	}
-	g := &gateway{o: o, c: o.Controller, limits: newLimiter(), bodies: newReservoir(maxBufferedBodies)}
+	if o.Browser != nil && o.Browser.Hosts.Empty() {
+		o.Browser = nil
+	}
+	if o.tunnelCheck <= 0 {
+		o.tunnelCheck = defaultTunnelCheck
+	}
+	g := &gateway{o: o, c: o.Controller, limits: newLimiter(), bodies: newReservoir(maxBufferedBodies), tunnels: &tunnels{open: map[string]*turnTunnels{}}}
 	if o.Provider != nil {
 		g.models = g.newModelProxy(o.Provider)
 	}
@@ -116,7 +127,18 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET "+sessions.PathGit+"/{owner}/{repo}/info/refs", g.handleGit)
 	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-upload-pack", g.handleGit)
 	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-receive-pack", g.handleGit)
-	return g.authenticate(mux)
+	mux.HandleFunc("POST "+sessions.PathBrowserLogin, g.handleBrowserLogin)
+	api := g.authenticate(mux)
+	if o.Browser == nil {
+		return api
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodConnect {
+			g.handleConnect(w, req)
+			return
+		}
+		api.ServeHTTP(w, req)
+	})
 }
 
 func upstream(raw, fallback string) *url.URL {

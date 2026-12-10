@@ -72,6 +72,7 @@ func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
 		out.MaxSteps = s.MaxSteps
 	}
 	out.PollSeconds = int(cfg.PollWait / time.Second)
+	out.Browser = g.browserFor(s)
 	if repos := g.c.Hooks(s.Kind).Repos; repos != nil {
 		out.Repos = repos(req.Context(), s)
 	}

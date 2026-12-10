@@ -88,6 +88,12 @@ const (
 	TriggerManual = "manual"
 )
 
+// Pod sizes a workflow's runs can take.
+const (
+	SizeLight = "light"
+	SizeCode  = "code"
+)
+
 // MaxRunHistory bounds the per-workflow on-disk run log. Default is 20;
 // override via the WORKFLOW_RUN_HISTORY environment variable (positive
 // integer). The bound is applied on every persist, so shrinking it takes
@@ -215,6 +221,8 @@ type Workflow struct {
 	// Model overrides the general model for this workflow's ticks: a
 	// model name (opus, sonnet, haiku, fable) or a model ID.
 	Model string `json:"model,omitempty"`
+	// Size is the pod size of the workflow's runs: "code" gives each run a shell and a workspace; empty is "light".
+	Size string `json:"size,omitempty"`
 	// RunAs names the service principal the workflow runs as; empty means the label.
 	RunAs string `json:"run_as,omitempty"`
 	// Skills are the ids of the skills pinned into every tick's session.
@@ -945,6 +953,7 @@ type UpsertSpec struct {
 	Prompt      string
 	Tasks       []Task
 	Model       string
+	Size        string
 	Trigger     Trigger
 	RunAs       string
 	Skills      []string
@@ -978,6 +987,9 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 	}
 	if err := validateRun(spec.Inputs, spec.Items, spec.Tasks); err != nil {
 		return nil, false, err
+	}
+	if spec.Size != "" && spec.Size != SizeLight && spec.Size != SizeCode {
+		return nil, false, fmt.Errorf("invalid size %q: use %q or %q", spec.Size, SizeLight, SizeCode)
 	}
 	cronExpr := strings.TrimSpace(spec.Cron)
 	if cronExpr == "" {
@@ -1017,6 +1029,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 			Prompt:      spec.Prompt,
 			Tasks:       spec.Tasks,
 			Model:       spec.Model,
+			Size:        spec.Size,
 			Trigger:     trig,
 			RunAs:       spec.RunAs,
 			Skills:      spec.Skills,
@@ -1056,6 +1069,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 		w.Prompt = spec.Prompt
 		w.Tasks = append([]Task(nil), spec.Tasks...)
 		w.Model = spec.Model
+		w.Size = spec.Size
 		w.Trigger = trig
 		w.RunAs = spec.RunAs
 		w.Skills = spec.Skills
@@ -1103,14 +1117,14 @@ func (r *Registry) ListBySource(src string) []*Workflow {
 // no-op reconciles do not bounce the runner or rewrite the descriptor.
 func upsertFingerprint(spec UpsertSpec, cron, shortName string, trig Trigger) string {
 	type fp struct {
-		Name, ShortName, Description, Cron, Prompt, Model, Source, SourceRef string
-		TriggerType, TriggerRef                                              string
-		Tasks                                                                []Task
-		Enabled                                                              bool
-		RunAs                                                                string
-		Skills                                                               []string
-		Inputs                                                               []Input
-		Items                                                                *Items
+		Name, ShortName, Description, Cron, Prompt, Model, Size, Source, SourceRef string
+		TriggerType, TriggerRef                                                    string
+		Tasks                                                                      []Task
+		Enabled                                                                    bool
+		RunAs                                                                      string
+		Skills                                                                     []string
+		Inputs                                                                     []Input
+		Items                                                                      *Items
 	}
 	body, _ := json.Marshal(fp{
 		Name:        spec.Name,
@@ -1119,6 +1133,7 @@ func upsertFingerprint(spec UpsertSpec, cron, shortName string, trig Trigger) st
 		Cron:        cron,
 		Prompt:      spec.Prompt,
 		Model:       spec.Model,
+		Size:        spec.Size,
 		Source:      spec.Source,
 		SourceRef:   spec.SourceRef,
 		TriggerType: trig.Type,
@@ -1144,6 +1159,7 @@ func specFromWorkflow(w *Workflow) UpsertSpec {
 		Prompt:      w.Prompt,
 		Tasks:       w.Tasks,
 		Model:       w.Model,
+		Size:        w.Size,
 		Trigger:     w.Trigger,
 		RunAs:       w.RunAs,
 		Skills:      w.Skills,

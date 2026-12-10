@@ -68,6 +68,7 @@ type fileSpec struct {
 	PromptPath string            `json:"prompt_path"`
 	Tasks      []taskSpec        `json:"tasks"`
 	Model      string            `json:"model"`
+	Size       string            `json:"size"`
 	Trigger    workflows.Trigger `json:"trigger"`
 	RunAs      string            `json:"run_as"`
 	Skills     []string          `json:"skills"`
@@ -137,6 +138,7 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 			Prompt:      spec.Prompt,
 			Tasks:       tasks,
 			Model:       spec.Model,
+			Size:        spec.Size,
 			Trigger:     spec.Trigger,
 			RunAs:       spec.RunAs,
 			Skills:      spec.Skills,

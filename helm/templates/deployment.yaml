@@ -482,6 +482,23 @@ spec:
             - name: SENSITIVE_INTEGRATIONS
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- with .Values.sessions.browser.hosts }}
+            - name: BROWSER_HOSTS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- range $name, $key := dict "BROWSER_LOGIN_ORIGIN" "origin" "BROWSER_LOGIN_COGNITO_POOL" "cognitoPool" "BROWSER_LOGIN_COGNITO_CLIENT" "cognitoClient" "BROWSER_LOGIN_USERNAME" "username" }}
+            {{- with get ($.Values.sessions.browser.login | default dict) $key }}
+            - name: {{ $name }}
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if index .Values.secretValues "browser-login-password" }}
+            - name: BROWSER_LOGIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: browser-login-password
+            {{- end }}
             - name: SESSIONS_RUNNER
               value: kubernetes
             - name: SESSIONS_NAMESPACE

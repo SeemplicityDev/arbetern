@@ -55,6 +55,8 @@ type runtime struct {
 
 	sessionLists *dayCache[[]sessions.Summary]
 	auditDays    *dayCache[[]access.Entry]
+	// browser reports whether code sessions have a browser, which the access policy then governs.
+	browser bool
 }
 
 type runtimeDeps struct {
@@ -148,9 +150,16 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		return nil, fmt.Errorf("model provider: %w", err)
 	}
 	log.Printf("Sessions call their models through %s (%s)", provider.Name(), provider.URL().Host)
+	web, err := sessionBrowser(d.cfg, d.sensitive)
+	if err != nil {
+		return nil, fmt.Errorf("browser: %w", err)
+	}
+	if rt.browser = web != nil; rt.browser {
+		log.Printf("Code sessions drive a browser through the gateway to %d hosts (signed in: %t)", len(web.Hosts.Names()), web.Login != nil)
+	}
 	opts := gateway.Options{
 		Controller: rt.ctrl, Toolbox: sessionTools{box: box, ctrl: rt.ctrl, sensitive: d.sensitive}, Access: rt.access, Audit: rt.audit, Usage: d.usage, Turns: d.turns, Calls: d.calls,
-		Provider: provider, MaxSessionTokens: cfg.SessionsMaxTokens, Instructions: gatewayInstructions,
+		Provider: provider, MaxSessionTokens: cfg.SessionsMaxTokens, Instructions: gatewayInstructions, Browser: web,
 	}
 	if d.github != nil {
 		opts.GitToken, opts.GitAuthor = d.github.Token, d.github.CommitAuthor

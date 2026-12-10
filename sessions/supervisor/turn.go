@@ -107,6 +107,9 @@ func (s *supervisor) begin(p sessions.WirePrompt) {
 	t := newTurn(p.Key)
 	s.turn = t
 	s.emit(sessions.Event{Type: sessions.EventTurnStarted, Turn: t.key})
+	if s.browser != nil && s.browser.login {
+		s.signIn(context.Background(), t.key)
+	}
 	var err error
 	for i := range 3 {
 		if i > 0 {

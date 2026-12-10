@@ -7,7 +7,8 @@
 # being built. runner/tools.local.yaml (git-ignored) adds packages and tools for one deployment, in
 # the same shape.
 
-packages: []
+packages:
+  - nodejs
 
 build_packages:
   - curl
@@ -61,3 +62,37 @@ tools:
       rm -rf /opt/prek/cache /opt/prek/scratch /tmp/prek-build-cache
       find /opt/prek -maxdepth 1 -type f -delete
       chmod -R a+rX /opt/prek
+
+  # The browser of the sessions that get one (docs/BROWSER.md): Chromium's headless shell, driven by the Playwright MCP
+  # server that `playwright-mcp` starts. The library comes from the npm registry, checked against its integrity, and
+  # `playwright install` adds the browser build and the system libraries this Playwright version expects. The browser
+  # lives outside HOME, which a session mounts empty, so both commands name its folder themselves.
+  - name: playwright
+    version: 1.65.2
+    env:
+      PLAYWRIGHT_INTEGRITY: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==
+      PLAYWRIGHT_CORE_INTEGRITY: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==
+    run: |
+      fetch() {
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://registry.npmjs.org/$1/-/$1-${VERSION}.tgz" -o "$1.tgz"
+          digest="$(printf '%s' "${2#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')"
+          printf '%s  %s.tgz\n' "$digest" "$1" | sha512sum --check --strict -
+          mkdir -p "/opt/playwright/node_modules/$1"
+          tar -xzf "$1.tgz" --strip-components=1 -C "/opt/playwright/node_modules/$1"
+      }
+      fetch playwright "$PLAYWRIGHT_INTEGRITY"
+      fetch playwright-core "$PLAYWRIGHT_CORE_INTEGRITY"
+      PLAYWRIGHT_BROWSERS_PATH=/opt/playwright/browsers \
+          node /opt/playwright/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      cat > /usr/local/bin/playwright <<'EOF'
+      #!/bin/sh
+      export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright/browsers
+      exec node /opt/playwright/node_modules/playwright/cli.js "$@"
+      EOF
+      cat > /usr/local/bin/playwright-mcp <<'EOF'
+      #!/bin/sh
+      export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright/browsers
+      exec node /opt/playwright/node_modules/playwright/cli.js mcp "$@"
+      EOF
+      chmod 0555 /usr/local/bin/playwright /usr/local/bin/playwright-mcp
+      chmod -R a+rX /opt/playwright

@@ -180,9 +180,22 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- $env := .Values.env | default dict }}
 {{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "TRUSTED_PROXY_SECRET" "console.proxySecret" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_PROVIDER" "models.provider" "MODEL_FAST" "models.fast" "MODEL_GENERAL" "models.general" "MODEL_CODE" "models.code" "MODEL_HEAVY" "models.heavy" }}
 {{- range $name, $value := $env }}
-{{- if or (hasKey $owned $name) (regexMatch "^(SESSIONS_|PLANNER_|WORKFLOWS_GITOPS_|DASHBOARDS_GITOPS_)" $name) }}
-{{- fail (printf "env.%s is set by the chart from %s; set it there, not under env" $name (get $owned $name | default "its own block (sessions, planner, workflows.gitops or dashboards.gitops)")) }}
+{{- if or (hasKey $owned $name) (regexMatch "^(SESSIONS_|BROWSER_|PLANNER_|WORKFLOWS_GITOPS_|DASHBOARDS_GITOPS_)" $name) }}
+{{- fail (printf "env.%s is set by the chart from %s; set it there, not under env" $name (get $owned $name | default "its own block (sessions, sessions.browser, planner, workflows.gitops or dashboards.gitops)")) }}
 {{- end }}
+{{- end }}
+{{- $browser := .Values.sessions.browser | default dict }}
+{{- $login := $browser.login | default dict }}
+{{- $signIn := 0 }}
+{{- range $key := list "origin" "cognitoPool" "cognitoClient" "username" }}
+{{- if get $login $key }}{{ $signIn = add1 $signIn }}{{ end }}
+{{- end }}
+{{- if index .Values.secretValues "browser-login-password" }}{{ $signIn = add1 $signIn }}{{ end }}
+{{- if and (gt $signIn 0) (lt $signIn 5) }}
+{{- fail "sessions.browser.login: origin, cognitoPool, cognitoClient and username go together with secretValues.browser-login-password; set all of them or none" }}
+{{- end }}
+{{- if and (gt $signIn 0) (not $browser.hosts) }}
+{{- fail "sessions.browser.login needs sessions.browser.hosts, the hosts the browser may reach" }}
 {{- end }}
 {{- range $key, $_ := .Values.secretValues }}
 {{- if hasPrefix "mcp-" $key }}

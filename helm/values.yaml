@@ -155,6 +155,20 @@ sessions:
   maxPerPerson: ""    # 4     sessions one person may have open
   maxSteps: ""        # 200   model steps in one request
   maxTokens: ""       # 60000000  model tokens one session may spend, cached input included
+  # A browser for code sessions (docs/BROWSER.md): headless Chromium in the session pod, which reaches only these
+  # hosts, through the gateway, while a request runs. Empty turns it off. An entry is a host name, a "*." suffix (its
+  # subdomains only) or either with a port (443 without one); "host=other.example.com:8443" lets the browser open
+  # host:443 and dials other.example.com:8443 for it, such as a private endpoint on another port. Who may use it is
+  # the access-policy integration `browser`, which takes write access.
+  browser:
+    hosts: []
+    # Signs the browser in to one app as a test account, through the app's Cognito user pool. The password is
+    # secretValues.browser-login-password. Set all of these and the password, or none.
+    login:
+      origin: ""         # https://app.example.com, whose local storage receives the sign-in
+      cognitoPool: ""    # user pool id, such as eu-central-1_AbCdEf123
+      cognitoClient: ""  # the app's client id, an app client without a secret
+      username: ""
 
 # The planner: a small self-hosted model (the helm-planner release) that turns
 # a request into a plan before a session starts. Optional; without a URL
@@ -489,6 +503,8 @@ secretValues:
   # Auth is a personal access token of a Dev or Full seat, or a plan access token. See docs/FIGMA.md.
   # figma-api-token: ""
   # figma-team-ids: ""                # Optional. Comma-separated team ids or links, listed when a request names no team
+  # Browser sign-in (optional — with sessions.browser.login). See docs/BROWSER.md.
+  # browser-login-password: ""        # Password of the test account the gateway signs the browser in as
   # Google Drive / Sheets (optional — enables the drive_* and sheets_* tools).
   # Auth is a service-account key (JWT bearer grant — arbetern is headless, so
   # there is no interactive OAuth flow and no domain-wide delegation).
