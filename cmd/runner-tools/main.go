@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,10 +17,11 @@ import (
 )
 
 var (
-	nameRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	packageRe = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
-	varRe     = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
-	reserved  = []string{"TARGETARCH", "NAME", "VERSION", "INPUTS", "HOME", "PATH"}
+	nameRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	packageRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
+	varRe        = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+	reserved     = []string{"TARGETARCH", "NAME", "VERSION", "INPUTS", "HOME", "PATH"}
+	sessionOwned = regexp.MustCompile(`^(ARBETERN_|INPUT_|XDG_|GIT_|OPENCODE_|ANTHROPIC_|HOME$|PATH$|TMPDIR$|SHELL$|USER$)`)
 )
 
 type config struct {
@@ -29,11 +31,12 @@ type config struct {
 }
 
 type tool struct {
-	Name    string                       `yaml:"name"`
-	Version string                       `yaml:"version"`
-	Env     map[string]string            `yaml:"env"`
-	Arch    map[string]map[string]string `yaml:"arch"`
-	Run     string                       `yaml:"run"`
+	Name       string                       `yaml:"name"`
+	Version    string                       `yaml:"version"`
+	Env        map[string]string            `yaml:"env"`
+	Arch       map[string]map[string]string `yaml:"arch"`
+	Run        string                       `yaml:"run"`
+	SessionEnv map[string]string            `yaml:"session_env"`
 }
 
 func main() {
@@ -122,7 +125,26 @@ func (c config) check(arch string) error {
 			}
 		}
 	}
-	return nil
+	_, err := c.sessionEnv()
+	return err
+}
+
+func (c config) sessionEnv() (map[string]string, error) {
+	out, from := map[string]string{}, map[string]string{}
+	for _, t := range c.Tools {
+		for k, v := range t.SessionEnv {
+			switch {
+			case !varRe.MatchString(k) || sessionOwned.MatchString(k):
+				return nil, fmt.Errorf("tool %s: sessions set %q themselves, or it is not a variable name", t.Name, k)
+			case strings.ContainsAny(v, "\x00\r\n"):
+				return nil, fmt.Errorf("tool %s: the value of %s must be one line", t.Name, k)
+			case from[k] != "":
+				return nil, fmt.Errorf("tools %s and %s both set %s for sessions", from[k], t.Name, k)
+			}
+			out[k], from[k] = v, t.Name
+		}
+	}
+	return out, nil
 }
 
 func checkVar(tool, name string) error {
@@ -152,6 +174,17 @@ func (c config) write(out, arch, inputs string) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(out, "build-only"), []byte(lines(buildOnly)), 0o644); err != nil {
+		return err
+	}
+	env, err := c.sessionEnv()
+	if err != nil {
+		return err
+	}
+	var vars []string
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		vars = append(vars, k+"="+env[k])
+	}
+	if err := os.WriteFile(filepath.Join(out, "session.env"), []byte(lines(vars)), 0o644); err != nil {
 		return err
 	}
 	for i, t := range c.Tools {

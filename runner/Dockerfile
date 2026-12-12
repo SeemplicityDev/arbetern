@@ -82,7 +82,9 @@ RUN --mount=type=bind,from=tools,source=/out/tools,target=/run/tools \
     if [ -s /run/tools/build-only ]; then \
         DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove $(cat /run/tools/build-only); \
     fi; \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*; \
+    install -m 0444 /run/tools/session.env /opt/arbetern/session.env; \
+    ln -s /opt/arbetern/bin/arbetern-session /usr/local/bin/arbetern-session
 ENV ARBETERN_OPENCODE_BIN=/opt/arbetern/bin/opencode
 # Light sessions mount no volume here and run on a read-only root, so the directory has to exist in the image.
 WORKDIR /workspace

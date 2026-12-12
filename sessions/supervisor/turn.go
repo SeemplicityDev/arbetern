@@ -36,6 +36,7 @@ type turn struct {
 	interruptAt time.Time
 	activeAt    time.Time
 	endedSeq    int64
+	script      *script
 }
 
 // The engine's own message ids open with a millisecond stamp and sort by it, so this id keeps that shape ahead of the part taken from the key.
@@ -109,6 +110,10 @@ func (s *supervisor) begin(p sessions.WirePrompt) {
 	s.emit(sessions.Event{Type: sessions.EventTurnStarted, Turn: t.key})
 	if s.browser != nil && s.browser.login {
 		s.signIn(context.Background(), t.key)
+	}
+	if p.Script != nil {
+		s.startScript(t, p.Script)
+		return
 	}
 	var err error
 	for i := range 3 {
@@ -224,13 +229,20 @@ func (t *turn) interruptedOutcome() string {
 	return sessions.OutcomeInterrupted
 }
 
-func (s *supervisor) flushText() {
+func (s *supervisor) flushText() bool {
 	t := s.turn
-	if !s.running() || t.pending.Len() == 0 {
-		return
+	if !s.running() {
+		return false
+	}
+	if t.script != nil {
+		t.pending.WriteString(t.script.out.take())
+	}
+	if t.pending.Len() == 0 {
+		return false
 	}
 	s.emit(sessions.Event{Type: sessions.EventText, Turn: t.key, Text: t.pending.String()})
 	t.pending.Reset()
+	return true
 }
 
 func (s *supervisor) closeTurn(outcome string) {
@@ -241,6 +253,9 @@ func (s *supervisor) closeTurn(outcome string) {
 }
 
 func (s *supervisor) finalText(t *turn) string {
+	if t.script != nil {
+		return t.scriptText()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if msgs, err := s.api.recent(ctx, s.session); err == nil {
@@ -289,6 +304,10 @@ func (s *supervisor) interrupt(cause string) {
 	if t.cause == "" {
 		t.cause = cause
 	}
+	if t.script != nil {
+		t.script.stop()
+		return
+	}
 	if time.Since(t.interruptAt) < 5*time.Second {
 		return
 	}
@@ -316,7 +335,7 @@ func (s *supervisor) refuse(t *turn, d eventData) {
 }
 
 func (s *supervisor) watch() {
-	if !s.running() || time.Since(s.turn.activeAt) < s.cfg.tune.quiet {
+	if !s.running() || s.turn.script != nil || time.Since(s.turn.activeAt) < s.cfg.tune.quiet {
 		return
 	}
 	s.turn.activeAt = time.Now()

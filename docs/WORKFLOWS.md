@@ -34,7 +34,7 @@ A workflow is a prompt, or an ordered list of task prompts, with a trigger.
 | `name`, `short_name`, `description` | What the console shows. |
 | `cron` | For scheduled workflows: a 5-field cron expression in UTC (`0 5 * * *`, `*/15 * * * *`, `0 5 * * 0-4`), or `@daily`, `@hourly`, `@every 1h`. |
 | `prompt` | The work, in plain language. Say where the result goes, for example a Slack channel id. |
-| `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run, unless it continues on error. A task can also be read-only and end with a checked result: see [Read-only tasks and checked results](#read-only-tasks-and-checked-results). |
+| `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run, unless it continues on error. A task can also be read-only and end with a checked result: see [Read-only tasks and checked results](#read-only-tasks-and-checked-results). A task can run a script instead of a prompt: see [Run tasks](#run-tasks). |
 | `inputs` | Values a run takes, each `{ "name", "description", "default" }`. See [Inputs](#inputs). |
 | `items` | Where a run finds its own input when it is given none. See [Items](#items). |
 | `trigger` | `{ "type": "schedule" }` (the default), `{ "type": "manual" }`, or `{ "type": "on_success", "ref": "<label>/<id>" }` / `on_failure` to run after another workflow. |
@@ -85,9 +85,53 @@ Behaviour:
 
 A run without a value for `input` reads the source first and takes the first item that is due. With none, nothing runs: a scheduled tick records nothing, and Run now records that there was nothing to do. One item per run; the next tick takes the next. A source that cannot be read shows on the workflow as its last error, with the time and the cause, until a later read succeeds. It does not count as a failed run. A run given a value, for example by Run now, does not read the source.
 
+### Run tasks
+
+A task with `run` instead of `prompt` is a script. The session's pod runs it without the model, and its exit status decides the task: 0 succeeds, anything else fails. Use it for work whose verdict must not depend on a model's judgement, such as a test suite, and whose cost must not grow with how much it checks.
+
+```json
+"size": "code",
+"tasks": [
+  { "name": "checks", "run": "git clone --depth 1 https://github.com/acme/app-checks.git\n/opt/checks/bin/pytest -q app-checks/tests", "timeout": "40m", "continue_on_error": true },
+  { "name": "report", "prompt": "Post the results of the checks to …" }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `run` | The script, at most 64 KiB. It runs with `bash -eo pipefail`, so it stops at the first command that fails, unless its first line is a `#!` line, which names the interpreter: `#!/opt/checks/bin/python`, `#!/usr/bin/env python3`. |
+| `timeout` | How long it may run, as a Go duration from `1m` to `80m`. The default is `30m`. A script that runs past it is stopped, with every process it started, and the task fails. |
+
+- The workflow needs `size: code`: only a code session has a shell and a workspace. A run task cannot take `result_schema`.
+- The script runs in the workspace, as the pod's user, on the pod's read-only image. It can write to the workspace, `$HOME` and `$TMPDIR`.
+- Its output is the task's transcript, shown as it is written, up to 256 KiB. The run history keeps the last 8 KiB as the task's result.
+- The model's conversation does not include the script: a later prompt task sees what the script left in the workspace, so write what it needs to a file there and name the file in its prompt.
+- `read_only` and `continue_on_error` work as for a prompt task. After a task that did not finish, a prompt task is told why in its prompt, and a run task in `ARBETERN_PREVIOUS_FAILURE`.
+- Inputs are environment variables, `INPUT_` and the name in upper case: `INPUT_TICKET` for `ticket`. `{{name}}` is not replaced in a script, so a value never becomes part of its code. Quote the variables, as for any value that comes from outside.
+
+A script reaches what the model would, through the gateway and under the same rules: the run's service principal, the access policy, `read_only`, and the audit log.
+
+| To | Use |
+|---|---|
+| Call a tool | `arbetern-session tool <name> '<arguments as a JSON object>'`, or `-` to read the arguments from standard input. It prints the tool's text and exits 0, 1 when the tool failed or was refused, and 2 when the call could not be made. |
+| Clone a repository | `git clone https://github.com/<owner>/<repo>.git`. Git goes through the gateway, which needs `github` read for the principal. |
+| Drive the browser | Playwright for Python and pytest in `/opt/checks`, with the gateway as the proxy and the session's sign-in: see [BROWSER.md](BROWSER.md#scripts). |
+
+The variables a script gets besides its inputs:
+
+| Variable | Value |
+|---|---|
+| `ARBETERN_GATEWAY_URL`, `ARBETERN_SESSION_TOKEN` | The gateway and the session's token, which `arbetern-session tool` and git use. |
+| `ARBETERN_PREVIOUS_FAILURE` | Why the task before this one did not finish, when it continued on error. Unset otherwise. |
+| `ARBETERN_BROWSER_PROXY`, `ARBETERN_BROWSER_STATE` | When the session has the browser: the proxy, and the Playwright storage state file that holds the sign-in. |
+| `HOME`, `TMPDIR` | Writable directories of the pod. |
+| The session image's `session_env` | Such as `PLAYWRIGHT_BROWSERS_PATH`. See [SESSIONS.md](SESSIONS.md#tools). |
+
+In a descriptor, `run_path` loads the script from a file next to it, as `prompt_path` loads a prompt ([GITOPS.md](GITOPS.md)).
+
 ### Read-only tasks and checked results
 
-Three task fields shape a run that investigates first and writes afterwards:
+These task fields shape a run that investigates first and writes afterwards:
 
 ```json
 "tasks": [
@@ -100,6 +144,7 @@ Three task fields shape a run that investigates first and writes afterwards:
 - `read_only`: while the task runs, every tool that writes is refused, connector tools included. Reads work as usual.
 - `result_schema`: the task ends by calling the session tool `submit_result` with `{"result": {...}}`. The result is checked against this JSON Schema (draft 2020-12, regular expressions in Go's RE2 syntax) when it is submitted, and a refusal lists every violation with the nearest `description` in the schema, so give each rule one that says what it asks for. After 3 refusals the task fails. A task that ends without an accepted result is reminded twice, then fails. The schema must describe an object and cannot refer to other documents; arbetern adds it and these rules to the task's prompt. arbetern records only whether a result was accepted; the next task reads the result from the session's conversation. The call's arguments reach the audit log like any tool call's, withheld once the session has read a sensitive integration.
 - `continue_on_error`: when the task fails, the run goes on, and the next task's prompt starts with `The previous task, <name>, did not finish: <reason>.` The run succeeds if the remaining tasks do.
+- `when`: the name of an input. The task runs only in a run given `true` for it, and is left out of the others, run history included. The first task always runs, so it takes no `when`.
 
 A task that reports on its run can say what the run cost: the session tool `session_usage`, listed in every workflow session, answers with the model calls, tool calls and tokens so far, and their cost at the prices of the Usage page.
 

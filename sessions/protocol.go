@@ -83,8 +83,19 @@ type PollRequest struct {
 
 // WirePrompt is a prompt as the pod sees it.
 type WirePrompt struct {
-	Key  string `json:"key"`
-	Text string `json:"text"`
+	Key    string  `json:"key"`
+	Text   string  `json:"text"`
+	Script *Script `json:"script,omitempty"`
+}
+
+// Script is a turn the pod runs itself, with no model involved; its exit status decides the turn.
+type Script struct {
+	Body string `json:"body"`
+	// Inputs reach the script as INPUT_<NAME> variables.
+	Inputs         map[string]string `json:"inputs,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds"`
+	// Previous says why the turn before this one did not finish, when the work went on anyway.
+	Previous string `json:"previous,omitempty"`
 }
 
 const maxWriterField = 120
@@ -95,7 +106,7 @@ func (s *Session) Wire(p Prompt) WirePrompt {
 	if w := p.Speaker; !w.IsZero() && w.ID != s.Opener.ID {
 		text = writtenBy(w) + "\n\n" + text
 	}
-	return WirePrompt{Key: p.Key, Text: text}
+	return WirePrompt{Key: p.Key, Text: text, Script: p.Script}
 }
 
 func writtenBy(p access.Principal) string {

@@ -115,8 +115,18 @@ func validateItems(items *Items, inputs []Input) error {
 
 func validateTasks(tasks []Task) error {
 	for i, t := range tasks {
-		if strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.Prompt) == "" {
-			return fmt.Errorf("task %d requires non-empty name and prompt", i+1)
+		prompt, run := strings.TrimSpace(t.Prompt) != "", strings.TrimSpace(t.Run) != ""
+		if strings.TrimSpace(t.Name) == "" || prompt == run {
+			return fmt.Errorf("task %d requires a name and either a prompt or a run script", i+1)
+		}
+		if run {
+			if err := validateRunTask(t); err != nil {
+				return err
+			}
+			continue
+		}
+		if t.Timeout != "" {
+			return fmt.Errorf("task %q: timeout bounds a run script, and the task has none", t.Name)
 		}
 		if len(t.ResultSchema) == 0 {
 			continue
@@ -136,7 +146,23 @@ func validateRun(inputs []Input, items *Items, tasks []Task) error {
 	if err := validateItems(items, inputs); err != nil {
 		return err
 	}
-	return validateTasks(tasks)
+	if err := validateTasks(tasks); err != nil {
+		return err
+	}
+	return validateWhen(inputs, tasks)
+}
+
+func validateWhen(inputs []Input, tasks []Task) error {
+	for i, t := range tasks {
+		switch {
+		case t.When == "":
+		case i == 0:
+			return fmt.Errorf("task %q: the first task always runs, so it takes no when", t.Name)
+		case !slices.ContainsFunc(inputs, func(in Input) bool { return in.Name == t.When }):
+			return fmt.Errorf("task %q: when names %q, which is not one of the workflow's inputs", t.Name, t.When)
+		}
+	}
+	return nil
 }
 
 // nextItem is the oldest item of the workflow's source that is due, or "" when there is none.

@@ -1211,7 +1211,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolListJiraComments,
-				Description: "List the most recent comments on a Jira issue, newest first. Use to summarize discussion on a ticket or pull recent context before replying.",
+				Description: "List the most recent comments on a Jira issue, newest first, each with its id and cut at 800 characters; get_jira_comment reads one whole. Use to summarize discussion on a ticket or pull recent context before replying.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
@@ -1219,6 +1219,20 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"limit":{"type":"integer","description":"Max comments to return (default 20, max 100)."}
 					},
 					"required":["issue_key"]
+				}`),
+			},
+		}, llm.Tool{
+			Type: "function",
+			Function: llm.ToolFunction{
+				Name:        ToolGetJiraComment,
+				Description: "Read one comment of a Jira issue whole, by the id list_jira_comments gives. Use it when a comment holds more than its listed part, such as a pasted plan or log.",
+				Parameters: json.RawMessage(`{
+					"type":"object",
+					"properties":{
+						"issue_key":{"type":"string","description":"Jira issue key (e.g. 'ENG-123')."},
+						"comment_id":{"type":"string","description":"The comment's id, as list_jira_comments shows it in brackets."}
+					},
+					"required":["issue_key","comment_id"]
 				}`),
 			},
 		}, llm.Tool{
@@ -4647,6 +4661,24 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 		log.Printf("[user=%s channel=%s] listed %d comments on %s", userID, channelID, len(comments), args.IssueKey)
 		return sb.String()
+
+	case ToolGetJiraComment:
+		if errMsg := requireReady("Jira", h.jiraClient); errMsg != "" {
+			return errMsg
+		}
+		args, errMsg := parseToolArgs[struct {
+			IssueKey  string `json:"issue_key"`
+			CommentID string `json:"comment_id"`
+		}](argsJSON)
+		if errMsg != "" {
+			return errMsg
+		}
+		c, err := h.jiraClient.GetComment(args.IssueKey, args.CommentID)
+		if err != nil {
+			return fmt.Sprintf("Error reading comment %s on %s: %v", args.CommentID, args.IssueKey, err)
+		}
+		log.Printf("[user=%s channel=%s] read comment %s on %s", userID, channelID, c.ID, args.IssueKey)
+		return fmt.Sprintf("Comment %s on %s by %s (%s):\n%s", c.ID, args.IssueKey, c.Author.DisplayName, c.Created, c.Body)
 
 	case ToolLinkJiraIssues:
 		if errMsg := requireReady("Jira", h.jiraClient); errMsg != "" {

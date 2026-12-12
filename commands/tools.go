@@ -88,6 +88,7 @@ const (
 	ToolAssignJiraTeam         = "assign_jira_team"
 	ToolAddJiraComment         = "add_jira_comment"
 	ToolListJiraComments       = "list_jira_comments"
+	ToolGetJiraComment         = "get_jira_comment"
 	ToolLinkJiraIssues         = "link_jira_issues"
 	ToolResolveJiraUser        = "resolve_jira_user"
 	ToolResolveJiraTeam        = "resolve_jira_team"
@@ -290,6 +291,7 @@ var toolIntegration = map[string]string{
 	ToolAssignJiraTeam:         integrationAtlassian,
 	ToolAddJiraComment:         integrationAtlassian,
 	ToolListJiraComments:       integrationAtlassian,
+	ToolGetJiraComment:         integrationAtlassian,
 	ToolLinkJiraIssues:         integrationAtlassian,
 	ToolResolveJiraUser:        integrationAtlassian,
 	ToolResolveJiraTeam:        integrationAtlassian,

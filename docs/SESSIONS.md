@@ -115,10 +115,10 @@ docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 \
 
 It contains:
 
-- `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode and reports events.
+- `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode, runs the scripts of workflow [run tasks](WORKFLOWS.md#run-tasks) and reports events. `arbetern-session tool <name> '<JSON>'` calls one of the session's tools from a script.
 - `opencode`, at the version and checksum pinned in the Dockerfile (`OPENCODE_VERSION` and the two integrity arguments). To move to another version, change all of them together.
 - `git`, `ripgrep` and CA certificates on Debian slim.
-- The tools [runner/tools.yaml](../runner/tools.yaml) lists, among them `prek` and the browser: Chromium's headless shell with Playwright ([BROWSER.md](BROWSER.md#the-session-image)).
+- The tools [runner/tools.yaml](../runner/tools.yaml) lists, among them `prek`, the browser: Chromium's headless shell with Playwright ([BROWSER.md](BROWSER.md#the-session-image)), and pytest with Playwright for Python in `/opt/checks` for the scripts of run tasks ([BROWSER.md](BROWSER.md#scripts)).
 
 ### Tools
 
@@ -128,9 +128,11 @@ It contains:
 |---|---|
 | `packages` | Debian packages the image keeps, such as a language toolchain your repositories need |
 | `build_packages` | Debian packages present only while the tools install, such as `curl`; removed afterwards unless `packages` names them too |
-| `tools` | Run in order. Each has a `name` (lowercase letters, digits and hyphens), an optional `version`, optional `env` and `arch` values, and `run`: shell commands run with `sh`, as root, in a fresh temporary directory, stopping the build at the first one that fails |
+| `tools` | Run in order. Each has a `name` (lowercase letters, digits and hyphens), an optional `version`, optional `env` and `arch` values, and `run`: shell commands run with `sh`, as root, in a fresh temporary directory, stopping the build at the first one that fails. `session_env` sets variables for every command of a session: the model's shell, its MCP servers and the scripts of run tasks |
 
 A tool's commands get `TARGETARCH`, `NAME`, `VERSION`, `INPUTS`, the tool's `env`, and its `arch` values for the architecture being built (`arm64` or `amd64`), such as a download target and the checksum to verify it against. A tool that has `arch` values must have them for every architecture you build. `INPUTS` is the tool's folder of the optional `runner-inputs` build context, `/run/runner-inputs/<name>`, for files that must not live in this repository.
+
+A `session_env` value is one line. Two tools may not set the same variable, and none may set what a session sets itself: `HOME`, `PATH`, `TMPDIR`, `SHELL`, `USER`, or a name that starts with `ARBETERN_`, `INPUT_`, `XDG_`, `GIT_`, `OPENCODE_` or `ANTHROPIC_`.
 
 `runner/tools.local.yaml`, which git ignores, adds packages and tools for one deployment in the same shape; the build reads it when it exists. A tool may not take a name that `runner/tools.yaml` already uses.
 

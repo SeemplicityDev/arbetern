@@ -190,7 +190,7 @@ reconciles).
 | `cron`        | optional          | Standard 5-field UTC cron expression (e.g. `0 9 * * *`) or `@daily` / `@hourly` / `@every 1h`. Empty means `@every 5m`. |
 | `prompt`      | yes\*             | Natural-language prompt; `\*` either `prompt`, `prompt_path`, or `tasks` is required.              |
 | `prompt_path` | optional          | Load the prompt from a companion file. See [Prompt files](#prompt-files) below. Wins over `prompt` if both are set. |
-| `tasks`       | yes\*             | Ordered list of `{name, prompt}` for multi-step (subflows) workflows. A task may set `prompt_path` instead of `prompt`, resolved like the workflow's own, and `read_only`, `result_schema` and `continue_on_error`: see [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results). |
+| `tasks`       | yes\*             | Ordered list of `{name, prompt}` for multi-step (subflows) workflows. A task may set `prompt_path` instead of `prompt`, resolved like the workflow's own, and `read_only`, `result_schema`, `continue_on_error` and `when`: see [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results). A task may run a script instead, from `run` or from a companion file in `run_path`, with an optional `timeout`: see [Run tasks](WORKFLOWS.md#run-tasks). |
 | `inputs`      | optional          | Values a run takes, `{name, description, default}` each. See [WORKFLOWS.md](WORKFLOWS.md#inputs). |
 | `items`       | optional          | Where a run finds its own input. See [WORKFLOWS.md](WORKFLOWS.md#items). |
 | `model`       | optional          | Model for this workflow's runs: a label (`opus`, `sonnet`, `haiku`, `fable`) or a Claude model ID; an older ID runs on its family's current model. Empty uses the general tier (`MODEL_GENERAL`). |
@@ -244,6 +244,10 @@ warning is logged. Resolution failures (missing file, 404, escapes repo
 root) skip the workflow on that reconcile, which keeps it as it was, and are
 logged as `[gitopssync] parse <path>: ...`; they do not show in the sync
 status.
+
+A task's `run_path` resolves the same way and becomes the task's `run`,
+over any `run` beside it, so a script can live next to the descriptor as
+an ordinary `.sh` or `.py` file.
 
 This indirection is **gitops-only**. Workflows created or edited via the
 UI / HTTP API continue to use the inline `prompt` field exactly as

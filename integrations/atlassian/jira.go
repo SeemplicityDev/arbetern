@@ -2716,6 +2716,41 @@ func (c *Client) ListComments(issueKey string, limit int) ([]Comment, error) {
 	return out, nil
 }
 
+var commentIDRe = regexp.MustCompile(`^[0-9]{1,20}$`)
+
+// GetComment returns one comment of an issue with its whole body.
+func (c *Client) GetComment(issueKey, id string) (Comment, error) {
+	if strings.TrimSpace(issueKey) == "" || !commentIDRe.MatchString(id) {
+		return Comment{}, fmt.Errorf("an issue key and a numeric comment id are required")
+	}
+	reqURL := fmt.Sprintf("%s/rest/api/3/issue/%s/comment/%s", c.baseURL, url.PathEscape(issueKey), id)
+	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	if err != nil {
+		return Comment{}, fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	if err := c.authRequest(req); err != nil {
+		return Comment{}, fmt.Errorf("auth request: %w", err)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return Comment{}, fmt.Errorf("send request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
+	if err != nil {
+		return Comment{}, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return Comment{}, fmt.Errorf("jira API error (HTTP %d): %s", resp.StatusCode, string(respBody))
+	}
+	var env commentEnvelope
+	if err := json.Unmarshal(respBody, &env); err != nil {
+		return Comment{}, fmt.Errorf("unmarshal response: %w", err)
+	}
+	return env.toComment(), nil
+}
+
 // LinkIssues creates a directional link between two issues. linkType is the
 // relationship name as it appears in Jira (e.g. "Relates", "Blocks",
 // "Causes", "Duplicates"). The inward issue is the "source" and the outward

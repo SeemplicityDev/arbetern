@@ -146,6 +146,8 @@ type Prompt struct {
 	ReadOnly bool `json:"read_only,omitempty"`
 	// Result is the JSON Schema of the result this turn submits; see SubmitResultTool.
 	Result json.RawMessage `json:"result,omitempty"`
+	// Script, when set, is what the pod runs for this turn instead of giving Text to the model.
+	Script *Script `json:"script,omitempty"`
 	// Tally is kept only while the prompt is the turn in progress.
 	Tally *Tally `json:"tally,omitempty"`
 }

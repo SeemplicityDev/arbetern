@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -116,7 +117,15 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	prompt := func(k, text string, st workflows.Step) sessions.Prompt {
 		return sessions.Prompt{Key: k, Text: text, Original: text, Speaker: principal, ReadOnly: st.ReadOnly, Result: st.ResultSchema}
 	}
-	first := prompt(key(0), stepText(job.Steps[0], ""), job.Steps[0])
+	stepPrompt := func(i int, st workflows.Step, carried string) sessions.Prompt {
+		if st.Script == "" {
+			return prompt(key(i), stepText(st, carried), st)
+		}
+		p := prompt(key(i), "Runs the script of task "+cmp.Or(st.Name, key(i))+".", st)
+		p.Script = &sessions.Script{Body: st.Script, Inputs: st.Inputs, TimeoutSeconds: int(st.Timeout / time.Second), Previous: carried}
+		return p
+	}
+	first := stepPrompt(0, job.Steps[0], "")
 	s, created, err := rt.ctrl.Open(ctx, sessions.Spec{
 		Kind: job.Kind, Key: job.Key, Source: job.Source, Opener: principal, Ceiling: grant, Title: job.Title, Ref: job.Ref,
 		Harness: &sh, First: &first, IdleTimeout: unattendedIdle, MaxLifetime: unattendedLifetime,
@@ -138,7 +147,7 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	for i, st := range job.Steps {
 		started := time.Now()
 		if i > 0 {
-			if _, err := rt.ctrl.Deliver(ctx, s.ID, prompt(key(i), stepText(st, carried), st)); err != nil {
+			if _, err := rt.ctrl.Deliver(ctx, s.ID, stepPrompt(i, st, carried)); err != nil {
 				return answers, rt.runError(ctx, s.ID, err)
 			}
 		}

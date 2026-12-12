@@ -223,7 +223,7 @@ Once configured, sessions are offered these tools, each only to a person the pol
 | **assign_jira_active_sprint** | Move an issue into the project's active sprint |
 | **assign_jira_next_sprint** | Move an issue into the project's next sprint: the first future sprint on the board running the active sprint, or the first future sprint when none is active |
 | **assign_jira_team** | Set the Team field of an issue |
-| **add_jira_comment**, **list_jira_comments** | Comment on an issue and read its comments |
+| **add_jira_comment**, **list_jira_comments**, **get_jira_comment** | Comment on an issue and read its comments: `list_jira_comments` lists the newest with their ids, each cut at 800 characters, and `get_jira_comment` reads one whole |
 | **link_jira_issues** | Link two issues |
 | **resolve_jira_user**, **resolve_jira_team** | Find a Jira account id or a team id by name |
 | **get_jira_label_author** | Read from the issue history who added or removed a label |

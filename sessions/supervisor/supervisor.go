@@ -27,7 +27,9 @@ type Config struct {
 	Port      int
 	GitName   string
 	GitEmail  string
-	Logf      func(string, ...any)
+	// SessionEnvFile holds the NAME=value lines the session image sets for every command of a session.
+	SessionEnvFile string
+	Logf           func(string, ...any)
 
 	launch launchFunc
 	tune   tuning
@@ -103,21 +105,23 @@ func (c Config) withDefaults() (Config, error) {
 }
 
 type supervisor struct {
-	cfg      Config
-	gw       *gateway
-	up       *uploader
-	poll     *poller
-	api      *engineAPI
-	proc     process
-	events   chan engineEvent
-	fatal    chan error
-	stopPoll context.CancelFunc
-	stopFeed context.CancelFunc
-	session  string
-	maxSteps int
-	turn     *turn
-	lastDone string
-	browser  *browser
+	cfg        Config
+	gw         *gateway
+	up         *uploader
+	poll       *poller
+	api        *engineAPI
+	proc       process
+	events     chan engineEvent
+	fatal      chan error
+	stopPoll   context.CancelFunc
+	stopFeed   context.CancelFunc
+	session    string
+	maxSteps   int
+	turn       *turn
+	lastDone   string
+	browser    *browser
+	env        []string
+	scriptEnds chan scriptEnd
 }
 
 // Run serves one session until the gateway ends it, the engine dies or ctx is cancelled.
@@ -127,10 +131,11 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	s := &supervisor{
-		cfg:    cfg,
-		gw:     newGateway(cfg.Gateway, cfg.Token, cfg.tune.gatewayGrace),
-		events: make(chan engineEvent, 1024),
-		fatal:  make(chan error, 2),
+		cfg:        cfg,
+		gw:         newGateway(cfg.Gateway, cfg.Token, cfg.tune.gatewayGrace),
+		events:     make(chan engineEvent, 1024),
+		fatal:      make(chan error, 2),
+		scriptEnds: make(chan scriptEnd, 1),
 	}
 	in, err := s.checkIn(ctx)
 	if err != nil {
@@ -218,6 +223,13 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 	if err != nil {
 		return fmt.Errorf("prepare the engine's directories: %w", err)
 	}
+	image, envNotes := imageEnv(cfg.SessionEnvFile)
+	notes = append(notes, envNotes...)
+	env = append(image, env...)
+	if s.browser != nil {
+		env = append(env, "ARBETERN_BROWSER_PROXY="+cfg.Gateway, "ARBETERN_BROWSER_STATE="+s.browser.state)
+	}
+	s.env = env
 	gitOnly := append(baseEnv(cfg.Home), gitEnv(cfg, cfg.Token)...)
 	for _, r := range in.Repos {
 		if err := cloneRepo(ctx, cfg, gitOnly, r); err != nil {
@@ -304,6 +316,8 @@ func (s *supervisor) loop(ctx context.Context) error {
 			}
 		case e := <-s.events:
 			s.handle(e)
+		case end := <-s.scriptEnds:
+			s.scriptEnded(end)
 		case <-s.up.moved:
 			s.release()
 		case <-tick.C:
@@ -334,6 +348,8 @@ func (s *supervisor) awaitTurnEnd(limit time.Duration) {
 		select {
 		case e := <-s.events:
 			s.handle(e)
+		case end := <-s.scriptEnds:
+			s.scriptEnded(end)
 		case <-s.proc.Done():
 			return
 		case <-timer.C:
@@ -360,6 +376,9 @@ func (s *supervisor) abandon(err error) error {
 }
 
 func (s *supervisor) halt(grace time.Duration) {
+	if t := s.turn; t != nil && t.script != nil {
+		t.script.stop()
+	}
 	if s.stopPoll != nil {
 		s.stopPoll()
 	}

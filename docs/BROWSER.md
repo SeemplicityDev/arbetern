@@ -87,12 +87,48 @@ secretValues:
 
 The `playwright` tool in [runner/tools.yaml](../runner/tools.yaml) fetches Playwright from the npm registry, checks it against the integrity strings in the file, and runs `playwright install --with-deps --only-shell chromium`. That installs the headless shell and the system libraries this Playwright version expects. It adds about 700 MiB to the image, about 280 MiB more to pull, and the one image serves light and code sessions alike. An image without the tool still runs: a session that would get the browser is told it was left out.
 
-To move to another Playwright version, change `version` and both integrity strings together. Each string is `dist.integrity` of `https://registry.npmjs.org/<package>/<version>`.
+To move to another Playwright version, change `version` and both integrity strings together, and the `version` of the `python-checks` tool with them, so scripts drive the same browser. Each string is `dist.integrity` of `https://registry.npmjs.org/<package>/<version>`. The `python-checks` tool adds about 200 MiB.
 
 ## What the model sees
 
 - The `playwright_` tools, and a Browser section added to its instructions. The section lists the hosts and says whether the browser starts signed in.
 - Page snapshots and screenshots are files in the workspace, under `browser/`, which the tool results link to.
+
+## Scripts
+
+A workflow's [run task](WORKFLOWS.md#run-tasks) drives the same browser from a script, without the model: a check passes or fails on what the page does, the same way on every run. The session image has pytest, pytest-playwright and Playwright for Python in `/opt/checks`, at the `playwright` tool's version, so they use its browser.
+
+The rules are the model's: the listed hosts, `browser` write access in the policy, and no browser in a read-only task. The script gets:
+
+| Variable | Use |
+|---|---|
+| `ARBETERN_BROWSER_PROXY` | The proxy every browser launch needs; without it the browser reaches nothing. Its password is `ARBETERN_SESSION_TOKEN`, and any user name will do. |
+| `ARBETERN_BROWSER_STATE` | The Playwright storage state file with the session's sign-in, when the deployment sets one up. It is renewed in place while the task runs, so a new browser context loads the current sign-in. |
+
+A `conftest.py` that gives every pytest-playwright test both:
+
+```python
+import os
+
+import pytest
+
+
+@pytest.fixture(scope="session")
+def browser_type_launch_args(browser_type_launch_args):
+    proxy = {"server": os.environ["ARBETERN_BROWSER_PROXY"], "username": "session", "password": os.environ["ARBETERN_SESSION_TOKEN"]}
+    return {**browser_type_launch_args, "proxy": proxy}
+
+
+@pytest.fixture(scope="session")
+def browser_context_args(browser_context_args):
+    return {**browser_context_args, "storage_state": os.environ["ARBETERN_BROWSER_STATE"]}
+```
+
+```sh
+/opt/checks/bin/pytest -q --junitxml=results.xml --screenshot=only-on-failure --output=browser tests/
+```
+
+Packages a deployment's checks import besides these go in requirements files, `runner-inputs/python-checks/*.txt`, which the build installs into `/opt/checks`. They cannot move a pinned package ([SESSIONS.md](SESSIONS.md#tools)).
 
 ## Troubleshooting
 

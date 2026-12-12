@@ -124,6 +124,7 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolAssignJiraTeam:         writes(integrationAtlassian).within(chainedToolTimeout),
 	ToolAddJiraComment:         writes(integrationAtlassian),
 	ToolListJiraComments:       reads(integrationAtlassian),
+	ToolGetJiraComment:         reads(integrationAtlassian),
 	ToolLinkJiraIssues:         writes(integrationAtlassian),
 	ToolResolveJiraUser:        reads(integrationAtlassian).within(chainedToolTimeout),
 	ToolResolveJiraTeam:        reads(integrationAtlassian).within(chainedToolTimeout),

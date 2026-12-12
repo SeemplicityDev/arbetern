@@ -117,6 +117,12 @@ func resolveMaxRunHistory() int {
 type Task struct {
 	Name   string `json:"name"`
 	Prompt string `json:"prompt"`
+	// Run is a script the session's pod runs in place of a prompt, with no model involved; its exit status decides the task.
+	Run string `json:"run,omitempty"`
+	// Timeout bounds a Run script, as a Go duration; empty is DefaultRunTimeout.
+	Timeout string `json:"timeout,omitempty"`
+	// When names an input; the task runs only in a run whose value for it is true.
+	When string `json:"when,omitempty"`
 	// ReadOnly refuses every tool that writes while the task runs.
 	ReadOnly bool `json:"read_only,omitempty"`
 	// ResultSchema makes the task end with a result, submitted through the session and checked against this JSON Schema.
@@ -162,8 +168,12 @@ type ItemSource interface {
 
 // Step is one prompt of a run with the rules its turn runs under.
 type Step struct {
-	Name            string
-	Prompt          string
+	Name   string
+	Prompt string
+	// Script, when set, runs in the session's pod instead of Prompt; Inputs reach it as environment variables, never as text.
+	Script          string
+	Inputs          map[string]string
+	Timeout         time.Duration
 	ReadOnly        bool
 	ResultSchema    json.RawMessage
 	ContinueOnError bool
@@ -892,6 +902,12 @@ func applyUpdate(updated *Workflow, opts UpdateOpts) error {
 		if err := validateTasks(*opts.Tasks); err != nil {
 			return err
 		}
+		if err := checkScriptSize(updated.Size, *opts.Tasks); err != nil {
+			return err
+		}
+		if err := validateWhen(updated.Inputs, *opts.Tasks); err != nil {
+			return err
+		}
 		updated.Tasks = *opts.Tasks
 	}
 	if strings.TrimSpace(updated.Prompt) == "" && len(updated.Tasks) == 0 {
@@ -990,6 +1006,9 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 	}
 	if spec.Size != "" && spec.Size != SizeLight && spec.Size != SizeCode {
 		return nil, false, fmt.Errorf("invalid size %q: use %q or %q", spec.Size, SizeLight, SizeCode)
+	}
+	if err := checkScriptSize(spec.Size, spec.Tasks); err != nil {
+		return nil, false, err
 	}
 	cronExpr := strings.TrimSpace(spec.Cron)
 	if cronExpr == "" {
@@ -1552,7 +1571,7 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 			break
 		}
 		if len(w.Tasks) > 0 {
-			tr := TaskResult{Name: w.Tasks[ran].Name, DurationMS: o.Duration.Milliseconds(), Result: o.Result}
+			tr := TaskResult{Name: steps[ran].Name, DurationMS: o.Duration.Milliseconds(), Result: o.Result}
 			if o.Err != nil {
 				tr.Error = o.Err.Error()
 			}
@@ -1576,8 +1595,8 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 	case firstError != nil:
 	case runErr != nil:
 		firstError = runErr
-		if ran < len(w.Tasks) {
-			entry.Tasks = append(entry.Tasks, TaskResult{Name: w.Tasks[ran].Name, Error: runErr.Error()})
+		if len(w.Tasks) > 0 && ran < len(steps) {
+			entry.Tasks = append(entry.Tasks, TaskResult{Name: steps[ran].Name, Error: runErr.Error()})
 		}
 	case ran < len(steps):
 		firstError = fmt.Errorf("the executor answered %d of %d steps", ran, len(steps))
@@ -1695,13 +1714,20 @@ func runSteps(w *Workflow, values map[string]string) []Step {
 	if len(w.Tasks) == 0 {
 		return []Step{{Prompt: withClock(text.FillPlaceholders(w.Prompt, values))}}
 	}
-	out := make([]Step, len(w.Tasks))
+	out := make([]Step, 0, len(w.Tasks))
 	for i, t := range w.Tasks {
+		if t.When != "" && !strings.EqualFold(strings.TrimSpace(values[t.When]), "true") {
+			continue
+		}
+		if strings.TrimSpace(t.Run) != "" {
+			out = append(out, scriptStep(t, values))
+			continue
+		}
 		p := text.FillPlaceholders(t.Prompt, values)
 		if i > 0 {
 			p = "Current task: " + t.Name + "\n" + p
 		}
-		out[i] = Step{Name: t.Name, Prompt: withClock(p), ReadOnly: t.ReadOnly, ResultSchema: t.ResultSchema, ContinueOnError: t.ContinueOnError}
+		out = append(out, Step{Name: t.Name, Prompt: withClock(p), ReadOnly: t.ReadOnly, ResultSchema: t.ResultSchema, ContinueOnError: t.ContinueOnError})
 	}
 	return out
 }

@@ -125,6 +125,8 @@ const search = debounce(async (q, ctx) => {
 
 function taskFlagsHtml(t) {
   return [
+    t.run ? `<span class="tag" title="The session runs this script itself, with no model; its exit status decides the task. Timeout: ${escapeHtml(t.timeout || '30m')}.">script</span>` : '',
+    t.when ? `<span class="tag" title="It runs only in a run given true for the input ${escapeHtml(t.when)}.">when ${escapeHtml(t.when)}</span>` : '',
     t.read_only ? '<span class="tag" title="Tools that change anything are refused while it runs.">read-only</span>' : '',
     t.result_schema ? '<span class="tag" title="It ends by submitting a result that must pass its JSON Schema.">result checked</span>' : '',
     t.continue_on_error ? '<span class="tag" title="When it fails, the next task still runs and is told why.">continues on error</span>' : '',
@@ -134,7 +136,7 @@ function taskFlagsHtml(t) {
 function taskRowHtml(t, i, isLast) {
   return `<div class="task-row">
       <div class="task-index"><div class="num">${i + 1}</div>${isLast ? '' : '<div class="bar"></div>'}</div>
-      <div class="task-body"><div class="task-name">${escapeHtml(t.name)} ${taskFlagsHtml(t)}</div><div class="task-prompt">${escapeHtml(t.prompt)}</div></div>
+      <div class="task-body"><div class="task-name">${escapeHtml(t.name)} ${taskFlagsHtml(t)}</div>${t.run ? `<pre class="prompt">${escapeHtml(t.run)}</pre>` : `<div class="task-prompt">${escapeHtml(t.prompt)}</div>`}</div>
     </div>`;
 }
 

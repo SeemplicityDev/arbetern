@@ -78,10 +78,11 @@ type fileSpec struct {
 	Enabled    *bool             `json:"enabled"`
 }
 
-// taskSpec is a task as a descriptor writes it; prompt_path loads its prompt like the workflow's own.
+// taskSpec is a task as a descriptor writes it; prompt_path loads its prompt like the workflow's own, run_path its script.
 type taskSpec struct {
 	workflows.Task
 	PromptPath string `json:"prompt_path"`
+	RunPath    string `json:"run_path"`
 }
 
 func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch core.FetchFunc) (string, string, core.UpsertFunc, error) {
@@ -114,6 +115,13 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 				return "", spec.ID, nil, fmt.Errorf("resolve tasks[%d].prompt_path %q: %w", i, pp, err)
 			}
 			t.Prompt = content
+		}
+		if rp := strings.TrimSpace(t.RunPath); rp != "" {
+			content, err := fetch(ctx, rp)
+			if err != nil {
+				return "", spec.ID, nil, fmt.Errorf("resolve tasks[%d].run_path %q: %w", i, rp, err)
+			}
+			t.Run = content
 		}
 		tasks = append(tasks, t.Task)
 	}
