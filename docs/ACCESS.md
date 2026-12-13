@@ -280,9 +280,9 @@ A token cannot be changed. To replace a key, create a new one, move the script o
 
 The console shows who created each key and when, and when it was last used. The last use is written at most every ten minutes per key, so it tells a key in use from a forgotten one; the audit log is the record of what a key did.
 
-### Letting keys through the auth proxy
+### Keys and the auth proxy
 
-A key authenticates to arbetern, not to the auth proxy in front of it, and a script has no sign-in session. The proxy therefore has to pass API requests on without one. With the bundled oauth2-proxy, add the API to the paths that skip sign-in, in your copy of `oauth2-proxy.config.configFile`:
+A key authenticates to arbetern, not to the auth proxy in front of it, and a script has no sign-in session. The proxy therefore has to pass API requests on without one. The bundled oauth2-proxy does: the chart's `oauth2-proxy.config.configFile` lists the API among the paths that skip sign-in.
 
 ```toml
 skip_auth_routes = [
@@ -292,7 +292,9 @@ skip_auth_routes = [
 ]
 ```
 
-A request to `/api/` without a sign-in then reaches arbetern instead of stopping at the proxy, and arbetern answers it 401 unless it carries a valid key. For people nothing changes: the proxy still sets `X-Auth-Request-Email` from their session, still removes any copy a client sent, and still adds the proxy secret, and the pages under `/ui/` still go through sign-in. One check moves: on a path that skips sign-in, oauth2-proxy no longer holds an existing session against `email_domains` on every request. arbetern's own check, that the address belongs to a workspace member the policy lets in, runs on every request as before.
+A request to `/api/` without a sign-in reaches arbetern, which answers it 401 unless it carries a valid key. For people the route changes nothing: the proxy still sets `X-Auth-Request-Email` from their session, still removes any copy a client sent, and still adds the proxy secret, and the pages under `/ui/` go through sign-in. On a path that skips sign-in, oauth2-proxy does not hold an existing session against `email_domains` on every request; arbetern's own check, that the address belongs to a workspace member the policy lets in, runs on every request.
+
+`configFile` is one string, so a copy of it in your own values replaces the chart's block: keep `"^/api/"` in it. Leaving the route out keeps the whole API behind the proxy's sign-in, and API keys then cannot be used.
 
 `UI_ALLOWED_CIDRS` applies to a request with a key like to any other, so it can confine keys to the networks your scripts call from.
 

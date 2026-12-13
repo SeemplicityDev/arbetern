@@ -106,8 +106,9 @@ arbetern runs as the Deployment {{ $full }} in {{ $ns }}. Every request becomes 
    answers 401 to an API request that carries neither a signed-in session nor a valid key.
 {{- else }}
 
-   API keys: every path goes through the proxy's sign-in, so a script cannot send one. To use them, add "^/api/" to
-   skip_auth_routes in oauth2-proxy.config.configFile (docs/ACCESS.md, "Letting keys through the auth proxy").
+   API keys: your oauth2-proxy.config.configFile keeps /api/ behind the proxy's sign-in, so a script cannot send
+   one. The chart's own block lets it skip: to use keys, add "^/api/" to skip_auth_routes in yours (docs/ACCESS.md,
+   "Keys and the auth proxy").
 {{- end }}
 {{- end }}
 

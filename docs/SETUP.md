@@ -97,7 +97,7 @@ The **API** button next to the theme switch opens a reference of every endpoint 
 curl -H "Authorization: Bearer $ARBETERN_API_KEY" https://ai.example.local/api/me
 ```
 
-Behind the bundled oauth2-proxy, keys work once `/api/` skips the proxy's sign-in; [ACCESS.md](ACCESS.md#letting-keys-through-the-auth-proxy) says what that changes. For a one-off, a script can also send the session cookie the proxy set (`_oauth2_proxy` with the bundled oauth2-proxy), copied from the browser's developer tools; it acts as you, with your roles, until your sign-in expires:
+The bundled oauth2-proxy lets `/api/` skip its sign-in for this, and arbetern answers 401 to an API request with neither a sign-in nor a valid key; [ACCESS.md](ACCESS.md#keys-and-the-auth-proxy) has the details. For a one-off, a script can also send the session cookie the proxy set (`_oauth2_proxy` with the bundled oauth2-proxy), copied from the browser's developer tools; it acts as you, with your roles, until your sign-in expires:
 
 ```sh
 curl -b "_oauth2_proxy=$ARBETERN_COOKIE" https://ai.example.local/api/me

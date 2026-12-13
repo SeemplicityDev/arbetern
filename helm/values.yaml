@@ -531,9 +531,10 @@ secretValues:
 #
 # When enabled, the Ingress and the HTTPRoute below backend the oauth2-proxy
 # Service, so every console request passes the proxy first, and the
-# NetworkPolicy admits only the proxy's pods to the console port. Only /healthz
-# and the favicon skip sign-in; API keys need the API to skip it as well, see
-# skip_auth_routes below.
+# NetworkPolicy admits only the proxy's pods to the console port. /healthz, the
+# favicon and the API skip the proxy's sign-in. The API does so that scripts
+# can send API keys, and arbetern decides there itself: it answers 401 to an
+# API request with neither a signed-in session nor a valid key.
 #
 # The proxy runs on its alpha configuration, because that is the only way it
 # sends X-Auth-Request-Email to the upstream: the header is taken from the
@@ -573,12 +574,15 @@ oauth2-proxy:
       skip_provider_button = true
       # Reject cross-site form posts that ride the session cookie.
       cookie_samesite = "lax"
-      # Paths that bypass sign-in (RE2 regex). To let scripts send API keys
-      # (docs/ACCESS.md), add "^/api/": arbetern then answers 401 itself to
-      # every API request with neither a signed-in session nor a valid key.
+      # Paths that bypass sign-in (RE2 regex). The API is one of them so that
+      # scripts can send API keys (docs/ACCESS.md): arbetern answers 401 itself
+      # to an API request with neither a signed-in session nor a valid key.
+      # Without "^/api/" the whole API stays behind sign-in and keys cannot be
+      # used.
       skip_auth_routes = [
         "^/healthz$",
-        "^/favicon\\.svg$"
+        "^/favicon\\.svg$",
+        "^/api/"
       ]
   alphaConfig:
     enabled: true
