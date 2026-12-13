@@ -14,6 +14,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/tokenhash"
 )
 
 const (
@@ -217,7 +218,7 @@ func (c *Controller) capacity(ctx context.Context, opener access.Principal) erro
 	if len(open) >= c.cfg.MaxOpen {
 		return fmt.Errorf("%w: %d sessions are open", ErrCapacity, len(open))
 	}
-	if opener.Kind != access.Person {
+	if opener.Kind == access.Service {
 		return nil
 	}
 	mine := 0
@@ -573,7 +574,7 @@ func (c *Controller) Authenticate(ctx context.Context, token string) (*Session, 
 	if err != nil {
 		return nil, err
 	}
-	if !s.State.Open() || !tokenMatches(token, s.TokenHash) {
+	if !s.State.Open() || !tokenhash.Matches(token, s.TokenHash) {
 		return nil, ErrToken
 	}
 	return s, nil

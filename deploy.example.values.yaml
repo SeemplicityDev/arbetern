@@ -248,6 +248,7 @@ oauth2-proxy:
       reverse_proxy = true
       skip_provider_button = true
       cookie_samesite = "lax"
+      # Add "^/api/" to let scripts send API keys; see docs/ACCESS.md.
       skip_auth_routes = [
         "^/healthz$",
         "^/favicon\\.svg$"

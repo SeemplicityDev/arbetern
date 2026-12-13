@@ -1,21 +1,30 @@
-// Package access decides what a person or a service principal may do through arbetern.
+// Package access decides what a person, a service principal or an API key may do through arbetern.
 package access
 
 import (
 	"slices"
 	"sort"
+	"strings"
 )
 
-// Kind tells a person from a service principal.
+// Kind tells a person from a service principal and from an API key.
 type Kind string
 
 const (
 	Person  Kind = "person"
 	Service Kind = "service"
+	Key     Kind = "key"
 )
 
 // ServicePrefix starts the id of every service principal.
 const ServicePrefix = "svc:"
+
+// KeyPrefix starts the id of every API key principal.
+const KeyPrefix = "key:"
+
+func unattendedID(id string) bool {
+	return strings.HasPrefix(id, ServicePrefix) || strings.HasPrefix(id, KeyPrefix)
+}
 
 // Principal is who a request acts for.
 type Principal struct {

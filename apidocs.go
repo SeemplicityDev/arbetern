@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/justmike1/arbetern/access"
@@ -33,6 +35,7 @@ const sessionCookie = "_oauth2_proxy"
 
 type meAnswer struct {
 	Anonymous bool         `json:"anonymous"`
+	Kind      access.Kind  `json:"kind"`
 	ID        string       `json:"id"`
 	Email     string       `json:"email"`
 	Name      string       `json:"name"`
@@ -42,6 +45,8 @@ type meAnswer struct {
 	Roles     []string     `json:"roles"`
 	Access    access.Grant `json:"access"`
 	Start     []string     `json:"start"`
+	// API is the level an API key holds on each area of this API; a person has none.
+	API map[string]access.Action `json:"api,omitempty"`
 }
 
 type settingsAnswer struct {
@@ -123,10 +128,10 @@ func automationOps(kind, tag, role string) []apidoc.Op {
 
 func apiOps() []apidoc.Op {
 	const consoleTag, sessionsTag, accessTag, stateTag, activityTag = "Console", "Sessions", "Access", "State", "Activity"
-	session := "/api/sessions/{id}"
+	session, apiKey := "/api/sessions/{id}", "/api/access/keys/{id}"
 	ops := []apidoc.Op{
 		{Method: http.MethodGet, Path: "/api/me", Tag: consoleTag, Summary: "Who you are signed in as, your roles and what the access policy grants you",
-			Notes: "Answers without a sign-in too, as {\"anonymous\": true}.", Answer: meAnswer{}},
+			Notes: "Answers without a sign-in too, as {\"anonymous\": true}. Called with an API key, it describes the key.", Answer: meAnswer{}},
 		{Method: http.MethodGet, Path: "/api/me/context", Tag: consoleTag, Summary: "What the assistant remembers about you", Answer: commands.UserContextProfile{}},
 		{Method: http.MethodGet, Path: "/api/settings", Tag: consoleTag, Summary: "The console's title and which optional pages are on", Notes: "Answers without a sign-in.", Answer: settingsAnswer{}},
 		{Method: http.MethodGet, Path: "/api/integrations", Tag: consoleTag, Summary: "What arbetern is connected to, with each integration's permissions and tools", Answer: []integrationView{}},
@@ -160,6 +165,14 @@ func apiOps() []apidoc.Op {
 		{Method: http.MethodGet, Path: "/api/access/catalog", Tag: accessTag, Summary: "The tools, capability labels and Slack user groups a policy can name", Role: access.RoleAccessAdmin, Answer: policyCatalogAnswer{}},
 		{Method: http.MethodGet, Path: "/api/access/audit", Tag: accessTag, Summary: "Access decisions and policy changes of a day, at most 500",
 			Role: access.RoleAccessAdmin, Query: []apidoc.Param{{Name: "day", Doc: "A UTC day as YYYY-MM-DD; today when left out."}}, Answer: auditAnswer{}},
+		{Method: http.MethodGet, Path: "/api/access/keys", Tag: accessTag, Summary: "The API keys, and the areas of this API a key can be granted",
+			Notes: "Tokens are not part of the answer: only a hash of each is stored.", Role: access.RoleAccessAdmin, Answer: keysAnswer{}},
+		{Method: http.MethodPost, Path: "/api/access/keys", Tag: accessTag, Summary: "Create an API key",
+			Notes: "The answer carries the token, this once. A key does only what its permissions list.", Role: access.RoleAccessAdmin, Body: keyRequest{}, Answer: createdKey{}, Status: http.StatusCreated},
+		{Method: http.MethodGet, Path: apiKey, Tag: accessTag, Summary: "Read one API key", Role: access.RoleAccessAdmin, Answer: access.APIKey{}},
+		{Method: http.MethodPatch, Path: apiKey, Tag: accessTag, Summary: "Change, disable or re-enable an API key",
+			Notes: "Send only the fields to change; permissions replaces the whole set.", Role: access.RoleAccessAdmin, Body: access.KeyPatch{}, Answer: access.APIKey{}},
+		{Method: http.MethodDelete, Path: apiKey, Tag: accessTag, Summary: "Delete an API key", Notes: "Its token stops working.", Role: access.RoleAccessAdmin, Status: http.StatusNoContent},
 
 		{Method: http.MethodGet, Path: "/api/backend", Tag: stateTag, Summary: "Where state is kept and how much of it there is", Role: access.RoleStateViewer, Answer: backendSummary{}},
 		{Method: http.MethodGet, Path: "/api/backend/objects", Tag: stateTag, Summary: "Every stored object, up to 20,000", Role: access.RoleStateViewer, Answer: backendObjects{}},
@@ -168,7 +181,7 @@ func apiOps() []apidoc.Op {
 			Query: []apidoc.Param{{Name: "key", Doc: "The object's key, as listed.", Required: true}}, Answer: backendFile{}},
 		{Method: http.MethodGet, Path: "/api/backend/vectors", Tag: stateTag, Summary: "A sample of the vector index", Role: access.RoleStateViewer, Answer: backendVectors{}},
 	}
-	return slices.Concat(ops,
+	ops = slices.Concat(ops,
 		workflows.APIOps(access.RoleWorkflowAdmin), automationOps(catalog.KindWorkflow, "Workflows", access.RoleWorkflowAdmin),
 		dashboards.APIOps(access.RoleDashboardAdmin), automationOps(catalog.KindDashboard, "Dashboards", access.RoleDashboardAdmin),
 		projects.APIOps(access.RoleProjectAdmin),
@@ -176,6 +189,22 @@ func apiOps() []apidoc.Op {
 		mcp.APIOps(access.RoleConnectorAdmin),
 		billing.APIOps(), metrics.APIOps(),
 	)
+	for i := range ops {
+		ops[i].Key = keyNeed(keyRouteOf(ops[i].Method, ops[i].Path))
+	}
+	return ops
+}
+
+func keyNeed(route keyRoute) string {
+	switch {
+	case route.open:
+		return "any enabled key"
+	case route.area == "":
+		return ""
+	case route.start:
+		return fmt.Sprintf("%s on %s, or a service it may start", route.level, route.area)
+	}
+	return fmt.Sprintf("%s on %s", route.level, route.area)
 }
 
 func apiInfo(projectsOn bool) apidoc.Info {
@@ -195,7 +224,7 @@ func apiInfo(projectsOn bool) apidoc.Info {
 		Title:   "arbetern console API",
 		Version: version,
 		Doc: "Everything the console shows and does goes through this API, with the access of whoever calls it. " +
-			"Inside the browser the session cookie is sent with every call; from a script, send it yourself.",
+			"Inside the browser the session cookie is sent with every call; a script sends an API key, or that cookie.",
 		Cookie: sessionCookie,
 		Tags: []apidoc.Tag{
 			{Name: "Console", Doc: "Who you are and what this deployment is connected to."},
@@ -207,7 +236,7 @@ func apiInfo(projectsOn bool) apidoc.Info {
 			{Name: "Connectors", Doc: "MCP servers whose tools sessions can be offered."},
 			{Name: "Activity", Doc: "Pull requests and Jira tickets arbetern works on."},
 			{Name: "Usage", Doc: "Estimated model spend and response times."},
-			{Name: "Access", Doc: "The access policy and the audit log of its decisions."},
+			{Name: "Access", Doc: "The access policy, the API keys and the audit log."},
 			{Name: "State", Doc: "A read-only view of the state bucket and the vector index."},
 		},
 	}
@@ -229,4 +258,14 @@ func checkAPICatalog(mux *apidoc.Mux) {
 	for _, op := range apidoc.Unregistered(ops, patterns) {
 		log.Printf("WARNING: the API reference lists %s, which no route serves", op)
 	}
+	for _, op := range ops {
+		if op.Key == "" && !closedToKeys(op.Path) {
+			log.Printf("WARNING: %s %s is closed to every API key: give its path an area in keyRouteAreas (identity.go)", op.Method, op.Path)
+		}
+	}
+}
+
+// closedToKeys reports the paths no key is meant to reach: access management, and the per-person memory a key has none of.
+func closedToKeys(path string) bool {
+	return strings.HasPrefix(path, "/api/access/") || strings.HasPrefix(path, "/api/me/")
 }

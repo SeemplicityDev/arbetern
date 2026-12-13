@@ -2,13 +2,14 @@ import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, errorHtml, fmtDateTime, fmtClock, fmtInt, utcDay, sessionPath, statusPillHtml } from '../dom.js';
 import { hasRole } from '../state.js';
 import { renderPolicy, policyActions } from './admin-policy.js';
+import { renderKeys, keysActions } from './admin-keys.js';
 import { renderState, stateActions } from './admin-state.js';
 
 const audit = { day: '', entries: [], query: '', ctx: null };
 
 function sections() {
   const out = [];
-  if (hasRole('access_admin')) out.push(['policy', 'Access policy', '/ui/access'], ['audit', 'Audit log', '/ui/access?tab=audit']);
+  if (hasRole('access_admin')) out.push(['policy', 'Access policy', '/ui/access'], ['keys', 'API keys', '/ui/access?tab=keys'], ['audit', 'Audit log', '/ui/access?tab=audit']);
   if (hasRole('state_viewer')) out.push(['state', 'State', '/ui/backend']);
   return out;
 }
@@ -20,9 +21,10 @@ function auditRowHtml(e) {
   const verdict = e.allowed ? statusPillHtml(['ok', 'allowed', ''])
     : e.kind === 'deny' || e.kind === 'tool' ? statusPillHtml(['failed', 'denied', e.reason || '']) : '';
   const more = [e.reason, e.detail, e.args].filter(Boolean);
+  const who = e.key ? `<span title="${escapeHtml(e.principal || '')}">${escapeHtml(e.key)} API key</span>` : escapeHtml(e.principal || '');
   return `<tr>
       <td class="mono small" title="${escapeHtml(fmtDateTime(e.at))}">${escapeHtml(fmtClock(e.at))}</td>
-      <td class="mono small">${escapeHtml(e.principal || '')}</td>
+      <td class="mono small">${who}</td>
       <td>${escapeHtml(e.kind || '')}</td>
       <td class="mono small">${escapeHtml(e.tool || '')}</td>
       <td>${e.integration ? `<code>${escapeHtml(e.integration)}</code> ${escapeHtml(e.action || '')}` : ''}</td>
@@ -60,7 +62,7 @@ async function renderAudit(ctx, root) {
         </span>
       </h2>
       <div id="audit-body">${emptyHtml('Loading…', true)}</div>
-      <div class="rows-note">Every access decision and policy change, by UTC day.</div>
+      <div class="rows-note">Every tool call and refusal, every change an API key made through the API, and every change to the policy or to a key, by UTC day.</div>
     </section>`;
   await api.swr('/api/access/audit?day=' + encodeURIComponent(audit.day), r => {
     if (!ctx.alive()) return;
@@ -87,7 +89,8 @@ const auditActions = {
 export default {
   render(ctx) {
     const tabs = sections();
-    const want = ctx.params.section === 'state' ? 'state' : ctx.query.get('tab') === 'audit' ? 'audit' : 'policy';
+    const tab = ctx.query.get('tab');
+    const want = ctx.params.section === 'state' ? 'state' : tab === 'audit' || tab === 'keys' ? tab : 'policy';
     const allowed = tabs.some(([id]) => id === want);
     ctx.root.innerHTML = `<div class="page-head"><div>
         <h1 class="page-title">Admin</h1>
@@ -104,8 +107,9 @@ export default {
     }
     if (want === 'state') return renderState(ctx, body);
     if (want === 'audit') return renderAudit(ctx, body);
+    if (want === 'keys') return renderKeys(ctx, body);
     return renderPolicy(ctx, body);
   },
 
-  actions: { ...policyActions, ...auditActions, ...stateActions },
+  actions: { ...policyActions, ...keysActions, ...auditActions, ...stateActions },
 };

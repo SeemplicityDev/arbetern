@@ -93,7 +93,8 @@ When context disagrees, the order is fixed: the rules first, then the person's r
 - **One policy.** A single document grants each integration's reads and writes to people, Slack user groups, email addresses or domains, and declares the service principals for unattended work. Roles in it decide who may manage workflows, dashboards and projects; who may edit the policy itself is set by `ACCESS_ADMINS`. See [docs/ACCESS.md](docs/ACCESS.md).
 - **The opener is the ceiling.** A session records what its opener may reach when it opens. Tools outside that are not shown, every call is checked again against the live policy, and when someone else writes in the thread, each call must be allowed for them and for the opener.
 - **Confirmations.** Some writes, and every write the policy's `confirm` list names, wait for the person the request runs for to approve the exact call: with Approve in the Slack thread, or on the session's page in the console. Unattended runs are never asked.
-- **Audit.** Every tool call, every refusal and every confirmation is logged with who it ran for.
+- **API keys.** A script calls the console API with a key an access admin created. A key is a principal of its own with its own permission set, only a hash of it is stored, and it can never change the policy or manage keys.
+- **Audit.** Every tool call, every refusal and every confirmation is logged with who it ran for, and what an API key did is logged under the key's name.
 - **Git.** Repositories are reached through the gateway with the GitHub identity arbetern is given, and only those the person may read or write. A conversation updates only branches it created itself. Work on any other branch goes on a new branch with a pull request into it. A project pushes only to the branch of its work order.
 - **The fence.** Session pods run under admission rules, network policies and a quota that the sessions chart installs. A pod's only routes are cluster DNS and the gateway, which it reaches with a token valid for its one session. The network policies need a cluster that enforces them.
 
@@ -128,7 +129,7 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | Install and run it: locally, on Kubernetes, the first policy, the console, the integrations | [docs/SETUP.md](docs/SETUP.md) |
 | Every setting and its Helm value | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) |
 | The Slack app: Socket Mode, events, scopes, how threads behave | [docs/SLACK_BOT.md](docs/SLACK_BOT.md) |
-| Who may do what: the policy, roles, service principals, confirmations, audit | [docs/ACCESS.md](docs/ACCESS.md) |
+| Who may do what: the policy, roles, service principals, API keys, confirmations, audit | [docs/ACCESS.md](docs/ACCESS.md) |
 | Sessions, their limits, the gateway and the Kubernetes side | [docs/SESSIONS.md](docs/SESSIONS.md) |
 | The planner model | [docs/PLANNER.md](docs/PLANNER.md) |
 | Workflows and dashboards | [docs/WORKFLOWS.md](docs/WORKFLOWS.md) |

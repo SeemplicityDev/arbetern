@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -76,6 +77,7 @@ type Engine struct {
 	dir     Directory
 	opts    Options
 	cache   *lookups
+	keys    *keyring
 
 	write sync.Mutex
 
@@ -109,6 +111,10 @@ func New(ctx context.Context, b *store.Backend, dir Directory, opts Options) (*E
 		return nil, fmt.Errorf("access: load policy: %w", err)
 	}
 	e.adopt(l)
+	if e.keys, err = loadKeys(ctx, b); err != nil {
+		return nil, fmt.Errorf("access: load API keys: %w", err)
+	}
+	opts.Audit.nameKeys(e.keys.nameOf)
 	if dir == nil {
 		log.Printf("[access] no directory configured: every person is denied")
 	}
@@ -204,7 +210,7 @@ func (e *Engine) Refresh(ctx context.Context) error {
 	return l.invalid
 }
 
-// StartRefresh re-reads the policy on a ticker so edits made on other replicas arrive here.
+// StartRefresh re-reads the policy and the API keys on a ticker so edits made on other replicas arrive here.
 func (e *Engine) StartRefresh(ctx context.Context, interval time.Duration) {
 	if e == nil {
 		return
@@ -212,6 +218,7 @@ func (e *Engine) StartRefresh(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = defaultRefresh
 	}
+	safego.Tick(ctx, "access: refresh API keys", interval, func() { e.keys.refresh(ctx) })
 	go func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
@@ -351,7 +358,7 @@ func (e *Engine) PrincipalByEmail(ctx context.Context, email string) (Principal,
 	switch {
 	case err != nil:
 		err = fmt.Errorf("access: look up by email: %w", err)
-	case who.ID == "" || strings.HasPrefix(who.ID, ServicePrefix):
+	case who.ID == "" || unattendedID(who.ID):
 		err = errNoSuchUser
 	case normalEmail(who.Email) != addr:
 		err = errNoSuchUser
@@ -375,7 +382,7 @@ func (e *Engine) resolve(ctx context.Context, id string) (principalEntry, error)
 	if e == nil || e.dir == nil {
 		return principalEntry{}, errNoDirectory
 	}
-	if id == "" || strings.HasPrefix(id, ServicePrefix) {
+	if id == "" || unattendedID(id) {
 		return principalEntry{}, errNotPerson
 	}
 	now := time.Now()
@@ -447,7 +454,7 @@ func (e *Engine) current(ctx context.Context, p Principal) (Principal, error) {
 
 // InChannel reports whether p is in the Slack channel, from the membership cache the policy checks use.
 func (e *Engine) InChannel(ctx context.Context, p Principal, channel string) bool {
-	return e.member(ctx, inChannel, channel, p.ID)
+	return p.Kind == Person && e.member(ctx, inChannel, channel, p.ID)
 }
 
 func (e *Engine) member(ctx context.Context, kind memberKind, container, user string) bool {
@@ -585,6 +592,12 @@ func (e *Engine) MayUse(ctx context.Context, p Principal) Decision {
 		}
 		return Decision{Allow: true}
 	}
+	if p.Kind == Key {
+		if _, ok := e.enabledKey(p); !ok {
+			return keyDenial()
+		}
+		return Decision{Allow: true}
+	}
 	cur, err := e.current(ctx, p)
 	if err != nil {
 		return identityDenial(err)
@@ -603,10 +616,14 @@ func authorizeService(pol Policy, p Principal, r Request) Decision {
 	if !slices.Contains(rule.Write, r.Integration) && (r.Action != Read || !slices.Contains(rule.Read, r.Integration)) {
 		return deny("The service %q does not declare %s access to %s; add it to the service's capabilities.", name, r.Action, r.Integration)
 	}
-	if r.Integration == slackChannels && r.Action == Write && len(rule.Channels) > 0 && !slices.Contains(rule.Channels, r.Resource[ResourceChannel]) {
+	if offChannel(rule.Channels, r) {
 		return deny("The service %q may write only to the Slack channels its rule lists; name one of them, or add the channel to the service in the access policy.", name)
 	}
 	return Decision{Allow: true}
+}
+
+func offChannel(channels []string, r Request) bool {
+	return r.Integration == slackChannels && r.Action == Write && len(channels) > 0 && !slices.Contains(channels, r.Resource[ResourceChannel])
 }
 
 func ruleSubjects(rule Rule, a Action) []string {
@@ -629,7 +646,7 @@ func guardrailDenial(p Principal, r Request, listed, readable bool) Decision {
 	return deny("%s is not enabled for your groups; ask an access admin.", name)
 }
 
-// Authorize answers one access question and denies what it cannot verify; a service never needs confirmation, as nobody is present to answer and its rule was reviewed when saved.
+// Authorize answers one access question and denies what it cannot verify; a service or an API key never needs confirmation, as nobody is present to answer and its permissions were reviewed when saved.
 func (e *Engine) Authorize(ctx context.Context, p Principal, r Request) Decision {
 	if e == nil || p.IsZero() {
 		return identityDenial(errNotPerson)
@@ -640,6 +657,13 @@ func (e *Engine) Authorize(ctx context.Context, p Principal, r Request) Decision
 	pol := e.snapshot()
 	if p.Kind == Service {
 		return authorizeService(pol, p, r)
+	}
+	if p.Kind == Key {
+		k, ok := e.enabledKey(p)
+		if !ok {
+			return keyDenial()
+		}
+		return authorizeKey(k, r)
 	}
 	cur, err := e.current(ctx, p)
 	if err != nil {
@@ -721,6 +745,13 @@ func (e *Engine) Grant(ctx context.Context, p Principal) Grant {
 		}
 		return NewGrant(rule.Read, rule.Write)
 	}
+	if p.Kind == Key {
+		k, ok := e.enabledKey(p)
+		if !ok {
+			return Grant{}
+		}
+		return NewGrant(k.Permissions.Integrations.Read, k.Permissions.Integrations.Write)
+	}
 	cur, err := e.current(ctx, p)
 	if err != nil || !e.matches(ctx, cur, pol.Use) {
 		return Grant{}
@@ -737,7 +768,7 @@ func (e *Engine) Grant(ctx context.Context, p Principal) Grant {
 	return NewGrant(read, write)
 }
 
-// MayTrigger reports whether the person may use the assistant and start the named service.
+// MayTrigger reports whether the person may use the assistant and start the named service, or the API key lists it.
 func (e *Engine) MayTrigger(ctx context.Context, p Principal, service string) bool {
 	if e == nil || p.IsZero() {
 		return false
@@ -747,6 +778,9 @@ func (e *Engine) MayTrigger(ctx context.Context, p Principal, service string) bo
 	if !ok {
 		return false
 	}
+	if p.Kind == Key {
+		return slices.Contains(e.keyStartable(pol, p), service)
+	}
 	cur, err := e.current(ctx, p)
 	if err != nil {
 		return false
@@ -754,12 +788,15 @@ func (e *Engine) MayTrigger(ctx context.Context, p Principal, service string) bo
 	return e.matches(ctx, cur, pol.Use) && e.matches(ctx, cur, rule.Trigger)
 }
 
-// Startable lists the services whose work the person may start, sorted.
+// Startable lists the services whose work the principal may start, sorted.
 func (e *Engine) Startable(ctx context.Context, p Principal) []string {
 	if e == nil || p.IsZero() {
 		return nil
 	}
 	pol := e.snapshot()
+	if p.Kind == Key {
+		return e.keyStartable(pol, p)
+	}
 	cur, err := e.current(ctx, p)
 	if err != nil || !e.matches(ctx, cur, pol.Use) {
 		return nil
@@ -774,10 +811,14 @@ func (e *Engine) Startable(ctx context.Context, p Principal) []string {
 	return out
 }
 
-// HasRole reports whether the person holds the role, whether or not they may use the assistant; access admins hold every role.
+// HasRole reports whether the person holds the role, whether or not they may use the assistant; access admins hold every role. An API key holds the roles its permission set stands for.
 func (e *Engine) HasRole(ctx context.Context, p Principal, role string) bool {
 	if e == nil || p.IsZero() || !slices.Contains(roleNames, role) {
 		return false
+	}
+	if p.Kind == Key {
+		k, ok := e.enabledKey(p)
+		return ok && slices.Contains(k.Permissions.Roles(), role)
 	}
 	cur, err := e.current(ctx, p)
 	if err != nil {

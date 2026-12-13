@@ -21,8 +21,8 @@ function parse(text) {
   try { return JSON.parse(text); } catch (e) { return undefined; }
 }
 
-function requestInit(method, body, etag) {
-  const init = { method, credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } };
+function requestInit(method, body, etag, headers) {
+  const init = { method, credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', ...headers } };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = typeof body === 'string' ? body : JSON.stringify(body);
@@ -144,11 +144,11 @@ export const patch = (url, body) => write('PATCH', url, body);
 export const del = url => write('DELETE', url);
 
 /** One request past the cache, answered raw and timed, for the API page; a write still makes kept answers stale. */
-export async function call(method, url, body) {
+export async function call(method, url, body, headers) {
   const started = performance.now();
   const took = () => Math.round(performance.now() - started);
   try {
-    const res = await fetch(url, requestInit(method, body));
+    const res = await fetch(url, requestInit(method, body, '', headers));
     const text = await res.text();
     return { status: res.status, statusText: res.statusText, type: res.headers.get('Content-Type') || '', text, ms: took() };
   } catch (e) {

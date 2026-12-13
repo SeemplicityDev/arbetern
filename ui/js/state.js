@@ -48,6 +48,20 @@ export const ROLE_LABELS = {
   skill_admin: ['Skill admin', 'Creates, edits and deletes stored skills.'],
 };
 
+/** The API areas a key can be granted: the name shown, what read lets it call and what write adds. */
+export const KEY_AREA_LABELS = {
+  console: ['Console', 'the integration catalogue, the global instructions and the changelog', ''],
+  sessions: ['Sessions', 'the sessions it opened', 'open sessions, send them requests and stop them'],
+  workflows: ['Workflows', 'workflows, their run history and their GitOps status', 'edit, pause, run and delete workflows, and start their GitOps sync'],
+  dashboards: ['Dashboards', 'dashboards with their data, and their GitOps status', 'edit, render and delete dashboards, and start their GitOps sync'],
+  projects: ['Projects', 'projects with their tasks and notes', 'create, edit, run and delete projects'],
+  skills: ['Skills', 'the built-in and the stored skills', 'create, edit and delete stored skills'],
+  connectors: ['Connectors', 'connectors, with their secrets masked', 'add, edit, test and delete connectors'],
+  activity: ['Activity', 'open pull requests and Jira tickets', ''],
+  usage: ['Usage', 'estimated spend and response times', ''],
+  state: ['State', 'the stored state, and every session rather than only its own', ''],
+};
+
 // The catalogue shows Jira and Confluence as two cards over one policy integration; the model provider is not one.
 const POLICY_IDS = { jira: 'atlassian', confluence: 'atlassian', anthropic: '' };
 

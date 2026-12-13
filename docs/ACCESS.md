@@ -1,6 +1,6 @@
 # Access
 
-Who may use arbetern, and what a request may reach, is decided per person by one document: the access policy. Anything the policy does not list is denied. This guide covers the policy, how arbetern knows who is asking, service principals for unattended work, confirmations, the audit log and how the first policy gets installed.
+Who may use arbetern, and what a request may reach, is decided per person by one document: the access policy. Anything the policy does not list is denied. This guide covers the policy, how arbetern knows who is asking, service principals for unattended work, API keys for scripts, confirmations, the audit log and how the first policy gets installed.
 
 ## Principals
 
@@ -8,6 +8,7 @@ Every request acts for a principal.
 
 - **A person** is a member of the Slack workspace, identified by their Slack user id. arbetern reads the profile, the email address and the user-group memberships from Slack. In Slack the person is whoever wrote the message. In the console the person is the Slack member whose email address equals the signed-in address (see [Console identity](#console-identity)).
 - **A service principal** is a name the policy declares under `services`, for work nobody is present for: workflow runs, dashboard renders, project rounds. Its id is `svc:<name>`.
+- **An API key** is a credential an access admin creates for a script that calls the console API. It acts as itself, never as a person, and holds only what its own permission set lists: the policy's `use`, `integrations` and `roles` do not apply to it. Its id is `key:<id>`. See [API keys](#api-keys).
 
 Bots, guests, people from other workspaces and deactivated accounts are **external**. In Slack their messages are ignored. Elsewhere `*`, `group:` and `domain:` subjects never match them; only a `user:` or `email:` subject that names them does. A deactivated account is denied everything.
 
@@ -108,7 +109,7 @@ For `github`, a session may read a repository when the person has `github` read,
 
 | Role | Allows |
 |---|---|
-| `access_admin` | Reading and saving the policy, reading the audit log. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
+| `access_admin` | Reading and saving the policy, managing API keys, reading the audit log. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
 | `project_admin` | Creating and changing projects. |
 | `connector_admin` | Creating and changing MCP connectors. |
 | `state_viewer` | The state view under Admin, and reading every session, not only one's own. |
@@ -138,6 +139,8 @@ Set it to the address range the auth proxy connects from. For a proxy that runs 
 The signed-in address is then matched to a Slack member by email, which is what the `users:read.email` scope is for. An address no member has is treated as anonymous.
 
 State-changing console calls are also refused when a browser reports them as cross-site.
+
+A script does not sign in. It sends an [API key](#api-keys), which arbetern checks itself and which needs no header from the proxy.
 
 ### The bundled oauth2-proxy
 
@@ -191,6 +194,110 @@ A service is never asked to confirm anything, because nobody is present to answe
 
 `trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `workflow_admin` or `dashboard_admin` role: **Run now** on a workflow, **Render** and **Re-render** on a prompt dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with those roles. Projects do not read it: who may change or run a project is the `project_admin` role. `owner` is free text for whoever reads the policy.
 
+## API keys
+
+An API key lets a script call the console API without a person's sign-in. It is a principal of its own: it does what its permission set lists and nothing else, and what it does is recorded under its name.
+
+Only a signed-in access admin manages keys, in the console under **Admin → API keys** or over `/api/access/keys`. A key can never do that itself, whatever it is granted: the policy, the audit log and the keys are closed to every key.
+
+### Creating and sending one
+
+Creating a key answers with its token, once:
+
+```
+arbk_9f2c1e0a4b7d3c55.<43 more characters>
+```
+
+The part before the dot is the key's id and is not a secret; the rest is 32 random bytes. arbetern stores the SHA-256 of the token in `api-keys/<id>.json` and never the token, so it cannot be shown again, by the console or from the bucket. A lost key is deleted and replaced.
+
+A script sends it as a bearer token:
+
+```sh
+curl -H "Authorization: Bearer $ARBETERN_API_KEY" https://ai.example.local/api/me
+```
+
+A request that carries a key acts as that key. When the key is unknown, disabled or deleted, the request is refused with 401; it never falls back to the person whose sign-in came with it. A key is read from that header only, never from the URL.
+
+### The permission set
+
+```json
+{
+  "name": "ci-deploy",
+  "description": "Starts the nightly report from the deploy pipeline",
+  "enabled": true,
+  "permissions": {
+    "api": { "workflows": "read", "usage": "read", "sessions": "write" },
+    "start": ["reports"],
+    "integrations": { "read": ["github"], "write": ["slack"] },
+    "channels": ["C0123456789"]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | 1 to 64 letters, digits, spaces and `. _ -`, unique among the keys. Its work is attributed to it as "ci-deploy API key". |
+| `description` | Free text, up to 240 characters: what it is for and who holds it. |
+| `enabled` | A disabled key is refused until it is enabled again. |
+| `permissions.api` | Per area of the console API, `read` or `write`. Write includes read. An area that is not listed is closed. |
+| `permissions.start` | Service principals whose workflows the key may run and whose dashboards it may render, without `write` on either area. The run acts as the service, not as the key. |
+| `permissions.integrations` | The integration ids that the sessions the key opens may `read` and `write`. Write includes read. |
+| `permissions.channels` | Slack channel ids those sessions may post in. Empty: wherever the Slack app is a member. |
+
+Unlike a person `use` lists, a key reads nothing it was not granted. The areas:
+
+| Area | Paths | `read` | `write` |
+|---|---|---|---|
+| `console` | `/api/integrations`, `/api/instructions`, `/api/changes` | The integration catalogue, the global instructions and the changelog. | |
+| `sessions` | `/api/sessions` | The sessions it opened. | Opening sessions, sending them requests and stopping them. |
+| `workflows` | `/api/workflows` | Workflows, their run history and their GitOps status. | What `workflow_admin` allows. |
+| `dashboards` | `/api/dashboards` | Dashboards with their data, and their GitOps status. | What `dashboard_admin` allows. |
+| `projects` | `/api/projects` | Projects with their tasks and notes. | What `project_admin` allows. |
+| `skills` | `/api/skills` | The built-in and the stored skills. | What `skill_admin` allows. |
+| `connectors` | `/api/mcp` | Connectors, with their secrets masked. | What `connector_admin` allows. |
+| `activity` | `/api/pulls`, `/api/tickets` | Open pull requests and Jira tickets. | |
+| `usage` | `/api/billing`, `/api/metrics` | Estimated spend and response times. | |
+| `state` | `/api/backend` | What `state_viewer` allows: the state view and, together with `sessions`, every session rather than only its own. | |
+
+Every enabled key may call `/api/me`, which answers with what the key resolves to, `/api/settings` and `/api/openapi.json`. Everything under `/api/access` is closed to keys, and so are `/api/me/context`, since a key has no memory, and any path that belongs to no area. The API reference in the console says what a key needs for each endpoint.
+
+### Sessions a key opens
+
+With `write` on `sessions` a key can ask the assistant (`POST /api/sessions`) and read the answer from the session's events. Such a session is unattended work, like a service principal's:
+
+- It reaches exactly the integrations in the key's `integrations`; the policy's `integrations` section does not apply to it. Every tool call is checked against the key's permissions at the time of the call.
+- Nobody is asked to confirm its writes, because nobody is present to answer. Keep the `write` list as short as the work needs.
+- It has no per-person memory, and of the stored skills it is offered only those with an empty audience.
+- A key may have as many sessions open at once as one person may (`SESSIONS_MAX_PER_PERSON`).
+
+### Disabling, deleting and replacing
+
+**Disable** refuses the key until it is enabled again; **Delete** removes it for good. Either takes effect at once on the replica that handled it and within 30 seconds on the others, which re-read the keys as often as they re-read the policy. A change to a key's permissions travels the same way. A session the key opened loses its tools with the key: its next call is refused.
+
+A new key, or one that was enabled again, works on every replica right away: a replica that does not know a key, or knows it as disabled, reads the keys again before it refuses one, at most once every five seconds.
+
+A token cannot be changed. To replace a key, create a new one, move the script over and delete the old one.
+
+The console shows who created each key and when, and when it was last used. The last use is written at most every ten minutes per key, so it tells a key in use from a forgotten one; the audit log is the record of what a key did.
+
+### Letting keys through the auth proxy
+
+A key authenticates to arbetern, not to the auth proxy in front of it, and a script has no sign-in session. The proxy therefore has to pass API requests on without one. With the bundled oauth2-proxy, add the API to the paths that skip sign-in, in your copy of `oauth2-proxy.config.configFile`:
+
+```toml
+skip_auth_routes = [
+  "^/healthz$",
+  "^/favicon\\.svg$",
+  "^/api/"
+]
+```
+
+A request to `/api/` without a sign-in then reaches arbetern instead of stopping at the proxy, and arbetern answers it 401 unless it carries a valid key. For people nothing changes: the proxy still sets `X-Auth-Request-Email` from their session, still removes any copy a client sent, and still adds the proxy secret, and the pages under `/ui/` still go through sign-in. One check moves: on a path that skips sign-in, oauth2-proxy no longer holds an existing session against `email_domains` on every request. arbetern's own check, that the address belongs to a workspace member the policy lets in, runs on every request as before.
+
+`UI_ALLOWED_CIDRS` applies to a request with a key like to any other, so it can confine keys to the networks your scripts call from.
+
+An auth proxy of your own has to do the same: pass a request to `/api/` that has no session on to arbetern, without an identity header.
+
 ## A session never reaches further than its opener
 
 When a session opens, arbetern records what its opener may reach at that moment. That grant is the session's ceiling.
@@ -220,7 +327,7 @@ How it works:
 
 ## Audit log
 
-Every tool call a session makes is recorded, and so is every refusal, every confirmation and every policy save.
+Every tool call a session makes is recorded, and so is every refusal, every confirmation, every policy save, every change to an API key and every change a key makes through the API.
 
 | Kind | Recorded when |
 |---|---|
@@ -228,6 +335,10 @@ Every tool call a session makes is recorded, and so is every refusal, every conf
 | `deny` | A call was refused, with the reason. |
 | `confirm` | A confirmation was answered or expired. |
 | `policy` | The policy was saved. |
+| `key` | An API key was created, changed, enabled, disabled or deleted. Carries the admin, the key's name and id, and the permission set before and after a change. Never the token. |
+| `api` | An API key changed something through the console API: the method and path of each accepted call that is not a read. |
+
+An entry whose principal is an API key carries the key's name in `key`, next to its id in `principal`, as the key was called at that moment. The console shows it as "ci-deploy API key". A call a key was refused at the API is written to the server log, not to the audit log.
 
 Entries are buffered in memory and written to the state bucket every 10 seconds as JSON-lines objects under `audit/<YYYY-MM-DD>/`. Access admins read them in the console under **Admin → Audit log**, one UTC day at a time, or from `GET /api/access/audit?day=YYYY-MM-DD`, which returns up to 500 entries.
 
@@ -249,6 +360,6 @@ The policy can also be read and written over the API by an access admin: `GET /a
 
 ## Checking what someone has
 
-`GET /api/me` returns what the signed-in person resolves to: their id, groups, roles, whether they may use the assistant, the integrations they may read and write, and under `start` the service principals whose runs they may start. The console's Profile page shows the same.
+`GET /api/me` returns what the signed-in person resolves to: their id, groups, roles, whether they may use the assistant, the integrations they may read and write, and under `start` the service principals whose runs they may start. The console's Profile page shows the same. Called with an API key, it returns the key's name and id, its levels per API area under `api`, the roles those stand for, and what its sessions may reach.
 
 A person who may not use the assistant is told so in Slack in a message only they can see. A refused tool call is answered to the model with its reason, which it passes on in its answer; the same reason is in the audit log as a `deny` entry.

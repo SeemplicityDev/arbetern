@@ -163,6 +163,9 @@ func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.
 }
 
 func subjects(p access.Principal) []string {
+	if p.Kind != access.Person {
+		return nil
+	}
 	out := []string{"user:" + p.ID}
 	if p.Email != "" {
 		email := strings.ToLower(p.Email)

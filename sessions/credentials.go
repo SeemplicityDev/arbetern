@@ -2,12 +2,12 @@ package sessions
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"regexp"
 	"strings"
+
+	"github.com/justmike1/arbetern/internal/tokenhash"
 )
 
 const idPrefix = "arb_"
@@ -36,17 +36,5 @@ func TokenID(token string) (string, bool) {
 	return id, true
 }
 
-// HashToken is how a token is kept at rest; its secret is 32 random bytes, so a fast hash is enough.
-func HashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
-}
-
-func tokenMatches(token, hash string) bool {
-	want, err := hex.DecodeString(hash)
-	if err != nil || len(want) != sha256.Size {
-		return false
-	}
-	got := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(got[:], want) == 1
-}
+// HashToken is how a token is kept at rest.
+func HashToken(token string) string { return tokenhash.Sum(token) }

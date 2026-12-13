@@ -26,7 +26,8 @@ the access policy and the IAM role allow.
 | Prefix | Contents |
 |---|---|
 | `policy/guardrail.json` | The [access policy](ACCESS.md). One document; every save is a conditional write on the version it was edited from |
-| `audit/<YYYY-MM-DD>/<instance>-<time>.jsonl` | The [audit log](ACCESS.md#audit-log): one JSON line per tool call, refusal, confirmation and policy save, written every 10 seconds by each replica, grouped by UTC day |
+| `audit/<YYYY-MM-DD>/<instance>-<time>.jsonl` | The [audit log](ACCESS.md#audit-log): one JSON line per tool call, refusal, confirmation, policy save and API key change, written every 10 seconds by each replica, grouped by UTC day |
+| `api-keys/<id>.json` | One [API key](ACCESS.md#api-keys): its name, permission set, who created it and when, when it was last used, and the SHA-256 of its token. The token itself is stored nowhere |
 | `sessions/<id>.json` | One [session](SESSIONS.md)'s record: kind, opener, state, the harness it runs with, its grant, usage (model calls, tokens and their cost, tool calls) and the SHA-256 of its token. The gateway admits a pod only while the token it presents hashes to this record |
 | `sessions/<id>/events/<seq>.json` | The session's events in order (what was asked, model steps, tool calls, answers), in batches named by their first sequence number. The console's session page reads these |
 | `sessions/<id>/inference/<time>-<id>.json` | One call the [planner](PLANNER.md) made for a request of the session: what it read, what it answered, how long it took and the text the session was given. The console's session page reads these |
@@ -160,7 +161,9 @@ memory, and ETags replace explicit invalidation.
   ignored, and an object that fails to decode is logged once and left alone
   until its ETag changes.
 - **The access policy** is re-read every 30 seconds by each replica; the
-  replica that took a save uses it at once.
+  replica that took a save uses it at once. API keys are reconciled on the
+  same interval, so a key disabled or deleted on one replica is refused by
+  the others within that window.
 - **Sessions are not cached.** A session's record is read from the bucket and
   changed by conditional write on every step, so any replica can serve any
   pod and two replicas cannot both apply the same transition.

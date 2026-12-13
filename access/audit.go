@@ -22,6 +22,8 @@ const (
 	AuditConfirm = "confirm"
 	AuditDeny    = "deny"
 	AuditPolicy  = "policy"
+	AuditKey     = "key"
+	AuditAPI     = "api"
 )
 
 const (
@@ -39,6 +41,7 @@ type Entry struct {
 	At          time.Time `json:"at"`
 	Session     string    `json:"session,omitempty"`
 	Principal   string    `json:"principal,omitempty"`
+	Key         string    `json:"key,omitempty"` // the name of the API key the principal is, when it is one
 	Kind        string    `json:"kind,omitempty"`
 	Tool        string    `json:"tool,omitempty"`
 	Integration string    `json:"integration,omitempty"`
@@ -58,6 +61,7 @@ type Audit struct {
 	mu      sync.Mutex
 	pending []Entry
 	dropped int64
+	keyName func(principal string) string
 
 	flush sync.Mutex
 
@@ -79,8 +83,20 @@ func (a *Audit) Record(e Entry) {
 	e.At = e.At.UTC()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if e.Key == "" && a.keyName != nil {
+		e.Key = a.keyName(e.Principal)
+	}
 	a.pending = append(a.pending, e)
 	a.trim()
+}
+
+func (a *Audit) nameKeys(nameOf func(principal string) string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.keyName = nameOf
+	a.mu.Unlock()
 }
 
 func (a *Audit) trim() {

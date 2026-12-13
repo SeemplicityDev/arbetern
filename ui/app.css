@@ -1590,3 +1590,21 @@ pre.content.api-schema { max-height: 360px; }
   .api-op > summary { flex-wrap: wrap; gap: 8px 10px; }
   .api-summary { flex-basis: 100%; white-space: normal; }
 }
+
+/* API keys */
+.group-title.grow { flex: 1; margin: 0; }
+.perm-rows { border: 1px solid var(--border); border-radius: 8px; }
+.perm-rows.scroll { max-height: 300px; overflow: auto; }
+.perm-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text); }
+.perm-row:last-child { border-bottom: 0; }
+.perm-row .rw { flex-shrink: 0; }
+.perm-row .rw input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.perm-row .rw input[data-level="write"] { accent-color: var(--amber); }
+.perm-row .rw input:disabled { cursor: default; }
+.perm-row .tag { margin-left: 8px; }
+.rw-none { display: inline-block; width: 24px; }
+.form-label small { margin-left: 6px; font-weight: 400; color: var(--text-muted); }
+.key-token { display: flex; align-items: center; gap: 8px; }
+.chip-select .chip.plain { padding-left: 10px; }
+.api-how { margin: 0 0 14px; font-size: 13px; line-height: 1.6; }
+.api-how a { color: var(--accent); }

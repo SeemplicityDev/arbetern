@@ -90,7 +90,7 @@ const FRESH_FOR = [
   // A list of a UTC day that has ended no longer changes.
   [/^\/api\/sessions$/, byDay(5 * S, 10 * M)],
   [/^\/api\/access\/audit$/, byDay(15 * S, 10 * M)],
-  [/^\/api\/(sessions\/[^/]+|access\/policy)$/, 0],
+  [/^\/api\/(sessions\/[^/]+|access\/policy|access\/keys)$/, 0],
 ];
 
 // What a write to one collection can change in another: a run opens a session, a connector is a policy integration,

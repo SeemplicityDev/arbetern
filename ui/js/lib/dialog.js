@@ -41,8 +41,11 @@ export function uiError(title, err) {
   return uiAlert(err && err.message ? err.message : String(err), { title, tone: 'danger' });
 }
 
-/** Opens the shared editor panel; onSave may throw to keep it open with the error shown. */
-export function openForm({ title, subtitle, html, saveLabel, onSave, readOnly }) {
+/**
+ * Opens the shared editor panel. onSave may throw to keep it open with the error shown, or return a function to run
+ * once it has closed. sticky keeps it open until its own button is pressed; onClose runs whenever it closes.
+ */
+export function openForm({ title, subtitle, html, saveLabel, onSave, readOnly, sticky, onClose }) {
   byId('form-title').textContent = title;
   byId('form-subtitle').textContent = subtitle || '';
   byId('form-body').innerHTML = html;
@@ -52,15 +55,17 @@ export function openForm({ title, subtitle, html, saveLabel, onSave, readOnly })
   save.disabled = false;
   save.hidden = !!readOnly;
   byId('form-cancel').textContent = readOnly ? 'Close' : 'Cancel';
-  formState = { onSave };
+  formState = { onSave, onClose, sticky: !!sticky };
   byId('form-overlay').classList.add('active');
   const first = byId('form-body').querySelector('input, textarea');
   if (first && !readOnly) setTimeout(() => first.focus(), 120);
 }
 
 function closeForm() {
+  const st = formState;
   byId('form-overlay').classList.remove('active');
   formState = null;
+  if (st && st.onClose) st.onClose();
 }
 
 export function formOpen() { return !!formState; }
@@ -72,8 +77,9 @@ async function submitForm() {
   save.disabled = true;
   errEl.textContent = '';
   try {
-    await formState.onSave();
+    const after = await formState.onSave();
     closeForm();
+    if (typeof after === 'function') after();
   } catch (err) {
     errEl.textContent = err && err.message ? err.message : String(err);
     save.disabled = false;
@@ -119,7 +125,7 @@ export const actions = {
   'dialog-dismiss': (el, e) => { if (e.target === el) settleDialog(false); },
   'form-save': () => submitForm(),
   'form-close': () => closeForm(),
-  'form-dismiss': (el, e) => { if (e.target === el) closeForm(); },
+  'form-dismiss': (el, e) => { if (e.target === el && !(formState && formState.sticky)) closeForm(); },
   'chip-toggle': el => el.classList.toggle('on'),
   'kv-remove': el => el.closest('.kv-row').remove(),
 };
@@ -135,5 +141,5 @@ export function onKeydown(e) {
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     return;
   }
-  if (formState && e.key === 'Escape') closeForm();
+  if (formState && !formState.sticky && e.key === 'Escape') closeForm();
 }

@@ -2056,10 +2056,10 @@ func main() {
 	}))
 	billingStore.RegisterRoutes(apiMux)
 	perfStore.RegisterRoutes(apiMux)
-	skillRegistry.RegisterRoutes(apiMux, clientEmail)
-	mcpRegistry.RegisterRoutes(apiMux, clientEmail)
+	skillRegistry.RegisterRoutes(apiMux, rt.actor)
+	mcpRegistry.RegisterRoutes(apiMux, rt.actor)
 	if projRegistry != nil {
-		projRegistry.RegisterRoutes(apiMux, rt.requireRole(access.RoleProjectAdmin), clientEmail)
+		projRegistry.RegisterRoutes(apiMux, rt.requireRole(access.RoleProjectAdmin), rt.actor)
 	} else {
 		projects.RegisterDisabledRoutes(apiMux)
 	}

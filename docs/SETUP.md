@@ -91,13 +91,19 @@ The server chart can run oauth2-proxy for you (`oauth2-proxy.enabled`, with `con
 
 ### The console API
 
-The **API** button next to the theme switch opens a reference of every endpoint behind the console, served as OpenAPI 3.1 at `/api/openapi.json`, with a form to try each one with your own session. A script calls the same API with the session cookie the proxy set (`_oauth2_proxy` with the bundled oauth2-proxy), copied from the browser's developer tools:
+The **API** button next to the theme switch opens a reference of every endpoint behind the console, served as OpenAPI 3.1 at `/api/openapi.json`, with a form to try each one with your own session. A script calls the same API with an [API key](ACCESS.md#api-keys), which an access admin creates under **Admin → API keys** and which does only what its own permission set lists:
+
+```sh
+curl -H "Authorization: Bearer $ARBETERN_API_KEY" https://ai.example.local/api/me
+```
+
+Behind the bundled oauth2-proxy, keys work once `/api/` skips the proxy's sign-in; [ACCESS.md](ACCESS.md#letting-keys-through-the-auth-proxy) says what that changes. For a one-off, a script can also send the session cookie the proxy set (`_oauth2_proxy` with the bundled oauth2-proxy), copied from the browser's developer tools; it acts as you, with your roles, until your sign-in expires:
 
 ```sh
 curl -b "_oauth2_proxy=$ARBETERN_COOKIE" https://ai.example.local/api/me
 ```
 
-The cookie acts as you, with your roles, until your sign-in expires. Startup logs a warning for any route the reference does not describe.
+Startup logs a warning for any route the reference does not describe, and for any route outside access management that no API key could be granted.
 
 The console keeps what it reads in memory, per tab: [`ui/js/cache.js`](../ui/js/cache.js) says how long each answer is served without asking, and which writes make which answers stale (in every open tab). An older answer is shown at once while it is asked for again with `If-None-Match`; the server tags each answer to a GET with an `ETag` and answers 304 when it has not changed. Nothing is written to the browser's disk cache: API answers stay `Cache-Control: no-store`.
 

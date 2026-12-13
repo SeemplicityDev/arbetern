@@ -99,6 +99,18 @@ arbetern runs as the Deployment {{ $full }} in {{ $ns }}. Every request becomes 
    bundled oauth2-proxy is admitted automatically).
 {{- end }}
 
+{{- if include "arbetern.oauth2Proxy.enabled" . }}
+{{- if regexMatch "(?m)^\\s*\"[^\"#]*/api" (toString (((index .Values "oauth2-proxy").config | default dict).configFile | default "")) }}
+
+   API keys: /api/ skips the proxy's sign-in, so a script can send a key created under Admin, API keys. arbetern
+   answers 401 to an API request that carries neither a signed-in session nor a valid key.
+{{- else }}
+
+   API keys: every path goes through the proxy's sign-in, so a script cannot send one. To use them, add "^/api/" to
+   skip_auth_routes in oauth2-proxy.config.configFile (docs/ACCESS.md, "Letting keys through the auth proxy").
+{{- end }}
+{{- end }}
+
 5. Check
 
    kubectl --namespace {{ $ns }} rollout status deployment/{{ $full }}

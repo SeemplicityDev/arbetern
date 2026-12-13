@@ -532,7 +532,8 @@ secretValues:
 # When enabled, the Ingress and the HTTPRoute below backend the oauth2-proxy
 # Service, so every console request passes the proxy first, and the
 # NetworkPolicy admits only the proxy's pods to the console port. Only /healthz
-# and the favicon skip sign-in.
+# and the favicon skip sign-in; API keys need the API to skip it as well, see
+# skip_auth_routes below.
 #
 # The proxy runs on its alpha configuration, because that is the only way it
 # sends X-Auth-Request-Email to the upstream: the header is taken from the
@@ -572,7 +573,9 @@ oauth2-proxy:
       skip_provider_button = true
       # Reject cross-site form posts that ride the session cookie.
       cookie_samesite = "lax"
-      # Paths that bypass sign-in (RE2 regex).
+      # Paths that bypass sign-in (RE2 regex). To let scripts send API keys
+      # (docs/ACCESS.md), add "^/api/": arbetern then answers 401 itself to
+      # every API request with neither a signed-in session nor a valid key.
       skip_auth_routes = [
         "^/healthz$",
         "^/favicon\\.svg$"

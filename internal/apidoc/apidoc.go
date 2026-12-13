@@ -45,7 +45,9 @@ type Op struct {
 	Summary string
 	Notes   string
 	// Role is the console role the operation takes; empty when any signed-in person may call it.
-	Role   string
+	Role string
+	// Key is what an API key needs to call the operation; empty when none may.
+	Key    string
 	Query  []Param
 	Body   any
 	Answer any
@@ -77,7 +79,10 @@ type Info struct {
 	Cookie string
 }
 
-const securityScheme = "sessionCookie"
+const (
+	securityScheme = "sessionCookie"
+	keyScheme      = "apiKey"
+)
 
 var pathParam = regexp.MustCompile(`\{([^}]+)\}`)
 
@@ -126,7 +131,7 @@ func Document(info Info, ops []Op, patterns []string) map[string]any {
 		},
 		"servers":  []map[string]any{{"url": "/"}},
 		"tags":     tags,
-		"security": []map[string]any{{securityScheme: []string{}}},
+		"security": []map[string]any{{securityScheme: []string{}}, {keyScheme: []string{}}},
 		"paths":    paths,
 		"components": map[string]any{
 			"schemas": schemas.defs,
@@ -137,6 +142,12 @@ func Document(info Info, ops []Op, patterns []string) map[string]any {
 					"name": info.Cookie,
 					"description": "The session cookie the sign-in proxy sets. In the browser it is sent with every call; " +
 						"from a script, copy it from the browser's developer tools and send it as a Cookie header.",
+				},
+				keyScheme: map[string]any{
+					"type":   "http",
+					"scheme": "bearer",
+					"description": "An API key, created by an access admin and sent as Authorization: Bearer <key>. " +
+						"It acts as itself, not as a person, and does only what its own permissions list.",
 				},
 			},
 		},
@@ -153,6 +164,12 @@ func operation(op Op, schemas *schemaSet) map[string]any {
 	if op.Role != "" {
 		out["x-role"] = op.Role
 		notes = strings.TrimSpace("Takes the " + op.Role + " role.\n\n" + notes)
+	}
+	if op.Key != "" {
+		out["x-key"] = op.Key
+		notes = strings.TrimSpace(notes + "\n\nWith an API key: " + op.Key + ".")
+	} else {
+		notes = strings.TrimSpace(notes + "\n\nNot open to API keys.")
 	}
 	if notes != "" {
 		out["description"] = notes

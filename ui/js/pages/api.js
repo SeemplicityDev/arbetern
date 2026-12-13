@@ -1,5 +1,6 @@
 import * as api from '../api.js';
-import { byId, $$, escapeHtml, emptyHtml, errorHtml, plural, fmtBytes } from '../dom.js';
+import { byId, $$, escapeHtml, emptyHtml, errorHtml, plural, fmtBytes, pillsHtml } from '../dom.js';
+import { hasRole } from '../state.js';
 import { uiConfirm } from '../lib/dialog.js';
 
 const SPEC_URL = '/api/openapi.json';
@@ -7,8 +8,12 @@ const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 const SHOW_MAX = 200000;
 const MAX_DEPTH = 6;
 
-// The pasted cookie stays in this module: it is never stored and is gone on reload.
-const view = { ops: new Map(), cookieName: '_oauth2_proxy', cookie: '', query: '' };
+const MODES = [['key', 'API key'], ['cookie', 'Session cookie']];
+
+// A pasted key or cookie stays in this module: it is never stored and is gone on reload.
+const view = { ops: new Map(), cookieName: '_oauth2_proxy', mode: 'key', key: '', cookie: '', query: '', meta: '' };
+
+const pastedKey = () => (view.mode === 'key' ? view.key.replace(/^(authorization:\s*)?bearer\s+/i, '').trim() : '');
 
 const refName = ref => ref.slice(ref.lastIndexOf('/') + 1);
 
@@ -78,7 +83,7 @@ function groupsOf(doc) {
 
 function opHtml(o) {
   const role = o.op['x-role'];
-  const hay = [o.key, o.op.summary, role, ...(o.op.tags || [])].join(' ').toLowerCase();
+  const hay = [o.key, o.op.summary, role, o.op['x-key'], ...(o.op.tags || [])].join(' ').toLowerCase();
   return `<details class="api-op" data-key="${escapeHtml(o.key)}" data-hay="${escapeHtml(hay)}">
       <summary data-action="api-open">
         <span class="api-method m-${o.method}">${o.method.toUpperCase()}</span>
@@ -120,7 +125,7 @@ function bodyHtml(o, schemas) {
       ${body ? `<label class="api-field wide"><span>Body <small>JSON</small></span><textarea class="form-textarea api-json" name="body" spellcheck="false" data-input="api-curl">${escapeHtml(JSON.stringify(example(body, schemas), null, 2))}</textarea></label>` : ''}
       <div class="api-try-foot">
         <button class="btn-mini primary" type="submit">Send ${o.method.toUpperCase()}</button>
-        <span class="muted small">${o.method === 'get' ? 'Sent with your browser session.' : 'Sent with your browser session, and it changes real data.'}</span>
+        <span class="muted small" data-role="sender"></span>
       </div>
     </form>
     <div class="api-curl">
@@ -159,15 +164,50 @@ function cookieArg() {
   return '-b ' + shellQuote(pasted.includes('=') ? pasted : `${view.cookieName}=${pasted}`);
 }
 
+function authArg() {
+  if (view.mode !== 'key') return cookieArg();
+  const key = pastedKey();
+  return key ? '-H ' + shellQuote('Authorization: Bearer ' + key) : '-H "Authorization: Bearer $ARBETERN_API_KEY"';
+}
+
 function curlText(req) {
-  const lines = [`curl -sS${req.method === 'GET' ? '' : ' -X ' + req.method} ${shellQuote(location.origin + req.url)}`, '  ' + cookieArg()];
+  const lines = [`curl -sS${req.method === 'GET' ? '' : ' -X ' + req.method} ${shellQuote(location.origin + req.url)}`, '  ' + authArg()];
   if (req.body) lines.push("  -H 'Content-Type: application/json'", '  --data ' + shellQuote(req.body));
   return lines.join(' \\\n');
 }
 
 function paintCurl(details) {
   const pre = details.querySelector('[data-role="curl"]');
-  if (pre) pre.textContent = curlText(requestOf(details));
+  if (!pre) return;
+  const req = requestOf(details);
+  pre.textContent = curlText(req);
+  const sender = pastedKey() ? 'Sent as the pasted API key' : 'Sent with your browser session';
+  details.querySelector('[data-role="sender"]').textContent = req.method === 'GET' ? sender + '.' : sender + ', and it changes real data.';
+}
+
+function authHtml() {
+  const asKey = view.mode === 'key';
+  const where = hasRole('access_admin') ? 'Create one under <a href="/ui/access?tab=keys">Admin, API keys</a>.' : 'Ask an access admin for one.';
+  const how = asKey
+    ? `<p class="api-how">An API key is the way in for a script. It acts as itself, with only the permissions it was given, and what it changes is recorded in the audit log under its name. ${where} Each endpoint below says what a key needs to call it.</p>`
+    : `<ol class="api-steps">
+        <li>Open your browser's developer tools on this page.</li>
+        <li>Under <b>Application</b> (Chrome, Edge) or <b>Storage</b> (Firefox), open <b>Cookies</b> and this site.</li>
+        <li>Copy the value of <code>${escapeHtml(view.cookieName)}</code>. When the proxy split it into numbered cookies, copy them all as <code>name=value; name=value</code>.</li>
+      </ol>`;
+  const note = asKey
+    ? 'This page writes it into the curl lines below and sends Try it with it, keeps it in this tab, and forgets it on reload. Without it the lines read <code>$ARBETERN_API_KEY</code> and Try it uses your browser session.'
+    : 'This page only writes it into the curl lines, keeps it in this tab, and forgets it on reload; without it they read <code>$ARBETERN_COOKIE</code>. Anyone holding the cookie acts as you until your sign-in expires, so keep it out of shared files and chats.';
+  return `<h2>From a script <small>${escapeHtml(view.meta)}</small><span class="h2-actions"><span class="pills">${pillsHtml(MODES, view.mode, 'api-mode')}</span></span></h2>
+    ${how}
+    <label class="api-field wide"><span>${asKey ? 'API key' : 'Session cookie'}</span>
+      <input class="form-input" type="password" value="${escapeHtml(asKey ? view.key : view.cookie)}" placeholder="Paste it to fill it into every curl line below" autocomplete="off" spellcheck="false" data-input="api-credential"></label>
+    <p class="panel-note api-cookie-note">${note}</p>`;
+}
+
+function paintAuth() {
+  byId('api-auth').innerHTML = authHtml();
+  $$('.api-op .api-body[data-filled]').forEach(body => paintCurl(body.closest('.api-op')));
 }
 
 function resultHtml(res) {
@@ -204,9 +244,9 @@ function paint(doc) {
   const scheme = ((doc.components || {}).securitySchemes || {}).sessionCookie;
   if (scheme && scheme.name) view.cookieName = scheme.name;
   view.schemas = (doc.components || {}).schemas || {};
-  $$('[data-role="cookie-name"]').forEach(el => { el.textContent = view.cookieName; });
   const groups = groupsOf(doc);
-  byId('api-meta').textContent = `${plural(view.ops.size, 'endpoint')} · OpenAPI ${doc.openapi || ''} · ${(doc.info && doc.info.version) || ''}`;
+  view.meta = `${plural(view.ops.size, 'endpoint')} · OpenAPI ${doc.openapi || ''} · ${(doc.info && doc.info.version) || ''}`;
+  paintAuth();
   byId('api-groups').innerHTML = groups.map(([tag, g]) => `<section class="api-group">
       <h2 class="group-title">${escapeHtml(tag)} <small>${plural(g.ops.length, 'endpoint')}</small></h2>
       ${g.doc ? `<p class="page-note">${escapeHtml(g.doc)}</p>` : ''}
@@ -221,24 +261,14 @@ export default {
     ctx.root.innerHTML = `<div class="page-head">
         <div>
           <h1 class="page-title">API</h1>
-          <p class="page-desc">Every endpoint behind this console, described as OpenAPI. Try one here with your own session, or call it from a script with your session cookie. Either way it can do only what you can do in the console.</p>
+          <p class="page-desc">Every endpoint behind this console, described as OpenAPI. Try one here, or call it from a script with an API key. A call does only what its caller may: you in the console, or the key with the permissions it was given.</p>
         </div>
         <div class="page-actions">
           <input class="search-input" type="search" placeholder="Filter by path, summary or role…" autocomplete="off" aria-label="Filter endpoints" data-input="api-filter">
           <a class="btn-mini" href="${SPEC_URL}" download="openapi.json">Download OpenAPI</a>
         </div>
       </div>
-      <section class="panel api-auth">
-        <h2>From a script <small id="api-meta"></small></h2>
-        <ol class="api-steps">
-          <li>Open your browser's developer tools on this page.</li>
-          <li>Under <b>Application</b> (Chrome, Edge) or <b>Storage</b> (Firefox), open <b>Cookies</b> and this site.</li>
-          <li>Copy the value of <code data-role="cookie-name">${escapeHtml(view.cookieName)}</code>. When the proxy split it into numbered cookies, copy them all as <code>name=value; name=value</code>.</li>
-        </ol>
-        <label class="api-field wide"><span>Session cookie</span>
-          <input class="form-input" id="api-cookie" type="password" value="${escapeHtml(view.cookie)}" placeholder="Paste it to fill it into every curl line below" autocomplete="off" spellcheck="false" data-input="api-cookie"></label>
-        <p class="panel-note api-cookie-note">This page only writes it into the curl lines, keeps it in this tab, and forgets it on reload; without it they read <code>$ARBETERN_COOKIE</code>. Anyone holding the cookie acts as you until your sign-in expires, so keep it out of shared files and chats.</p>
-      </section>
+      <section class="panel api-auth" id="api-auth">${authHtml()}</section>
       <p class="search-note" id="api-note" hidden></p>
       <div id="api-groups">${emptyHtml('Loading the API description…', true)}</div>`;
     return api.swr(SPEC_URL, r => {
@@ -259,8 +289,9 @@ export default {
       paintCurl(details);
     },
     'api-curl': el => paintCurl(el.closest('.api-op')),
-    'api-cookie': el => {
-      view.cookie = el.value;
+    'api-mode': el => { view.mode = el.dataset.value === 'cookie' ? 'cookie' : 'key'; paintAuth(); },
+    'api-credential': el => {
+      view[view.mode] = el.value;
       $$('.api-op .api-body[data-filled]').forEach(body => paintCurl(body.closest('.api-op')));
     },
     async 'api-copy'(el) {
@@ -281,11 +312,13 @@ export default {
       if (req.body) {
         try { JSON.parse(req.body); } catch (err) { out.innerHTML = `<div class="form-error">The body is not valid JSON: ${escapeHtml(err.message)}</div>`; return; }
       }
-      if (req.method !== 'GET' && !(await uiConfirm(`${req.method} ${req.url} runs with your own access, exactly as if you did it in the console.`, { title: `Send a real ${req.method}?`, okLabel: 'Send' }))) return;
+      const key = pastedKey();
+      const as = key ? 'with the access of the pasted API key' : 'with your own access, exactly as if you did it in the console';
+      if (req.method !== 'GET' && !(await uiConfirm(`${req.method} ${req.url} runs ${as}.`, { title: `Send a real ${req.method}?`, okLabel: 'Send' }))) return;
       const btn = form.querySelector('button[type="submit"]');
       btn.disabled = true;
       out.innerHTML = emptyHtml('Sending…');
-      const res = await api.call(req.method, req.url, req.body || undefined);
+      const res = await api.call(req.method, req.url, req.body || undefined, key ? { Authorization: 'Bearer ' + key } : undefined);
       btn.disabled = false;
       if (details.isConnected) out.innerHTML = resultHtml(res);
     },

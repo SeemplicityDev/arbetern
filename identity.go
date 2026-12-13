@@ -1,9 +1,15 @@
 package main
 
 import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/justmike1/arbetern/access"
 )
@@ -34,16 +40,66 @@ func redactEmail(email string) string {
 	return email[:1] + "***@" + email[at+1:]
 }
 
-func (rt *runtime) principalOf(r *http.Request) (access.Principal, bool) {
+// caller is who a console request authenticated as; refused says why the API key it presented was not accepted.
+type caller struct {
+	principal access.Principal
+	ok        bool
+	refused   string
+}
+
+type callerKey struct{}
+
+func apiKeyOf(r *http.Request) (string, bool) {
+	vals := r.Header.Values("Authorization")
+	if len(vals) != 1 {
+		return "", false
+	}
+	scheme, token, _ := strings.Cut(strings.TrimSpace(vals[0]), " ")
+	token = strings.TrimSpace(token)
+	return token, strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(token, access.KeyTokenPrefix)
+}
+
+// A request that presents an API key acts as that key or as nobody: a refused key never falls back to the signed-in person.
+func (rt *runtime) authenticate(r *http.Request) caller {
+	if token, ok := apiKeyOf(r); ok {
+		p, err := rt.access.AuthenticateKey(r.Context(), token)
+		switch {
+		case errors.Is(err, access.ErrKeyDisabled):
+			return caller{refused: "this API key is disabled"}
+		case err != nil:
+			return caller{refused: "this API key is not valid"}
+		}
+		return caller{principal: p, ok: true}
+	}
 	email := clientEmail(r)
 	if email == "" {
-		return access.Principal{}, false
+		return caller{}
 	}
 	p, err := rt.access.PrincipalByEmail(r.Context(), email)
 	if err != nil || p.IsZero() {
-		return access.Principal{}, false
+		return caller{}
 	}
-	return p, true
+	return caller{principal: p, ok: true}
+}
+
+func (rt *runtime) principalOf(r *http.Request) (access.Principal, bool) {
+	c, ok := r.Context().Value(callerKey{}).(caller)
+	if !ok {
+		c = rt.authenticate(r)
+	}
+	return c.principal, c.ok
+}
+
+// actor names whoever a request acts for in the records it leaves: a person by address, an API key by its label.
+func (rt *runtime) actor(r *http.Request) string {
+	p, ok := rt.principalOf(r)
+	switch {
+	case !ok:
+		return ""
+	case p.Kind == access.Key:
+		return p.Name
+	}
+	return cmp.Or(p.Email, p.ID)
 }
 
 func (rt *runtime) hasRole(role string) func(*http.Request) bool {
@@ -59,16 +115,24 @@ func (rt *runtime) requireRole(role string) func(*http.Request) bool {
 		if allowed(r) {
 			return true
 		}
-		log.Printf("[access] DENIED email=%q role=%s %s %s", redactEmail(clientEmail(r)), role, r.Method, r.URL.Path)
+		who := fmt.Sprintf("email=%q", redactEmail(clientEmail(r)))
+		if p, ok := rt.principalOf(r); ok && p.Kind == access.Key {
+			who = p.ID
+		}
+		log.Printf("[access] DENIED %s role=%s %s %s", who, role, r.Method, r.URL.Path)
 		return false
 	}
 }
 
-// startGate leaves changing an item to holders of role, and lets the people its service lists under trigger start its runs.
+func startsRun(method, path string) bool {
+	return method == http.MethodPost && (strings.HasSuffix(path, "/run") || strings.HasSuffix(path, "/render"))
+}
+
+// startGate leaves changing an item to holders of role, and lets whoever may start its service start its runs.
 func (rt *runtime) startGate(role string, serviceOf func(label, id string) (string, bool)) func(r *http.Request, label, id string) bool {
 	admin := rt.requireRole(role)
 	return func(r *http.Request, label, id string) bool {
-		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/run") || strings.HasSuffix(r.URL.Path, "/render")) {
+		if startsRun(r.Method, r.URL.Path) {
 			if p, ok := rt.principalOf(r); ok {
 				if service, found := serviceOf(label, id); found && rt.access.MayTrigger(r.Context(), p, service) {
 					return true
@@ -79,17 +143,127 @@ func (rt *runtime) startGate(role string, serviceOf func(label, id string) (stri
 	}
 }
 
+// keyRoute is what one console API request takes from an API key: nothing more when open, a level on an area, or,
+// with neither, a call no key may make.
+type keyRoute struct {
+	open  bool
+	area  string
+	level access.Action
+	// start marks a run or render, which a key that may start services reaches without the area's write level.
+	start bool
+}
+
+var keyOpenPaths = []string{"/api/me", "/api/settings", "/api/openapi.json"}
+
+// The first path segment after /api/ decides the area; a segment not listed here is closed to every key.
+var keyRouteAreas = map[string]string{
+	"integrations": access.AreaConsole,
+	"instructions": access.AreaConsole,
+	"changes":      access.AreaConsole,
+	"sessions":     access.AreaSessions,
+	"workflows":    access.AreaWorkflows,
+	"dashboards":   access.AreaDashboards,
+	"projects":     access.AreaProjects,
+	"skills":       access.AreaSkills,
+	"mcp":          access.AreaConnectors,
+	"pulls":        access.AreaActivity,
+	"tickets":      access.AreaActivity,
+	"billing":      access.AreaUsage,
+	"metrics":      access.AreaUsage,
+	"backend":      access.AreaState,
+}
+
+func readOnly(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+}
+
+func keyRouteOf(method, path string) keyRoute {
+	if slices.Contains(keyOpenPaths, path) {
+		return keyRoute{open: readOnly(method)}
+	}
+	segment, _, _ := strings.Cut(strings.TrimPrefix(path, "/api/"), "/")
+	area := keyRouteAreas[segment]
+	switch {
+	case area == "":
+		return keyRoute{}
+	case readOnly(method):
+		return keyRoute{area: area, level: access.Read}
+	}
+	startable := area == access.AreaWorkflows || area == access.AreaDashboards
+	return keyRoute{area: area, level: access.Write, start: startable && startsRun(method, path)}
+}
+
+func (rt *runtime) keyRefusal(p access.Principal, r *http.Request) string {
+	perms, ok := rt.access.KeyPermissions(p)
+	route := keyRouteOf(r.Method, r.URL.Path)
+	switch {
+	case !ok:
+		return "this API key is disabled"
+	case route.open, route.area != "" && perms.Allows(route.area, route.level), route.start && len(perms.Start) > 0:
+		return ""
+	case route.area == "":
+		return "this part of the API is not open to API keys"
+	}
+	return fmt.Sprintf("this API key does not hold %s access to the %s area", route.level, route.area)
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func (s *statusWriter) WriteHeader(code int) {
+	if !s.wrote {
+		s.status, s.wrote = code, true
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+// serveKey holds an API key to its permission set, then audits each change it made.
+func (rt *runtime) serveKey(w http.ResponseWriter, r *http.Request, p access.Principal, next http.Handler) {
+	if reason := rt.keyRefusal(p, r); reason != "" {
+		log.Printf("[access] DENIED %s %s %s: %s", p.ID, r.Method, r.URL.EscapedPath(), reason)
+		apiError(w, http.StatusForbidden, reason)
+		return
+	}
+	if readOnly(r.Method) {
+		next.ServeHTTP(w, r)
+		return
+	}
+	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	started := time.Now()
+	next.ServeHTTP(sw, r)
+	if sw.status < http.StatusBadRequest {
+		rt.audit.Record(access.Entry{
+			Kind: access.AuditAPI, Principal: p.ID, Allowed: true,
+			Detail: r.Method + " " + r.URL.EscapedPath(), TookMS: time.Since(started).Milliseconds(),
+		})
+	}
+}
+
 // Who the caller is and what the console is called stay readable, so the shell can say why it is empty.
 func (rt *runtime) consoleGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := rt.authenticate(r)
+		if c.refused != "" {
+			apiError(w, http.StatusUnauthorized, c.refused)
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, c))
+		if c.principal.Kind == access.Key {
+			rt.serveKey(w, r, c.principal, next)
+			return
+		}
 		if r.URL.Path != "/api/me" && r.URL.Path != "/api/settings" {
-			p, ok := rt.principalOf(r)
-			if !ok {
+			if !c.ok {
 				apiError(w, http.StatusUnauthorized, "sign in to use this")
 				return
 			}
 			// An access admin gets in regardless, or nobody could install the first policy.
-			if use := rt.access.MayUse(r.Context(), p); !use.Allow && !rt.access.HasRole(r.Context(), p, access.RoleAccessAdmin) {
+			if use := rt.access.MayUse(r.Context(), c.principal); !use.Allow && !rt.access.HasRole(r.Context(), c.principal, access.RoleAccessAdmin) {
 				apiError(w, http.StatusForbidden, use.Reason)
 				return
 			}

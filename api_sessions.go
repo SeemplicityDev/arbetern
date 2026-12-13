@@ -118,6 +118,7 @@ func (rt *runtime) registerAPI(mux httpx.Router) {
 	mux.HandleFunc("PUT /api/access/policy", rt.handleSetPolicy)
 	mux.HandleFunc("GET /api/access/catalog", rt.handlePolicyCatalog)
 	mux.HandleFunc("GET /api/access/audit", rt.handleAudit)
+	rt.registerKeyAPI(mux)
 }
 
 func (rt *runtime) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -135,11 +136,15 @@ func (rt *runtime) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	use := rt.access.MayUse(ctx, p)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"anonymous": false, "id": p.ID, "email": p.Email, "name": p.Name, "groups": p.Groups,
+	me := map[string]any{
+		"anonymous": false, "kind": p.Kind, "id": p.ID, "email": p.Email, "name": p.Name, "groups": p.Groups,
 		"may_use": use.Allow, "reason": use.Reason, "roles": roles, "access": rt.access.Grant(ctx, p),
 		"start": rt.access.Startable(ctx, p),
-	})
+	}
+	if perms, ok := rt.access.KeyPermissions(p); ok {
+		me["api"] = perms.API
+	}
+	httpx.WriteJSON(w, http.StatusOK, me)
 }
 
 func (rt *runtime) handleSessions(w http.ResponseWriter, r *http.Request) {
