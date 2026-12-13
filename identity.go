@@ -49,7 +49,7 @@ type caller struct {
 
 type callerKey struct{}
 
-func apiKeyOf(r *http.Request) (string, bool) {
+func keyToken(r *http.Request) (string, bool) {
 	vals := r.Header.Values("Authorization")
 	if len(vals) != 1 {
 		return "", false
@@ -61,7 +61,7 @@ func apiKeyOf(r *http.Request) (string, bool) {
 
 // A request that presents an API key acts as that key or as nobody: a refused key never falls back to the signed-in person.
 func (rt *runtime) authenticate(r *http.Request) caller {
-	if token, ok := apiKeyOf(r); ok {
+	if token, ok := keyToken(r); ok {
 		p, err := rt.access.AuthenticateKey(r.Context(), token)
 		switch {
 		case errors.Is(err, access.ErrKeyDisabled):

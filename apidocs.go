@@ -128,7 +128,7 @@ func automationOps(kind, tag, role string) []apidoc.Op {
 
 func apiOps() []apidoc.Op {
 	const consoleTag, sessionsTag, accessTag, stateTag, activityTag = "Console", "Sessions", "Access", "State", "Activity"
-	session, apiKey := "/api/sessions/{id}", "/api/access/keys/{id}"
+	session, key := "/api/sessions/{id}", "/api/access/keys/{id}"
 	ops := []apidoc.Op{
 		{Method: http.MethodGet, Path: "/api/me", Tag: consoleTag, Summary: "Who you are signed in as, your roles and what the access policy grants you",
 			Notes: "Answers without a sign-in too, as {\"anonymous\": true}. Called with an API key, it describes the key.", Answer: meAnswer{}},
@@ -169,10 +169,10 @@ func apiOps() []apidoc.Op {
 			Notes: "Tokens are not part of the answer: only a hash of each is stored.", Role: access.RoleAccessAdmin, Answer: keysAnswer{}},
 		{Method: http.MethodPost, Path: "/api/access/keys", Tag: accessTag, Summary: "Create an API key",
 			Notes: "The answer carries the token, this once. A key does only what its permissions list.", Role: access.RoleAccessAdmin, Body: keyRequest{}, Answer: createdKey{}, Status: http.StatusCreated},
-		{Method: http.MethodGet, Path: apiKey, Tag: accessTag, Summary: "Read one API key", Role: access.RoleAccessAdmin, Answer: access.APIKey{}},
-		{Method: http.MethodPatch, Path: apiKey, Tag: accessTag, Summary: "Change, disable or re-enable an API key",
+		{Method: http.MethodGet, Path: key, Tag: accessTag, Summary: "Read one API key", Role: access.RoleAccessAdmin, Answer: access.APIKey{}},
+		{Method: http.MethodPatch, Path: key, Tag: accessTag, Summary: "Change, disable or re-enable an API key",
 			Notes: "Send only the fields to change; permissions replaces the whole set.", Role: access.RoleAccessAdmin, Body: access.KeyPatch{}, Answer: access.APIKey{}},
-		{Method: http.MethodDelete, Path: apiKey, Tag: accessTag, Summary: "Delete an API key", Notes: "Its token stops working.", Role: access.RoleAccessAdmin, Status: http.StatusNoContent},
+		{Method: http.MethodDelete, Path: key, Tag: accessTag, Summary: "Delete an API key", Notes: "Its token stops working.", Role: access.RoleAccessAdmin, Status: http.StatusNoContent},
 
 		{Method: http.MethodGet, Path: "/api/backend", Tag: stateTag, Summary: "Where state is kept and how much of it there is", Role: access.RoleStateViewer, Answer: backendSummary{}},
 		{Method: http.MethodGet, Path: "/api/backend/objects", Tag: stateTag, Summary: "Every stored object, up to 20,000", Role: access.RoleStateViewer, Answer: backendObjects{}},

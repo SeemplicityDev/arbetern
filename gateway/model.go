@@ -321,10 +321,7 @@ func adapt(p llm.Provider, body []byte, fields []bodyField) []byte {
 		if !ok {
 			continue
 		}
-		spliced := make([]byte, 0, len(out)-(f.end-f.start)+len(value))
-		spliced = append(spliced, out[:f.start]...)
-		spliced = append(spliced, value...)
-		out = append(spliced, out[f.end:]...)
+		out = slices.Concat(out[:f.start], value, out[f.end:])
 	}
 	return out
 }
