@@ -121,12 +121,17 @@ func (c *Client) SignIn(ctx context.Context, username, password string) (Tokens,
 		ChallengeName        string
 		AuthenticationResult *struct{ AccessToken, IdToken string }
 	}
-	if err := c.call(ctx, "RespondToAuthChallenge", map[string]any{
-		"ChallengeName": verifier, "ClientId": c.clientID, "Session": challenge.Session,
+	respond := map[string]any{
+		"ChallengeName": verifier, "ClientId": c.clientID,
 		"ChallengeResponses": map[string]string{
 			"USERNAME": user, "PASSWORD_CLAIM_SECRET_BLOCK": block, "TIMESTAMP": stamp, "PASSWORD_CLAIM_SIGNATURE": sig,
 		},
-	}, &result); err != nil {
+	}
+	// A pool can issue the password challenge without a session, and it refuses an empty one.
+	if challenge.Session != "" {
+		respond["Session"] = challenge.Session
+	}
+	if err := c.call(ctx, "RespondToAuthChallenge", respond, &result); err != nil {
 		return Tokens{}, err
 	}
 	if result.AuthenticationResult == nil {
