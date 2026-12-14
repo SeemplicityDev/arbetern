@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -29,6 +30,38 @@ var sqlArgs = map[string]func(string) string{
 	ToolClickHouseLookup:    sqlguard.Fingerprint,
 	ToolClickHouseEstimate:  sqlguard.Fingerprint,
 	ToolDatabricksQuery:     sqlguard.Fingerprint,
+}
+
+// argText is the scalar value a tool reads for name, found as its decoder finds it: by a case-insensitive key match.
+func argText(args, name string) (string, bool) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(args), &fields); err != nil {
+		return "", false
+	}
+	var raw json.RawMessage
+	for k, v := range fields {
+		if !strings.EqualFold(k, name) {
+			continue
+		}
+		if raw != nil {
+			return "", false
+		}
+		raw = v
+	}
+	raw = bytes.TrimSpace(raw)
+	switch {
+	case len(raw) == 0 || string(raw) == "null":
+		return "", true
+	case raw[0] == '"':
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return "", false
+		}
+		return strings.TrimSpace(s), true
+	case raw[0] == '-' || (raw[0] >= '0' && raw[0] <= '9'):
+		return string(raw), true
+	}
+	return "", false
 }
 
 // RecordArgs renders a call's arguments for a record of the call, with content-bearing values replaced by their shape.

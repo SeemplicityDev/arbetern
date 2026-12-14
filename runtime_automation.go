@@ -372,15 +372,18 @@ func (rt *runtime) runError(ctx context.Context, id string, err error) error {
 
 type workflowRuns struct{ rt *runtime }
 
-func (e workflowRuns) Run(ctx context.Context, w *workflows.Workflow, steps []workflows.Step) ([]workflows.Outcome, error) {
+func (e workflowRuns) Run(ctx context.Context, w *workflows.Workflow, item string, steps []workflows.Step) ([]workflows.Outcome, error) {
 	name := w.ShortName
 	if name == "" {
 		name = w.Name
 	}
+	ref := map[string]string{"workflow": w.ID, "workflow_name": name, "label": w.Label}
+	if w.Items != nil && item != "" {
+		ref[sessions.RefItemSource], ref[sessions.RefItem] = w.Items.Source, item
+	}
 	answers, err := e.rt.runUnattended(ctx, unattended{
 		Kind: sessions.KindWorkflow, Key: "workflow:" + w.Label + "/" + w.ID, Source: origin.Workflow, Service: w.ServiceName(), Title: name,
-		Model: w.Model, Size: harness.Size(w.Size), Skills: w.Skills, Steps: steps,
-		Ref: map[string]string{"workflow": w.ID, "workflow_name": name, "label": w.Label},
+		Model: w.Model, Size: harness.Size(w.Size), Skills: w.Skills, Steps: steps, Ref: ref,
 	})
 	out := make([]workflows.Outcome, len(answers))
 	for i, a := range answers {

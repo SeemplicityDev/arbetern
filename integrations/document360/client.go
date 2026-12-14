@@ -103,9 +103,9 @@ type Client struct {
 	configuredProject string
 	httpClient        *http.Client
 
-	mu         sync.Mutex
-	project    *Project
-	pauseUntil time.Time // set when the API reports an exhausted window
+	mu      sync.Mutex
+	project *Project
+	window  httpx.Window
 
 	workspaces *ttlcache.Cache[[]Workspace]
 	articles   *ttlcache.Keyed[string, *Article]
@@ -830,24 +830,11 @@ func (c *Client) noteRateLimit(h http.Header, status int) {
 	if wait <= 0 || wait > maxRateLimitPause {
 		return
 	}
-	c.mu.Lock()
-	if until := time.Now().Add(wait); until.After(c.pauseUntil) {
-		c.pauseUntil = until
-	}
-	c.mu.Unlock()
+	c.window.Close(wait)
 }
 
 func (c *Client) waitForWindow(ctx context.Context) error {
-	c.mu.Lock()
-	wait := time.Until(c.pauseUntil)
-	c.mu.Unlock()
-	if wait <= 0 {
-		return nil
-	}
-	if wait > maxRateLimitPause {
-		wait = maxRateLimitPause
-	}
-	return httpx.SleepCtx(ctx, wait)
+	return c.window.Wait(ctx, maxRateLimitPause)
 }
 
 func decodeEnvelope(body []byte, out any, pg *Pagination) error {

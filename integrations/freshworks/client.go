@@ -12,19 +12,15 @@
 package freshworks
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/justmike1/arbetern/internal/text"
 )
 
 const (
@@ -32,6 +28,10 @@ const (
 	httpTimeout     = 30 * time.Second
 	// maxSearchPages is the last page the Freshdesk filter endpoint serves.
 	maxSearchPages = 10
+
+	productDesk = "Freshdesk"
+	productChat = "Freshchat"
+	productCRM  = "Freshworks CRM"
 )
 
 // Client is the Freshworks umbrella client. Any sub-client may be nil when that
@@ -74,71 +74,21 @@ func (c *Client) Products() []string {
 	}
 	var p []string
 	if c.Desk.Ready() {
-		p = append(p, "Freshdesk")
+		p = append(p, productDesk)
 	}
 	if c.Chat.Ready() {
-		p = append(p, "Freshchat")
+		p = append(p, productChat)
 	}
 	if c.CRM.Ready() {
-		p = append(p, "Freshworks CRM")
+		p = append(p, productCRM)
 	}
 	return p
-}
-
-// doGet performs an authenticated GET and decodes the JSON body into out.
-func doGet(ctx context.Context, httpClient *http.Client, fullURL, authHeader, authValue, accept string, out any) error {
-	return doJSON(ctx, httpClient, http.MethodGet, fullURL, authHeader, authValue, accept, nil, out)
-}
-
-// doJSON performs an authenticated request, sending body as JSON when non-nil,
-// and decodes the JSON response into out. It maps non-2xx responses to an error
-// including a snippet of the body.
-func doJSON(ctx context.Context, httpClient *http.Client, method, fullURL, authHeader, authValue, accept string, body []byte, out any) error {
-	var payload io.Reader
-	if body != nil {
-		payload = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, fullURL, payload)
-	if err != nil {
-		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set(authHeader, authValue)
-	if accept == "" {
-		accept = "application/json"
-	}
-	req.Header.Set("Accept", accept)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
-	if err != nil {
-		return fmt.Errorf("reading response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, text.Truncate(strings.TrimSpace(string(respBody)), 500))
-	}
-	if out == nil {
-		return nil
-	}
-	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("decoding response: %w", err)
-	}
-	return nil
 }
 
 // DeskClient talks to the Freshdesk v2 REST API. Auth is HTTP Basic with the
 // API key as the username and a placeholder password ("X").
 type DeskClient struct {
-	baseURL    string
-	authValue  string
-	httpClient *http.Client
+	api
 }
 
 func newDeskClient(domain, apiKey string) *DeskClient {
@@ -148,6 +98,7 @@ func newDeskClient(domain, apiKey string) *DeskClient {
 	domain = strings.TrimRight(domain, "/")
 	token := base64.StdEncoding.EncodeToString([]byte(strings.TrimSpace(apiKey) + ":X"))
 	return &DeskClient{
+		product:    productDesk,
 		baseURL:    "https://" + domain,
 		authValue:  "Basic " + token,
 		httpClient: &http.Client{Timeout: httpTimeout},
@@ -156,21 +107,6 @@ func newDeskClient(domain, apiKey string) *DeskClient {
 
 // Ready reports whether the Freshdesk client is configured.
 func (d *DeskClient) Ready() bool { return d != nil && d.baseURL != "" && d.authValue != "" }
-func (d *DeskClient) get(ctx context.Context, path string, query url.Values, out any) error {
-	u := d.baseURL + path
-	if len(query) > 0 {
-		u += "?" + query.Encode()
-	}
-	return doGet(ctx, d.httpClient, u, "Authorization", d.authValue, "application/json", out)
-}
-
-func (d *DeskClient) send(ctx context.Context, method, path string, payload, out any) error {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("encoding request: %w", err)
-	}
-	return doJSON(ctx, d.httpClient, method, d.baseURL+path, "Authorization", d.authValue, "application/json", body, out)
-}
 
 // ListTickets returns recent tickets, newest-updated first. updatedSince
 // (RFC3339, optional) narrows to tickets updated at or after that instant.
@@ -354,15 +290,14 @@ func (d *DeskClient) AddTags(ctx context.Context, ticketID int64, tags []string)
 	return updated.Tags, true, nil
 }
 
-// ChatClient talks to the Freshchat v2 API. Auth is a Bearer JWT.
+// ChatClient talks to the Freshchat v2 API. Auth is a Bearer JWT; the base URL includes the trailing /v2.
 type ChatClient struct {
-	baseURL    string // includes the trailing /v2
-	authValue  string
-	httpClient *http.Client
+	api
 }
 
 func newChatClient(baseURL, token string) *ChatClient {
 	return &ChatClient{
+		product:    productChat,
 		baseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		authValue:  "Bearer " + strings.TrimSpace(token),
 		httpClient: &http.Client{Timeout: httpTimeout},
@@ -372,14 +307,6 @@ func newChatClient(baseURL, token string) *ChatClient {
 // Ready reports whether the Freshchat client is configured.
 func (c *ChatClient) Ready() bool {
 	return c != nil && c.baseURL != "" && c.authValue != "Bearer "
-}
-
-func (c *ChatClient) get(ctx context.Context, path string, query url.Values, out any) error {
-	u := c.baseURL + path
-	if len(query) > 0 {
-		u += "?" + query.Encode()
-	}
-	return doGet(ctx, c.httpClient, u, "Authorization", c.authValue, "application/json", out)
 }
 
 // GetConversation returns the header for a Freshchat conversation by ID.
@@ -423,9 +350,7 @@ func (c *ChatClient) GetConversationMessages(ctx context.Context, conversationID
 // CRMClient talks to the Freshworks CRM (Freshsales) API. Auth is the
 // `Authorization: Token token=<key>` header.
 type CRMClient struct {
-	baseURL    string
-	authValue  string
-	httpClient *http.Client
+	api
 }
 
 func newCRMClient(domain, apiKey string) *CRMClient {
@@ -436,6 +361,7 @@ func newCRMClient(domain, apiKey string) *CRMClient {
 	// Tolerate callers that pass the full ".../crm/sales" UI URL.
 	domain = strings.TrimSuffix(domain, "/crm/sales")
 	return &CRMClient{
+		product:    productCRM,
 		baseURL:    "https://" + domain + "/crm/sales/api",
 		authValue:  "Token token=" + strings.TrimSpace(apiKey),
 		httpClient: &http.Client{Timeout: httpTimeout},
@@ -445,14 +371,6 @@ func newCRMClient(domain, apiKey string) *CRMClient {
 // Ready reports whether the CRM client is configured.
 func (c *CRMClient) Ready() bool {
 	return c != nil && c.baseURL != "" && c.authValue != "Token token="
-}
-
-func (c *CRMClient) get(ctx context.Context, path string, query url.Values, out any) error {
-	u := c.baseURL + path
-	if len(query) > 0 {
-		u += "?" + query.Encode()
-	}
-	return doGet(ctx, c.httpClient, u, "Authorization", c.authValue, "application/json", out)
 }
 
 // Search runs the CRM global search. entities optionally narrows the searched

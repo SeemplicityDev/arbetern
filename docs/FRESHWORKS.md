@@ -128,6 +128,28 @@ Because the tag is written last, a ticket that errors part-way through stays
 untagged and is simply picked up again on the next run. The tag is sticky: a
 tagged ticket is never revisited, even if the requester updates it later.
 
+A workflow that takes its ticket from `items` (source `freshdesk`) writes only
+on that ticket: the gateway refuses `freshdesk_add_note` and
+`freshdesk_add_tags` for any other `ticket_id`, and the audit log records the
+refusal. See [WORKFLOWS.md](WORKFLOWS.md#items).
+
+## Rate limits
+
+Freshworks budgets API calls per minute for the whole account, shared by every
+integration that uses it, and an embedded resource costs extra:
+`freshdesk_get_ticket` embeds the company and the conversations.
+
+- A `429` is waited out for its `Retry-After`, up to a minute, and sent again.
+  While one product's budget is spent, its other calls wait for the reset too
+  instead of spending it on more `429`s.
+- A wait that would outlast the call's own deadline is not started: the call
+  fails at once and says when the limit resets.
+- A read that meets a `5xx` or a dropped connection is sent again with backoff.
+  A note or tag write is sent again only after a `429`, which Freshdesk did
+  not act on; after a server error the model is told it may have landed.
+- The pod log has each retry and each failed call, with Freshworks' own error
+  message.
+
 ## Security
 
 - Freshchat and CRM are **read-only**. The only writes are a private note and a

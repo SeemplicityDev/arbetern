@@ -85,6 +85,8 @@ Behaviour:
 
 A run without a value for `input` reads the source first and takes the first item that is due. With none, nothing runs: a scheduled tick records nothing, and Run now records that there was nothing to do. One item per run; the next tick takes the next. A source that cannot be read shows on the workflow as its last error, with the time and the cause, until a later read succeeds. It does not count as a failed run. A run given a value, for example by Run now, does not read the source.
 
+A run works on its item and changes no other item of that source, whether it found the item or was given it. The gateway refuses a write that names another item, such as `freshdesk_add_note` on a different ticket, and the audit log records the refusal. Reads are not limited, nor are writes to other integrations, such as opening a Jira issue for a Freshdesk ticket.
+
 ### Run tasks
 
 A task with `run` instead of `prompt` is a script. The session's pod runs it without the model, and its exit status decides the task: 0 succeeds, anything else fails. Use it for work whose verdict must not depend on a model's judgement, such as a test suite, and whose cost must not grow with how much it checks.

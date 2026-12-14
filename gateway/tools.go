@@ -37,6 +37,7 @@ const (
 	notConfirmedText  = "The person did not confirm this call, so it was not made. Do not repeat it unless they ask again."
 	notMarkedText     = "This integration's data is marked sensitive, and that this session reads it could not be recorded, so the call was not made. Call it again."
 	readOnlyText      = "This task is read-only, so tools that change anything are refused. Finish it with what you can read; a later task does the writing."
+	otherItemText     = "This run works on one %s item, %s, and changes no other, so this call was not made."
 )
 
 func (g *gateway) handleMCP(w http.ResponseWriter, req *http.Request) {
@@ -261,6 +262,15 @@ func resources(spec sessions.ToolSpec, s *sessions.Session, fields map[string]js
 	return res, true
 }
 
+func namesOtherItem(s *sessions.Session, spec sessions.ToolSpec, declared map[string]string) bool {
+	source := s.Ref[sessions.RefItemSource]
+	if source == "" || action(spec) != access.Write {
+		return false
+	}
+	named, ok := declared[sessions.ItemResource(source)]
+	return ok && named != s.Ref[sessions.RefItem]
+}
+
 // Arguments can carry what a sensitive read returned, so a sensitive call, and any call after one, keeps them only
 // in the shape a recorder gives them, such as a statement's fingerprint.
 func (g *gateway) auditArgs(s *sessions.Session, tool string, sensitive bool, args json.RawMessage) string {
@@ -325,6 +335,12 @@ func (g *gateway) callIntegration(ctx context.Context, s *sessions.Session, spec
 		e.Kind, e.Reason = access.AuditDeny, "read-only task"
 		g.audit(e)
 		return readOnlyText, true
+	}
+	if namesOtherItem(s, spec, declared) {
+		e := entry
+		e.Kind, e.Reason = access.AuditDeny, "not the run's item"
+		g.audit(e)
+		return fmt.Sprintf(otherItemText, clean(s.Ref[sessions.RefItemSource], maxToolName), clean(s.Ref[sessions.RefItem], maxToolName)), true
 	}
 	r := access.Request{Integration: spec.Integration, Action: action(spec), Tool: spec.Name, Resource: res}
 	d, denied := g.authorize(ctx, s, speaker, r)

@@ -80,10 +80,17 @@ func (t sessionTools) Requires(name string, args json.RawMessage) []access.Reque
 
 func (t sessionTools) Resources(name string, args json.RawMessage) (map[string]string, bool) {
 	res, ok := commands.Resources(name, string(args))
-	if !ok || res.Channel == "" {
-		return nil, ok
+	if !ok {
+		return nil, false
 	}
-	return map[string]string{access.ResourceChannel: res.Channel}, true
+	out := map[string]string{}
+	if res.Channel != "" {
+		out[access.ResourceChannel] = res.Channel
+	}
+	if res.Item != "" {
+		out[sessions.ItemResource(res.ItemSource)] = res.Item
+	}
+	return out, true
 }
 
 func (t sessionTools) RecordArgs(name string, args json.RawMessage) string {

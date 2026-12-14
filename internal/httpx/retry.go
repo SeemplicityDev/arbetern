@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -90,4 +91,44 @@ func SleepCtx(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// Fits reports whether ctx leaves more than d before its deadline.
+func Fits(ctx context.Context, d time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) > d
+}
+
+// Window holds back the requests to an API whose rate limit is spent until it resets. The zero value is open.
+type Window struct {
+	mu    sync.Mutex
+	until time.Time
+}
+
+// Close holds requests back for d from now; it never shortens a longer hold.
+func (w *Window) Close(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if until := time.Now().Add(d); until.After(w.until) {
+		w.until = until
+	}
+}
+
+// Left returns how long requests are still held back.
+func (w *Window) Left() time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return max(time.Until(w.until), 0)
+}
+
+// Wait blocks while requests are held back, for at most limit, or until ctx is done.
+func (w *Window) Wait(ctx context.Context, limit time.Duration) error {
+	d := min(w.Left(), limit)
+	if d <= 0 {
+		return nil
+	}
+	return SleepCtx(ctx, d)
 }

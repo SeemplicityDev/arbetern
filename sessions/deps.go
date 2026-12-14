@@ -43,10 +43,13 @@ type Requirer interface {
 	Requires(name string, args json.RawMessage) []access.Request
 }
 
-// Resourcer is a Toolbox that knows which channel or repository a call reaches when its argument names do not say.
+// Resourcer is a Toolbox that knows which channel, repository or item a call reaches when its argument names do not say.
 type Resourcer interface {
 	Resources(name string, args json.RawMessage) (resources map[string]string, ok bool)
 }
+
+// ItemResource is the resource under which a call names the item of source it changes.
+func ItemResource(source string) string { return "item:" + source }
 
 // ArgRecorder is a Toolbox that knows which arguments of a call carry content a record of the call must not keep.
 type ArgRecorder interface {

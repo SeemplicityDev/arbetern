@@ -319,9 +319,9 @@ type Outcome struct {
 }
 
 // Executor runs the steps of one tick in order in one session: one Outcome per step it ran, none after a failure the
-// step does not continue past, and an error for the run as a whole.
+// step does not continue past, and an error for the run as a whole. item is the item of w.Items the run works on, or "".
 type Executor interface {
-	Run(ctx context.Context, w *Workflow, steps []Step) ([]Outcome, error)
+	Run(ctx context.Context, w *Workflow, item string, steps []Step) ([]Outcome, error)
 }
 
 // runner owns the goroutine driving one workflow's tick loop.
@@ -1563,8 +1563,12 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 		firstError  error
 	)
 
+	var item string
+	if w.Items != nil {
+		item = values[w.Items.Input]
+	}
 	steps := runSteps(&w, values)
-	outcomes, runErr := exec.Run(ctx, &w, steps)
+	outcomes, runErr := exec.Run(ctx, &w, item, steps)
 	ran := 0
 	for _, o := range outcomes {
 		if ran == len(steps) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/justmike1/arbetern/dashboards"
 	"github.com/justmike1/arbetern/mcp"
+	"github.com/justmike1/arbetern/workflows"
 )
 
 // IntegrationPlatform is the integration id of the tools that act on arbetern itself.
@@ -176,18 +177,18 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolPostgresLookup:    reads(integrationPostgresLookup),
 	ToolPostgresConfig:    reads(integrationPostgresConfig),
 
-	ToolFreshdeskListTickets:             reads(integrationFreshworks),
-	ToolFreshdeskGetTicket:               reads(integrationFreshworks),
-	ToolFreshdeskSearchTickets:           reads(integrationFreshworks),
-	ToolFreshdeskFindAgent:               reads(integrationFreshworks),
-	ToolFreshdeskListTicketFields:        reads(integrationFreshworks),
-	ToolFreshdeskAddNote:                 writes(integrationFreshworks),
-	ToolFreshdeskAddTags:                 writes(integrationFreshworks),
-	ToolFreshchatGetConversation:         reads(integrationFreshworks),
-	ToolFreshchatGetConversationMessages: reads(integrationFreshworks),
-	ToolFreshworksCRMSearch:              reads(integrationFreshworks),
-	ToolFreshworksCRMGetContact:          reads(integrationFreshworks),
-	ToolFreshworksCRMGetDeal:             reads(integrationFreshworks),
+	ToolFreshdeskListTickets:             reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshdeskGetTicket:               reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshdeskSearchTickets:           reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshdeskFindAgent:               reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshdeskListTicketFields:        reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshdeskAddNote:                 writes(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshdeskAddTags:                 writes(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshchatGetConversation:         reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshchatGetConversationMessages: reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshworksCRMSearch:              reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshworksCRMGetContact:          reads(integrationFreshworks).within(chainedToolTimeout),
+	ToolFreshworksCRMGetDeal:             reads(integrationFreshworks).within(chainedToolTimeout),
 
 	ToolDocument360ListWorkspaces: reads(integrationDocument360).within(chainedToolTimeout),
 	ToolDocument360Search:         reads(integrationDocument360).within(chainedToolTimeout),
@@ -309,10 +310,23 @@ func Requirements(name, args string) []Requirement {
 // CallResources is what a call reaches that its argument names do not say.
 type CallResources struct {
 	Channel string
+	// ItemSource and Item name the item of a workflow item source the call changes.
+	ItemSource, Item string
 }
 
-// Resources reads the Slack channel out of a call that names it inside a link; ok false means the link cannot be read, so nobody can say what the call reaches.
+// itemArgs names, per tool that changes one item of a workflow item source, that source and the argument naming the item.
+var itemArgs = map[string]struct{ source, arg string }{
+	ToolFreshdeskAddNote: {workflows.ItemsFreshdesk, "ticket_id"},
+	ToolFreshdeskAddTags: {workflows.ItemsFreshdesk, "ticket_id"},
+}
+
+// Resources reads what a call reaches out of arguments that do not say it by name: the Slack channel inside a link, or
+// the item a tool changes; ok false means they cannot be read, so nobody can say what the call reaches.
 func Resources(name, args string) (CallResources, bool) {
+	if a, ok := itemArgs[name]; ok {
+		id, ok := argText(args, a.arg)
+		return CallResources{ItemSource: a.source, Item: id}, ok
+	}
 	if name != ToolFetchThreadContext {
 		return CallResources{}, true
 	}

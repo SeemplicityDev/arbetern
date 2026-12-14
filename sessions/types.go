@@ -30,6 +30,12 @@ func (k Kind) MayReadSensitive() bool { return k == KindThread || k == KindWorkf
 // WithheldResult stands in for an answer kept out of the store because its session read a sensitive integration.
 const WithheldResult = "(Not kept: this answer used data from a sensitive integration.)"
 
+// Ref keys naming the one item of a source a workflow run works on; the gateway refuses its writes to any other item of that source.
+const (
+	RefItemSource = "item_source"
+	RefItem       = "item"
+)
+
 // State is where a session is in its life.
 type State string
 
