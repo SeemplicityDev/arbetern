@@ -30,11 +30,13 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -131,6 +133,8 @@ type Dashboard struct {
 	RunAs string `json:"run_as,omitempty"`
 	// Skills are the ids of the skills pinned into a prompt dashboard's render session.
 	Skills []string `json:"skills,omitempty"`
+	// Viewers, when set, are the only ones shown the dashboard: access-policy subjects or role:<role>.
+	Viewers []string `json:"viewers,omitempty"`
 }
 
 // ServiceName is the service principal a prompt dashboard renders as: RunAs, else the label.
@@ -189,7 +193,7 @@ type Registry struct {
 	// serviceCheck, when set, vets the service name of a prompt dashboard saved by a person.
 	serviceCheck func(name string) error
 	runners      map[string]*runner // key: label/id
-	// syncing counts the syncs in progress on this replica; no sync starts on a label/id in moving.
+	// syncing counts the syncs in progress on this replica; no sync starts on a label/id that is syncing or in moving.
 	syncing map[string]int
 	moving  map[string]bool
 	// baseCtx is the long-lived registry context, set by StartAll. Runner
@@ -253,7 +257,7 @@ func syncLock(k string) string { return "locks/dashboards/" + k }
 func (r *Registry) begin(k string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.moving[k] {
+	if r.moving[k] || r.syncing[k] > 0 {
 		return false
 	}
 	r.syncing[k]++
@@ -418,6 +422,16 @@ func (r *Registry) Locate(label, id string) (*Dashboard, error) {
 		return nil, fmt.Errorf("dashboard %s/%s not found", label, id)
 	}
 	return crud.One("dashboard", id, r.Find(id), func(d *Dashboard) string { return d.Label })
+}
+
+// ViewersOf is who d is shown to, empty for everyone: a rendered instance follows its template while that exists.
+func (r *Registry) ViewersOf(d *Dashboard) []string {
+	if d.TemplateID != "" {
+		if t, ok := r.Get(d.Label, d.TemplateID); ok {
+			return t.Viewers
+		}
+	}
+	return d.Viewers
 }
 
 // UpdateOpts carries the editable fields of a prompt dashboard; nil leaves a field unchanged.
@@ -662,6 +676,7 @@ type UpsertSpec struct {
 	Prompt       string // required when Kind==KindPrompt
 	RunAs        string // prompt dashboards only
 	Skills       []string
+	Viewers      []string
 	CreatedBy    string // applied only on first create
 	Source       string
 	SourceRef    string
@@ -680,6 +695,9 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 	}
 	if spec.Kind != KindPrompt && (spec.RunAs != "" || len(spec.Skills) > 0) {
 		return nil, false, fmt.Errorf("run_as and skills apply to prompt dashboards only")
+	}
+	if spec.Viewers, err = access.NormalizeAudience(spec.Viewers); err != nil {
+		return nil, false, fmt.Errorf("viewers: %w", err)
 	}
 	if !idValidRe.MatchString(spec.ID) {
 		return nil, false, fmt.Errorf("invalid dashboard id %q", spec.ID)
@@ -719,6 +737,7 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 			Prompt:       spec.Prompt,
 			RunAs:        spec.RunAs,
 			Skills:       spec.Skills,
+			Viewers:      spec.Viewers,
 			CreatedBy:    spec.CreatedBy,
 			CreatedAt:    time.Now().UTC().Format(time.RFC3339),
 			Source:       spec.Source,
@@ -751,6 +770,7 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 		d.Prompt = spec.Prompt
 		d.RunAs = spec.RunAs
 		d.Skills = spec.Skills
+		d.Viewers = spec.Viewers
 		d.Source = spec.Source
 		d.SourceRef = spec.SourceRef
 		return nil
@@ -763,6 +783,12 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 	}
 	if orig.SyncInterval != updated.SyncInterval {
 		r.startRunner(updated, startQuiet)
+	}
+	// An instance keeps a copy of its template's viewers, which applies once the template is gone.
+	if !slices.Equal(orig.Viewers, updated.Viewers) {
+		for _, id := range r.instanceIDs(updated.Label, updated.ID) {
+			r.record(updated.Label, id, func(d *Dashboard) { d.Viewers = updated.Viewers })
+		}
 	}
 	log.Printf("[dashboards] upsert updated %s/%s (%q, source=%s)", spec.Label, spec.ID, spec.Name, spec.Source)
 	return updated, true, nil
@@ -788,7 +814,7 @@ func upsertFingerprint(spec UpsertSpec, interval, shortName string) string {
 		Name, ShortName, Description, Kind, SyncInterval, Source, SourceRef, Prompt string
 		Sources                                                                     []DataSource
 		RunAs                                                                       string
-		Skills                                                                      []string
+		Skills, Viewers                                                             []string
 	}
 	body, _ := json.Marshal(fp{
 		Name:         spec.Name,
@@ -802,6 +828,7 @@ func upsertFingerprint(spec UpsertSpec, interval, shortName string) string {
 		Sources:      spec.Sources,
 		RunAs:        spec.RunAs,
 		Skills:       spec.Skills,
+		Viewers:      spec.Viewers,
 	})
 	return string(body)
 }
@@ -819,6 +846,7 @@ func specFromDashboard(d *Dashboard) UpsertSpec {
 		Prompt:       d.Prompt,
 		RunAs:        d.RunAs,
 		Skills:       d.Skills,
+		Viewers:      d.Viewers,
 		CreatedBy:    d.CreatedBy,
 		Source:       d.Source,
 		SourceRef:    d.SourceRef,
@@ -936,26 +964,67 @@ func (r *Registry) startRunner(d *Dashboard, mode startMode) {
 // against the latest descriptor. A per-dashboard lease keeps two replicas
 // from refreshing the same dashboard at once.
 func (r *Registry) syncOne(ctx context.Context, label, id string) {
-	if !r.begin(key(label, id)) {
+	k := key(label, id)
+	if !r.begin(k) {
 		return
 	}
-	defer r.end(key(label, id))
+	defer r.end(k)
 	d, ok := r.docs.Get(store.Key(label, id))
 	if !ok {
 		return
 	}
-	lease := store.NewLease(r.b, syncLock(key(label, id)), store.InstanceID(), syncLeaseTTL)
-	held, release, acquired, err := lease.Acquire(ctx)
+	held, release, ok := r.lock(ctx, label, id)
+	if !ok {
+		log.Printf("[dashboards] skip %s/%s: syncing on another replica", label, id)
+		return
+	}
+	defer release()
+	r.sync(held, label, id, d)
+}
+
+// Refresh syncs a dashboard now, in the background, and leaves its schedule as it is.
+func (r *Registry) Refresh(ctx context.Context, label, id string) error {
+	d, ok := r.Get(label, id)
+	if !ok {
+		return fmt.Errorf("dashboard %s/%s %w", label, id, crud.ErrNotFound)
+	}
+	if d.Kind == KindPrompt && d.TemplateID == "" && len(text.Placeholders(d.Prompt)) > 0 {
+		return fmt.Errorf("dashboard %s/%s is a template: render it with its inputs instead", label, id)
+	}
+	k := key(label, id)
+	busy := fmt.Errorf("dashboard %s/%s cannot refresh while %w: try again once its sync has finished", label, id, crud.ErrBusy)
+	if !r.begin(k) {
+		return busy
+	}
+	// The lease outlives the request, so it is not taken with the request's context.
+	held, release, ok := r.lock(context.WithoutCancel(ctx), label, id)
+	if !ok {
+		r.end(k)
+		return busy
+	}
+	log.Printf("[dashboards] refreshing %s/%s", label, id)
+	safego.Go("dashboards: refresh "+k, func() {
+		defer r.end(k)
+		defer release()
+		r.sync(held, label, id, d)
+	})
+	return nil
+}
+
+// lock takes the dashboard's sync lease; when the store cannot answer, the sync goes ahead without it.
+func (r *Registry) lock(ctx context.Context, label, id string) (context.Context, func(), bool) {
+	held, release, acquired, err := store.NewLease(r.b, syncLock(key(label, id)), store.InstanceID(), syncLeaseTTL).Acquire(ctx)
 	switch {
 	case err != nil:
 		log.Printf("[dashboards] %s/%s sync lease unavailable, continuing without it: %v", label, id, err)
+		return ctx, func() {}, true
 	case !acquired:
-		log.Printf("[dashboards] skip %s/%s: syncing on another replica", label, id)
-		return
-	default:
-		defer release()
-		ctx = held
+		return nil, nil, false
 	}
+	return held, release, true
+}
+
+func (r *Registry) sync(ctx context.Context, label, id string, d *Dashboard) {
 	// The cache can lag a move or a delete made on another replica by one refresh.
 	stored, _, err := store.GetJSON[Dashboard](ctx, r.b, Prefix+store.Key(label, id))
 	switch {
@@ -1087,6 +1156,7 @@ func buildPromptInstance(tmpl *Dashboard, inputs map[string]string, createdBy st
 		Inputs:       inputs,
 		RunAs:        tmpl.RunAs,
 		Skills:       tmpl.Skills,
+		Viewers:      tmpl.Viewers,
 		CreatedBy:    createdBy,
 		CreatedAt:    now,
 	}
@@ -1180,7 +1250,7 @@ func (r *Registry) syncPrompt(ctx context.Context, label, id string, d *Dashboar
 			if strings.TrimSpace(tmpl.Prompt) != "" {
 				prompt = tmpl.Prompt
 			}
-			d.RunAs, d.Skills = tmpl.RunAs, tmpl.Skills
+			d.RunAs, d.Skills, d.Viewers = tmpl.RunAs, tmpl.Skills, tmpl.Viewers
 		}
 		prompt = text.FillPlaceholders(prompt, d.Inputs)
 	} else if len(text.Placeholders(prompt)) > 0 {

@@ -289,6 +289,7 @@ Dashboard files have the dashboards-registry shape, with runtime fields
 | `prompt_path`   | optional    | `prompt` dashboards: load the prompt from a companion file (relative to the descriptor). Wins over `prompt`. |
 | `run_as`        | optional    | `prompt` dashboards: service principal the renders run as. Empty means the label. It is also the label when `label` is not set. |
 | `skills`        | optional    | `prompt` dashboards: ids of skills pinned into every render's session.             |
+| `viewers`       | optional    | Who is shown the dashboard: access-policy subjects or `role:<role>`. Empty shows it to everyone. See [WORKFLOWS.md](WORKFLOWS.md#viewers). |
 
 **Prompt dashboards (`kind: "prompt"`)** are defined like a workflow. Any
 `{{VAR}}` placeholder in the `prompt` (e.g. `{{TENANT}}`) becomes a declared

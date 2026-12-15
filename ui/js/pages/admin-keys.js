@@ -177,7 +177,7 @@ function keyForm(k) {
       + formField(`Console API <small>${LEVEL_LEGEND}</small>`, `<div class="perm-rows" id="f-areas">${areaRows(perms)}</div>`,
         'An area left blank is closed to the key. The access policy, the audit log and API keys themselves are never open to one.')
       + (starts ? formField('Start runs', `<div class="chip-select" id="f-start">${starts}</div>`,
-        'Services whose workflows it may run and whose dashboards it may render, without write on either area. The run itself acts as the service.') : '')
+        'Services whose workflows it may run and whose dashboards it may render or refresh, without write on either area. The run itself acts as the service.') : '')
       + (reach ? formField(`Integrations for its sessions <small>${LEVEL_LEGEND}</small>`, `<div class="perm-rows scroll" id="f-reach">${reach}</div>`,
         'What a session the key opens may reach; opening one takes write on Sessions. Nobody is present to confirm a key’s writes, so they run unasked.') : '')
       + formField('Slack channels', `<input class="form-input" id="f-channels" value="${escapeHtml((perms.channels || []).join(', '))}" placeholder="any" autocapitalize="characters" spellcheck="false">`,

@@ -75,6 +75,7 @@ type GeneralHandler struct {
 	mcpTools          map[string]mcp.ConnectorTool
 	contextProvider   *ContextProvider
 	catalog           *catalog.Index
+	mayView           ViewerCheck
 	appURL            string
 	currentChannelID  string
 	currentThreadTS   string

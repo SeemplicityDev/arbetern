@@ -352,6 +352,7 @@ type Session struct {
 	ThreadTS    string            `json:"thread_ts,omitempty"`
 	Title       string            `json:"title,omitempty"`
 	Ref         map[string]string `json:"ref,omitempty"`
+	Viewers     []string          `json:"viewers,omitempty"`
 	Marks       map[string]string `json:"marks,omitempty"`
 	Harness     *Harness          `json:"harness,omitempty"`
 	State       State             `json:"state"`

@@ -137,8 +137,10 @@ type Spec struct {
 	ThreadTS string
 	Title    string
 	Ref      map[string]string
-	Harness  *Harness
-	First    *Prompt
+	// Viewers, when set, limit who besides its opener and state viewers may see the session.
+	Viewers []string
+	Harness *Harness
+	First   *Prompt
 	// HarnessWait holds the pod back until SetHarness is called or the wait runs out, whichever is first.
 	HarnessWait time.Duration
 	IdleTimeout time.Duration
@@ -176,7 +178,7 @@ func (c *Controller) Open(ctx context.Context, spec Spec) (s *Session, created b
 	}
 	s = &Session{
 		ID: id, Kind: spec.Kind, Key: spec.Key, Source: spec.Source, Opener: spec.Opener, Ceiling: spec.Ceiling,
-		Channel: spec.Channel, ThreadTS: spec.ThreadTS, Title: spec.Title, Ref: spec.Ref, Harness: spec.Harness,
+		Channel: spec.Channel, ThreadTS: spec.ThreadTS, Title: spec.Title, Ref: spec.Ref, Viewers: spec.Viewers, Harness: spec.Harness,
 		State: Starting, TokenHash: HashToken(token), CreatedAt: now, ActiveAt: now,
 		StartBy: now.Add(c.cfg.StartDeadline), ExpiresAt: now.Add(life), IdleSeconds: int(idle.Seconds()), MaxSteps: max(spec.MaxSteps, 0),
 	}

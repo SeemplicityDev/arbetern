@@ -37,6 +37,7 @@ type unattended struct {
 	Service string
 	Title   string
 	Ref     map[string]string
+	Viewers []string
 	Skills  []string
 	Model   string
 	Size    harness.Size
@@ -127,7 +128,7 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	}
 	first := stepPrompt(0, job.Steps[0], "")
 	s, created, err := rt.ctrl.Open(ctx, sessions.Spec{
-		Kind: job.Kind, Key: job.Key, Source: job.Source, Opener: principal, Ceiling: grant, Title: job.Title, Ref: job.Ref,
+		Kind: job.Kind, Key: job.Key, Source: job.Source, Opener: principal, Ceiling: grant, Title: job.Title, Ref: job.Ref, Viewers: job.Viewers,
 		Harness: &sh, First: &first, IdleTimeout: unattendedIdle, MaxLifetime: unattendedLifetime,
 	})
 	if err != nil {
@@ -402,7 +403,7 @@ var _ dashboards.PromptRenderer = dashboardRuns{}
 func (e dashboardRuns) RenderPrompt(ctx context.Context, d *dashboards.Dashboard, prompt string) (string, error) {
 	answers, err := e.rt.runUnattended(ctx, unattended{
 		Kind: sessions.KindDashboard, Source: origin.Dashboard, Service: d.ServiceName(), Title: d.Name, Skills: d.Skills, Steps: []workflows.Step{{Prompt: prompt}},
-		Ref: map[string]string{"workflow": d.ID, "workflow_name": d.Name, "label": d.Label},
+		Ref: map[string]string{"workflow": d.ID, "workflow_name": d.Name, "label": d.Label}, Viewers: d.Viewers,
 	})
 	if err != nil {
 		return "", err

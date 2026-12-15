@@ -247,7 +247,7 @@ Also:
 
 ## Reading a session in the console
 
-**Sessions** lists the sessions open now and, per UTC day, the ones that ended. You see your own; a `state_viewer` sees everyone's.
+**Sessions** lists the sessions open now and, per UTC day, the ones that ended. You see your own; a `state_viewer` sees everyone's. When a dashboard names its `viewers`, its render sessions are shown only to them and to state viewers, even to someone who has a session's address.
 
 A session's page shows:
 

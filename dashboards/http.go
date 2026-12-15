@@ -3,8 +3,10 @@ package dashboards
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,14 +14,20 @@ import (
 	"github.com/justmike1/arbetern/internal/httpx"
 )
 
-// RegisterRoutes mounts the dashboards API; authorize gates every request that changes state or starts a run.
+// RegisterRoutes mounts the dashboards API; authorize gates every request that changes state or starts a run,
+// and mayView decides whether a request's caller is one of the viewers a dashboard names.
 //
-//	GET    /api/dashboards                      → list (optional ?label=)
-//	GET    /api/dashboards/<label>/<id>         → latest stored JSON
-//	DELETE /api/dashboards/<label>/<id>         → delete
-//	PATCH  /api/dashboards/<label>/<id>         → move to a new label / set run_as and skills of a prompt dashboard
-//	POST   /api/dashboards/<label>/<id>/render  → render a prompt instance
-func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.Request, label, id string) bool) {
+//	GET    /api/dashboards                       → list (optional ?label=)
+//	GET    /api/dashboards/<label>/<id>          → latest stored JSON
+//	DELETE /api/dashboards/<label>/<id>          → delete
+//	PATCH  /api/dashboards/<label>/<id>          → move to a new label / set run_as and skills of a prompt dashboard
+//	POST   /api/dashboards/<label>/<id>/render   → render a prompt instance
+//	POST   /api/dashboards/<label>/<id>/refresh  → sync now (returns 202)
+func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.Request, label, id string) bool, mayView func(req *http.Request, viewers []string) bool) {
+	shown := func(req *http.Request, d *Dashboard) bool {
+		viewers := r.ViewersOf(d)
+		return len(viewers) == 0 || (mayView != nil && mayView(req, viewers))
+	}
 	crud.Mount(apiMux, crud.Spec{
 		Kind:       "dashboard",
 		KindPlural: "dashboards",
@@ -30,14 +38,19 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.
 			}
 			return d, d.Source, true
 		},
-		List: func(label string) any {
-			return r.ListSummaries(label)
+		List: func(req *http.Request, label string) any {
+			list := r.ListSummaries(label)
+			return slices.DeleteFunc(list, func(d *Dashboard) bool { return !shown(req, d) })
 		},
 		Delete: func(label, id string) error {
 			return r.Delete(label, id)
 		},
 		Custom:    r.handleCustom,
 		Authorize: authorize,
+		Visible: func(req *http.Request, label, id string) bool {
+			d, ok := r.Get(label, id)
+			return !ok || shown(req, d)
+		},
 	})
 }
 
@@ -54,11 +67,38 @@ func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label,
 		r.handleRender(w, req, label, id)
 		return true
 	}
+	if len(subpath) == 1 && subpath[0] == "refresh" {
+		if req.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return true
+		}
+		r.handleRefresh(w, req, label, id)
+		return true
+	}
 	if len(subpath) == 0 && (req.Method == http.MethodPatch || req.Method == http.MethodPut) {
 		r.handleUpdate(w, req, label, id)
 		return true
 	}
 	return false
+}
+
+func (r *Registry) handleRefresh(w http.ResponseWriter, req *http.Request, label, id string) {
+	err := r.Refresh(req.Context(), label, id)
+	switch {
+	case errors.Is(err, crud.ErrNotFound):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, crud.ErrBusy):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	default:
+		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+			"accepted": true,
+			"label":    label,
+			"id":       id,
+			"message":  "refresh started; poll the dashboard until its last_sync changes",
+		})
+	}
 }
 
 const maxUpdateBytes = 16 << 10

@@ -125,7 +125,29 @@ func (rt *runtime) requireRole(role string) func(*http.Request) bool {
 }
 
 func startsRun(method, path string) bool {
-	return method == http.MethodPost && (strings.HasSuffix(path, "/run") || strings.HasSuffix(path, "/render"))
+	return method == http.MethodPost && (strings.HasSuffix(path, "/run") || strings.HasSuffix(path, "/render") || strings.HasSuffix(path, "/refresh"))
+}
+
+// mayView reports whether p is shown an item that names viewers; state viewers can read every stored item anyway.
+func (rt *runtime) mayView(ctx context.Context, p access.Principal, viewers []string) bool {
+	return len(viewers) == 0 || rt.access.HasRole(ctx, p, access.RoleStateViewer) || rt.access.InAudience(ctx, p, viewers)
+}
+
+func (rt *runtime) callerMayView(r *http.Request, viewers []string) bool {
+	p, ok := rt.principalOf(r)
+	return ok && rt.mayView(r.Context(), p, viewers)
+}
+
+// personMayView answers mayView for the Slack user behind a tool call; nobody is behind an unattended one.
+func (rt *runtime) personMayView(ctx context.Context, slackID string, viewers []string) bool {
+	if len(viewers) == 0 {
+		return true
+	}
+	if slackID == "" {
+		return false
+	}
+	p, err := rt.access.Principal(ctx, slackID)
+	return err == nil && rt.mayView(ctx, p, viewers)
 }
 
 // startGate leaves changing an item to holders of role, and lets whoever may start its service start its runs.

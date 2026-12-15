@@ -1744,6 +1744,7 @@ func main() {
 	dashRegistry.SetPromptRenderer(dashboardRuns{rt})
 	wfRegistry.SetServiceCheck(rt.checkService)
 	dashRegistry.SetServiceCheck(rt.checkService)
+	tools.SetViewerCheck(rt.personMayView)
 
 	skillRegistry.SetAuthorizer(rt.requireRole(access.RoleSkillAdmin))
 	mcpRegistry.SetAuthorizer(rt.requireRole(access.RoleConnectorAdmin))
@@ -2046,7 +2047,7 @@ func main() {
 			return "", false
 		}
 		return d.ServiceName(), true
-	}))
+	}), rt.callerMayView)
 	wfRegistry.RegisterRoutes(apiMux, rt.startGate(access.RoleWorkflowAdmin, func(label, id string) (string, bool) {
 		w, ok := wfRegistry.Get(label, id)
 		if !ok {
@@ -2147,6 +2148,12 @@ func main() {
 				log.Printf("[catalog] %s search failed: %v", kind, err)
 				http.Error(w, "search failed", http.StatusInternalServerError)
 				return
+			}
+			if kind == catalog.KindDashboard {
+				hits = slices.DeleteFunc(hits, func(h catalog.Hit) bool {
+					d, ok := dashRegistry.Get(h.Label, h.ID)
+					return ok && !rt.callerMayView(r, dashRegistry.ViewersOf(d))
+				})
 			}
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{"query": q, "kind": kind, "hits": hits})
 		})

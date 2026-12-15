@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"context"
+
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/dashboards"
 	"github.com/justmike1/arbetern/integrations/atlassian"
@@ -59,7 +61,11 @@ type Router struct {
 	perf            PerfRecorder
 	volatile        *volatileStore
 	data            *DataAccess
+	mayView         ViewerCheck
 }
+
+// ViewerCheck reports whether the person with the Slack id, empty when nobody is behind a call, is one of an item's viewers.
+type ViewerCheck func(ctx context.Context, person string, viewers []string) bool
 
 // NewRouter returns a router over the given clients; appURL is the console's address, used in links.
 func NewRouter(c Clients, appURL string) *Router {
@@ -82,6 +88,9 @@ func (r *Router) SetDataAccess(d *DataAccess) { r.data = d }
 
 // SetCatalog gives the tools search by meaning over workflows and dashboards.
 func (r *Router) SetCatalog(c *catalog.Index) { r.catalog = c }
+
+// SetViewerCheck lets the dashboard tools show a dashboard that names viewers to those viewers; without it they show it to nobody.
+func (r *Router) SetViewerCheck(c ViewerCheck) { r.mayView = c }
 
 // ContextProvider exposes the channel-history cache so its sweeper can be started.
 func (r *Router) ContextProvider() *ContextProvider { return r.contextProvider }
@@ -115,5 +124,6 @@ func (r *Router) newGeneralHandler() *GeneralHandler {
 		entrySource:       origin.Slack,
 		perf:              r.perf,
 		data:              r.data,
+		mayView:           r.mayView,
 	}
 }

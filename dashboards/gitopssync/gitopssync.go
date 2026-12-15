@@ -67,6 +67,7 @@ type fileSpec struct {
 	PromptPath string   `json:"prompt_path"`
 	RunAs      string   `json:"run_as"`
 	Skills     []string `json:"skills"`
+	Viewers    []string `json:"viewers"`
 	CreatedBy  string   `json:"created_by"`
 }
 
@@ -105,6 +106,7 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 			Prompt:       spec.Prompt,
 			RunAs:        spec.RunAs,
 			Skills:       spec.Skills,
+			Viewers:      spec.Viewers,
 			CreatedBy:    spec.CreatedBy,
 			Source:       SourceMarker,
 			SourceRef:    sourceRef,

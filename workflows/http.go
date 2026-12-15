@@ -32,7 +32,7 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.
 			}
 			return wf, wf.Source, true
 		},
-		List: func(label string) any {
+		List: func(_ *http.Request, label string) any {
 			return r.ListSummaries(label)
 		},
 		Delete: func(label, id string) error {

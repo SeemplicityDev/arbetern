@@ -27,8 +27,8 @@ type Spec struct {
 	// Get returns the entity (any JSON-marshalable shape) and its GitOps
 	// source marker. src == "gitops" triggers the 403 gate on DELETE.
 	Get func(label, id string) (entity any, src string, ok bool)
-	// List returns the JSON-marshalable list payload, filtered when label != "".
-	List func(label string) any
+	// List returns the JSON-marshalable list payload of what req may see, filtered when label != "".
+	List func(req *http.Request, label string) any
 	// Delete removes the entity after the GitOps gate has passed.
 	Delete func(label, id string) error
 
@@ -41,6 +41,9 @@ type Spec struct {
 	// Authorize gates every request that changes state or starts a run and
 	// receives the label and id of the item addressed. A nil Authorize allows everything.
 	Authorize func(req *http.Request, label, id string) bool
+
+	// Visible, when set, refuses every request on an item its caller may not see.
+	Visible func(req *http.Request, label, id string) bool
 }
 
 // writes reports whether the method changes state or starts work.
@@ -81,7 +84,7 @@ func Mount(apiMux httpx.Router, spec Spec) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, spec.List(LabelParam(req.URL.Query())))
+		httpx.WriteJSON(w, http.StatusOK, spec.List(req, LabelParam(req.URL.Query())))
 	})
 	apiMux.HandleFunc("/api/"+spec.KindPlural+"/", func(w http.ResponseWriter, req *http.Request) {
 		handleAPIItem(spec, w, req)
@@ -146,6 +149,10 @@ func handleAPIItem(spec Spec, w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	sub := parts[2:]
+	if spec.Visible != nil && !spec.Visible(req, label, id) {
+		http.Error(w, "this "+spec.Kind+" is shown only to the viewers it names", http.StatusForbidden)
+		return
+	}
 	if !spec.permit(w, req, label, id) {
 		return
 	}

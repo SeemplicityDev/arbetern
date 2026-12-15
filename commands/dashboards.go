@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/dashboards"
+	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -97,6 +99,10 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 	if h.dashboards == nil {
 		return "", false
 	}
+	person := ""
+	if !h.unattended && slack.IsUserID(userID) {
+		person = userID
+	}
 	switch name {
 	case "find_dashboard":
 		var args struct {
@@ -109,7 +115,7 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 		if strings.TrimSpace(args.Query) == "" {
 			return "Error: 'query' is required.", true
 		}
-		hits := h.findDashboards(ctx, args.Label, args.Query)
+		hits := h.findDashboards(ctx, person, args.Label, args.Query)
 		if len(hits) == 0 {
 			return "No dashboard matches that description. Use list_dashboards to see them all.", true
 		}
@@ -164,7 +170,7 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 				return msg, true
 			}
 		}
-		list := h.dashboards.List(args.Label)
+		list := slices.DeleteFunc(h.dashboards.List(args.Label), func(d *dashboards.Dashboard) bool { return !h.shown(ctx, person, d) })
 		if len(list) == 0 {
 			return "No dashboards are currently registered" + underLabel(args.Label) + ".", true
 		}
@@ -194,6 +200,9 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 		if err != nil {
 			return fmt.Sprintf("Error deleting dashboard: %v", err), true
 		}
+		if !h.shown(ctx, person, d) {
+			return fmt.Sprintf("Error deleting dashboard: dashboard %q not found", args.ID), true
+		}
 		if err := h.dashboards.Delete(d.Label, d.ID); err != nil {
 			return fmt.Sprintf("Error deleting dashboard: %v", err), true
 		}
@@ -210,17 +219,20 @@ func unmarshalArgs(argsJSON string, out any) string {
 	return ""
 }
 
-// findDashboards ranks dashboards against query, semantically when the catalog
+// findDashboards ranks the dashboards person is shown against query, semantically when the catalog
 // index is available and by substring otherwise. An empty label searches all.
-func (h *GeneralHandler) findDashboards(ctx context.Context, label, query string) []*dashboards.Dashboard {
+func (h *GeneralHandler) findDashboards(ctx context.Context, person, label, query string) []*dashboards.Dashboard {
 	const limit = 5
 	if h.catalog != nil && h.catalog.Enabled() {
-		hits, err := h.catalog.Search(ctx, catalog.KindDashboard, label, query, limit)
+		hits, err := h.catalog.Search(ctx, catalog.KindDashboard, label, query, catalog.MaxResults)
 		if err == nil {
-			out := make([]*dashboards.Dashboard, 0, len(hits))
+			out := make([]*dashboards.Dashboard, 0, limit)
 			for _, hit := range hits {
-				if d, ok := h.dashboards.Get(hit.Label, hit.ID); ok {
+				if d, ok := h.dashboards.Get(hit.Label, hit.ID); ok && h.shown(ctx, person, d) {
 					out = append(out, d)
+				}
+				if len(out) == limit {
+					break
 				}
 			}
 			return out
@@ -229,7 +241,7 @@ func (h *GeneralHandler) findDashboards(ctx context.Context, label, query string
 	}
 	var out []*dashboards.Dashboard
 	for _, d := range h.dashboards.List(label) {
-		if textMatches(query, d.Name, d.ShortName, d.Description, d.Prompt) {
+		if textMatches(query, d.Name, d.ShortName, d.Description, d.Prompt) && h.shown(ctx, person, d) {
 			out = append(out, d)
 		}
 		if len(out) == limit {
@@ -237,4 +249,9 @@ func (h *GeneralHandler) findDashboards(ctx context.Context, label, query string
 		}
 	}
 	return out
+}
+
+func (h *GeneralHandler) shown(ctx context.Context, person string, d *dashboards.Dashboard) bool {
+	viewers := h.dashboards.ViewersOf(d)
+	return len(viewers) == 0 || (h.mayView != nil && h.mayView(ctx, person, viewers))
 }

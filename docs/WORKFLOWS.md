@@ -22,7 +22,7 @@ A run whose principal is not declared fails with `no service principal "<name>" 
 
 Each run is one session of kind `workflow` or `dashboard`, visible on the console's Sessions page with its harness, transcript and tool calls. It is idle after 10 minutes, lives at most 90 minutes, and does not use the planner. See [SESSIONS.md](SESSIONS.md).
 
-Who may change, pause or delete workflows in the console and over the API is the `workflow_admin` role, and for dashboards the `dashboard_admin` role. Starting a run (**Run now**, **Render**, **Re-render**) is also open to the people the item's service principal lists under `trigger` in the access policy. Everyone who may use the console can read them.
+Who may change, pause or delete workflows in the console and over the API is the `workflow_admin` role, and for dashboards the `dashboard_admin` role. Starting a run (**Run now**, **Render**, **Refresh now**) is also open to the people the item's service principal lists under `trigger` in the access policy. Everyone who may use the console can read them, except a dashboard that names its [viewers](#viewers).
 
 ## Workflows
 
@@ -173,6 +173,8 @@ There are two kinds.
 - Every `{{VAR}}` placeholder in the prompt is an input. A dashboard with inputs is a template: from its page a person fills in the inputs and presses **Render**, and the result is stored as an instance at `/ui/<label>/dashboard/<id>-<slug>`.
 - An instance, and a prompt dashboard without placeholders, renders again on its `sync_interval`.
 
+**Refresh now** on a dashboard's page runs its usual sync at once, in the background, and leaves its schedule as it is. It is refused (409) while a sync of that dashboard runs on any replica, so a second click does not start a second session. A template with inputs has no such button: its instances have it.
+
 | Field | Meaning |
 |---|---|
 | `id`, `name`, `short_name`, `description` | As for workflows. |
@@ -181,6 +183,17 @@ There are two kinds.
 | `sources` | Sources dashboards: `{ "name", "type", "args" }` per source. |
 | `prompt` | Prompt dashboards: the report prompt. |
 | `run_as`, `skills` | Prompt dashboards: as above. |
+| `viewers` | Who is shown the dashboard; empty shows it to everyone who may use the console. See [Viewers](#viewers). |
+
+### Viewers
+
+A dashboard that sets `viewers` is shown only to them. Anyone else does not find it in the list, the search or the `list_dashboards` and `find_dashboard` tools, and gets 403 from its API routes, which is what its page then shows. Its render sessions record the same viewers, so their transcripts are kept from everyone else too. A `state_viewer` sees every dashboard, since the state view shows the stored data anyway.
+
+Each entry is an access-policy subject (`group:<id>`, `user:<id>`, `email:<address>`, `domain:<domain>`, `*`) or `role:<role>`, such as `role:dashboard_admin`. An API key is a viewer only through a `role:` entry its permission set stands for, and an unattended run is never one. An instance follows the viewers of its template.
+
+```json
+{ "id": "team-review", "label": "qa", "kind": "prompt", "viewers": ["group:S0123456789", "role:dashboard_admin"] }
+```
 
 Routes:
 
@@ -191,6 +204,7 @@ Routes:
 | `PATCH /api/dashboards/<label>/<id>` | Move it to a new `label`; set `run_as` and `skills` of a prompt dashboard. |
 | `DELETE /api/dashboards/<label>/<id>` | Delete. |
 | `POST /api/dashboards/<label>/<id>/render` | Render a prompt dashboard with the given inputs. |
+| `POST /api/dashboards/<label>/<id>/refresh` | Sync it now, in the background (202); 409 while a sync of it runs. |
 
 Each dashboard has a page at `/ui/<label>/dashboard/<id>`.
 

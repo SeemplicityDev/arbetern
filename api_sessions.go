@@ -63,7 +63,7 @@ func (rt *runtime) maySee(r *http.Request, p access.Principal, s *sessions.Sessi
 	if s.Opener.ID == p.ID || rt.access.HasRole(ctx, p, access.RoleStateViewer) {
 		return true
 	}
-	if !rt.access.Grant(ctx, p).Covers(s.Used) {
+	if !rt.mayView(ctx, p, s.Viewers) || !rt.access.Grant(ctx, p).Covers(s.Used) {
 		return false
 	}
 	switch s.Kind {

@@ -112,9 +112,9 @@ For `github`, a session may read a repository when the person has `github` read,
 | `access_admin` | Reading and saving the policy, managing API keys, reading the audit log. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
 | `project_admin` | Creating and changing projects. |
 | `connector_admin` | Creating and changing MCP connectors. |
-| `state_viewer` | The state view under Admin, and reading every session, not only one's own. |
+| `state_viewer` | The state view under Admin, and reading every session and every dashboard, not only one's own or those whose `viewers` include them. |
 | `workflow_admin` | Changing, pausing, deleting and running workflows, and starting their GitOps sync. Workflows are created from git. |
-| `dashboard_admin` | Changing, deleting and rendering dashboards, and starting their GitOps sync. Dashboards are created from git or by a session's `create_dashboard` tool. |
+| `dashboard_admin` | Changing, deleting, rendering and refreshing dashboards, and starting their GitOps sync. Dashboards are created from git or by a session's `create_dashboard` tool. A dashboard that names its `viewers` is shown only to them, whatever the role. |
 | `skill_admin` | Creating, changing and deleting stored skills. |
 
 A role does not stand in for `use`: the console answers a person `use` does not list with 403 on every call but `/api/me` and `/api/settings`, whatever roles they hold. Only access admins get in without `use`.
@@ -192,7 +192,7 @@ A service is never asked to confirm anything, because nobody is present to answe
 
 `channels` limits where a service with `slack` write may post: a Slack write that names no channel, or a channel the list does not hold, is refused. Each entry is a channel id (`C…`, `G…` or `D…`), not a name. Without `channels` the service may post wherever the Slack app is a member. Reading is not limited by it.
 
-`trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `workflow_admin` or `dashboard_admin` role: **Run now** on a workflow, **Render** and **Re-render** on a prompt dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with those roles. Projects do not read it: who may change or run a project is the `project_admin` role. `owner` is free text for whoever reads the policy.
+`trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `workflow_admin` or `dashboard_admin` role: **Run now** on a workflow, **Render** on a prompt dashboard and **Refresh now** on a dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with those roles. Projects do not read it: who may change or run a project is the `project_admin` role. `owner` is free text for whoever reads the policy.
 
 ## API keys
 
@@ -240,7 +240,7 @@ A request that carries a key acts as that key. When the key is unknown, disabled
 | `description` | Free text, up to 240 characters: what it is for and who holds it. |
 | `enabled` | A disabled key is refused until it is enabled again. |
 | `permissions.api` | Per area of the console API, `read` or `write`. Write includes read. An area that is not listed is closed. |
-| `permissions.start` | Service principals whose workflows the key may run and whose dashboards it may render, without `write` on either area. The run acts as the service, not as the key. |
+| `permissions.start` | Service principals whose workflows the key may run and whose dashboards it may render or refresh, without `write` on either area. The run acts as the service, not as the key. |
 | `permissions.integrations` | The integration ids that the sessions the key opens may `read` and `write`. Write includes read. |
 | `permissions.channels` | Slack channel ids those sessions may post in. Empty: wherever the Slack app is a member. |
 

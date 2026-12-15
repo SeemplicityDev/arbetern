@@ -14,8 +14,9 @@ import {
 } from '../lib/automation.js';
 
 const DELETE_NOTE = 'This stops its sync and removes its stored data.';
+const REFRESH_WATCH_MS = 15 * 60 * 1000;
 
-const view = { ctx: null, list: [], gitops: null, label: '', search: { q: '', order: null, semantic: false }, item: null, timer: 0, shown: '' };
+const view = { ctx: null, list: [], gitops: null, label: '', search: { q: '', order: null, semantic: false }, item: null, timer: 0, shown: '', refresh: null };
 
 function promptInputs(prompt) {
   const out = new Set();
@@ -38,6 +39,11 @@ function kindHtml(d, byKey) {
   }
   const sources = d.sources || [];
   return `<span class="muted">${plural(sources.length, 'source')}</span><span class="sub">${escapeHtml([...new Set(sources.map(s => s.type))].join(', '))}</span>`;
+}
+
+function restrictedTagHtml(d) {
+  const viewers = d.viewers || [];
+  return viewers.length ? ` <span class="tag" title="${escapeHtml('Shown only to ' + viewers.join(', '))}">restricted</span>` : '';
 }
 
 function status(d) {
@@ -74,7 +80,7 @@ function paintList() {
     const managed = d.source === 'gitops';
     const warning = gitopsWarningFor(view.gitops, d.label, d.id);
     return `<tr>
-        <td><a href="${url}">${escapeHtml(d.name || d.id)}</a>${managed ? ' <span class="tag gitops" title="Managed from git; read-only here">gitops</span>' : ''}${warning ? ` <span class="tag warn" title="${escapeHtml(warning)}">sync warning</span>` : ''}
+        <td><a href="${url}">${escapeHtml(d.name || d.id)}</a>${managed ? ' <span class="tag gitops" title="Managed from git; read-only here">gitops</span>' : ''}${restrictedTagHtml(d)}${warning ? ` <span class="tag warn" title="${escapeHtml(warning)}">sync warning</span>` : ''}
           <span class="sub" title="${escapeHtml(d.description || '')}">${escapeHtml(d.short_name || d.id)}${d.description ? ' · ' + escapeHtml(d.description) : ''}</span></td>
         <td>${kindHtml(d, byKey)}</td>
         <td><code class="mono small">${escapeHtml(runAsText(d))}</code>${(d.skills || []).length ? `<span class="sub">${plural(d.skills.length, 'pinned skill')}</span>` : ''}</td>
@@ -151,10 +157,12 @@ function sourceContentHtml(content) {
 
 function runPanelHtml(d) {
   const skills = d.skills || [];
+  const viewers = d.viewers || [];
   return `<section class="panel run-facts"><h2>How it runs</h2>
       <dl class="facts"><dt>Label</dt><dd>${escapeHtml(d.label || '—')}</dd>
         <dt>Runs as</dt><dd><code>${escapeHtml(runAsText(d))}</code>${d.run_as ? '' : '<small>its label</small>'}</dd>
         <dt>Pinned skills</dt><dd>${skills.length ? `<div class="tool-chips">${chipsHtml(skills)}</div>` : '<span class="muted">none</span>'}</dd>
+        <dt>Shown to</dt><dd>${viewers.length ? `<div class="tool-chips">${chipsHtml(viewers)}</div>` : '<span class="muted">everyone who may use the console</span>'}</dd>
       </dl></section>`;
 }
 
@@ -175,6 +183,17 @@ async function loadInstances(d, ctx) {
     const [cls, text] = status(x);
     return `<a class="inst-row" href="${url}"><span class="inst-label">${label}</span><span class="inst-when"><span class="status-pill ${cls}">${escapeHtml(text)}</span>${x.last_sync ? escapeHtml(timeAgo(x.last_sync)) : 'pending'}</span></a>`;
   }).join('');
+}
+
+function refreshButtonHtml(isInstance) {
+  if (view.refresh) return '<button class="btn-mini" type="button" disabled title="A sync of this dashboard is running; the page shows its result when it lands.">Refreshing…</button>';
+  const title = isInstance ? 'Rebuild this report now with its saved inputs and the current template prompt.' : 'Sync this dashboard now; its schedule stays as it is.';
+  return `<button class="btn-mini primary" type="button" data-action="dd-refresh" title="${title}">Refresh now</button>`;
+}
+
+function settleRefresh(d) {
+  const r = view.refresh;
+  if (r && (r.key !== d.label + '/' + d.id || (d.last_sync || '') !== r.since || Date.now() > r.until)) view.refresh = null;
 }
 
 function paintDetail() {
@@ -198,7 +217,7 @@ function paintDetail() {
     ${managed ? '<span class="tag gitops" title="Managed from git; read-only here">gitops</span>' : ''}
     <span class="tag" title="dashboard id">${escapeHtml(d.id)}</span>`;
   const actions = `
-    ${isInstance && mayStart('dashboards', d) ? '<button class="btn-mini primary" type="button" data-action="dd-rerender" title="Rebuild this report now with its saved inputs and the current template prompt.">Re-render</button>' : ''}
+    ${!template && mayStart('dashboards', d) ? refreshButtonHtml(isInstance) : ''}
     ${hasReport ? '<button class="btn-mini" type="button" data-action="dd-print" title="Print or save the report as PDF.">PDF</button>' : ''}
     ${manage && !managed ? '<button class="btn-mini" type="button" data-action="dd-edit">Edit</button><button class="btn-mini danger" type="button" data-action="dd-delete">Delete</button>' : ''}`;
 
@@ -263,6 +282,7 @@ function paintDetail() {
 }
 
 function pollMs(d) {
+  if (view.refresh) return 5000;
   return d.kind === 'prompt' && !isTemplate(d) && !(d.markdown && d.markdown.trim()) && !d.last_error ? 5000 : 15000;
 }
 
@@ -282,13 +302,15 @@ async function loadDetail(ctx, quiet) {
     if (!(quiet && view.item)) {
       const moved = item.error.status === 404 ? await movedHtml(id) : '';
       if (!ctx.alive()) return;
+      const what = { 403: 'You may not see this dashboard.', 404: 'There is no such dashboard.' }[item.error.status] || 'The dashboard could not be read.';
       ctx.root.innerHTML = `<div class="page-head"><div><div class="crumbs"><a href="/ui/dashboards">Dashboards</a></div><h1 class="page-title">Dashboard</h1></div></div>`
-        + (moved || errorHtml(item.error, item.error.status === 404 ? 'There is no such dashboard.' : 'The dashboard could not be read.'));
+        + (moved || errorHtml(item.error, what));
       return;
     }
   } else {
     view.item = item.data;
     view.gitops = gitops;
+    settleRefresh(view.item);
     paintDetail();
   }
   view.timer = ctx.later(pollMs(view.item), () => loadDetail(ctx, true));
@@ -347,6 +369,7 @@ export default {
     view.ctx = ctx;
     view.item = null;
     view.shown = '';
+    view.refresh = null;
     if (ctx.params.id) return loadDetail(ctx);
     return renderList(ctx);
   },
@@ -384,20 +407,25 @@ export default {
         btn.disabled = false;
       }
     },
-    async 'dd-rerender'(el, e, ctx) {
+    async 'dd-refresh'(el, e, ctx) {
       const d = view.item;
-      if (!d || !d.template_id) return;
+      if (!d) return;
       el.disabled = true;
-      el.textContent = 'Re-rendering…';
       try {
-        await api.post(itemApi('dashboard', d.label, d.template_id) + '/render', { inputs: d.inputs || {}, interval: d.sync_interval || '' });
-        clearTimeout(view.timer);
-        view.timer = ctx.later(3000, () => loadDetail(ctx, true));
+        await api.post(itemApi('dashboard', d.label, d.id) + '/refresh');
       } catch (err) {
-        await uiError('The re-render did not start', err);
-        el.disabled = false;
-        el.textContent = 'Re-render';
+        // 409: a sync of it is already running, which the page then waits for like its own.
+        if (!(err instanceof api.ApiError && err.status === 409)) {
+          el.disabled = false;
+          await uiError('The refresh did not start', err);
+          return;
+        }
       }
+      if (!ctx.alive()) return;
+      view.refresh = { key: d.label + '/' + d.id, since: d.last_sync || '', until: Date.now() + REFRESH_WATCH_MS };
+      paintDetail();
+      clearTimeout(view.timer);
+      view.timer = ctx.later(pollMs(d), () => loadDetail(ctx, true));
     },
   },
 };
