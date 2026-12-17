@@ -154,18 +154,16 @@ func (c *Controller) Open(ctx context.Context, spec Spec) (s *Session, created b
 	if spec.Harness == nil {
 		return nil, false, errors.New("sessions: a session needs a harness")
 	}
-	id, token, err := NewCredentials()
-	if err != nil {
-		return nil, false, err
-	}
 	if spec.Key != "" {
-		existing, err := c.claimKey(ctx, spec.Key, id)
-		if err != nil || existing != nil {
-			return existing, false, err
+		if holder, err := c.Find(ctx, spec.Key); err != nil || holder != nil {
+			return holder, false, err
 		}
 	}
 	if err := c.capacity(ctx, spec.Opener); err != nil {
-		c.releaseKey(ctx, spec.Key, id)
+		return nil, false, err
+	}
+	id, token, err := NewCredentials()
+	if err != nil {
 		return nil, false, err
 	}
 	now := c.now().UTC()
@@ -193,8 +191,15 @@ func (c *Controller) Open(ctx context.Context, spec Spec) (s *Session, created b
 		s.Pending = []Prompt{first}
 	}
 	if _, err := store.PutJSON(ctx, c.b, recordKey(id), s, store.Condition{IfNoneMatch: true}); err != nil {
-		c.releaseKey(ctx, spec.Key, id)
 		return nil, false, fmt.Errorf("sessions: write %s: %w", id, err)
+	}
+	if spec.Key != "" {
+		// The key is claimed only once the record exists: a claim whose session cannot be read is taken over as a leftover.
+		holder, err := c.claimKey(ctx, spec.Key, id)
+		if err != nil || holder != nil {
+			c.discard(ctx, spec.Key, id)
+			return holder, false, err
+		}
 	}
 	c.indexOpen(ctx, s)
 	name, err := c.runner.Start(ctx, s, token)
@@ -251,6 +256,10 @@ func (c *Controller) claimKey(ctx context.Context, key, id string) (*Session, er
 		if err != nil {
 			return nil, err
 		}
+		// The claim is already ours when the store applied the write and only its retry met the conflict.
+		if cur.Session == id {
+			return nil, nil
+		}
 		holder, err := c.load(ctx, cur.Session)
 		if err == nil && holder.accepting() {
 			return holder, nil
@@ -275,6 +284,14 @@ func (c *Controller) releaseKey(ctx context.Context, key, id string) {
 	}
 	if err := c.b.Delete(ctx, keyIndexKey(key), tag); err != nil && !errors.Is(err, store.ErrConflict) {
 		c.logf("release key of %s: %v", id, err)
+	}
+}
+
+func (c *Controller) discard(ctx context.Context, key, id string) {
+	ctx = context.WithoutCancel(ctx)
+	c.releaseKey(ctx, key, id)
+	if err := c.b.Delete(ctx, recordKey(id), ""); err != nil {
+		c.logf("remove %s, which did not get its key: %v", id, err)
 	}
 }
 
