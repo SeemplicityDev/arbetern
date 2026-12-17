@@ -63,6 +63,15 @@ A browser for code sessions; see [BROWSER.md](BROWSER.md).
 | `BROWSER_LOGIN_ORIGIN`, `BROWSER_LOGIN_COGNITO_POOL`, `BROWSER_LOGIN_COGNITO_CLIENT`, `BROWSER_LOGIN_USERNAME` | Sign the browser in to the app at the origin, through its Cognito user pool and app client, as the test account. All of them with the password, or none. | none | `sessions.browser.login` |
 | `BROWSER_LOGIN_PASSWORD` | The test account's password. | none | `secretValues.browser-login-password` |
 
+## Downloads
+
+Downloads for the commands of code sessions; see [DOWNLOADS.md](DOWNLOADS.md).
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `DOWNLOAD_HOSTS` | Hosts commands may download from through the gateway, with `GET` and `HEAD` only, written like `BROWSER_HOSTS`. Empty turns downloads off. | none; the chart lists Docker Hub, PyPI and the Python builds `uv` installs | `sessions.downloads.hosts` |
+| `DOWNLOAD_CREDENTIALS` | One `host=username:password` per line, which the gateway sends to that listed host. Session pods never hold it. | none | `secretValues.download-credentials` |
+
 ## Planner and models
 
 See [PLANNER.md](PLANNER.md).

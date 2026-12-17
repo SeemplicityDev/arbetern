@@ -14,6 +14,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/browser"
 	"github.com/justmike1/arbetern/commands"
+	"github.com/justmike1/arbetern/downloads"
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/instructions"
 	"github.com/justmike1/arbetern/internal/httpx"
@@ -420,6 +421,9 @@ func (rt *runtime) handlePolicyCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	if rt.browser {
 		tools = append(tools, catalogTool{Name: browser.Integration, Integration: browser.Integration, Write: true})
+	}
+	if rt.downloads {
+		tools = append(tools, catalogTool{Name: downloads.Integration, Integration: downloads.Integration})
 	}
 	out := map[string]any{"tools": tools, "labels": commands.CapabilityLabels()}
 	ctx, cancel := context.WithTimeout(r.Context(), groupListWait)

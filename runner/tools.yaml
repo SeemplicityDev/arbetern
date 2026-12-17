@@ -12,6 +12,9 @@ packages:
   - nodejs
   - python3
   - python3-venv
+  # What the container engine sets its networks up with.
+  - iptables
+  - nftables
 
 build_packages:
   - curl
@@ -119,3 +122,55 @@ tools:
           /opt/checks/bin/pip install --no-cache-dir -c pinned.txt -r "$requirements"
       done
       chmod -R a+rX /opt/checks
+
+  # Installs Python packages and Python itself for a repository's own tooling. A session reaches the package index
+  # through its downloads (docs/DOWNLOADS.md) and keeps what it fetched in the workspace, next to its checkouts, so a
+  # second install links files instead of fetching or copying them.
+  - name: uv
+    version: 0.13.17
+    arch:
+      arm64:
+        TARGET: aarch64-unknown-linux-gnu
+        SHA256: 2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4
+      amd64:
+        TARGET: x86_64-unknown-linux-gnu
+        SHA256: aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c
+    run: |
+      curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 \
+          "https://github.com/astral-sh/uv/releases/download/${VERSION}/uv-${TARGET}.tar.gz" -o uv.tgz
+      printf '%s  uv.tgz\n' "$SHA256" | sha256sum --check --strict -
+      tar -xzf uv.tgz "uv-${TARGET}/uv" "uv-${TARGET}/uvx"
+      install -m 0555 "uv-${TARGET}/uv" "uv-${TARGET}/uvx" /usr/local/bin/
+
+  # The container engine of the sessions that get one (docs/CONTAINERS.md): the engine, its command line and the
+  # compose and buildx plugins. The engine runs in a container of its own beside the session, as root, from this same
+  # image; the session only talks to its socket. The engine's version is the tool's; the plugins have their own.
+  - name: docker
+    version: 29.10.2
+    env:
+      COMPOSE_VERSION: 5.8.1
+      BUILDX_VERSION: 0.39.1
+    arch:
+      arm64:
+        TARGET: aarch64
+        SHA256: 99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f
+        COMPOSE_SHA256: e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce
+        BUILDX_SHA256: 05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8
+      amd64:
+        TARGET: x86_64
+        SHA256: 6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+        COMPOSE_SHA256: cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+        BUILDX_SHA256: 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+    run: |
+      fetch() {
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "$1" -o "$2"
+          printf '%s  %s\n' "$3" "$2" | sha256sum --check --strict -
+      }
+      fetch "https://download.docker.com/linux/static/stable/${TARGET}/docker-${VERSION}.tgz" docker.tgz "$SHA256"
+      tar -xzf docker.tgz
+      install -m 0555 docker/* /usr/local/bin/
+      plugins=/usr/local/lib/docker/cli-plugins
+      mkdir -p "$plugins"
+      fetch "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-${TARGET}" docker-compose "$COMPOSE_SHA256"
+      fetch "https://github.com/docker/buildx/releases/download/v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.linux-${TARGETARCH}" docker-buildx "$BUILDX_SHA256"
+      install -m 0555 docker-compose docker-buildx "$plugins/"

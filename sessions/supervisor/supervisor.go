@@ -29,7 +29,9 @@ type Config struct {
 	GitEmail  string
 	// SessionEnvFile holds the NAME=value lines the session image sets for every command of a session.
 	SessionEnvFile string
-	Logf           func(string, ...any)
+	// ContainersDir is shared with the container engine beside the session; empty when the pod has none.
+	ContainersDir string
+	Logf          func(string, ...any)
 
 	launch launchFunc
 	tune   tuning
@@ -45,6 +47,7 @@ type tuning struct {
 	exitWait     time.Duration
 	drainLimit   time.Duration
 	signInRetry  time.Duration
+	engineLimit  time.Duration
 }
 
 func (t tuning) withDefaults() tuning {
@@ -62,6 +65,7 @@ func (t tuning) withDefaults() tuning {
 	def(&t.exitWait, 15*time.Second)
 	def(&t.drainLimit, 10*time.Second)
 	def(&t.signInRetry, time.Minute)
+	def(&t.engineLimit, 45*time.Second)
 	return t
 }
 
@@ -120,6 +124,7 @@ type supervisor struct {
 	turn       *turn
 	lastDone   string
 	browser    *browser
+	downloads  *downloadProxy
 	env        []string
 	scriptEnds chan scriptEnd
 }
@@ -175,7 +180,8 @@ func (s *supervisor) checkIn(ctx context.Context) (*sessions.CheckInResponse, er
 	backoff := s.cfg.tune.retry
 	for {
 		var res sessions.CheckInResponse
-		err := s.gw.post(ctx, sessions.PathCheckIn, 15*time.Second, sessions.CheckInRequest{Supervisor: supervisorName, Engine: "opencode"}, &res)
+		in := sessions.CheckInRequest{Supervisor: supervisorName, Engine: "opencode", Containers: s.cfg.ContainersDir != ""}
+		err := s.gw.post(ctx, sessions.PathCheckIn, 15*time.Second, in, &res)
 		pause := s.cfg.tune.retry
 		switch {
 		case errors.Is(err, errGone):
@@ -203,23 +209,55 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 		s.cfg.GitName, s.cfg.GitEmail = in.GitName, in.GitEmail
 	}
 	cfg := s.cfg
-	var notes []string
+	var notes, sections []string
 	if in.Browser != nil {
 		b, err := setUpBrowser(cfg, in.Browser)
 		if err != nil {
 			notes = append(notes, "the browser was left out: "+err.Error())
+		} else {
+			sections = append(sections, b.note)
 		}
 		s.browser = b
 	}
-	engineNotes, err := writeEngineFiles(cfg.ConfigDir, cfg.Gateway, in.Harness, in.Shell, s.browser)
+	if in.Downloads != nil {
+		p, err := setUpDownloads(cfg, in.Downloads)
+		if err != nil {
+			notes = append(notes, "downloads were left out: "+err.Error())
+		} else {
+			sections = append(sections, p.note)
+		}
+		s.downloads = p
+	}
+	engine := s.startContainers(ctx)
+	if err := os.MkdirAll(cfg.Workspace, 0o755); err != nil {
+		return fmt.Errorf("create the workspace: %w", err)
+	}
+	gitOnly := append(baseEnv(cfg.Home), gitEnv(cfg, cfg.Token)...)
+	for _, r := range in.Repos {
+		if err := cloneRepo(ctx, cfg, gitOnly, r); err != nil {
+			notes = append(notes, fmt.Sprintf("%s/%s could not be cloned: %v", r.Owner, r.Name, err))
+		}
+	}
+	containers := false
+	if engine != nil {
+		if err := <-engine; err != nil {
+			notes = append(notes, "the container engine was left out: "+err.Error())
+		} else {
+			containers = true
+			if in.Containers != nil {
+				sections = append(sections, in.Containers.Note)
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	engineNotes, err := writeEngineFiles(cfg.ConfigDir, cfg.Gateway, in.Harness, in.Shell, s.browser, sections)
 	if err != nil {
 		return fmt.Errorf("write the engine config: %w", err)
 	}
 	notes = append(notes, engineNotes...)
-	if err := os.MkdirAll(cfg.Workspace, 0o755); err != nil {
-		return fmt.Errorf("create the workspace: %w", err)
-	}
-	env, err := engineEnv(cfg, cfg.Token)
+	env, err := engineEnv(cfg, cfg.Token, in.Shell)
 	if err != nil {
 		return fmt.Errorf("prepare the engine's directories: %w", err)
 	}
@@ -229,16 +267,13 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 	if s.browser != nil {
 		env = append(env, "ARBETERN_BROWSER_PROXY="+cfg.Gateway, "ARBETERN_BROWSER_STATE="+s.browser.state)
 	}
+	if s.downloads != nil {
+		env = append(env, s.downloads.env()...)
+	}
+	if containers {
+		env = append(env, "DOCKER_HOST=unix://"+filepath.Join(cfg.ContainersDir, engineSocket))
+	}
 	s.env = env
-	gitOnly := append(baseEnv(cfg.Home), gitEnv(cfg, cfg.Token)...)
-	for _, r := range in.Repos {
-		if err := cloneRepo(ctx, cfg, gitOnly, r); err != nil {
-			notes = append(notes, fmt.Sprintf("%s/%s could not be cloned: %v", r.Owner, r.Name, err))
-		}
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
 
 	base, password, proc, err := cfg.launch(cfg, env)
 	if err != nil {
@@ -387,6 +422,9 @@ func (s *supervisor) halt(grace time.Duration) {
 	}
 	if s.proc != nil {
 		s.proc.Stop(grace)
+	}
+	if s.downloads != nil {
+		s.downloads.close()
 	}
 }
 

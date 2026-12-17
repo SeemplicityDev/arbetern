@@ -2,6 +2,7 @@
 {{- define "sessions.job" -}}
 {{- $ := .root -}}
 {{- $size := index $.Values.sizes .size -}}
+{{- $engine := and (eq .size "code") $.Values.containers.enabled -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,6 +26,9 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ $size.terminationGracePeriodSeconds | int }}
+      {{- with $size.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
       {{- with $.Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -44,6 +48,41 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      {{- if $engine }}
+      {{- /* A restartable init container starts before the session, runs beside it and is stopped once the session exits, so it never holds the Job open. */}}
+      initContainers:
+        - name: {{ include "sessions.engineName" $ }}
+          restartPolicy: Always
+          image: {{ include "sessions.image" $ | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: {{ include "sessions.engineCommand" $ }}
+          env:
+            - name: ARBETERN_CONTAINERS_DIR
+              value: /run
+            - name: ARBETERN_CONTAINERS_GROUP
+              value: "10001"
+            - name: ARBETERN_CONTAINERS_ADDRESS_POOL
+              value: {{ $.Values.containers.addressPool | quote }}
+          resources:
+            {{- toYaml $.Values.containers.resources | nindent 12 }}
+          securityContext:
+            privileged: true
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: containers-run
+              mountPath: /run
+            - name: containers-data
+              mountPath: /var/lib/docker
+            - name: workspace
+              mountPath: /workspace
+            - name: home
+              mountPath: /home/runner
+            - name: tmp
+              mountPath: /tmp
+      {{- end }}
       containers:
         - name: session
           image: {{ include "sessions.image" $ | quote }}
@@ -54,9 +93,13 @@ spec:
             - name: TMPDIR
               value: /tmp
             - name: ARBETERN_TOKEN_FILE
-              value: /var/run/arbetern/token
+              value: /run/arbetern/token
             - name: ARBETERN_WORKSPACE
               value: /workspace
+            {{- if $engine }}
+            - name: ARBETERN_CONTAINERS_DIR
+              value: /run
+            {{- end }}
             {{- range $key, $value := $.Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
@@ -70,8 +113,9 @@ spec:
               drop:
                 - ALL
           volumeMounts:
+            {{- /* /var/run is /run in the image. Naming /run puts the token plainly inside the directory a code session shares with its container engine. */}}
             - name: token
-              mountPath: /var/run/arbetern
+              mountPath: /run/arbetern
               readOnly: true
             - name: opencode
               mountPath: /etc/opencode
@@ -83,6 +127,10 @@ spec:
               mountPath: /home/runner
             - name: tmp
               mountPath: /tmp
+            {{- if $engine }}
+            - name: containers-run
+              mountPath: /run
+            {{- end }}
       volumes:
         - name: token
           secret:
@@ -102,6 +150,14 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: {{ $size.scratchSize }}
+        {{- if $engine }}
+        - name: containers-run
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: containers-data
+          emptyDir:
+            sizeLimit: {{ $.Values.containers.dataSize }}
+        {{- end }}
 {{- end }}
 
 apiVersion: v1

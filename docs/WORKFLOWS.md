@@ -118,6 +118,8 @@ A script reaches what the model would, through the gateway and under the same ru
 | Call a tool | `arbetern-session tool <name> '<arguments as a JSON object>'`, or `-` to read the arguments from standard input. It prints the tool's text and exits 0, 1 when the tool failed or was refused, and 2 when the call could not be made. |
 | Clone a repository | `git clone https://github.com/<owner>/<repo>.git`. Git goes through the gateway, which needs `github` read for the principal. |
 | Drive the browser | Playwright for Python and pytest in `/opt/checks`, with the gateway as the proxy and the session's sign-in: see [BROWSER.md](BROWSER.md#scripts). |
+| Install what a repository's checks need | `uv`, `pip` and other package managers fetch through the gateway when the principal has `downloads`: see [DOWNLOADS.md](DOWNLOADS.md). |
+| Run a service the checks need | `docker` and `docker compose`, where code sessions have a container engine: see [CONTAINERS.md](CONTAINERS.md). |
 
 The variables a script gets besides its inputs:
 
@@ -126,6 +128,8 @@ The variables a script gets besides its inputs:
 | `ARBETERN_GATEWAY_URL`, `ARBETERN_SESSION_TOKEN` | The gateway and the session's token, which `arbetern-session tool` and git use. |
 | `ARBETERN_PREVIOUS_FAILURE` | Why the task before this one did not finish, when it continued on error. Unset otherwise. |
 | `ARBETERN_BROWSER_PROXY`, `ARBETERN_BROWSER_STATE` | When the session has the browser: the proxy, and the Playwright storage state file that holds the sign-in. |
+| `HTTPS_PROXY`, `SSL_CERT_FILE` and the like | When the session has downloads: what makes package managers fetch through the gateway. See [DOWNLOADS.md](DOWNLOADS.md#what-a-command-sees). |
+| `DOCKER_HOST` | When the session has a container engine. See [CONTAINERS.md](CONTAINERS.md). |
 | `HOME`, `TMPDIR` | Writable directories of the pod. |
 | The session image's `session_env` | Such as `PLAYWRIGHT_BROWSERS_PATH`. See [SESSIONS.md](SESSIONS.md#tools). |
 

@@ -76,12 +76,14 @@ Every request carries the token of one session. The gateway reads that session f
 | `/mcp` | The integration tools, over MCP. |
 | `/git/<owner>/<repo>/...` | Git over smart HTTP to GitHub. arbetern adds its own GitHub credential. |
 | `CONNECT <host>:<port>`, `/v1/session/browser/login` | The browser of a code session: a TLS tunnel to a listed host, with the session token as the proxy password, and its sign-in. See [BROWSER.md](BROWSER.md). |
+| `/download/<host>/<path>` | A download for a code session's commands: `GET` or `HEAD` of an https address on a listed host, with arbetern's credential for the host where it has one. See [DOWNLOADS.md](DOWNLOADS.md). |
 
 What a pod can do through it:
 
 - Call the model its harness names.
 - List and call the tools its harness lists, as far as the session's ceiling covers them. Each call is checked against the access policy for the person the request runs for, and for the session's opener. See [ACCESS.md](ACCESS.md).
 - In a code session, drive a browser to the hosts the deployment lists, when the policy gives that person `browser` ([BROWSER.md](BROWSER.md)).
+- In a code session, download from the hosts the deployment lists, such as a package index or an image registry, when the policy gives that person `downloads` ([DOWNLOADS.md](DOWNLOADS.md)).
 - Clone and fetch the repositories that person may read, and push to the repositories that person may write: a new branch of any name, or an update to a branch its conversation created. The conversation is the thread or direct-message conversation, the console conversation or the workflow, across all of its sessions; a session without one is its own. A branch a push creates becomes the conversation's once GitHub shows it at the pushed commit, before the push is answered.
 
 What the gateway refuses:
@@ -89,8 +91,9 @@ What the gateway refuses:
 - **Anything outside a request in progress.** Tool calls and pushes are refused between requests, so a pod cannot act on its own.
 - **Another model.** A model request must name its model exactly once and it must be the harness's model.
 - **Model features that reach beyond the conversation.** Server-side tools, remote MCP servers, fallbacks to another model, a faster price tier, stored files, and any request field the gateway does not know. The refusal names what was refused.
-- **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests, 16 tool calls and 24 browser tunnels. More gets a 429.
+- **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests, 16 tool calls, 24 browser tunnels and 32 downloads. More gets a 429.
 - **A browser tunnel outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a read-only task, or a person without `browser` write access. A tunnel ends with its request.
+- **A download outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a person without `downloads` read access, or any method but `GET` and `HEAD`.
 - **A partial confirmation.** A write that needs confirmation is shown to the person whole, with every argument, or it is not asked and does not run. A call that carries arguments its tool does not declare is not asked either.
 - **Writes during a read-only task.** A workflow task marked `read_only` has every tool that writes refused while it runs, and the audit log records the refusal. See [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results).
 - **Writes to another item than the run's.** A workflow run that works on one item of its `items` source may change only that item, and the audit log records the refusal. See [WORKFLOWS.md](WORKFLOWS.md#items).
@@ -119,7 +122,7 @@ It contains:
 - `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode, runs the scripts of workflow [run tasks](WORKFLOWS.md#run-tasks) and reports events. `arbetern-session tool <name> '<JSON>'` calls one of the session's tools from a script.
 - `opencode`, at the version and checksum pinned in the Dockerfile (`OPENCODE_VERSION` and the two integrity arguments). To move to another version, change all of them together.
 - `git`, `ripgrep` and CA certificates on Debian slim.
-- The tools [runner/tools.yaml](../runner/tools.yaml) lists, among them `prek`, the browser: Chromium's headless shell with Playwright ([BROWSER.md](BROWSER.md#the-session-image)), and pytest with Playwright for Python in `/opt/checks` for the scripts of run tasks ([BROWSER.md](BROWSER.md#scripts)).
+- The tools [runner/tools.yaml](../runner/tools.yaml) lists, among them `prek`, the browser: Chromium's headless shell with Playwright ([BROWSER.md](BROWSER.md#the-session-image)), pytest with Playwright for Python in `/opt/checks` for the scripts of run tasks ([BROWSER.md](BROWSER.md#scripts)), `uv` for a repository's own Python tooling, and the container engine: Docker with its compose and buildx plugins ([CONTAINERS.md](CONTAINERS.md)). The engine and `uv` add about 330 MiB to the image.
 
 ### Tools
 
@@ -145,11 +148,11 @@ docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 \
 
 ### Pre-commit hooks
 
-`prek` runs a repository's pre-commit hooks from its `.pre-commit-config.yaml`; the session instructions have sessions run it on the files they change before each commit. A session has no network, so prek cannot install a hook's environment at run time. Put the hook configurations of your repositories, one `*.yaml` file each, in `runner-inputs/prek/`, and the build prepares their environments under `/opt/prek`, a Python included when it has to download one.
+`prek` runs a repository's pre-commit hooks from its `.pre-commit-config.yaml`; the session instructions have sessions run it on the files they change before each commit. A session has no network of its own, so prek cannot be counted on to install a hook's environment at run time. Put the hook configurations of your repositories, one `*.yaml` file each, in `runner-inputs/prek/`, and the build prepares their environments under `/opt/prek`, a Python included when it has to download one.
 
 A configuration whose hooks cannot all be prepared is named in the build log, and the build goes on. A hook whose environment is not in the image, because its repository is missing from that folder or has moved to another `rev` since the build, cannot run, and neither can one that needs a tool the image lacks, such as docker; the session then skips it, applies its rules by hand and says so. Rebuild the image when your repositories change their hook revisions. Hooks that need a tool the image lacks, such as `terraform fmt`, need that tool in the tools file.
 
-It runs as uid and gid 10001 on a read-only root filesystem. Writable space is the volumes of the Job template only: `/home/runner`, `/tmp`, `/etc/opencode` and, in a code session, `/workspace`.
+It runs as uid and gid 10001 on a read-only root filesystem. Writable space is the volumes of the Job template only: `/home/runner`, `/tmp`, `/etc/opencode` and, in a code session, `/workspace`, where a session with a shell also keeps its caches. A code session with a container engine shares `/run` with it.
 
 The chart admits exactly one image reference: `image.digest` when it is set, otherwise `image.tag`.
 - **A digest** pins what runs. After pushing, take it (`docker buildx imagetools inspect registry.example.com/arbetern/session:1.0.0`) and set it as `image.digest` of `helm-sessions`.
@@ -162,7 +165,7 @@ Session pods use no pull Secret, so the nodes themselves must be able to pull th
 `helm-sessions` creates the fence session pods run inside. Install it before the server, into the server's namespace. Session pods run in one of two places:
 
 - **The server's namespace** (`namespace` equal to `orchestrator.namespace`). Everything runs in one namespace; session pods are fenced by their labels. This is the simpler one to run.
-- **A namespace of their own** (any other `namespace`), which the chart creates with the `restricted` Pod Security Standard. The release must then not be installed into that namespace.
+- **A namespace of their own** (any other `namespace`), which the chart creates with the `restricted` Pod Security Standard, or without one when `containers.enabled`. The release must then not be installed into that namespace.
 
 ```sh
 helm upgrade --install arbetern-sessions ./helm-sessions --namespace arbetern -f sessions.values.yaml
@@ -187,12 +190,12 @@ Every session pod carries `app.kubernetes.io/name=arbetern-session` and `app.kub
 What it installs:
 
 - **Admission rules** (ValidatingAdmissionPolicy; the chart refuses to render on a cluster without it). In a namespace of their own they cover every Job, Secret and pod there; in the server's namespace they cover session objects only, and Helm's objects, other Jobs, other Secrets and the server's own pods are left alone:
-  - only the server's service account may create session Jobs, and it may create no other Job. A session Job is named `arbetern-session-...`, and runs exactly one container with exactly the pinned image, the session ServiceAccount, no service account token, no init or ephemeral containers, only `emptyDir` volumes and the Secret named after the Job, no Secret read through the environment, the two labels above on its pods and a pod deadline (`podActiveDeadlineSeconds`). In the server's namespace a Job counts as a session Job when the server creates it, when it is named `arbetern-session-...`, or when its pods would carry a session label;
+  - only the server's service account may create session Jobs, and it may create no other Job. A session Job is named `arbetern-session-...`, and runs exactly one container with exactly the pinned image, the session ServiceAccount, no service account token, no init or ephemeral containers, only `emptyDir` volumes and the Secret named after the Job, no Secret read through the environment, the RuntimeClass of its size or none, the two labels above on its pods and a pod deadline (`podActiveDeadlineSeconds`). With `containers.enabled` one init container is accepted beside it, the [container engine](CONTAINERS.md), and only as the chart renders it. In the server's namespace a Job counts as a session Job when the server creates it, when it is named `arbetern-session-...`, or when its pods would carry a session label;
   - a session Job's pod template cannot be changed afterwards, and no Job's pod template can take a session label;
   - the server's service account may delete session Jobs only;
   - only the server's service account may write session Secrets (named `arbetern-session-...`), and it may write no other Secret; each is of type Opaque and owned by the Job of the same name;
   - only the cluster's Job controller may create session pods, and only for a session Job (`jobControllerUser`; clusters whose controller manager does not use per-controller service accounts need `system:kube-controller-manager`). In the server's namespace a pod counts as a session pod when it carries either label, the `arbetern.io/session-hash` label by which the server finds a session's pods, or a session Job as its owner. Like its Job, a session pod mounts no Secret but its Job's and reads none through its environment;
-  - session pods must pass what Pod Security `restricted` checks: run as non-root, no privilege escalation, no privileged container, all capabilities dropped, a `RuntimeDefault` or `Localhost` seccomp profile, no host namespaces or host ports, only `emptyDir` and Secret volumes, no sysctls, no Unconfined AppArmor profile and no SELinux user or role. In a namespace of their own, Pod Security `restricted` is enforced as well;
+  - session pods must pass what Pod Security `restricted` checks: run as non-root, no privilege escalation, no privileged container, all capabilities dropped, a `RuntimeDefault` or `Localhost` seccomp profile, no host namespaces or host ports, only `emptyDir` and Secret volumes, no sysctls, no Unconfined AppArmor profile and no SELinux user or role. In a namespace of their own, Pod Security `restricted` is enforced as well. The container engine is the one exception, to the first four: it runs as root and privileged, which is why it is accepted only in pods of a sandbox RuntimeClass. No Pod Security level admits it, so with `containers.enabled` a namespace of their own is held by these admission rules alone, as session pods in the server's namespace always are;
   - no pod gains or loses a session label after it is created, not through `pods/status` either, and the spec of a session pod cannot change, ephemeral containers included.
 - **NetworkPolicies**: everything denied by default for session pods; egress allowed to cluster DNS on port 53 and to the gateway port of the server's pods. `egress.extraCIDRs` adds TCP 443 destinations, such as a package mirror. Nothing may connect to a session pod. In a namespace of their own the policies select every pod there; in the server's namespace they select pods by the two labels. DNS is admitted to one address, `egress.clusterDNS`, and to the `egress.dns` peers (by default the `k8s-app: kube-dns` pods). See [Network policy enforcement](#network-policy-enforcement).
 - **A ResourceQuota** (`quota`). In the server's namespace it is scoped to pods that set `spec.activeDeadlineSeconds` on the pod (`Terminating`). Session pods always do: the template sets `podActiveDeadlineSeconds` and admission requires it. The server, oauth2-proxy, the planner and a Job of your own set no deadline on their pods and are not counted; a pod of yours that sets one is, and must then request CPU and memory and limit memory. Kubernetes does not let a scoped quota count ephemeral storage, so `quota.ephemeralStorage` applies to a namespace of their own only.
@@ -224,7 +227,7 @@ What the policies rely on:
 
 After enforcement starts, a session that checks in proves DNS and the gateway (`[gateway] ... checked in` in the server log), and `kubectl --namespace arbetern get policyendpoints` lists one object per policy the controller applied.
 
-`sizes.light` and `sizes.code` set the resources of the two pod sizes. `nodeSelector`, `tolerations` and `affinity` place session pods; a non-empty `nodeSelector` is also enforced by admission. `podActiveDeadlineSeconds` (one day) is each pod's own deadline, a backstop behind the Job's; keep it above the longest session.
+`sizes.light` and `sizes.code` set the resources of the two pod sizes, and `runtimeClassName` in each the RuntimeClass its pods run under: empty is the cluster's default runtime, and a sandbox runtime gives each pod a kernel of its own. `containers` adds a container engine to code sessions and needs such a RuntimeClass for them ([CONTAINERS.md](CONTAINERS.md)). `nodeSelector`, `tolerations` and `affinity` place session pods; a non-empty `nodeSelector` is also enforced by admission. `podActiveDeadlineSeconds` (one day) is each pod's own deadline, a backstop behind the Job's; keep it above the longest session.
 
 ## How the server chart fits
 

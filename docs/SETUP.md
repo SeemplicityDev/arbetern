@@ -133,6 +133,7 @@ Each guide says how to obtain and set the credential. An integration without its
 | PyPI release lookups | `pypi` | no credential |
 | Fetching a public URL | `web` | no credential |
 | A browser in code sessions | `browser` | [BROWSER.md](BROWSER.md) |
+| Downloads in code sessions: packages, images | `downloads` | [DOWNLOADS.md](DOWNLOADS.md) |
 | arbetern's own workflows and dashboards | `arbetern` | no credential |
 | An MCP connector | `mcp:<connector id>` | [MCP.md](MCP.md) |
 

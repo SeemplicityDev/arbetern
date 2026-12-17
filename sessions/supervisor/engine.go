@@ -139,12 +139,18 @@ func (w *lineWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func engineEnv(cfg Config, token string) ([]string, error) {
+// A session with a shell keeps its caches in the workspace: the largest volume it has, and the one its checkouts are on,
+// so a package manager links files out of its cache instead of copying them.
+func engineEnv(cfg Config, token string, shell bool) ([]string, error) {
+	caches := cfg.Home
+	if shell {
+		caches = cfg.Workspace
+	}
 	dirs := map[string]string{
 		"XDG_CONFIG_HOME": filepath.Join(cfg.Home, ".config"),
 		"XDG_DATA_HOME":   filepath.Join(cfg.Home, ".local", "share"),
 		"XDG_STATE_HOME":  filepath.Join(cfg.Home, ".local", "state"),
-		"XDG_CACHE_HOME":  filepath.Join(cfg.Home, ".cache"),
+		"XDG_CACHE_HOME":  filepath.Join(caches, ".cache"),
 		"TMPDIR":          filepath.Join(cfg.Home, "tmp"),
 	}
 	env := baseEnv(cfg.Home)

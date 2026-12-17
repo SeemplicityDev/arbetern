@@ -77,9 +77,15 @@ func modelID(h *sessions.Harness) string {
 	return strings.TrimPrefix(strings.TrimSpace(h.Model), "anthropic/")
 }
 
-func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skill, shell bool, b *browser) map[string]any {
+// sections are what the session is told about what this pod adds for it: a browser, downloads, a container engine.
+func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skill, shell bool, b *browser, sections []string) map[string]any {
 	provider := map[string]any{"settings": map[string]any{"baseURL": gatewayURL + sessions.PathModel + "/v1"}}
 	system := systemText(h)
+	for _, section := range sections {
+		if section = strings.TrimSpace(section); section != "" {
+			system += "\n\n" + section
+		}
+	}
 	servers := map[string]any{mcpServer: map[string]any{
 		"type":     "remote",
 		"url":      gatewayURL + sessions.PathMCP,
@@ -89,7 +95,6 @@ func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skil
 	}}
 	if b != nil {
 		servers[browserServer] = map[string]any{"type": "local", "command": b.command, "codemode": false}
-		system += "\n\n" + strings.TrimSpace(b.note)
 	}
 	cfg := map[string]any{
 		"update":        "disable",
@@ -123,7 +128,7 @@ func skillFile(s sessions.Skill) string {
 	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n%s\n", name, desc, strings.TrimSpace(s.Body))
 }
 
-func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool, b *browser) (notes []string, err error) {
+func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool, b *browser, sections []string) (notes []string, err error) {
 	skills, notes := usableSkills(h)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -137,7 +142,7 @@ func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool, b
 			return nil, err
 		}
 	}
-	raw, err := json.MarshalIndent(engineConfig(gatewayURL, h, skills, shell, b), "", "  ")
+	raw, err := json.MarshalIndent(engineConfig(gatewayURL, h, skills, shell, b, sections), "", "  ")
 	if err != nil {
 		return nil, err
 	}

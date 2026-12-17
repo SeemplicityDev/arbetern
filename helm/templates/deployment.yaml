@@ -499,6 +499,17 @@ spec:
                   name: {{ .Values.secretName }}
                   key: browser-login-password
             {{- end }}
+            {{- with (.Values.sessions.downloads | default dict).hosts }}
+            - name: DOWNLOAD_HOSTS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- if index .Values.secretValues "download-credentials" }}
+            - name: DOWNLOAD_CREDENTIALS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: download-credentials
+            {{- end }}
             - name: SESSIONS_RUNNER
               value: kubernetes
             - name: SESSIONS_NAMESPACE

@@ -1,4 +1,5 @@
-// Command arbetern-session is the entrypoint of a session pod; "arbetern-session tool" calls one of the session's tools.
+// Command arbetern-session is the entrypoint of a session pod; "arbetern-session tool" calls one of the session's tools,
+// and "arbetern-session containers" is the container engine that runs beside a session.
 package main
 
 import (
@@ -9,13 +10,18 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/justmike1/arbetern/sessions/supervisor"
 )
 
-const toolUsage = "usage: arbetern-session tool <name> [<arguments as a JSON object> | -]"
+const (
+	toolUsage = "usage: arbetern-session tool <name> [<arguments as a JSON object> | -]"
+	// containersDirEnv names the directory a session and its container engine share; a pod without an engine leaves it unset.
+	containersDirEnv = "ARBETERN_CONTAINERS_DIR"
+)
 
 func env(name, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
@@ -81,11 +87,34 @@ func tool(args []string) int {
 	return 0
 }
 
-func main() {
-	if len(os.Args) > 1 && os.Args[1] == "tool" {
-		os.Exit(tool(os.Args[2:]))
+func containers() int {
+	group, err := strconv.Atoi(env("ARBETERN_CONTAINERS_GROUP", strconv.Itoa(os.Getgid())))
+	if err != nil || group < 0 {
+		log.Print("containers: ARBETERN_CONTAINERS_GROUP must be a group id")
+		return 2
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	err = supervisor.RunContainers(ctx, supervisor.Containers{
+		RunDir:      env(containersDirEnv, "/run"),
+		Group:       group,
+		AddressPool: os.Getenv("ARBETERN_CONTAINERS_ADDRESS_POOL"),
+		Logf:        func(format string, a ...any) { log.Printf("containers: "+format, a...) },
+	})
+	log.Print(err)
+	return 1
+}
+
+func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "tool":
+			os.Exit(tool(os.Args[2:]))
+		case "containers":
+			os.Exit(containers())
+		}
+	}
 	gateway := env("ARBETERN_GATEWAY_URL", "")
 	if gateway == "" {
 		log.Fatal("session: ARBETERN_GATEWAY_URL is not set")
@@ -107,6 +136,7 @@ func main() {
 		GitName:        os.Getenv("ARBETERN_GIT_NAME"),
 		GitEmail:       os.Getenv("ARBETERN_GIT_EMAIL"),
 		SessionEnvFile: env("ARBETERN_SESSION_ENV_FILE", "/opt/arbetern/session.env"),
+		ContainersDir:  env(containersDirEnv, ""),
 		Logf:           func(format string, a ...any) { log.Printf("session: "+format, a...) },
 	})
 	if err != nil {

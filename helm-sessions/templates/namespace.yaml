@@ -1,17 +1,19 @@
 {{- include "sessions.validate" . }}
 {{- $shared := include "sessions.shared" . }}
 {{- if not $shared }}
+{{- /* No Pod Security level admits the container engine, which is privileged; the admission rules hold every pod here to the same checks and let only the engine past them. */}}
+{{- $level := ternary "privileged" "restricted" .Values.containers.enabled }}
 apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ .Values.namespace }}
   labels:
     {{- include "sessions.labels" . | nindent 4 }}
-    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce: {{ $level }}
     pod-security.kubernetes.io/enforce-version: latest
-    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit: {{ $level }}
     pod-security.kubernetes.io/audit-version: latest
-    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn: {{ $level }}
     pod-security.kubernetes.io/warn-version: latest
 ---
 {{- end }}

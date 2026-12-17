@@ -23,6 +23,35 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 arbetern-session
 {{- end }}
 
+{{- /* The container engine beside a code session: its container's name and the one command it may run. */}}
+{{- define "sessions.engineName" -}}
+containers
+{{- end }}
+
+{{- define "sessions.engineCommand" -}}
+["/opt/arbetern/bin/arbetern-session", "containers"]
+{{- end }}
+
+{{- /* The RuntimeClasses a session pod may name; "" stands for none. */}}
+{{- define "sessions.runtimeClasses" -}}
+{{- $classes := list }}
+{{- range $_, $size := .Values.sizes }}
+{{- $classes = append $classes ($size.runtimeClassName | default "") }}
+{{- end }}
+{{- $classes | uniq | sortAlpha | toJson }}
+{{- end }}
+
+{{- define "sessions.runtimeClassRule" -}}
+{{- $named := without (include "sessions.runtimeClasses" . | fromJsonArray) "" }}
+{{- if not $named }}
+{{- print "session pods must not name a RuntimeClass: no size has one" }}
+{{- else if has "" (include "sessions.runtimeClasses" . | fromJsonArray) }}
+{{- printf "session pods must run under the RuntimeClass of their size: %s, or none" (join " or " $named) }}
+{{- else }}
+{{- printf "session pods must run under the RuntimeClass of their size: %s" (join " or " $named) }}
+{{- end }}
+{{- end }}
+
 {{- define "sessions.jobTemplatesName" -}}
 {{- printf "%s-job-templates" (.Release.Name | trunc 49 | trimSuffix "-") }}
 {{- end }}
@@ -111,6 +140,33 @@ podSelector: {}
 {{- printf "(variables.pod.containers.all(c, %s) && variables.pod.?initContainers.orValue([]).all(c, %s) && variables.pod.?ephemeralContainers.orValue([]).all(c, %s))" . . . }}
 {{- end }}
 
+{{- /* True of a container c when it is the container engine: the pinned image running its one command beside the session. */}}
+{{- define "sessions.cel.engine" -}}
+{{- printf "(c.name == '%s' && c.?restartPolicy.orValue('') == 'Always' && c.?image.orValue('') == %s && c.?command.orValue([]) == %s && c.?args.orValue([]).size() == 0)" (include "sessions.engineName" .) (include "sessions.image" . | quote) (include "sessions.engineCommand" .) }}
+{{- end }}
+
+{{- /* Takes (dict "root" $ "rule" <CEL over c>): the rule holds for every container but the container engine, which exists only with containers.enabled. */}}
+{{- define "sessions.cel.restricted" -}}
+{{- $init := .rule }}
+{{- if .root.Values.containers.enabled }}
+{{- $init = printf "(%s || (%s))" (include "sessions.cel.engine" .root) .rule }}
+{{- end }}
+{{- printf "(variables.pod.containers.all(c, %s) && variables.pod.?initContainers.orValue([]).all(c, %s) && variables.pod.?ephemeralContainers.orValue([]).all(c, %s))" .rule $init .rule }}
+{{- end }}
+
+{{- define "sessions.engineApart" -}}
+{{- if .Values.containers.enabled }}, the container engine apart{{ end }}
+{{- end }}
+
+{{- /* The engine is the only init container a session pod may have, it mounts no Secret, and its pod runs under the code size's RuntimeClass. */}}
+{{- define "sessions.cel.initContainers" -}}
+{{- if .Values.containers.enabled }}
+{{- printf "(variables.pod.?initContainers.orValue([]).size() == 0 || (variables.pod.initContainers.size() == 1 && variables.pod.initContainers.all(c, %s && c.?volumeMounts.orValue([]).all(m, variables.pod.?volumes.orValue([]).exists(v, v.name == m.name && has(v.emptyDir)))) && variables.pod.?runtimeClassName.orValue('') == '%s'))" (include "sessions.cel.engine" .) .Values.sizes.code.runtimeClassName }}
+{{- else }}
+{{- print "variables.pod.?initContainers.orValue([]).size() == 0" }}
+{{- end }}
+{{- end }}
+
 {{- /* What Pod Security "restricted" checks: no Pod Security label covers session pods in a shared namespace. */}}
 {{- define "sessions.podValidations" -}}
 - expression: >-
@@ -119,16 +175,27 @@ podSelector: {}
     {{ include "sessions.cel.everyContainer" "c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0)" }}
   message: "session pods must not use host namespaces or host ports"
 - expression: >-
+    {{ include "sessions.cel.initContainers" . }} &&
+    variables.pod.?ephemeralContainers.orValue([]).size() == 0
+  {{- if .Values.containers.enabled }}
+  message: {{ printf "session pods must have no ephemeral containers, and no init container but the container engine: named %s, restarted with the pod, running %s from the session image, mounting only emptyDir volumes, in a pod of RuntimeClass %s" (include "sessions.engineName" .) (include "sessions.engineCommand" . | fromJsonArray | join " ") .Values.sizes.code.runtimeClassName | quote }}
+  {{- else }}
+  message: "session pods must not have init or ephemeral containers"
+  {{- end }}
+- expression: >-
+    variables.pod.?runtimeClassName.orValue('') in {{ include "sessions.runtimeClasses" . }}
+  message: {{ include "sessions.runtimeClassRule" . | quote }}
+- expression: >-
     variables.pod.?securityContext.?runAsNonRoot.orValue(false) &&
     variables.pod.?securityContext.?runAsUser.orValue(1) != 0 &&
-    {{ include "sessions.cel.everyContainer" "c.?securityContext.?runAsNonRoot.orValue(true) && c.?securityContext.?runAsUser.orValue(1) != 0" }}
-  message: "session pods must run as non-root: runAsNonRoot true on the pod, and no container that turns it off or runs as uid 0"
+    {{ include "sessions.cel.restricted" (dict "root" . "rule" "c.?securityContext.?runAsNonRoot.orValue(true) && c.?securityContext.?runAsUser.orValue(1) != 0") }}
+  message: "session pods must run as non-root: runAsNonRoot true on the pod, and no container that turns it off or runs as uid 0{{ include "sessions.engineApart" . }}"
 - expression: >-
-    {{ include "sessions.cel.everyContainer" "c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false && !c.?securityContext.?privileged.orValue(false)" }}
-  message: "session containers must set allowPrivilegeEscalation: false and must not be privileged"
+    {{ include "sessions.cel.restricted" (dict "root" . "rule" "c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false && !c.?securityContext.?privileged.orValue(false)") }}
+  message: "session containers must set allowPrivilegeEscalation: false and must not be privileged{{ include "sessions.engineApart" . }}"
 - expression: >-
-    {{ include "sessions.cel.everyContainer" "c.?securityContext.?capabilities.?drop.orValue([]).exists(x, x == 'ALL') && c.?securityContext.?capabilities.?add.orValue([]).size() == 0" }}
-  message: "session containers must drop all capabilities and add none"
+    {{ include "sessions.cel.restricted" (dict "root" . "rule" "c.?securityContext.?capabilities.?drop.orValue([]).exists(x, x == 'ALL') && c.?securityContext.?capabilities.?add.orValue([]).size() == 0") }}
+  message: "session containers must drop all capabilities and add none{{ include "sessions.engineApart" . }}"
 - expression: >-
     variables.pod.?securityContext.?seccompProfile.?type.orValue('') in ['RuntimeDefault', 'Localhost'] &&
     {{ include "sessions.cel.everyContainer" "c.?securityContext.?seccompProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost']" }}
@@ -154,6 +221,9 @@ Fails the render when the fence would be incomplete or would lock out its own in
 {{- define "sessions.validate" -}}
 {{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
 {{- fail "the cluster does not report admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy, so the admission rules that fence session pods cannot be installed; this chart refuses to render without them (helm template: pass --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy)" }}
+{{- end }}
+{{- if and .Values.containers.enabled (not .Values.sizes.code.runtimeClassName) }}
+{{- fail "containers.enabled needs sizes.code.runtimeClassName: the container engine runs privileged and as root, which on the cluster's default runtime is root on the node. Name a RuntimeClass that gives each pod a kernel of its own, such as a microVM runtime, and this chart admits the engine in pods of that class only" }}
 {{- end }}
 {{- if and (not (include "sessions.shared" .)) (eq .Values.namespace .Release.Namespace) }}
 {{- fail "install this release outside a separate sessions namespace (for example in orchestrator.namespace): that namespace admits only session Secrets, so Helm could not store its release there; to run session pods next to arbetern, set namespace to orchestrator.namespace" }}

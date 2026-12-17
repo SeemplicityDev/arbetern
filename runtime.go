@@ -16,6 +16,7 @@ import (
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/gateway"
 	"github.com/justmike1/arbetern/harness"
+	"github.com/justmike1/arbetern/instructions"
 	"github.com/justmike1/arbetern/integrations/databricks"
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
@@ -55,8 +56,9 @@ type runtime struct {
 
 	sessionLists *dayCache[[]sessions.Summary]
 	auditDays    *dayCache[[]access.Entry]
-	// browser reports whether code sessions have a browser, which the access policy then governs.
-	browser bool
+	// browser and downloads report whether code sessions have a browser and downloads, which the access policy then governs.
+	browser   bool
+	downloads bool
 }
 
 type runtimeDeps struct {
@@ -157,9 +159,17 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	if rt.browser = web != nil; rt.browser {
 		log.Printf("Code sessions drive a browser through the gateway to %d hosts (signed in: %t)", len(web.Hosts.Names()), web.Login != nil)
 	}
+	fetch, err := sessionDownloads(ctx, d.cfg, d.sensitive)
+	if err != nil {
+		return nil, fmt.Errorf("downloads: %w", err)
+	}
+	if rt.downloads = fetch != nil; rt.downloads {
+		log.Printf("Code sessions download through the gateway from %d hosts (%d with a credential of arbetern's)", len(fetch.Hosts.Names()), len(fetch.Credentials))
+	}
 	opts := gateway.Options{
 		Controller: rt.ctrl, Toolbox: sessionTools{box: box, ctrl: rt.ctrl, sensitive: d.sensitive}, Access: rt.access, Audit: rt.audit, Usage: d.usage, Turns: d.turns, Calls: d.calls,
 		Provider: provider, MaxSessionTokens: cfg.SessionsMaxTokens, Instructions: gatewayInstructions, Browser: web,
+		Downloads: fetch, ContainersNote: instructions.Containers(),
 	}
 	if d.github != nil {
 		opts.GitToken, opts.GitAuthor = d.github.Token, d.github.CommitAuthor

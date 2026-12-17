@@ -21,6 +21,12 @@ serves DNS, as on EKS Auto Mode, session pods cannot resolve the gateway once Ne
 set egress.clusterDNS.
 {{- end }}
 Admission accepts only the image {{ include "sessions.image" . }}.
+{{- if .Values.containers.enabled }}
+
+Code sessions run a container engine beside them: a privileged container of the same image that admission accepts only in
+pods of RuntimeClass {{ .Values.sizes.code.runtimeClassName }}. Each code session pod now requests the code size plus containers.resources,
+so check the quota against both.
+{{- end }}
 {{- if $shared }}
 
 Admission holds every pod that carries one of those labels (or arbetern.io/session-hash) to the session rules, and no pod

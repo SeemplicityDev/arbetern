@@ -2,12 +2,14 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/browser"
+	"github.com/justmike1/arbetern/downloads"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -77,6 +79,9 @@ type Runtime struct {
 	BrowserLoginPool     string
 	BrowserLoginClient   string
 	BrowserLoginUsername string
+
+	// DownloadHosts are where the commands of code sessions may download from through the gateway; empty turns downloads off.
+	DownloadHosts []string
 }
 
 func envDuration(name string, fallback time.Duration) (time.Duration, error) {
@@ -138,6 +143,7 @@ func loadRuntime() (Runtime, error) {
 		BrowserLoginPool:      strings.TrimSpace(os.Getenv("BROWSER_LOGIN_COGNITO_POOL")),
 		BrowserLoginClient:    strings.TrimSpace(os.Getenv("BROWSER_LOGIN_COGNITO_CLIENT")),
 		BrowserLoginUsername:  strings.TrimSpace(os.Getenv("BROWSER_LOGIN_USERNAME")),
+		DownloadHosts:         splitList(os.Getenv("DOWNLOAD_HOSTS")),
 	}
 	if r.SessionsRunner == "" {
 		r.SessionsRunner = RunnerKubernetes
@@ -245,7 +251,32 @@ func (c *Config) validateRuntime() error {
 	default:
 		return fmt.Errorf("invalid SESSIONS_RUNNER %q: must be kubernetes or local", r.SessionsRunner)
 	}
-	return c.validateBrowser()
+	if err := c.validateBrowser(); err != nil {
+		return err
+	}
+	return c.validateDownloads()
+}
+
+func (c *Config) validateDownloads() error {
+	hosts, err := downloads.ParseHosts(c.Runtime.DownloadHosts)
+	if err != nil {
+		return fmt.Errorf("invalid DOWNLOAD_HOSTS: %w", err)
+	}
+	creds, err := downloads.ParseCredentials(c.DownloadCredentials)
+	if err != nil {
+		return fmt.Errorf("invalid DOWNLOAD_CREDENTIALS: %w", err)
+	}
+	for target := range creds {
+		host, port, err := net.SplitHostPort(target)
+		if err != nil {
+			host, port = target, "443"
+		}
+		n, _ := strconv.Atoi(port)
+		if _, listed := hosts.Route(host, n); !listed {
+			return fmt.Errorf("DOWNLOAD_CREDENTIALS has a credential for %s, which DOWNLOAD_HOSTS does not list", target)
+		}
+	}
+	return nil
 }
 
 func (c *Config) validateBrowser() error {

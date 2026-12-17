@@ -16,11 +16,12 @@ const (
 	classTools
 	classOther
 	classBrowser
+	classDownload
 	classes
 )
 
 // Requests of each kind one session may have open at once; a browser tunnel counts for as long as it is open.
-var classLimits = [classes]int{classPoll: 2, classModel: 6, classGit: 4, classTools: 16, classOther: 4, classBrowser: 24}
+var classLimits = [classes]int{classPoll: 2, classModel: 6, classGit: 4, classTools: 16, classOther: 4, classBrowser: 24, classDownload: 32}
 
 func classOf(path string) routeClass {
 	switch {
@@ -32,6 +33,8 @@ func classOf(path string) routeClass {
 		return classModel
 	case strings.HasPrefix(path, sessions.PathGit+"/"):
 		return classGit
+	case strings.HasPrefix(path, sessions.PathDownload+"/"):
+		return classDownload
 	}
 	return classOther
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/justmike1/arbetern/config"
 	"github.com/justmike1/arbetern/dashboards"
 	dashgitops "github.com/justmike1/arbetern/dashboards/gitopssync"
+	"github.com/justmike1/arbetern/downloads"
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/integrations/aws"
 	"github.com/justmike1/arbetern/integrations/azure"
@@ -1200,6 +1201,30 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 			Permissions: []permission{
 				{Scope: "hosts", Description: "Code sessions open TLS tunnels to the listed hosts through the session gateway, only while a request runs (BROWSER_HOSTS)", Required: true, Granted: new(!hosts.Empty())},
 				{Scope: "sign-in", Description: "The gateway signs the browser in as one test account; the pod gets short-lived tokens, never the password or a refresh token", Required: false, Granted: new(signedIn)},
+			},
+			ActiveModels: active,
+		})
+	}
+
+	// --- Downloads (code sessions, through the session gateway) ---
+	{
+		hosts, _ := downloads.ParseHosts(cfg.Runtime.DownloadHosts)
+		creds, _ := downloads.ParseCredentials(cfg.DownloadCredentials)
+		active := map[string]string{}
+		if !hosts.Empty() {
+			active["Hosts"] = strings.Join(hosts.Names(), ", ")
+		}
+		if len(creds) > 0 {
+			active["Signs in to"] = strings.Join(slices.Sorted(maps.Keys(creds)), ", ")
+		}
+		result = append(result, integration{
+			ID:         downloads.Integration,
+			Name:       "Downloads",
+			Configured: !hosts.Empty(),
+			AuthMode:   "Session gateway, GET and HEAD only",
+			Permissions: []permission{
+				{Scope: "hosts", Description: "Commands of code sessions download from the listed hosts through the session gateway, only while a request runs (DOWNLOAD_HOSTS)", Required: true, Granted: new(!hosts.Empty())},
+				{Scope: "credentials", Description: "The gateway signs in to the hosts that have a credential (DOWNLOAD_CREDENTIALS), and to AWS CodeArtifact repositories as its own AWS identity; the pod never holds one", Required: false, Granted: new(len(creds) > 0)},
 			},
 			ActiveModels: active,
 		})

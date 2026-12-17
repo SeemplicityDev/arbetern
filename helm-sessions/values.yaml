@@ -21,8 +21,11 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
+# runtimeClassName of a size names the RuntimeClass its pods run under; empty is the cluster's default runtime, where
+# session pods share the node's kernel with its other pods. A sandbox runtime gives each pod a kernel of its own.
 sizes:
   light:
+    runtimeClassName: ""
     resources:
       requests:
         cpu: 250m
@@ -34,6 +37,7 @@ sizes:
     scratchSize: 256Mi     # size limit of /home/runner and of /tmp, each
     terminationGracePeriodSeconds: 30
   code:
+    runtimeClassName: ""
     # The quota counts ephemeral storage, so every size has to request it.
     resources:
       requests:
@@ -46,6 +50,26 @@ sizes:
     workspaceSize: 20Gi
     scratchSize: 2Gi
     terminationGracePeriodSeconds: 30
+
+# A container engine for code sessions (docs/CONTAINERS.md): Docker, in a container of its own beside the session, for
+# the services a repository's tests need. The engine runs privileged and as root, which is safe only where a session pod
+# has a kernel of its own, so it needs sizes.code.runtimeClassName to name a sandbox runtime: the render fails without it.
+containers:
+  enabled: false
+  # Room for images, containers and their volumes; gone with the pod.
+  dataSize: 20Gi
+  # The IPv4 range the engine cuts its networks from, a /24 each. Keep it apart from the cluster's pod and Service ranges.
+  addressPool: 198.18.0.0/15
+  # What the containers of one session may use together, on top of the code size: both count toward the quota. A sandbox
+  # runtime sizes the pod from its requests, so request what the containers need.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 4Gi
+      ephemeral-storage: 1Gi
+    limits:
+      memory: 4Gi
+      ephemeral-storage: 22Gi
 
 ttlSecondsAfterFinished: 300
 

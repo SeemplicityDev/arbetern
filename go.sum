@@ -18,6 +18,8 @@ github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.15 h1:XKIkHY7yRHnTJrixMmcA1qIm3qe
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.15/go.mod h1:HqYW3gHCQl0tF6dO7kXgc0wFe1Yng0hgCEI7Xa3rK54=
 github.com/aws/aws-sdk-go-v2/service/athena v1.69.0 h1:OrMFgWmn/FXrPvzUrUFKZFUEbpXoXivkkDcOa/l3hNw=
 github.com/aws/aws-sdk-go-v2/service/athena v1.69.0/go.mod h1:+1aOs3l0TBiiUh4Tu0foUOxiuAyPpeO1GjDFJP8R2c8=
+github.com/aws/aws-sdk-go-v2/service/codeartifact v1.48.9 h1:Uhhyn38AjfoZ/946i4kf2aZIh1CZa9E4Y11hnxioVCI=
+github.com/aws/aws-sdk-go-v2/service/codeartifact v1.48.9/go.mod h1:YVHFTC3Ki9AH5GW+erQA3fv5QRPoNfgEgnu8h7TmV0I=
 github.com/aws/aws-sdk-go-v2/service/costexplorer v1.76.0 h1:fYUEHbVHIWuCtut1Vp820sKeS/SlMR2FGJVZZmik08w=
 github.com/aws/aws-sdk-go-v2/service/costexplorer v1.76.0/go.mod h1:ZX4SGb3MVYYkJ1cMT6glz2G4PowSjMGIPMQml7HK5Mg=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27 h1:2jIfOe8ZuoStxOkRtVU45zxgvt/qeIRChhm2USOS6g8=

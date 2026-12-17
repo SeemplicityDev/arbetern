@@ -169,6 +169,23 @@ sessions:
       cognitoPool: ""    # user pool id, such as eu-central-1_AbCdEf123
       cognitoClient: ""  # the app's client id, an app client without a secret
       username: ""
+  # Downloads for code sessions (docs/DOWNLOADS.md): what their commands may fetch over https through the gateway, with
+  # GET and HEAD only, while a request runs. Entries are written like browser.hosts. The default is the public
+  # registries a package manager and the container engine pull from: add your own, such as a private package index,
+  # and remove what your sessions should not read. Empty turns downloads off. Who may use them is the access-policy
+  # integration `downloads`, which takes read access; nobody has it until the policy grants it.
+  downloads:
+    hosts:
+      # Docker Hub: the registry, its sign-in, and the two hosts it serves image layers from
+      - registry-1.docker.io
+      - auth.docker.io
+      - production.cloudfront.docker.com
+      - production.cloudflare.docker.com
+      # PyPI
+      - pypi.org
+      - files.pythonhosted.org
+      # The Python builds uv installs
+      - releases.astral.sh
 
 # The planner: a small self-hosted model (the helm-planner release) that turns
 # a request into a plan before a session starts. Optional; without a URL
@@ -505,6 +522,9 @@ secretValues:
   # figma-team-ids: ""                # Optional. Comma-separated team ids or links, listed when a request names no team
   # Browser sign-in (optional — with sessions.browser.login). See docs/BROWSER.md.
   # browser-login-password: ""        # Password of the test account the gateway signs the browser in as
+  # Download credentials (optional — for hosts of sessions.downloads.hosts). See docs/DOWNLOADS.md.
+  # One "host=username:password" per line; the gateway sends it to that host, and session pods never hold it.
+  # download-credentials: ""
   # Google Drive / Sheets (optional — enables the drive_* and sheets_* tools).
   # Auth is a service-account key (JWT bearer grant — arbetern is headless, so
   # there is no interactive OAuth flow and no domain-wide delegation).

@@ -111,6 +111,9 @@ type Credentials struct {
 	// BrowserLoginPassword is the password the gateway signs code sessions' browsers in with; see Runtime.BrowserLoginUsername.
 	BrowserLoginPassword string
 
+	// DownloadCredentials holds one "host=username:password" per line, which the gateway sends to that download host; see Runtime.DownloadHosts.
+	DownloadCredentials string
+
 	// Google Drive / Sheets — a service-account key with the JWT-bearer grant
 	// (arbetern is headless, so there is no interactive OAuth flow and no
 	// domain-wide delegation; the account acts as itself).
@@ -428,6 +431,7 @@ func Load() (*Config, error) {
 			FigmaTeamIDs:  splitList(os.Getenv("FIGMA_TEAM_IDS")),
 
 			BrowserLoginPassword: os.Getenv("BROWSER_LOGIN_PASSWORD"),
+			DownloadCredentials:  os.Getenv("DOWNLOAD_CREDENTIALS"),
 
 			GoogleCredentialsJSON: os.Getenv("GOOGLE_CREDENTIALS_JSON"),
 			GoogleDriveFolderIDs:  os.Getenv("GOOGLE_DRIVE_FOLDER_IDS"),

@@ -73,6 +73,10 @@ func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
 	}
 	out.PollSeconds = int(cfg.PollWait / time.Second)
 	out.Browser = g.browserFor(s)
+	out.Downloads = g.downloadsFor(s)
+	if in.Containers && g.o.ContainersNote != "" {
+		out.Containers = &sessions.Containers{Note: g.o.ContainersNote}
+	}
 	if repos := g.c.Hooks(s.Kind).Repos; repos != nil {
 		out.Repos = repos(req.Context(), s)
 	}

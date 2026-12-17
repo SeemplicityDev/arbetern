@@ -61,6 +61,18 @@ sessions:
   #     cognitoPool: eu-central-1_REPLACE
   #     cognitoClient: REPLACE
   #     username: qa@example.com
+  # Downloads for code sessions (docs/DOWNLOADS.md). The chart lists Docker Hub, PyPI and the Python builds uv installs;
+  # a list here replaces it, so repeat the entries you keep.
+  # downloads:
+  #   hosts:
+  #     - registry-1.docker.io
+  #     - auth.docker.io
+  #     - production.cloudfront.docker.com
+  #     - production.cloudflare.docker.com
+  #     - pypi.org
+  #     - files.pythonhosted.org
+  #     - releases.astral.sh
+  #     - packages.example.com
 
 # The planner (helm-planner). Leave url empty to run without one.
 planner:
@@ -224,6 +236,10 @@ secretValues:
 
   # Browser sign-in (docs/BROWSER.md), with sessions.browser.login
   # browser-login-password: "REPLACE"
+
+  # Download credentials (docs/DOWNLOADS.md), one host=username:password per line, for hosts of sessions.downloads.hosts
+  # download-credentials: |
+  #   auth.docker.io=REPLACE:REPLACE
 
   # Google Drive and Sheets (docs/GOOGLE.md)
   # google-credentials-json: "REPLACE-base64-of-the-key-file"

@@ -17,6 +17,12 @@ var files embed.FS
 //go:embed browser.md
 var browserText string
 
+//go:embed downloads.md
+var downloadsText string
+
+//go:embed containers.md
+var containersText string
+
 const (
 	blocksDir    = "blocks"
 	outputPrefix = "output_"
@@ -112,6 +118,14 @@ func Browser(hosts []string, origin string) string {
 	}
 	return text.FillPlaceholders(strings.TrimSpace(browserText), map[string]string{"hosts": strings.Join(hosts, ", "), "sign_in": signIn})
 }
+
+// Downloads returns the section a session that may download gets: the hosts it reads from.
+func Downloads(hosts []string) string {
+	return text.FillPlaceholders(strings.TrimSpace(downloadsText), map[string]string{"hosts": strings.Join(hosts, ", ")})
+}
+
+// Containers returns the section a session with a container engine gets.
+func Containers() string { return strings.TrimSpace(containersText) }
 
 // Text returns every block joined by blank lines, with the output rules for dest last.
 func Text(dest origin.Source) string {

@@ -57,8 +57,13 @@ type Options struct {
 	Instructions     string
 	// Browser lets code sessions drive a browser through the gateway; nil, or no hosts, turns it off.
 	Browser *Browser
+	// Downloads lets code sessions fetch from the listed hosts through the gateway; nil, or no hosts, turns it off.
+	Downloads *Downloads
+	// ContainersNote is added to the instructions of a session whose pod has a container engine.
+	ContainersNote string
 
-	tunnelCheck time.Duration
+	tunnelCheck   time.Duration
+	downloadQuiet time.Duration
 }
 
 type gateway struct {
@@ -71,6 +76,9 @@ type gateway struct {
 	limits  *limiter
 	bodies  *reservoir
 	tunnels *tunnels
+	fetch   *httputil.ReverseProxy
+	// downloads is the audit tally of the downloads in progress.
+	downloads *downloadLog
 }
 
 type caller struct {
@@ -101,7 +109,19 @@ func New(o Options) http.Handler {
 	if o.tunnelCheck <= 0 {
 		o.tunnelCheck = defaultTunnelCheck
 	}
-	g := &gateway{o: o, c: o.Controller, limits: newLimiter(), bodies: newReservoir(maxBufferedBodies), tunnels: &tunnels{open: map[string]*turnTunnels{}}}
+	if o.Downloads != nil && o.Downloads.Hosts.Empty() {
+		o.Downloads = nil
+	}
+	if o.downloadQuiet <= 0 {
+		o.downloadQuiet = defaultDownloadQuiet
+	}
+	g := &gateway{
+		o: o, c: o.Controller, limits: newLimiter(), bodies: newReservoir(maxBufferedBodies),
+		tunnels: &tunnels{open: map[string]*turnTunnels{}}, downloads: &downloadLog{open: map[downloadKey]*downloadTally{}},
+	}
+	if o.Downloads != nil {
+		g.fetch = g.newDownloadProxy(o.Downloads)
+	}
 	if o.Provider != nil {
 		g.models = g.newModelProxy(o.Provider)
 	}
@@ -128,6 +148,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-upload-pack", g.handleGit)
 	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-receive-pack", g.handleGit)
 	mux.HandleFunc("POST "+sessions.PathBrowserLogin, g.handleBrowserLogin)
+	mux.HandleFunc("GET "+sessions.PathDownload+"/", g.handleDownload)
 	api := g.authenticate(mux)
 	if o.Browser == nil {
 		return api
@@ -193,7 +214,7 @@ func sessionToken(h http.Header) (string, bool) {
 }
 
 func proxied(path string) bool {
-	return strings.HasPrefix(path, sessions.PathModel+"/") || strings.HasPrefix(path, sessions.PathGit+"/")
+	return strings.HasPrefix(path, sessions.PathModel+"/") || strings.HasPrefix(path, sessions.PathGit+"/") || strings.HasPrefix(path, sessions.PathDownload+"/")
 }
 
 // deadline replaces the listener's short timeouts with the one the route needs; only short calls outlive a client that left.

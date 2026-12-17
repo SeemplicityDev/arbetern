@@ -8,6 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.25
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
 	github.com/aws/aws-sdk-go-v2/service/athena v1.69.0
+	github.com/aws/aws-sdk-go-v2/service/codeartifact v1.48.9
 	github.com/aws/aws-sdk-go-v2/service/costexplorer v1.76.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
 	github.com/aws/aws-sdk-go-v2/service/s3vectors v1.18.3

@@ -61,10 +61,6 @@ spec:
         variables.pod.automountServiceAccountToken == false
       message: "session Jobs must set automountServiceAccountToken: false"
     - expression: >-
-        (!has(variables.pod.initContainers) || size(variables.pod.initContainers) == 0) &&
-        (!has(variables.pod.ephemeralContainers) || size(variables.pod.ephemeralContainers) == 0)
-      message: "session Jobs must not have init or ephemeral containers"
-    - expression: >-
         size(variables.pod.containers) == 1 &&
         variables.pod.containers.all(c, has(c.image) && c.image == {{ include "sessions.image" . | quote }})
       message: {{ printf "session Jobs must run exactly one container, with the image %s" (include "sessions.image" .) | quote }}
@@ -73,9 +69,7 @@ spec:
         (has(v.secret) && has(v.secret.secretName) && v.secret.secretName == object.metadata.name))
       message: "session Jobs may mount only emptyDir volumes and the Secret named after the Job"
     - expression: >-
-        variables.pod.containers.all(c,
-        (!has(c.envFrom) || size(c.envFrom) == 0) &&
-        (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef))))
+        {{ include "sessions.cel.everyContainer" "c.?envFrom.orValue([]).size() == 0 && c.?env.orValue([]).all(e, !e.?valueFrom.?secretKeyRef.hasValue())" }}
       message: "session containers must not use envFrom or read Secrets through env"
     - expression: >-
         {{ include "sessions.cel.fenced" "object.spec.template" }}

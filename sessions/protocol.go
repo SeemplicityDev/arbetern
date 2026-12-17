@@ -21,7 +21,12 @@ const (
 	PathGit     = "/git"
 	// PathBrowserLogin hands a session's browser its sign-in; the browser's own traffic reaches the gateway as CONNECT requests.
 	PathBrowserLogin = "/v1/session/browser/login"
+	// PathDownload fetches PathDownload/<host[:port]>/<path> from a listed host, with GET or HEAD.
+	PathDownload = "/download"
 )
+
+// HeaderUpstreamAuthorization carries the Authorization header a download's own client sent, since the request's own names the session.
+const HeaderUpstreamAuthorization = "X-Upstream-Authorization"
 
 // Controls a poll can answer with.
 const (
@@ -41,6 +46,8 @@ type Repo struct {
 type CheckInRequest struct {
 	Supervisor string `json:"supervisor,omitempty"`
 	Engine     string `json:"engine,omitempty"`
+	// Containers says the pod has a container engine beside the session.
+	Containers bool `json:"containers,omitempty"`
 }
 
 // CheckInResponse hands the supervisor its harness; while Ready is false the harness is still being compiled.
@@ -59,6 +66,22 @@ type CheckInResponse struct {
 	GitEmail string `json:"git_email,omitempty"`
 	// Browser is set when the session may drive a browser through the gateway.
 	Browser *Browser `json:"browser,omitempty"`
+	// Downloads is set when the session may fetch from the listed hosts through the gateway.
+	Downloads *Downloads `json:"downloads,omitempty"`
+	// Containers is set when the pod said it has a container engine.
+	Containers *Containers `json:"containers,omitempty"`
+}
+
+// Downloads tells the supervisor that PathDownload serves this session.
+type Downloads struct {
+	// Note is added to the session's instructions.
+	Note string `json:"note"`
+}
+
+// Containers is what a session with a container engine is told about it.
+type Containers struct {
+	// Note is added to the session's instructions.
+	Note string `json:"note"`
 }
 
 // Browser tells the supervisor how to set up the session's browser; the gateway is its proxy and the session token its password.
