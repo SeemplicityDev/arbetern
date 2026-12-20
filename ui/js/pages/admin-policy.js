@@ -16,7 +16,7 @@ const LEVEL_LEGEND = 'R read · W write, which includes read';
 const DERIVED_MODES = ['off', 'shadow', 'enforce'];
 const KIND_ORDER = [EVERYONE, 'domain', 'group', 'email', 'user'];
 const KIND_NAMES = { group: 'Slack group', user: 'Slack user', email: 'email', domain: 'email domain' };
-const CHANGE_ORDER = ['service', 'use', 'role', 'start', 'grant', 'reach', 'owner', 'channel', 'confirm', 'derived'];
+const CHANGE_ORDER = ['service', 'use', 'role', 'start', 'grant', 'reach', 'channel', 'confirm', 'derived'];
 
 const ed = { ctx: null, base: null, before: null, facts: null, columns: [], info: null, showAll: false, fresh: '' };
 
@@ -173,14 +173,9 @@ function servicesHtml(services, rows) {
       <ul class="warn-list">${undeclared.map(name => `<li><code>${escapeHtml(name)}</code> ${escapeHtml(usageText(name))} <button type="button" class="btn-mini" data-action="policy-service-add" data-key="${escapeHtml(name)}">Add</button></li>`).join('')}</ul></div>` : '';
   if (!services.length) return warn + emptyHtml('No service yet. Workflows, dashboards and projects each run as one.', true);
   const columns = services.map(name => ({ key: name, head: columnHead(name, name, usageText(name) || 'nothing runs as it', 'policy-service-remove') }));
-  const owner = name => {
-    const k = fact.owner(name);
-    return `<input class="m-input" data-input="policy-owner" data-fact="${escapeHtml(k)}" value="${escapeHtml(ed.facts.get(k) || '')}" maxlength="200" aria-label="${escapeHtml('Owner of ' + name)}">`;
-  };
   const channels = name => `<input class="m-input" data-input="policy-channels" data-key="${escapeHtml(name)}" value="${escapeHtml(channelsOf(ed.facts, name).join(', '))}" maxlength="400" placeholder="any" autocapitalize="characters" spellcheck="false" aria-label="${escapeHtml('Slack channels ' + name + ' may post in')}">`;
   const groups = [
     { title: 'Service', rows: [
-      { head: rowHead('Owner', 'Free text for whoever reads the policy'), cell: owner },
       { head: rowHead('Slack channels', 'Channel ids it may post in, comma-separated; empty means any'), cell: channels },
     ] },
     { title: 'Integrations', legend: LEVEL_LEGEND, rows: rows.map(r => ({ head: integrationHead(r), cell: name => levelHtml(fact.reach(name, r.id), name, r.name) })) },
@@ -250,7 +245,6 @@ function opHtml(op) {
     case 'grant': return `<b>${escapeHtml(who(b))}</b> on ${escapeHtml(intName(a))}: ${arrow(levelText(op.from), levelText(op.to))}`;
     case 'service': return `${svc} ${on ? 'added' : 'removed'}`;
     case 'reach': return `${svc} on ${escapeHtml(intName(b))}: ${arrow(levelText(op.from), levelText(op.to))}`;
-    case 'owner': return `${svc} owner: ${arrow(op.from || 'none', op.to || 'none')}`;
     case 'channel': return `${svc} Slack channel <code>${escapeHtml(b)}</code> ${on ? 'added' : 'removed'}`;
     case 'confirm': return `<code>${escapeHtml(a)}</code> ${on ? 'asks to confirm first' : 'no longer asks to confirm'}`;
     case 'derived': return `Derived check on ${escapeHtml(intName(a))}: ${arrow(op.from || 'not set', op.to || 'not set')}`;
@@ -424,25 +418,27 @@ function audienceForm() {
   });
 }
 
-function serviceForm(name) {
+function addService(name) {
+  ed.facts.set(fact.service(name), true);
+  ed.fresh = name;
+  paint();
+}
+
+function serviceForm() {
   const declared = new Set(servicesOf(ed.facts));
   const undeclared = [...ed.info.usage.keys()].filter(n => !declared.has(n)).sort();
   openForm({
     title: 'Add service',
     subtitle: 'A principal for work nobody is present for',
     saveLabel: 'Add',
-    html: formField('Name', `<input class="form-input" id="f-service" value="${escapeHtml(name)}" placeholder="reports" maxlength="127" autocapitalize="off" spellcheck="false">`,
+    html: formField('Name', '<input class="form-input" id="f-service" placeholder="reports" maxlength="127" autocapitalize="off" spellcheck="false">',
       `A workflow or dashboard runs as its run_as, else its label; a project as its run_as, else <code>${PROJECT_RUN_AS}</code>.`)
-      + (undeclared.length ? formField('Named by runs, not declared yet', `<div class="chip-select">${undeclared.map(n => `<button type="button" class="chip" data-action="policy-service-pick" data-key="${escapeHtml(n)}" title="${escapeHtml(usageText(n))}">${escapeHtml(n)}</button>`).join('')}</div>`) : '')
-      + formField('Owner', '<input class="form-input" id="f-owner" maxlength="200" placeholder="Team or person">', 'Free text for whoever reads the policy.'),
+      + (undeclared.length ? formField('Named by runs, not declared yet', `<div class="chip-select">${undeclared.map(n => `<button type="button" class="chip" data-action="policy-service-pick" data-key="${escapeHtml(n)}" title="${escapeHtml(usageText(n))}">${escapeHtml(n)}</button>`).join('')}</div>`) : ''),
     onSave: () => {
       const n = formValue('f-service');
       const problem = serviceError(n) || (declared.has(n) ? `${n} is already a service.` : '');
       if (problem) throw new Error(problem);
-      ed.facts.set(fact.service(n), true);
-      setFact(fact.owner(n), formValue('f-owner'));
-      ed.fresh = n;
-      paint();
+      addService(n);
     },
   });
 }
@@ -487,7 +483,6 @@ export const policyActions = {
     write.checked = level === 'write';
     paintChanges();
   },
-  'policy-owner': el => { setFact(el.dataset.fact, el.value.trim()); paintChanges(); },
   'policy-channels': el => { setChannels(ed.facts, el.dataset.key, el.value); paintChanges(); },
   'policy-derived': el => { setFact(el.dataset.fact, el.value); paintChanges(); },
   'policy-show-all': el => { ed.showAll = el.checked; paint(); },
@@ -504,7 +499,7 @@ export const policyActions = {
     ed.columns = ed.columns.filter(x => x !== s);
     paint();
   },
-  'policy-service-add': el => serviceForm(el.dataset.key || ''),
+  'policy-service-add': el => (el.dataset.key ? addService(el.dataset.key) : serviceForm()),
   'policy-service-pick': el => { byId('f-service').value = el.dataset.key; },
   async 'policy-service-remove'(el) {
     const name = el.dataset.key;

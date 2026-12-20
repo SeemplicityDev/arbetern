@@ -53,8 +53,7 @@ files Jira tickets:
 "services": {
   "projects": {
     "read":  ["github", "datadog", "atlassian"],
-    "write": ["github", "atlassian"],
-    "owner": "platform team"
+    "write": ["github", "atlassian"]
   }
 }
 ```

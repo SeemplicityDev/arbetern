@@ -14,7 +14,7 @@ The service principal must be declared under `services` in the access policy, wi
 
 ```json
 "services": {
-  "reports": { "read": ["aws", "datadog", "slack"], "write": ["slack"], "owner": "platform team" }
+  "reports": { "read": ["aws", "datadog", "slack"], "write": ["slack"] }
 }
 ```
 

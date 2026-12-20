@@ -65,7 +65,6 @@ type ServiceRule struct {
 	// Channels, when set, are the only Slack channels the service may write to.
 	Channels []string `json:"channels,omitempty"`
 	Trigger  []string `json:"trigger,omitempty"`
-	Owner    string   `json:"owner,omitempty"`
 }
 
 var (
@@ -226,7 +225,7 @@ func (p Policy) clone() Policy {
 	if p.Services != nil {
 		out.Services = make(map[string]ServiceRule, len(p.Services))
 		for name, r := range p.Services {
-			out.Services[name] = ServiceRule{Read: slices.Clone(r.Read), Write: slices.Clone(r.Write), Channels: slices.Clone(r.Channels), Trigger: slices.Clone(r.Trigger), Owner: r.Owner}
+			out.Services[name] = ServiceRule{Read: slices.Clone(r.Read), Write: slices.Clone(r.Write), Channels: slices.Clone(r.Channels), Trigger: slices.Clone(r.Trigger)}
 		}
 	}
 	if p.Derived != nil {

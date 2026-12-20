@@ -59,7 +59,6 @@ export const fact = {
   start: (service, subject) => key('start', service, subject),
   service: name => key('service', name),
   reach: (service, integration) => key('reach', service, integration),
-  owner: service => key('owner', service),
   channel: (service, channel) => key('channel', service, channel),
   confirm: tool => key('confirm', tool),
   derived: integration => key('derived', integration),
@@ -69,7 +68,7 @@ export const fact = {
 export const partsOf = k => JSON.parse(k);
 
 const SUBJECT_AT = { use: 1, role: 2, grant: 2, start: 2 };
-const SERVICE_KINDS = ['service', 'reach', 'start', 'owner', 'channel'];
+const SERVICE_KINDS = ['service', 'reach', 'start', 'channel'];
 
 /** The subject a fact grants something to, or '' for facts about services, tools and checks. */
 export function subjectIn(k) {
@@ -101,7 +100,6 @@ export function factsOf(doc) {
     addLevels(f, rule, id => fact.reach(name, id));
     for (const s of rule.trigger || []) f.set(fact.start(name, s), true);
     for (const c of rule.channels || []) f.set(fact.channel(name, c), true);
-    if (rule.owner) f.set(fact.owner(name), rule.owner);
   }
   for (const tool of doc.confirm || []) f.set(fact.confirm(tool), true);
   for (const [id, mode] of entries(doc.derived)) f.set(fact.derived(id), mode);
@@ -175,7 +173,7 @@ export function rebase(fresh, ops) {
 
 function shapeOf(facts) {
   const s = { use: [], roles: {}, grants: {}, services: {}, confirm: [], derived: {} };
-  for (const name of servicesOf(facts)) s.services[name] = { read: [], write: [], trigger: [], channels: [], owner: facts.get(fact.owner(name)) || '' };
+  for (const name of servicesOf(facts)) s.services[name] = { read: [], write: [], trigger: [], channels: [] };
   for (const [k, v] of facts) {
     const [kind, a, b] = partsOf(k);
     switch (kind) {
@@ -226,7 +224,6 @@ export function docOf(base, facts) {
       ...(touched(['reach'], name) ? levels(old, s) : { read: old.read, write: old.write }),
       channels: touched(['channel'], name) ? keepOrder(old.channels, s.channels) : old.channels,
       trigger: touched(['start'], name) ? keepOrder(old.trigger, s.trigger) : old.trigger,
-      owner: touched(['owner'], name) ? s.owner : old.owner,
     })),
     derived: mapOf(base.derived, now.derived, id => touched(['derived'], id), (old, mode) => mode),
   });
