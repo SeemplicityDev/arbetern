@@ -100,6 +100,28 @@ func (c *Client) FetchChannelHistoryWindow(channelID, oldest, latest string, lim
 	return resp.Messages, nil
 }
 
+const historyPage = 200
+
+// ChannelMessages returns up to limit messages posted at the top of a channel after the oldest ts, newest first.
+func (c *Client) ChannelMessages(ctx context.Context, channelID, oldest string, limit int) ([]slack.Message, error) {
+	var out []slack.Message
+	cursor := ""
+	for len(out) < limit {
+		resp, err := c.api.GetConversationHistoryContext(ctx, &slack.GetConversationHistoryParameters{
+			ChannelID: channelID, Oldest: oldest, Limit: min(historyPage, limit-len(out)), Cursor: cursor,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch channel history: %w", err)
+		}
+		out = append(out, resp.Messages...)
+		if !resp.HasMore || resp.ResponseMetaData.NextCursor == "" {
+			break
+		}
+		cursor = resp.ResponseMetaData.NextCursor
+	}
+	return out, nil
+}
+
 func (c *Client) PostMessage(channelID, text string) (string, error) {
 	_, ts, err := c.api.PostMessage(channelID,
 		slack.MsgOptionText(text, false),

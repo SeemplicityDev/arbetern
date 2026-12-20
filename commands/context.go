@@ -12,6 +12,7 @@ import (
 
 	slacklib "github.com/slack-go/slack"
 
+	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -181,7 +182,7 @@ func formatMessages(messages []slacklib.Message) string {
 	idx := 1
 	for i := 0; i < total; i++ {
 		msg := messages[i]
-		text := extractMessageContent(msg)
+		text := slack.MessageText(msg)
 		if text == "" {
 			continue
 		}
@@ -213,80 +214,6 @@ func formatMessages(messages []slacklib.Message) string {
 	return sb.String()
 }
 
-func extractMessageContent(msg slacklib.Message) string {
-	var parts []string
-
-	if msg.Text != "" {
-		parts = append(parts, expandSlackLinks(msg.Text))
-	}
-
-	for _, att := range msg.Attachments {
-		var attParts []string
-		if att.Pretext != "" {
-			attParts = append(attParts, expandSlackLinks(att.Pretext))
-		}
-		if att.Title != "" {
-			title := att.Title
-			if att.TitleLink != "" {
-				title += " (" + att.TitleLink + ")"
-			}
-			attParts = append(attParts, title)
-		}
-		if att.Text != "" {
-			attParts = append(attParts, expandSlackLinks(att.Text))
-		}
-		for _, f := range att.Fields {
-			attParts = append(attParts, f.Title+": "+f.Value)
-		}
-		for _, action := range att.Actions {
-			if action.URL != "" {
-				attParts = append(attParts, action.Text+": "+action.URL)
-			}
-		}
-		attParts = append(attParts, extractBlockURLs(att.Blocks.BlockSet)...)
-		if len(attParts) == 0 && att.Fallback != "" {
-			attParts = append(attParts, expandSlackLinks(att.Fallback))
-		}
-		if len(attParts) > 0 {
-			parts = append(parts, strings.Join(attParts, "\n"))
-		}
-	}
-
-	parts = append(parts, extractBlockURLs(msg.Blocks.BlockSet)...)
-
-	return strings.Join(parts, "\n---\n")
-}
-
-func extractBlockURLs(blocks []slacklib.Block) []string {
-	var urls []string
-	for _, block := range blocks {
-		switch b := block.(type) {
-		case *slacklib.ActionBlock:
-			if b.Elements != nil {
-				for _, elem := range b.Elements.ElementSet {
-					if btn, ok := elem.(*slacklib.ButtonBlockElement); ok && btn.URL != "" {
-						label := btn.ActionID
-						if btn.Text != nil {
-							label = btn.Text.Text
-						}
-						urls = append(urls, label+": "+btn.URL)
-					}
-				}
-			}
-		case *slacklib.SectionBlock:
-			if b.Accessory != nil && b.Accessory.ButtonElement != nil && b.Accessory.ButtonElement.URL != "" {
-				btn := b.Accessory.ButtonElement
-				label := btn.ActionID
-				if btn.Text != nil {
-					label = btn.Text.Text
-				}
-				urls = append(urls, label+": "+btn.URL)
-			}
-		}
-	}
-	return urls
-}
-
 func tsToTime(ts string) (time.Time, error) {
 	parts := strings.SplitN(ts, ".", 2)
 	if len(parts) == 0 || parts[0] == "" {
@@ -298,8 +225,6 @@ func tsToTime(ts string) (time.Time, error) {
 	}
 	return time.Unix(sec, 0), nil
 }
-
-var slackLinkRe = regexp.MustCompile(`<(https?://[^|>]+)(?:\|[^>]*)?>`)
 
 // slackThreadURLRe matches Slack thread/message URLs like:
 // https://org.slack.com/archives/C0123456789/p1771847194296799
@@ -327,19 +252,4 @@ func ParseSlackThreadURL(rawURL string) (channelID, threadTS string, err error) 
 		threadTS = m[2] + "." + m[3]
 	}
 	return channelID, threadTS, nil
-}
-
-// expandSlackLinks strips the angle brackets from bare <https://url> links so the
-// URL is visible for extraction. Labeled links (<https://url|label>) are returned
-// verbatim: the URL is already extractable inside the brackets, and rewriting them
-// made a scheduled run that re-reads its own prior post echo the de-linked form
-// back into its next post.
-func expandSlackLinks(text string) string {
-	return slackLinkRe.ReplaceAllStringFunc(text, func(match string) string {
-		inner := match[1 : len(match)-1] // strip < >
-		if strings.Contains(inner, "|") {
-			return match
-		}
-		return inner
-	})
 }

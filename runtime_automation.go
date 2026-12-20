@@ -175,10 +175,24 @@ func (rt *runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 
 // runStep waits for one step's turn and, for a step that ends with a result, reminds the session until a result is accepted or the reminders run out.
 func (rt *runtime) runStep(ctx context.Context, id string, i int, k string, st workflows.Step, prompt func(string, string, workflows.Step) sessions.Prompt) (answer, error) {
+	wait := ctx
+	if st.Script == "" && st.Timeout > 0 {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithTimeoutCause(ctx, st.Timeout, errStepTimeout)
+		defer cancel()
+	}
+	overdue := answer{Err: fmt.Errorf("task %d ran past its timeout of %s and was stopped", i+1, st.Timeout)}
+	timedOut := func() bool { return ctx.Err() == nil && errors.Is(context.Cause(wait), errStepTimeout) }
 	turns := []string{k}
 	for {
 		turn := turns[len(turns)-1]
-		ev, err := rt.ctrl.Wait(ctx, id, turn)
+		ev, err := rt.ctrl.Wait(wait, id, turn)
+		if err != nil && timedOut() {
+			if err := rt.stopTurn(ctx, id, turn); err != nil {
+				return answer{}, rt.runError(ctx, id, err)
+			}
+			return overdue, nil
+		}
 		if err != nil {
 			return answer{}, rt.runError(ctx, id, err)
 		}
@@ -205,11 +219,43 @@ func (rt *runtime) runStep(ctx context.Context, id string, i int, k string, st w
 		if len(turns) > maxResultNudges {
 			return answer{Err: fmt.Errorf("task %d ended without an accepted result", i+1)}, nil
 		}
+		if timedOut() {
+			return overdue, nil
+		}
 		next := k + "-again-" + strconv.Itoa(len(turns))
 		if _, err := rt.ctrl.Deliver(ctx, id, prompt(next, resultNudge, st)); err != nil {
 			return answer{}, rt.runError(ctx, id, err)
 		}
 		turns = append(turns, next)
+	}
+}
+
+var errStepTimeout = errors.New("the task ran past its timeout")
+
+const (
+	stopGrace = 2 * time.Minute
+	stopRetry = 10 * time.Second
+)
+
+// stopTurn asks the session to stop a turn until the turn has ended: one still queued at the deadline is stopped once it starts.
+func (rt *runtime) stopTurn(ctx context.Context, id, turn string) error {
+	ctx, cancel := context.WithTimeout(ctx, stopGrace)
+	defer cancel()
+	for {
+		if _, err := rt.ctrl.Stop(ctx, id); err != nil {
+			return err
+		}
+		wctx, wcancel := context.WithTimeout(ctx, stopRetry)
+		_, err := rt.ctrl.Wait(wctx, id, turn)
+		wcancel()
+		switch {
+		case err == nil:
+			return nil
+		case ctx.Err() != nil:
+			return fmt.Errorf("task turn %s did not stop within %s of its timeout", turn, stopGrace)
+		case !errors.Is(err, context.DeadlineExceeded):
+			return err
+		}
 	}
 }
 

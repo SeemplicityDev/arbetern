@@ -127,6 +127,7 @@ const search = debounce(async (q, ctx) => {
 function taskFlagsHtml(t) {
   return [
     t.run ? `<span class="tag" title="The session runs this script itself, with no model; its exit status decides the task. Timeout: ${escapeHtml(t.timeout || '30m')}.">script</span>` : '',
+    !t.run && t.timeout ? `<span class="tag" title="It is stopped, and fails, when it runs longer than this.">timeout ${escapeHtml(t.timeout)}</span>` : '',
     t.when ? `<span class="tag" title="It runs only in a run given true for the input ${escapeHtml(t.when)}.">when ${escapeHtml(t.when)}</span>` : '',
     t.read_only ? '<span class="tag" title="Tools that change anything are refused while it runs.">read-only</span>' : '',
     t.result_schema ? '<span class="tag" title="It ends by submitting a result that must pass its JSON Schema.">result checked</span>' : '',
@@ -146,7 +147,7 @@ function inputsText(values) {
 }
 
 function itemsText(items) {
-  const when = [items.once ? 'each item once' : '', items.within ? `created within ${items.within}` : ''].filter(Boolean).join(', ');
+  const when = [items.once ? 'each item once' : '', items.within ? `created within ${items.within}` : '', items.match ? `text matching ${items.match}` : ''].filter(Boolean).join(', ');
   return `A run without a value for ${items.input} takes the oldest due item of ${items.source}${when ? ` (${when})` : ''}.`;
 }
 

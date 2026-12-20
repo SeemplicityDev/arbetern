@@ -440,14 +440,31 @@ const (
 	ddMaxRetryWait = 30 * time.Second
 )
 
+// retryPolicy says which failed attempts doRequest repeats.
+type retryPolicy int
+
+const (
+	// retryTransient repeats transport errors, 408, 429 and 5xx.
+	retryTransient retryPolicy = iota
+	// retryRefused repeats only 429, which Datadog answers before applying anything, so a write never lands twice.
+	retryRefused
+)
+
+func (p retryPolicy) repeats(status int) bool {
+	if status == http.StatusTooManyRequests {
+		return true
+	}
+	return p == retryTransient && (status == http.StatusRequestTimeout || status >= 500)
+}
+
 // doRequest issues an HTTP request and returns its body and response, retrying
-// on 408 (query timeout), 429 (rate limit) and 5xx with backoff. Datadog enforces per-org rate
+// what policy allows with backoff. Datadog enforces per-org rate
 // limits — the smaller EU org 429s readily under the perf-baseline report's
 // burst of aggregate calls — and signals the cooldown via X-RateLimit-Reset
 // (seconds until reset); doRequest honours that header, then Retry-After, then
 // an exponential backoff. bodyBytes is nil for GET and re-read on each attempt;
 // logPath is logged on retry (secrets travel in headers, not the URL).
-func (c *Client) doRequest(ctx context.Context, method, u, logPath string, bodyBytes []byte) ([]byte, *http.Response, error) {
+func (c *Client) doRequest(ctx context.Context, method, u, logPath string, bodyBytes []byte, policy retryPolicy) ([]byte, *http.Response, error) {
 	var lastErr error
 	for attempt := 0; ; attempt++ {
 		var bodyReader io.Reader
@@ -466,7 +483,7 @@ func (c *Client) doRequest(ctx context.Context, method, u, logPath string, bodyB
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("datadog API request failed: %w", err)
-			if attempt >= ddMaxRetries || !ctxSleep(ctx, ddRetryWait(nil, attempt)) {
+			if policy != retryTransient || attempt >= ddMaxRetries || !ctxSleep(ctx, ddRetryWait(nil, attempt)) {
 				return nil, nil, lastErr
 			}
 			continue
@@ -478,8 +495,7 @@ func (c *Client) doRequest(ctx context.Context, method, u, logPath string, bodyB
 			return nil, nil, fmt.Errorf("reading response body: %w", readErr)
 		}
 
-		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500
-		if retryable && attempt < ddMaxRetries {
+		if policy.repeats(resp.StatusCode) && attempt < ddMaxRetries {
 			wait := ddRetryWait(resp, attempt)
 			log.Printf("[datadog:%s] %s %s -> %d, retrying in %s (attempt %d/%d)",
 				c.SiteLabel(), method, logPath, resp.StatusCode, wait, attempt+1, ddMaxRetries)
@@ -544,7 +560,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, target
 		u += "?" + params.Encode()
 	}
 
-	body, resp, err := c.doRequest(ctx, http.MethodGet, u, path, nil)
+	body, resp, err := c.doRequest(ctx, http.MethodGet, u, path, nil, retryTransient)
 	if err != nil {
 		return err
 	}
@@ -559,12 +575,16 @@ func (c *Client) post(ctx context.Context, path string, payload interface{}, tar
 }
 
 func (c *Client) postURL(ctx context.Context, u, logPath string, payload interface{}, target interface{}) error {
+	return c.send(ctx, u, logPath, payload, target, retryTransient)
+}
+
+func (c *Client) send(ctx context.Context, u, logPath string, payload interface{}, target interface{}, policy retryPolicy) error {
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("encoding request body: %w", err)
 	}
 
-	body, resp, err := c.doRequest(ctx, http.MethodPost, u, logPath, bodyBytes)
+	body, resp, err := c.doRequest(ctx, http.MethodPost, u, logPath, bodyBytes, policy)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,8 @@ Where it goes: list_workflows shows each synced workflow's file as `owner/repo@b
 
 Schedule: translate to cron in UTC. "Daily at 2am" is `0 2 * * *`, "every 6 hours" is `0 */6 * * *`, "every morning" is `0 8 * * *`.
 
+Reacting to each new message in a channel, such as an alerts channel: take the messages as items instead of polling in the prompt. Declare an input for the message's link, add `"items": {"source": "slack", "query": "in:<channel id> from:<poster id>", "match": "<regular expression>", "input": "<that input>", "once": true, "within": "2h"}`, and schedule it every minute (`* * * * *`). A tick with no new message starts no session.
+
 The workflow's prompt must be self-contained, because a scheduled run cannot ask anyone a question. Spell out every anchor: the exact channel ids, the organisation or repositories, the time window ("messages from the last 24 hours"), the output channel, and a clear pass/fail report format.
 
 Ask one round of questions only when a critical anchor is missing and cannot be defaulted, for example "post to a channel" with no channel named and no current channel to fall back on.

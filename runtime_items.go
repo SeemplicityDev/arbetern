@@ -6,10 +6,15 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
+
+	slacklib "github.com/slack-go/slack"
 
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/integrations/freshworks"
+	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/workflows"
 )
 
@@ -18,12 +23,14 @@ const (
 	maxDeskPages  = 3
 	deskPageSize  = 30
 	deskDateRound = 24 * time.Hour
+	maxSlackItems = 1000
 )
 
-// itemSource reads workflow items with the deployment's own Jira and Freshdesk credentials.
+// itemSource reads workflow items with the deployment's own Jira, Freshdesk and Slack credentials.
 type itemSource struct {
-	jira *atlassian.Client
-	desk *freshworks.DeskClient
+	jira  *atlassian.Client
+	desk  *freshworks.DeskClient
+	slack *slackItems
 }
 
 func (s itemSource) Items(ctx context.Context, source, query string, since time.Time) ([]workflows.Item, error) {
@@ -38,7 +45,7 @@ func (s itemSource) Items(ctx context.Context, source, query string, since time.
 		}
 		out := make([]workflows.Item, 0, len(found))
 		for _, is := range found {
-			out = append(out, workflows.Item{ID: is.Key, Created: is.CreatedAt()})
+			out = append(out, workflows.Item{ID: is.Key, Created: is.CreatedAt(), Text: is.Summary})
 		}
 		return out, nil
 	case workflows.ItemsFreshdesk:
@@ -58,7 +65,7 @@ func (s itemSource) Items(ctx context.Context, source, query string, since time.
 			}
 			for _, t := range tickets {
 				created, _ := time.Parse(time.RFC3339, t.CreatedAt)
-				out = append(out, workflows.Item{ID: strconv.FormatInt(t.ID, 10), Created: created})
+				out = append(out, workflows.Item{ID: strconv.FormatInt(t.ID, 10), Created: created, Text: t.Subject})
 			}
 			if len(tickets) == 0 || page*deskPageSize >= total {
 				break
@@ -66,6 +73,73 @@ func (s itemSource) Items(ctx context.Context, source, query string, since time.
 		}
 		slices.SortStableFunc(out, func(a, b workflows.Item) int { return a.Created.Compare(b.Created) })
 		return out, nil
+	case workflows.ItemsSlack:
+		if s.slack == nil {
+			return nil, errors.New("this deployment has no Slack connection")
+		}
+		return s.slack.items(ctx, query, since)
 	}
 	return nil, fmt.Errorf("unknown item source %q", source)
+}
+
+type slackItems struct {
+	client *slack.Client
+
+	mu      sync.Mutex
+	teamURL string
+}
+
+func (s *slackItems) workspace() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.teamURL == "" {
+		u, err := s.client.GetTeamURL()
+		if err != nil {
+			return "", err
+		}
+		s.teamURL = u
+	}
+	return s.teamURL, nil
+}
+
+func (s *slackItems) items(ctx context.Context, query string, since time.Time) ([]workflows.Item, error) {
+	q, err := workflows.ParseSlackQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	workspace, err := s.workspace()
+	if err != nil {
+		return nil, err
+	}
+	oldest := ""
+	if !since.IsZero() {
+		oldest = strconv.FormatInt(since.Unix(), 10) + ".000000"
+	}
+	msgs, err := s.client.ChannelMessages(ctx, q.Channel, oldest, maxSlackItems)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]workflows.Item, 0, len(msgs))
+	for _, m := range msgs {
+		if channelEvent(m) || (len(q.From) > 0 && !slices.Contains(q.From, m.User) && !slices.Contains(q.From, m.BotID)) {
+			continue
+		}
+		out = append(out, workflows.Item{ID: slack.MessageURL(workspace, q.Channel, m.Timestamp), Created: messageTime(m.Timestamp), Text: slack.MessageText(m)})
+	}
+	slices.SortStableFunc(out, func(a, b workflows.Item) int { return a.Created.Compare(b.Created) })
+	return out, nil
+}
+
+func channelEvent(m slacklib.Message) bool {
+	return strings.HasPrefix(m.SubType, "channel_") || strings.HasPrefix(m.SubType, "group_")
+}
+
+func messageTime(ts string) time.Time {
+	secs, frac, _ := strings.Cut(ts, ".")
+	s, err := strconv.ParseInt(secs, 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	us, _ := strconv.ParseInt((frac + "000000")[:6], 10, 64)
+	return time.Unix(s, us*int64(time.Microsecond)).UTC()
 }

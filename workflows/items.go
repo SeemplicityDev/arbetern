@@ -21,6 +21,7 @@ const (
 	maxInputValue       = 200
 	maxInputDescription = 300
 	maxItemsQuery       = 4000
+	maxItemsMatch       = 1000
 	maxWithin           = 30 * 24 * time.Hour
 	itemRetention       = 30 * 24 * time.Hour
 	maxItemRuns         = 1000
@@ -29,7 +30,37 @@ const (
 	itemsErrorPrefix = "reading the items failed"
 )
 
-var inputNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+var (
+	inputNameRe    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	slackChannelRe = regexp.MustCompile(`^[CG][A-Z0-9]{6,20}$`)
+	slackPosterRe  = regexp.MustCompile(`^[UWB][A-Z0-9]{6,20}$`)
+)
+
+// SlackQuery is what a slack item source reads: one channel, and the users or bots whose messages count; none means everyone's.
+type SlackQuery struct {
+	Channel string
+	From    []string
+}
+
+// ParseSlackQuery reads a slack source's query: in:<channel id> once, and from:<user or bot id> for each poster that counts.
+func ParseSlackQuery(query string) (SlackQuery, error) {
+	var q SlackQuery
+	for _, term := range strings.Fields(query) {
+		key, value, _ := strings.Cut(term, ":")
+		switch {
+		case key == "in" && q.Channel == "" && slackChannelRe.MatchString(value):
+			q.Channel = value
+		case key == "from" && slackPosterRe.MatchString(value):
+			q.From = append(q.From, value)
+		default:
+			return SlackQuery{}, fmt.Errorf("items.query of a slack source takes in:<channel id> once and from:<user or bot id> terms, ids rather than names: %q is not one", term)
+		}
+	}
+	if q.Channel == "" {
+		return SlackQuery{}, errors.New("items.query of a slack source needs in:<channel id>")
+	}
+	return q, nil
+}
 
 // inputValues is every declared input: what the run was given, else the default.
 func (w *Workflow) inputValues(given map[string]string) map[string]string {
@@ -90,19 +121,33 @@ func validateItems(items *Items, inputs []Input) error {
 		return nil
 	}
 	switch items.Source {
-	case ItemsJira, ItemsFreshdesk:
+	case ItemsJira, ItemsFreshdesk, ItemsSlack:
 	default:
-		return fmt.Errorf("items.source must be %q or %q", ItemsJira, ItemsFreshdesk)
+		return fmt.Errorf("items.source must be %q, %q or %q", ItemsJira, ItemsFreshdesk, ItemsSlack)
 	}
 	if q := strings.TrimSpace(items.Query); q == "" || len(q) > maxItemsQuery {
 		return fmt.Errorf("items.query is required, at most %d characters", maxItemsQuery)
 	}
+	if items.Source == ItemsSlack {
+		if _, err := ParseSlackQuery(items.Query); err != nil {
+			return err
+		}
+	}
 	if !slices.ContainsFunc(inputs, func(in Input) bool { return in.Name == items.Input }) {
 		return fmt.Errorf("items.input %q must name a declared input", items.Input)
 	}
+	if len(items.Match) > maxItemsMatch {
+		return fmt.Errorf("items.match is longer than %d characters", maxItemsMatch)
+	}
+	if _, err := regexp.Compile(items.Match); err != nil {
+		return fmt.Errorf("items.match is not a regular expression: %w", err)
+	}
 	if items.Within == "" {
-		if items.Source == ItemsFreshdesk {
+		switch items.Source {
+		case ItemsFreshdesk:
 			return errors.New("items.within is required for a freshdesk source, which can only search by date")
+		case ItemsSlack:
+			return errors.New("items.within is required for a slack source, so that a run never reads a channel's whole history")
 		}
 		return nil
 	}
@@ -119,14 +164,14 @@ func validateTasks(tasks []Task) error {
 		if strings.TrimSpace(t.Name) == "" || prompt == run {
 			return fmt.Errorf("task %d requires a name and either a prompt or a run script", i+1)
 		}
+		if _, err := taskTimeout(t.Timeout); err != nil {
+			return fmt.Errorf("task %q: %w", t.Name, err)
+		}
 		if run {
 			if err := validateRunTask(t); err != nil {
 				return err
 			}
 			continue
-		}
-		if t.Timeout != "" {
-			return fmt.Errorf("task %q: timeout bounds a run script, and the task has none", t.Name)
 		}
 		if len(t.ResultSchema) == 0 {
 			continue
@@ -177,12 +222,16 @@ func (r *Registry) nextItem(ctx context.Context, w *Workflow) (string, error) {
 	if d, err := time.ParseDuration(w.Items.Within); err == nil && w.Items.Within != "" {
 		since = time.Now().Add(-d)
 	}
+	match, err := regexp.Compile(w.Items.Match)
+	if err != nil {
+		return "", fmt.Errorf("items.match: %w", err)
+	}
 	items, err := src.Items(ctx, w.Items.Source, w.Items.Query, since)
 	if err != nil {
 		return "", err
 	}
 	for _, it := range items {
-		if it.ID == "" || checkValue(w.Items.Input, it.ID) != nil {
+		if it.ID == "" || checkValue(w.Items.Input, it.ID) != nil || !match.MatchString(it.Text) {
 			continue
 		}
 		if !since.IsZero() && !it.Created.IsZero() && it.Created.Before(since) {

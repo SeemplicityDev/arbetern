@@ -119,7 +119,7 @@ type Task struct {
 	Prompt string `json:"prompt"`
 	// Run is a script the session's pod runs in place of a prompt, with no model involved; its exit status decides the task.
 	Run string `json:"run,omitempty"`
-	// Timeout bounds a Run script, as a Go duration; empty is DefaultRunTimeout.
+	// Timeout bounds the task, as a Go duration: empty is DefaultRunTimeout for a Run script and no bound for a prompt.
 	Timeout string `json:"timeout,omitempty"`
 	// When names an input; the task runs only in a run whose value for it is true.
 	When string `json:"when,omitempty"`
@@ -142,6 +142,7 @@ type Input struct {
 const (
 	ItemsJira      = "jira"
 	ItemsFreshdesk = "freshdesk"
+	ItemsSlack     = "slack"
 )
 
 // Items lets a run that has no value for Input find one: the oldest item of a source that is due.
@@ -149,6 +150,8 @@ type Items struct {
 	Source string `json:"source"`
 	Query  string `json:"query"`
 	Input  string `json:"input"`
+	// Match, a regular expression, leaves out items whose text it does not match.
+	Match string `json:"match,omitempty"`
 	// Once runs each item at most once; the item is remembered when its run starts.
 	Once bool `json:"once,omitempty"`
 	// Within, a Go duration, leaves out items created longer ago.
@@ -159,6 +162,8 @@ type Items struct {
 type Item struct {
 	ID      string
 	Created time.Time
+	// Text is what Items.Match is matched against: a Jira summary, a Freshdesk subject, a Slack message.
+	Text string
 }
 
 // ItemSource reads the items a query finds, oldest first; since, when set, bounds how far back they were created.
@@ -1731,7 +1736,8 @@ func runSteps(w *Workflow, values map[string]string) []Step {
 		if i > 0 {
 			p = "Current task: " + t.Name + "\n" + p
 		}
-		out = append(out, Step{Name: t.Name, Prompt: withClock(p), ReadOnly: t.ReadOnly, ResultSchema: t.ResultSchema, ContinueOnError: t.ContinueOnError})
+		timeout, _ := taskTimeout(t.Timeout)
+		out = append(out, Step{Name: t.Name, Prompt: withClock(p), Timeout: timeout, ReadOnly: t.ReadOnly, ResultSchema: t.ResultSchema, ContinueOnError: t.ContinueOnError})
 	}
 	return out
 }

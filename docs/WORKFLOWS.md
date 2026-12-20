@@ -34,7 +34,7 @@ A workflow is a prompt, or an ordered list of task prompts, with a trigger.
 | `name`, `short_name`, `description` | What the console shows. |
 | `cron` | For scheduled workflows: a 5-field cron expression in UTC (`0 5 * * *`, `*/15 * * * *`, `0 5 * * 0-4`), or `@daily`, `@hourly`, `@every 1h`. |
 | `prompt` | The work, in plain language. Say where the result goes, for example a Slack channel id. |
-| `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run, unless it continues on error. A task can also be read-only and end with a checked result: see [Read-only tasks and checked results](#read-only-tasks-and-checked-results). A task can run a script instead of a prompt: see [Run tasks](#run-tasks). |
+| `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run, unless it continues on error. A task can also be read-only, end with a checked result and have a time limit: see [Read-only tasks and checked results](#read-only-tasks-and-checked-results). A task can run a script instead of a prompt: see [Run tasks](#run-tasks). |
 | `inputs` | Values a run takes, each `{ "name", "description", "default" }`. See [Inputs](#inputs). |
 | `items` | Where a run finds its own input when it is given none. See [Items](#items). |
 | `trigger` | `{ "type": "schedule" }` (the default), `{ "type": "manual" }`, or `{ "type": "on_success", "ref": "<label>/<id>" }` / `on_failure` to run after another workflow. |
@@ -77,15 +77,24 @@ Behaviour:
 
 | Field | Meaning |
 |---|---|
-| `source` | `jira` (a JQL query) or `freshdesk` (a ticket search in Freshdesk's own syntax, such as `type:'Incident'`). arbetern reads it with the deployment's own credentials. |
-| `query` | The query. For Jira, order it in the JQL, oldest first. Freshdesk tickets are taken oldest first. |
-| `input` | The declared input each item fills: a Jira key, or a Freshdesk ticket number. |
+| `source` | `jira` (a JQL query), `freshdesk` (a ticket search in Freshdesk's own syntax, such as `type:'Incident'`) or `slack` (the messages posted in one channel). arbetern reads it with the deployment's own credentials. |
+| `query` | The query. For Jira, order it in the JQL, oldest first. Freshdesk tickets and Slack messages are taken oldest first. For Slack: `in:<channel id>`, then `from:<user or bot id>` for each poster whose messages count, all of them when there is none; ids, not names. |
+| `input` | The declared input each item fills: a Jira key, a Freshdesk ticket number, or the link to a Slack message. |
+| `match` | A regular expression in Go's RE2 syntax: items whose text it does not match are left out. The text is a Jira issue's summary, a Freshdesk ticket's subject, or a Slack message as the Slack tools show it: its text, then each attachment's title and link on one line and the attachment's text below. |
 | `once` | `true` runs each item once: it is remembered when its run starts, for 30 days. Leave it `false` when the work itself marks the item, for example with a Jira label the query excludes. |
-| `within` | A Go duration such as `6h`: items created longer ago are left out, so a new workflow does not sweep a backlog. Required for `freshdesk`, whose search takes whole days. |
+| `within` | A Go duration such as `6h`: items created longer ago are left out, so a new workflow does not sweep a backlog. Required for `freshdesk`, whose search takes whole days, and for `slack`, so a run never reads a channel's whole history. |
 
 A run without a value for `input` reads the source first and takes the first item that is due. With none, nothing runs: a scheduled tick records nothing, and Run now records that there was nothing to do. One item per run; the next tick takes the next. A source that cannot be read shows on the workflow as its last error, with the time and the cause, until a later read succeeds. It does not count as a failed run. A run given a value, for example by Run now, does not read the source.
 
-A run works on its item and changes no other item of that source, whether it found the item or was given it. The gateway refuses a write that names another item, such as `freshdesk_add_note` on a different ticket, and the audit log records the refusal. Reads are not limited, nor are writes to other integrations, such as opening a Jira issue for a Freshdesk ticket.
+A run works on its item and changes no other item of that source, whether it found the item or was given it. The gateway refuses a write that names another item, such as `freshdesk_add_note` on a different ticket, and the audit log records the refusal. Reads are not limited, nor are writes to other integrations, such as opening a Jira issue for a Freshdesk ticket. Slack items do not limit where a run posts: the service's `channels` in the access policy do.
+
+A Slack source reads the channel's top-level messages and replies sent to the channel, never other replies in threads, and leaves out Slack's own notices about the channel, such as someone joining it. The Slack app must be a member of the channel. With `once`, each message is worked on once, so a workflow can act on every alert a monitoring tool posts, scheduled every minute: a tick with no new message starts no session.
+
+```json
+"inputs": [{ "name": "alert", "description": "The link to one alert message." }],
+"items": { "source": "slack", "query": "in:C0123456789 from:B0123456789", "match": "(?m)^\\[(Re-)?Triggered", "input": "alert", "once": true, "within": "2h" },
+"cron": "* * * * *"
+```
 
 ### Run tasks
 
@@ -151,6 +160,7 @@ These task fields shape a run that investigates first and writes afterwards:
 - `result_schema`: the task ends by calling the session tool `submit_result` with `{"result": {...}}`. The result is checked against this JSON Schema (draft 2020-12, regular expressions in Go's RE2 syntax) when it is submitted, and a refusal lists every violation with the nearest `description` in the schema, so give each rule one that says what it asks for. After 3 refusals the task fails. A task that ends without an accepted result is reminded twice, then fails. The schema must describe an object and cannot refer to other documents; arbetern adds it and these rules to the task's prompt. arbetern records only whether a result was accepted; the next task reads the result from the session's conversation. The call's arguments reach the audit log like any tool call's, withheld once the session has read a sensitive integration.
 - `continue_on_error`: when the task fails, the run goes on, and the next task's prompt starts with `The previous task, <name>, did not finish: <reason>.` The run succeeds if the remaining tasks do.
 - `when`: the name of an input. The task runs only in a run given `true` for it, and is left out of the others, run history included. The first task always runs, so it takes no `when`.
+- `timeout`: a Go duration from `1m` to `80m`. A prompt task that runs past it, reminders to submit its result included, is stopped and fails with `task <n> ran past its timeout of <duration> and was stopped`. With `continue_on_error`, the next task is told so and can act on it, for example raise the alarm itself when an investigation did not finish in time. Without it, a prompt task has no limit of its own.
 
 A task that reports on its run can say what the run cost: the session tool `session_usage`, listed in every workflow session, answers with the model calls, tool calls and tokens so far, and their cost at the prices of the Usage page.
 

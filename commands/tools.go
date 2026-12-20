@@ -111,6 +111,7 @@ const (
 	ToolDatadogDBMTopQueries  = "datadog_dbm_top_queries"
 	ToolDatadogDBMSamples     = "datadog_dbm_samples"
 	ToolDatadogGetOnCall      = "datadog_get_on_call"
+	ToolDatadogCreatePage     = "datadog_create_page"
 
 	// AWS.
 	ToolAWSGetCostAndUsage     = "aws_get_cost_and_usage"
@@ -314,6 +315,7 @@ var toolIntegration = map[string]string{
 	ToolDatadogDBMTopQueries:  integrationDatadog,
 	ToolDatadogDBMSamples:     integrationDatadog,
 	ToolDatadogGetOnCall:      integrationDatadog,
+	ToolDatadogCreatePage:     integrationDatadog,
 
 	// AWS.
 	ToolAWSGetCostAndUsage:     integrationAWS,

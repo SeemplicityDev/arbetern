@@ -137,7 +137,7 @@ What the gateway refuses:
 - **A download outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a person without `downloads` read access, or any method but `GET` and `HEAD`.
 - **A partial confirmation.** A write that needs confirmation is shown to the person whole, with every argument, or it is not asked and does not run. A call that carries arguments its tool does not declare is not asked either.
 - **Writes during a read-only task.** A workflow task marked `read_only` has every tool that writes refused while it runs, and the audit log records the refusal. See [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results).
-- **Writes to another item than the run's.** A workflow run that works on one item of its `items` source may change only that item, and the audit log records the refusal. See [WORKFLOWS.md](WORKFLOWS.md#items).
+- **Writes to another item than the run's.** A workflow run that works on one Jira issue or Freshdesk ticket of its `items` source may change only that item, and the audit log records the refusal. See [WORKFLOWS.md](WORKFLOWS.md#items).
 - **Pushes that are not plain branch updates.** Deleting a ref, pushing a tag, a signed push, or more refs than one push may carry.
 - **Pushes to a branch the conversation did not create.** Whoever created it: another conversation, a workflow, a person. A push that names an existing branch as new counts as an update. git prints the refusal and what to do instead: push a new branch and open a pull request into that one. Project sessions follow their work order instead: they push only its branch.
 - **Requests that look like a browser.** Anything with an `Origin`, `Sec-Fetch-Site` or `Cookie` header.

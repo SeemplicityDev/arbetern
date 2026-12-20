@@ -1770,7 +1770,7 @@ func main() {
 	billingStore.SetUserNameResolver(enricher.displayName)
 	userContextStore.SetSummaryBudget(cfg.Runtime.PlannerProfilesPerHour)
 	wfRegistry.SetExecutor(workflowRuns{rt})
-	items := itemSource{jira: jiraClient}
+	items := itemSource{jira: jiraClient, slack: &slackItems{client: slackClient}}
 	if freshworksClient != nil {
 		items.desk = freshworksClient.Desk
 	}

@@ -7,11 +7,11 @@ import (
 	"time"
 )
 
-// Bounds of a run script; a workflow's session lives 90 minutes, so a script ends well before it.
+// Bounds of a task's timeout; a workflow's session lives 90 minutes, so a task ends well before it.
 const (
 	DefaultRunTimeout = 30 * time.Minute
-	minRunTimeout     = time.Minute
-	maxRunTimeout     = 80 * time.Minute
+	minTaskTimeout    = time.Minute
+	maxTaskTimeout    = 80 * time.Minute
 	maxRunScript      = 64 << 10
 )
 
@@ -22,21 +22,26 @@ func validateRunTask(t Task) error {
 	case len(t.Run) > maxRunScript:
 		return fmt.Errorf("task %q: the run script is longer than %d bytes", t.Name, maxRunScript)
 	}
-	if _, err := runTimeout(t.Timeout); err != nil {
-		return fmt.Errorf("task %q: %w", t.Name, err)
-	}
 	return nil
 }
 
-func runTimeout(raw string) (time.Duration, error) {
+// taskTimeout reads a task's timeout; empty is 0, no bound of its own.
+func taskTimeout(raw string) (time.Duration, error) {
 	if strings.TrimSpace(raw) == "" {
-		return DefaultRunTimeout, nil
+		return 0, nil
 	}
 	d, err := time.ParseDuration(strings.TrimSpace(raw))
-	if err != nil || d < minRunTimeout || d > maxRunTimeout {
-		return 0, fmt.Errorf("timeout %q must be a duration from %s to %s, such as 45m", raw, minRunTimeout, maxRunTimeout)
+	if err != nil || d < minTaskTimeout || d > maxTaskTimeout {
+		return 0, fmt.Errorf("timeout %q must be a duration from %s to %s, such as 45m", raw, minTaskTimeout, maxTaskTimeout)
 	}
 	return d, nil
+}
+
+func runTimeout(raw string) time.Duration {
+	if d, _ := taskTimeout(raw); d > 0 {
+		return d
+	}
+	return DefaultRunTimeout
 }
 
 // checkScriptSize refuses run tasks outside a code session, the only one with a shell and a workspace.
@@ -48,6 +53,5 @@ func checkScriptSize(size string, tasks []Task) error {
 }
 
 func scriptStep(t Task, values map[string]string) Step {
-	timeout, _ := runTimeout(t.Timeout)
-	return Step{Name: t.Name, Script: t.Run, Inputs: values, Timeout: timeout, ReadOnly: t.ReadOnly, ContinueOnError: t.ContinueOnError}
+	return Step{Name: t.Name, Script: t.Run, Inputs: values, Timeout: runTimeout(t.Timeout), ReadOnly: t.ReadOnly, ContinueOnError: t.ContinueOnError}
 }
