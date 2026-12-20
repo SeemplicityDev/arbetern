@@ -98,7 +98,7 @@ A release is one script, `desktop/scripts/release <version>`. CI runs it when a 
 1. Builds a universal binary and packs `Arbetern-<version>-universal.dmg`. Without a Developer ID the app is signed ad hoc; with one, it is signed under the hardened runtime, notarized and stapled.
 2. With the updater key, it also builds the updater bundle `Arbetern-<version>-universal.app.tar.gz` with its signature, and `latest.json`.
 3. Publishes the GitHub release `desktop-v<version>` with those files and, with the updater key, replaces `latest.json` on the release `desktop-latest`, which is where installed apps look.
-4. Writes the new `version` and `sha256` into [Casks/arbetern.rb](../Casks/arbetern.rb). CI commits that change to the default branch as `github-actions[bot]`; where that branch is protected, let the bot push or commit the change yourself. Run by hand, the script leaves it for you to commit.
+4. Writes the new `version` and `sha256` into [Casks/arbetern.rb](../Casks/arbetern.rb). In CI, `desktop/scripts/propose-cask` then opens a pull request with that change against the default branch, committed through GitHub's API so that the commit is signed. Homebrew offers the release once it is merged. Where GitHub Actions may not open pull requests (**Settings → Actions → General**), the run leaves the branch `desktop-cask-<version>` and a warning, and you open the pull request from that branch. Run by hand, the script leaves the change for you to commit.
 
 `--dry-run` builds and packs, signed ad hoc, without publishing.
 

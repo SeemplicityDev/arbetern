@@ -1,6 +1,6 @@
 cask "arbetern" do
   version "0.1.0"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  sha256 "07502ac228604aa736e55b34c9a70c39936359f219826c0f6240e2279814eaa2"
 
   url "https://github.com/justmike1/arbetern/releases/download/desktop-v#{version}/Arbetern-#{version}-universal.dmg"
   name "Arbetern"

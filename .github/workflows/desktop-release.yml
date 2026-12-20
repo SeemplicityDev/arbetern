@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      pull-requests: write
       id-token: write
       attestations: write
     steps:
@@ -44,20 +45,11 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: desktop/scripts/release "$VERSION"
 
-      - name: Commit the cask
+      - name: Propose the cask
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          cp Casks/arbetern.rb "$RUNNER_TEMP/arbetern.rb"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin "$BRANCH"
-          git checkout -B "$BRANCH" "origin/$BRANCH"
-          cp "$RUNNER_TEMP/arbetern.rb" Casks/arbetern.rb
-          git add Casks/arbetern.rb
-          git diff --cached --quiet || git commit -m "chore(desktop): cask $VERSION"
-          git push origin "$BRANCH"
+        run: desktop/scripts/propose-cask "$BRANCH"
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

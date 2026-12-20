@@ -88,9 +88,16 @@ if ((!dry_run)); then
   if all_or_none "in-app updates" TAURI_SIGNING_PRIVATE_KEY ARBETERN_UPDATER_PUBKEY; then
     updates=1
   fi
+  # A run that published and then failed is run again: take the published DMG instead of building another.
   if gh release view "$tag" --repo "$publish_to" >/dev/null 2>&1; then
-    echo "the release $tag exists already" >&2
-    exit 1
+    rm -rf "$out"
+    mkdir -p "$out"
+    gh release download "$tag" --repo "$publish_to" --pattern "$dmg" --dir "$out" ||
+      { echo "the release $tag exists already, without $dmg" >&2; exit 1; }
+    sha="$(shasum -a 256 "$out/$dmg" | cut -d ' ' -f 1)"
+    sed -i '' -E "s/^  version \"[^\"]*\"/  version \"$version\"/; s/^  sha256 \"[^\"]*\"/  sha256 \"$sha\"/" "$cask"
+    echo "the release $tag exists already; $cask now names its $dmg ($sha)"
+    exit 0
   fi
 fi
 
