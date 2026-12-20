@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Points the cask at a published release: writes its version and its DMG's checksum into Casks/arbetern.rb.
+set -euo pipefail
+
+version="${1:-}"
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "usage: desktop/scripts/cask <version>, such as 1.2.3" >&2
+  exit 2
+fi
+command -v gh >/dev/null 2>&1 || { echo "missing: gh" >&2; exit 1; }
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+tag="desktop-v$version"
+dmg="Arbetern-$version-universal.dmg"
+cask="$root/Casks/arbetern.rb"
+# Without ARBETERN_REPOSITORY, gh asks the repository this checkout's remote names.
+repo=()
+if [[ -n "${ARBETERN_REPOSITORY:-}" ]]; then
+  repo=(--repo "$ARBETERN_REPOSITORY")
+fi
+
+draft="$(cd "$root" && gh release view "$tag" ${repo[@]+"${repo[@]}"} --json isDraft -q .isDraft)"
+if [[ "$draft" != "false" ]]; then
+  echo "the release $tag is still a draft, which Homebrew cannot download" >&2
+  exit 1
+fi
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+(cd "$root" && gh release download "$tag" ${repo[@]+"${repo[@]}"} --pattern "$dmg" --dir "$work")
+sha="$(shasum -a 256 "$work/$dmg" | cut -d ' ' -f 1)"
+sed -i '' -E "s/^  version \"[^\"]*\"/  version \"$version\"/; s/^  sha256 \"[^\"]*\"/  sha256 \"$sha\"/" "$cask"
+echo "$cask now names $version ($sha): commit and push it"

@@ -17,7 +17,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
-      pull-requests: write
       id-token: write
       attestations: write
     steps:
@@ -30,9 +29,13 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the tag must look like desktop-v1.2.3" >&2; exit 1; }
           echo "version=$version" >>"$GITHUB_OUTPUT"
 
+      # A tag run reads only its own caches and the default branch's, so it uses the one desktop-cache.yml keeps there
+      # and saves none.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
+          shared-key: desktop-release
+          save-if: false
 
       - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
@@ -45,12 +48,20 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: desktop/scripts/release "$VERSION"
 
-      - name: Propose the cask
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.event.repository.default_branch }}
-        run: desktop/scripts/propose-cask "$BRANCH"
-
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: desktop/target/release-artifacts/*.dmg
+
+      - name: Say how to update the cask
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "### desktop-v$VERSION is published"
+            echo
+            echo "Point the cask at it from an up-to-date checkout of the default branch, then commit and push:"
+            echo
+            echo '```sh'
+            echo "desktop/scripts/cask $VERSION"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
