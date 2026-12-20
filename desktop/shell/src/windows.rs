@@ -310,6 +310,8 @@ pub fn reopen(app: &AppHandle) {
 
 pub fn close_all(app: &AppHandle, authority: &str) {
     for label in labels(app, authority, "") {
+        // Forgotten before the window is gone, so a connection opened meanwhile neither serves nor reuses it.
+        lock(&hub(app).shown).remove(&label);
         if let Some(window) = app.get_webview_window(&label) {
             let _ = window.close();
         }
@@ -346,9 +348,30 @@ pub fn show_connect(app: &AppHandle, offer: Option<Offer>) {
     }
 }
 
+/// Closes the connect window unless it still waits for a sign-in or has a question for the person.
 pub fn close_connect(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(CONNECT) {
-        let _ = window.close();
+    let Some(window) = app.get_webview_window(CONNECT) else {
+        return;
+    };
+    let hub = hub(app);
+    if lock(&hub.sign_in).is_some() {
+        return;
+    }
+    if lock(&hub.link).is_some() || lock(&hub.offer).is_some() {
+        bring_forward(&window);
+        return;
+    }
+    let _ = window.close();
+}
+
+// What the connect window asked or waited for is out of context once it is gone.
+fn connect_closed(app: &AppHandle) {
+    let hub = hub(app);
+    *lock(&hub.link) = None;
+    *lock(&hub.offer) = None;
+    *lock(&hub.after_sign_in) = None;
+    if let Some((_, attempt)) = lock(&hub.sign_in).take() {
+        attempt.cancel();
     }
 }
 
@@ -377,6 +400,7 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
                 *focused = None;
             }
         }
+        WindowEvent::Destroyed if label == CONNECT => connect_closed(app),
         WindowEvent::Destroyed => {
             let conn = conn_of(app, label);
             lock(&hub.shown).remove(label);

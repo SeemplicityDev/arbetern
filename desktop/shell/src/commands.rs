@@ -74,34 +74,43 @@ pub async fn check_host(app: AppHandle, address: String) -> Result<Checked, Fail
 pub async fn sign_in(app: AppHandle, host: String) -> Result<(), Failure> {
     let host = conn::parse_host(&app, &host)?;
     let authority = host.authority();
+    let hub = hub(&app);
+    // Starting a sign-in answers the link the window asked about; a link to another host is dropped.
+    *lock(&hub.link) = None;
+    let _ = lock(&hub.after_sign_in).take_if(|(wanted, _)| *wanted != authority);
     let conn = conn::open(&app, &host).await?;
     let signed_in = async {
         let attempt = conn.client.begin_sign_in(&device_name()).await?;
-        if let Some(earlier) = lock(&hub(&app).sign_in).replace(attempt.canceller()) {
+        let number = hub.next();
+        if let Some((_, earlier)) = lock(&hub.sign_in).replace((number, attempt.canceller())) {
             earlier.cancel();
         }
         log::info!("signing in to {authority} through the browser");
         if !windows::open_external(&app, attempt.browser_url().as_str()) {
             attempt.canceller().cancel();
         }
-        let outcome = attempt.complete().await;
-        lock(&hub(&app).sign_in).take();
-        outcome
+        let approval = attempt.approval().await;
+        let _ = lock(&hub.sign_in).take_if(|(held, _)| *held == number);
+        let approval = approval?;
+        let _one_at_a_time = hub.activating.lock().await;
+        if conn.is_running() {
+            conn::retire(&app, &conn).await;
+        }
+        approval.redeem().await
     };
     if let Err(e) = signed_in.await {
         conn::discard(&app, &conn);
         return Err(conn::explain(&app, &host.to_string(), &e));
     }
-    let path = lock(&hub(&app).after_sign_in)
-        .take()
-        .filter(|(wanted, _)| *wanted == authority)
+    let path = lock(&hub.after_sign_in)
+        .take_if(|(wanted, _)| *wanted == authority)
         .map(|(_, path)| path);
     conn::activate(&app, &host, path.as_deref(), true).await
 }
 
 #[tauri::command]
 pub fn cancel_sign_in(app: AppHandle) {
-    if let Some(attempt) = lock(&hub(&app).sign_in).take() {
+    if let Some((_, attempt)) = lock(&hub(&app).sign_in).take() {
         attempt.cancel();
     }
 }
@@ -110,6 +119,7 @@ pub fn cancel_sign_in(app: AppHandle) {
 #[tauri::command]
 pub async fn open_connection(app: AppHandle, host: String) -> Result<(), Failure> {
     let host = conn::parse_host(&app, &host)?;
+    *lock(&hub(&app).link) = None;
     let path = lock(&hub(&app).after_sign_in)
         .take()
         .filter(|(wanted, _)| *wanted == host.authority())

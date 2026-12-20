@@ -4,7 +4,7 @@ use tauri::{
     http::{Request, Response, header::HeaderValue},
 };
 
-use crate::{bridge, hub::lock, windows};
+use crate::{bridge, conn::Conn, hub::lock, windows};
 
 /// Answers every request of a console window: the page's files, the API and the bridge.
 pub fn handle(
@@ -57,8 +57,11 @@ async fn answer(app: &AppHandle, label: &str, request: Request<Vec<u8>>) -> Page
         Some(query) => format!("{}?{query}", page.path),
         None => page.path.clone(),
     });
-    if let Some(tag) = key.as_ref().and_then(|key| lock(&conn.assets).tag(key)) {
-        page.headers.push(("if-none-match".to_owned(), tag));
+    let unconditional = key.is_some().then(|| page.clone());
+    // The copy is taken now: the cache may drop it before the server's 304 arrives.
+    let cached = key.as_ref().and_then(|key| lock(&conn.assets).cached(key));
+    if let Some((tag, _)) = &cached {
+        page.headers.push(("if-none-match".to_owned(), tag.clone()));
     }
 
     let answer = match conn.client.forward(page).await {
@@ -67,21 +70,37 @@ async fn answer(app: &AppHandle, label: &str, request: Request<Vec<u8>>) -> Page
             return bridge::handle(app, label, &conn, &name, request).await;
         }
     };
-    let Some(key) = key else { return answer };
-    let mut assets = lock(&conn.assets);
+    let (Some(key), Some(unconditional)) = (key, unconditional) else {
+        return answer;
+    };
     match answer.status {
-        304 => assets.get(&key).unwrap_or(answer),
+        304 => match cached {
+            Some((_, kept)) => kept,
+            None => again(&conn, unconditional).await,
+        },
         200 => {
             if let Some((_, tag)) = answer
                 .headers
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case("etag"))
             {
-                assets.keep(key, tag.clone(), &answer);
+                lock(&conn.assets).keep(key, tag.clone(), &answer);
             }
             answer
         }
         _ => answer,
+    }
+}
+
+// A 304 the app has no copy for would reach the page as an empty file, so the file is asked for whole.
+async fn again(conn: &Conn, mut page: PageRequest) -> PageResponse {
+    page.headers.retain(|(name, _)| {
+        !name.eq_ignore_ascii_case("if-none-match")
+            && !name.eq_ignore_ascii_case("if-modified-since")
+    });
+    match conn.client.forward(page).await {
+        Forwarded::Response(answer) if answer.status != 304 => answer,
+        _ => PageResponse::error(502, "the console answered 304 to a request without a tag"),
     }
 }
 

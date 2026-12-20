@@ -3,6 +3,8 @@ const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, arg
 
 const CHECK = 'M3.5 8.5l3 3 6-7';
 const view = { screen: 'address', address: '', note: null, failure: null, checked: null, busy: false, connections: [], version: '' };
+let attempts = 0;
+let deferred = false;
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -55,16 +57,23 @@ function addressScreen() {
     },
   });
   const local = /^http:\/\//i.test(view.address);
-  const actions = view.checked
-    ? [button('Sign in with your browser', signIn, 'primary', view.busy)]
-    : [button(view.busy ? 'Checking…' : 'Continue', check, 'primary', view.busy || !view.address)];
-  return el('form', { class: 'gate', novalidate: true, on: { submit: e => { e.preventDefault(); if (view.checked) signIn(); else check(); } } },
+  const checked = view.checked;
+  const proceed = () => { if (!checked) check(); else if (checked.signed_in) open(checked.host); else signIn(); };
+  const actions = !checked
+    ? [button(view.busy ? 'Checking…' : 'Continue', check, 'primary', view.busy || !view.address)]
+    : checked.signed_in
+      ? [button('Open the console', () => open(checked.host), 'primary', view.busy), button('Sign in again', signIn, '', view.busy)]
+      : [button('Sign in with your browser', signIn, 'primary', view.busy)];
+  const found = checked && (checked.signed_in
+    ? `This Mac is already signed in to ${checked.name || 'arbetern'} here`
+    : `${checked.name || 'arbetern'} found here, and it accepts the desktop app`);
+  return el('form', { class: 'gate', novalidate: true, on: { submit: e => { e.preventDefault(); proceed(); } } },
     logo(),
     el('h1', null, 'Connect to your arbetern'),
     el('p', null, 'Enter the address you open the console at. The app checks it, then your browser opens for the usual sign-in.'),
     view.note ? reason(view.note) : null,
     el('label', { class: 'field' }, local ? null : el('span', null, 'https://'), input),
-    view.checked ? el('div', { class: 'line ok' }, icon(CHECK), `${view.checked.name || 'arbetern'} found here, and it accepts the desktop app`) : null,
+    found ? el('div', { class: 'line ok' }, icon(CHECK), found) : null,
     view.failure ? reason(view.failure) : null,
     el('div', { class: 'actions' }, actions),
     el('p', { class: 'fine' }, 'The app never sees your password. It receives a token for this Mac, which you can revoke from your profile.'));
@@ -139,14 +148,24 @@ async function check() {
 }
 
 async function signIn() {
-  if (view.busy || !view.checked) return;
+  if (view.busy || !view.checked || view.screen === 'waiting') return;
+  const attempt = ++attempts;
   Object.assign(view, { screen: 'waiting', failure: null });
   render();
   try {
     await invoke('sign_in', { host: view.checked.host });
+    if (attempt !== attempts) return;
+    Object.assign(view, { screen: 'address', address: '', checked: null, note: null });
   } catch (e) {
+    if (attempt !== attempts) return;
     view.screen = 'address';
     fail(e);
+  }
+  // What the app asked to show while the browser was open is shown now.
+  if (deferred) {
+    deferred = false;
+    await load();
+  } else {
     render();
   }
 }
@@ -184,6 +203,10 @@ async function forget(host) {
 }
 
 async function load() {
+  if (view.screen === 'waiting') {
+    deferred = true;
+    return;
+  }
   let state;
   try {
     state = await invoke('connect_state');

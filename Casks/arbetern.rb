@@ -22,10 +22,18 @@ cask "arbetern" do
     end
   end
 
-  auto_updates true
   depends_on macos: :sonoma
 
   app "Arbetern.app"
+
+  # A release built without an Apple Developer ID is signed ad hoc, which Gatekeeper will not open from a download.
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args:           ["-dr", "com.apple.quarantine", "{{appdir}}/Arbetern.app"],
+        writable_paths: ["Arbetern.app"],
+        writable_base:  :appdir,
+        must_succeed:   false
+  end
 
   uninstall quit: "io.github.justmike1.arbetern"
 

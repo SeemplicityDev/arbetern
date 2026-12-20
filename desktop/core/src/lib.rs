@@ -22,7 +22,7 @@ pub use links::{Link, LinkError};
 pub use origin::{PageRequest, PageResponse, Route};
 pub use pkce::Pkce;
 pub use settings::{DesktopSettings, Incompatible, ServerSettings};
-pub use signin::{Canceller, SignIn};
+pub use signin::{Approval, Canceller, SignIn};
 pub use stream::{
     Closed, Frame, FrameTooLarge, SseParser, StreamEvent, StreamOptions, StreamStatus,
     Subscription, Topic,

@@ -67,16 +67,19 @@ mod run {
         }
     }
 
-    /// Opens the window under test and gives the whole run thirty seconds.
+    /// Opens the window under test the way Quick ask opens it from a closed app, and gives the whole run thirty seconds.
     pub fn start(app: &AppHandle, host: Host) {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(failure) = conn::activate(&handle, &host, None, true).await {
-                write(
-                    &handle,
-                    &json!({ "ok": false, "stage": "connect", "failure": failure }),
-                );
-                handle.exit(1);
+            match conn::activate(&handle, &host, None, false).await {
+                Ok(()) => windows::ask(&handle),
+                Err(failure) => {
+                    write(
+                        &handle,
+                        &json!({ "ok": false, "stage": "connect", "failure": failure }),
+                    );
+                    handle.exit(1);
+                }
             }
         });
         let handle = app.clone();
@@ -112,6 +115,12 @@ mod run {
             let mut windows: Vec<String> = app.webview_windows().keys().cloned().collect();
             windows.sort();
             let streams = hub(&app).current().map(|conn| conn.stream_seats());
+            let rows = hub(&app).current().map(|conn| {
+                lock(&conn.rows)
+                    .iter()
+                    .map(|row| json!({ "id": row.id, "shared": row.shared }))
+                    .collect::<Vec<_>>()
+            });
             let report = json!({
                 "ok": page.is_object(),
                 "app_version": hub(&app).version,
@@ -119,6 +128,7 @@ mod run {
                 "clipboard_read_back": app.clipboard().read_text().ok(),
                 "opened_in_browser": lock(&hub(&app).smoke_opened).clone(),
                 "streams_after_probe": streams,
+                "menu_bar_sessions": rows,
                 "updater": update::probe(&app).await,
                 "page": page,
             });

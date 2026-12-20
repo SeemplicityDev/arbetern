@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use arbetern_core::{Frame, StreamEvent, Topic};
+use arbetern_core::{Frame, StreamEvent, StreamStatus, Topic};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, async_runtime::JoinHandle};
 
@@ -23,6 +23,7 @@ struct Shared {
     state: Vec<Value>,
     delivered: i64,
     said_bye: bool,
+    retrying: bool,
 }
 
 struct Seat {
@@ -45,6 +46,15 @@ fn emit(app: &AppHandle, label: &str, topic: &str, frame: &Value) {
     if let Err(e) = window.eval(script) {
         log::debug!("a frame could not be handed to {label}: {e}");
     }
+}
+
+// Not a server event: the app's word on its own reconnecting stream, which live.js turns into onStatus.
+fn status_frame(status: StreamStatus) -> Value {
+    let status = match status {
+        StreamStatus::Live => "live",
+        StreamStatus::Retrying => "retrying",
+    };
+    json!({ "event": "status", "id": null, "data": { "status": status } })
 }
 
 fn sequence(event: &Value) -> i64 {
@@ -77,6 +87,9 @@ impl Conn {
                             .insert(label.to_owned(), Seat { cursor: after, sub });
                         if after >= shared.delivered {
                             replay = shared.state.clone();
+                            if shared.retrying {
+                                replay.push(status_frame(StreamStatus::Retrying));
+                            }
                             None
                         } else {
                             // The stream is already past what this window has: start it again from the
@@ -102,6 +115,7 @@ impl Conn {
                         state: Vec::new(),
                         delivered: from,
                         said_bye: false,
+                        retrying: false,
                     };
                     streams.sessions.insert(id, shared);
                 }
@@ -201,7 +215,7 @@ impl Conn {
                         conn.closed(&app, &id, generation);
                         break;
                     }
-                    StreamEvent::Status(_) => {}
+                    StreamEvent::Status(status) => conn.status(&app, &id, generation, status),
                 }
             }
         })
@@ -258,6 +272,25 @@ impl Conn {
         let topic = format!("session:{id}");
         for (label, frame) in &out {
             emit(app, label, &topic, frame);
+        }
+    }
+
+    fn status(&self, app: &AppHandle, id: &str, generation: u64, status: StreamStatus) {
+        let labels: Vec<String> = {
+            let mut streams = lock(&self.streams);
+            let Some(shared) = streams
+                .sessions
+                .get_mut(id)
+                .filter(|s| s.generation == generation)
+            else {
+                return;
+            };
+            shared.retrying = status == StreamStatus::Retrying;
+            shared.seats.keys().cloned().collect()
+        };
+        let (topic, frame) = (format!("session:{id}"), status_frame(status));
+        for label in &labels {
+            emit(app, label, &topic, &frame);
         }
     }
 

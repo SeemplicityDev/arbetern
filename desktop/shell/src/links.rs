@@ -38,6 +38,7 @@ pub fn open(app: &AppHandle, text: &str) {
         .map(|c| c.host.clone());
     let Some(host) = saved else {
         let host = link.host.to_string();
+        *lock(&hub.link) = Some(link.host.authority());
         *lock(&hub.after_sign_in) = Some((link.host.authority(), link.path));
         let offer = Offer {
             kind: "link",

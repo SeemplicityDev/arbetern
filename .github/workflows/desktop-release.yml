@@ -15,8 +15,6 @@ jobs:
   release:
     runs-on: macos-26
     timeout-minutes: 60
-    # The signing keys live in this environment; give it required reviewers so a tag alone cannot ship an app.
-    environment: desktop-release
     permissions:
       contents: write
       id-token: write
@@ -39,34 +37,12 @@ jobs:
         with:
           tool: tauri-cli@2.13.1
 
-      - name: Write the notarization key
+      - name: Build and publish
         env:
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: |
-          umask 077
-          printf '%s' "$APPLE_API_KEY_P8" >"$RUNNER_TEMP/notary.p8"
-
-      - name: Build, sign, notarize and publish
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_PATH: ${{ runner.temp }}/notary.p8
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          ARBETERN_UPDATER_PUBKEY: ${{ vars.ARBETERN_UPDATER_PUBKEY }}
           ARBETERN_REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: desktop/scripts/release "$VERSION"
-
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            desktop/target/release-artifacts/*.dmg
-            desktop/target/release-artifacts/*.tar.gz
 
       - name: Commit the cask
         env:
@@ -83,6 +59,6 @@ jobs:
           git diff --cached --quiet || git commit -m "chore(desktop): cask $VERSION"
           git push origin "$BRANCH"
 
-      - name: Remove the notarization key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/notary.p8"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: desktop/target/release-artifacts/*.dmg

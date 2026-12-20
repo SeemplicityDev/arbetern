@@ -96,6 +96,11 @@ impl SignIn {
 
     /// Waits for the browser to come back, then trades the code for tokens the client keeps.
     pub async fn complete(self) -> Result<Identity> {
+        self.approval().await?.redeem().await
+    }
+
+    /// Waits for the browser to come back with a code, without trading it yet.
+    pub async fn approval(self) -> Result<Approval> {
         let mut cancelled = self.cancel.subscribe();
         let code = tokio::select! {
             _ = cancelled.wait_for(|stop| *stop) => return Err(Error::Cancelled),
@@ -103,8 +108,28 @@ impl SignIn {
             code = callback(&self.listener, &self.state) => code,
         };
         drop(self.listener);
+        Ok(Approval {
+            client: self.client,
+            code,
+            pkce: self.pkce,
+            port: self.port,
+        })
+    }
+}
+
+/// A sign-in the browser allowed, whose code is not traded for tokens yet.
+pub struct Approval {
+    client: Client,
+    code: String,
+    pkce: Pkce,
+    port: u16,
+}
+
+impl Approval {
+    /// Trades the code for tokens the client keeps.
+    pub async fn redeem(self) -> Result<Identity> {
         self.client
-            .redeem(&code, self.pkce.verifier(), self.port)
+            .redeem(&self.code, self.pkce.verifier(), self.port)
             .await
     }
 }

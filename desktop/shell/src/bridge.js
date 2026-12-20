@@ -64,12 +64,14 @@
     },
     navigate,
     ask() {
-      navigate('/ui/sessions');
+      // A window opened for this is already on Sessions and the console's boot routes it; routing it again
+      // would replace the composer after it was focused.
+      if (location.pathname !== '/ui/sessions') navigate('/ui/sessions');
       let tries = 0;
       const timer = setInterval(() => {
         const box = document.getElementById('composer-text');
         if (box) box.focus();
-        if (box || ++tries > 40) clearInterval(timer);
+        if (box || ++tries > 200) clearInterval(timer);
       }, 75);
     },
   });

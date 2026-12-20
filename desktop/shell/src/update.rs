@@ -197,9 +197,16 @@ pub fn install(app: &AppHandle) -> bool {
 }
 
 pub fn restart(app: &AppHandle) {
-    hub(app).quitting.store(true, Ordering::SeqCst);
     if install(app) {
+        hub(app).quitting.store(true, Ordering::SeqCst);
         app.restart();
+    } else {
+        tray::refresh(app);
+        say(
+            app,
+            MessageDialogKind::Warning,
+            "The update could not be installed, so this version keeps running. Choose Check for updates… to try again.".to_owned(),
+        );
     }
 }
 

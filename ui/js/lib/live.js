@@ -70,6 +70,12 @@ export function openStream(path, { after = 0, client = '', onFrame = () => {}, o
     const data = parsed(frame.data);
     if (data === undefined) return;
     clearTimeout(watchdog);
+    // The app reconnects by itself and resumes after the last event; it only says whether the stream is down.
+    if (topic && frame.event === 'status') {
+      const next = data && data.status;
+      if (next === 'live' || next === 'retrying') report(next);
+      return;
+    }
     failures = 0;
     everLive = true;
     report('live');

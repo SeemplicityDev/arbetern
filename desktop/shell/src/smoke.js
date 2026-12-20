@@ -9,7 +9,12 @@
   const within = (ms, promise) => Promise.race([promise, wait(ms).then(() => ({ timeout_ms: ms }))]);
   const frame = topic => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('no frame within 8 s')), 8000);
-    const off = window.arbetern.desktop.subscribe(topic, 0, f => { clearTimeout(timer); Promise.resolve().then(off); resolve(f); });
+    const off = window.arbetern.desktop.subscribe(topic, 0, f => {
+      if (f.event === 'status') return;
+      clearTimeout(timer);
+      Promise.resolve().then(off);
+      resolve(f);
+    });
   });
   const invoke = (command, args) => {
     const internals = window.__TAURI_INTERNALS__;
@@ -19,6 +24,13 @@
 
   for (let i = 0; i < 60 && !document.querySelector('.nav-item.active'); i++) await wait(100);
 
+  const focusedId = () => (document.activeElement && document.activeElement.id) || null;
+  await step('ask_focus', async () => {
+    for (let i = 0; i < 50 && focusedId() !== 'composer-text'; i++) await wait(100);
+    const focused = focusedId();
+    await wait(700);
+    return { path: location.pathname, focused, still_focused: focusedId() === 'composer-text' };
+  });
   await step('location', () => location.href);
   await step('title', () => document.title);
   await step('nav_items', () => document.querySelectorAll('.nav-item').length);
@@ -55,6 +67,23 @@
   await step('info', () => window.arbetern.desktop.info());
   await step('subscribe_session', () => frame('session:arb_00000000000000000000000000000001'));
   await step('subscribe_me', () => frame('me'));
+  await step('stream_status', async () => {
+    const { openStream } = await import('/ui/js/lib/live.js');
+    const statuses = [];
+    const events = [];
+    let stream = null;
+    await within(8000, new Promise(resolve => {
+      stream = openStream('/api/sessions/arb_00000000000000000000000000000002/stream', {
+        onFrame: f => {
+          events.push(f.event === 'events' ? 'events ' + f.data.events.map(e => e.seq).join(',') : f.event);
+          if (f.event === 'events' && statuses.includes('retrying')) resolve();
+        },
+        onStatus: s => statuses.push(s),
+      });
+    }));
+    if (stream) stream.close();
+    return { statuses, events };
+  });
   await step('copy', async () => { await window.arbetern.desktop.copy('arbetern smoke ' + location.host); return 'resolved'; });
   await step('csp', async () => {
     const r = await fetch(location.pathname);

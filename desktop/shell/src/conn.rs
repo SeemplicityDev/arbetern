@@ -25,6 +25,8 @@ use crate::{
 const SESSIONS_EVERY: Duration = Duration::from_secs(30);
 const KEPT_NOTICES: usize = 50;
 const ASSET_BUDGET: usize = 48 * 1024 * 1024;
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_MOST: Duration = Duration::from_secs(5 * 60);
 
 /// Why something the person asked for did not happen, in words for the connect window.
 #[derive(Clone, Debug, Serialize)]
@@ -73,6 +75,8 @@ pub struct Row {
     #[serde(default)]
     pub state: String,
     #[serde(default)]
+    pub opener: String,
+    #[serde(default)]
     pub opener_name: String,
     #[serde(skip)]
     pub shared: bool,
@@ -94,17 +98,15 @@ pub struct Assets {
 }
 
 impl Assets {
-    pub fn tag(&self, key: &str) -> Option<String> {
-        self.files.get(key).map(|(tag, _)| tag.clone())
-    }
-
-    pub fn get(&self, key: &str) -> Option<PageResponse> {
-        let (_, kept) = self.files.get(key)?;
-        Some(PageResponse {
+    /// A copy of the kept file and the tag it was sent with.
+    pub fn cached(&self, key: &str) -> Option<(String, PageResponse)> {
+        let (tag, kept) = self.files.get(key)?;
+        let copy = PageResponse {
             status: kept.status,
             headers: kept.headers.clone(),
             body: kept.body.clone(),
-        })
+        };
+        Some((tag.clone(), copy))
     }
 
     pub fn keep(&mut self, key: String, tag: String, response: &PageResponse) {
@@ -234,15 +236,34 @@ fn accept(app: &AppHandle, conn: &Arc<Conn>, frame: &Frame) {
     }
 }
 
+// A state viewer's `sessions` holds everyone's, so only the opener makes a session theirs.
+fn live_rows(listing: Listing, person: &str) -> Vec<Row> {
+    let mut rows: Vec<Row> = listing
+        .sessions
+        .into_iter()
+        .filter(|row| !person.is_empty() && row.opener == person)
+        .collect();
+    for row in listing.shared {
+        if !rows.iter().any(|kept| kept.id == row.id) {
+            rows.push(Row {
+                shared: true,
+                ..row
+            });
+        }
+    }
+    rows
+}
+
 async fn watch_sessions(app: AppHandle, conn: Arc<Conn>) {
     loop {
         match conn.client.get_json::<Listing>("/api/sessions", None).await {
             Ok(listing) => {
-                let mut rows = listing.sessions;
-                rows.extend(listing.shared.into_iter().map(|row| Row {
-                    shared: true,
-                    ..row
-                }));
+                let person = conn
+                    .client
+                    .identity()
+                    .map(|identity| identity.person.id)
+                    .unwrap_or_default();
+                let rows = live_rows(listing, &person);
                 let changed = {
                     let mut kept = lock(&conn.rows);
                     let changed = *kept != rows;
@@ -287,14 +308,37 @@ async fn watch_sign_in(app: AppHandle, conn: Arc<Conn>) {
     });
 }
 
+// Takes the connection out of the hub only while the hub still holds this one, not a newer one of the host.
+fn unregister(app: &AppHandle, conn: &Arc<Conn>) -> bool {
+    let authority = conn.authority();
+    let mut conns = lock(&hub(app).conns);
+    let held = conns
+        .get(&authority)
+        .is_some_and(|kept| Arc::ptr_eq(kept, conn));
+    if held {
+        conns.remove(&authority);
+    }
+    held
+}
+
 /// Ends a connection in this run of the app: its streams, its windows and its place in the menu bar item.
 pub fn close(app: &AppHandle, conn: &Arc<Conn>) {
-    let authority = conn.authority();
-    lock(&hub(app).conns).remove(&authority);
+    let held = unregister(app, conn);
     conn.stop();
-    windows::close_all(app, &authority);
+    if held {
+        windows::close_all(app, &conn.authority());
+    }
     notify::badge(app);
     tray::refresh(app);
+}
+
+/// Ends a running connection's sign-in before a new one replaces it: the server revokes its device.
+pub async fn retire(app: &AppHandle, conn: &Arc<Conn>) {
+    conn.quiet.store(true, Ordering::SeqCst);
+    close(app, conn);
+    if let Err(e) = conn.client.sign_out().await {
+        log::warn!("sign-out: {e}");
+    }
 }
 
 fn signed_out(host: &str, detail: &str) -> Failure {
@@ -446,7 +490,7 @@ pub async fn open(app: &AppHandle, host: &Host) -> Result<Arc<Conn>, Failure> {
 /// Drops a connection that was opened for a sign-in that did not happen.
 pub fn discard(app: &AppHandle, conn: &Arc<Conn>) {
     if !conn.is_running() {
-        lock(&hub(app).conns).remove(&conn.authority());
+        unregister(app, conn);
     }
 }
 
@@ -458,6 +502,7 @@ pub async fn activate(
     foreground: bool,
 ) -> Result<(), Failure> {
     let hub = hub(app);
+    hub.activations.fetch_add(1, Ordering::SeqCst);
     let _one_at_a_time = hub.activating.lock().await;
     let server = check(app, host).await?;
     let conn = open(app, host).await?;
@@ -528,7 +573,7 @@ pub async fn forget(app: &AppHandle, host: &Host) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Connects to what was in use last time, or shows the connect window.
+/// Connects to what was in use last time, or shows the connect window; in the background it keeps trying while unreachable.
 pub async fn start_up(app: AppHandle, background: bool) {
     let Some(host) = hub(&app).current_host() else {
         if !background {
@@ -536,10 +581,27 @@ pub async fn start_up(app: AppHandle, background: bool) {
         }
         return;
     };
-    if let Err(failure) = activate(&app, &host, None, !background).await {
+    let mut wait = RETRY_FIRST;
+    loop {
+        let Err(failure) = activate(&app, &host, None, !background).await else {
+            return;
+        };
         log::info!("{} is not open: {}", host.authority(), failure.title);
         if !background {
             windows::show_connect(&app, Some(failure.offer()));
+            return;
         }
+        if failure.kind != "unreachable" {
+            return;
+        }
+        let seen = hub(&app).activations.load(Ordering::SeqCst);
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(RETRY_MOST);
+        let hub = hub(&app);
+        let current = hub.current_host().map(|current| current.authority());
+        if hub.activations.load(Ordering::SeqCst) != seen || current != Some(host.authority()) {
+            return;
+        }
+        log::info!("trying {} again", host.authority());
     }
 }

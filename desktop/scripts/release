@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds, signs, notarizes and publishes one version of the desktop app, and writes it into the cask.
-# docs/DESKTOP.md ("Releasing") says what each variable is.
+# Builds and publishes one version of the desktop app, and writes it into the cask. It signs and notarizes the app,
+# and adds the update feed, only when given the keys for them. docs/DESKTOP.md ("Releasing") says what each variable is.
 set -euo pipefail
 
 usage() {
@@ -8,16 +8,18 @@ usage() {
 Usage: desktop/scripts/release <version> [--dry-run]
 
   <version>   such as 1.2.3; the release is tagged desktop-v<version>
-  --dry-run   build and pack without a signing identity, notarization or publishing
+  --dry-run   build and pack, signed ad hoc, without publishing
 
-Environment (not needed with --dry-run):
+Environment:
+  GH_TOKEN                                               publishes the release (not needed with --dry-run)
+  ARBETERN_REPOSITORY                                    owner/name in download addresses (default justmike1/arbetern)
+Optional, to sign with a Developer ID and notarize (all of them, or none: the app is then signed ad hoc):
   APPLE_SIGNING_IDENTITY                                 Developer ID Application: ... (TEAMID)
   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD          base64 .p12, where the Keychain does not hold the certificate
   APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_PATH    App Store Connect key for notarization
+Optional, for in-app updates (both, or neither: the app is then updated through Homebrew):
   TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]                   the updater's signing key
   ARBETERN_UPDATER_PUBKEY                                its public key, compiled into the app
-  GH_TOKEN                                               publishes the release
-  ARBETERN_REPOSITORY                                    owner/name in download addresses (default justmike1/arbetern)
 EOF
 }
 
@@ -59,11 +61,33 @@ cargo tauri --version >/dev/null 2>&1 || {
   echo 'missing: the Tauri CLI (cargo install tauri-cli --version "^2" --locked)' >&2
   exit 1
 }
+# Each of the two key sets is all or nothing: a half-set one is a mistake, not a request to skip it.
+all_or_none() {
+  local what="$1" given=0 name
+  shift
+  for name in "$@"; do
+    [[ -n "${!name:-}" ]] && given=$((given + 1))
+  done
+  if ((given > 0 && given < $#)); then
+    for name in "$@"; do
+      [[ -n "${!name:-}" ]] || echo "$name is not set, while other variables for $what are" >&2
+    done
+    exit 1
+  fi
+  ((given == $#))
+}
+
+signed=0
+updates=0
 if ((!dry_run)); then
   need gh
-  for name in APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH TAURI_SIGNING_PRIVATE_KEY ARBETERN_UPDATER_PUBKEY GH_TOKEN; do
-    [[ -n "${!name:-}" ]] || { echo "$name is not set" >&2; exit 1; }
-  done
+  [[ -n "${GH_TOKEN:-}" ]] || { echo "GH_TOKEN is not set" >&2; exit 1; }
+  if all_or_none "signing and notarization" APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH; then
+    signed=1
+  fi
+  if all_or_none "in-app updates" TAURI_SIGNING_PRIVATE_KEY ARBETERN_UPDATER_PUBKEY; then
+    updates=1
+  fi
   if gh release view "$tag" --repo "$publish_to" >/dev/null 2>&1; then
     echo "the release $tag exists already" >&2
     exit 1
@@ -74,14 +98,25 @@ fi
 
 config="$(mktemp -t arbetern-release.XXXXXX)"
 trap 'rm -f "$config"' EXIT
-if ((dry_run)); then
-  printf '{"version":"%s","bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}\n' "$version" >"$config"
+macos='{"signingIdentity":"-"}'
+if ((signed)); then
+  macos='{}'
+fi
+if ((updates)); then
+  printf '{"version":"%s","bundle":{"createUpdaterArtifacts":true,"macOS":%s},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://github.com/%s/releases/download/%s/latest.json"]}}}\n' \
+    "$version" "$macos" "$ARBETERN_UPDATER_PUBKEY" "$repository" "$feed" >"$config"
 else
-  printf '{"version":"%s","bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://github.com/%s/releases/download/%s/latest.json"]}}}\n' \
-    "$version" "$ARBETERN_UPDATER_PUBKEY" "$repository" "$feed" >"$config"
+  printf '{"version":"%s","bundle":{"createUpdaterArtifacts":false,"macOS":%s}}\n' "$version" "$macos" >"$config"
 fi
 
-echo "building Arbetern $version ($target)"
+how="signed ad hoc"
+if ((signed)); then
+  how="signed with $APPLE_SIGNING_IDENTITY and notarized"
+fi
+if ((updates)); then
+  how="$how, with in-app updates"
+fi
+echo "building Arbetern $version ($target), $how"
 (cd "$root/desktop/shell" && cargo tauri build --target "$target" --bundles app,dmg --config "$config")
 
 rm -rf "$out"
@@ -97,24 +132,35 @@ if ((dry_run)); then
   exit 0
 fi
 
-xcrun stapler validate "$bundle/macos/Arbetern.app"
-spctl --assess --type execute --verbose=2 "$bundle/macos/Arbetern.app"
-
-cp "$bundle/macos/Arbetern.app.tar.gz" "$out/$update"
-cp "$bundle/macos/Arbetern.app.tar.gz.sig" "$out/$update.sig"
-signature="$(tr -d '\n' <"$out/$update.sig")"
-download="https://github.com/$repository/releases/download/$tag"
-printf '{"version":"%s","notes":"https://github.com/%s/releases/tag/%s","pub_date":"%s","platforms":{"darwin-aarch64":{"signature":"%s","url":"%s/%s"},"darwin-x86_64":{"signature":"%s","url":"%s/%s"}}}\n' \
-  "$version" "$repository" "$tag" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$signature" "$download" "$update" "$signature" "$download" "$update" >"$out/latest.json"
-
-gh release create "$tag" --repo "$publish_to" --title "Arbetern Desktop $version" \
-  --notes "Install or update with Homebrew: see docs/DESKTOP.md. Installed apps update themselves." \
-  "$out/$dmg" "$out/$update" "$out/$update.sig"
-if ! gh release view "$feed" --repo "$publish_to" >/dev/null 2>&1; then
-  gh release create "$feed" --repo "$publish_to" --prerelease --title "Arbetern Desktop update feed" \
-    --notes "Installed apps read latest.json from here. The versions themselves are the desktop-v releases."
+if ((signed)); then
+  xcrun stapler validate "$bundle/macos/Arbetern.app"
+  spctl --assess --type execute --verbose=2 "$bundle/macos/Arbetern.app"
 fi
-gh release upload "$feed" --repo "$publish_to" --clobber "$out/latest.json"
+
+assets=("$out/$dmg")
+notes="Install it, and update it, with Homebrew: see docs/DESKTOP.md."
+if ((updates)); then
+  cp "$bundle/macos/Arbetern.app.tar.gz" "$out/$update"
+  cp "$bundle/macos/Arbetern.app.tar.gz.sig" "$out/$update.sig"
+  signature="$(tr -d '\n' <"$out/$update.sig")"
+  download="https://github.com/$repository/releases/download/$tag"
+  printf '{"version":"%s","notes":"https://github.com/%s/releases/tag/%s","pub_date":"%s","platforms":{"darwin-aarch64":{"signature":"%s","url":"%s/%s"},"darwin-x86_64":{"signature":"%s","url":"%s/%s"}}}\n' \
+    "$version" "$repository" "$tag" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$signature" "$download" "$update" "$signature" "$download" "$update" >"$out/latest.json"
+  assets+=("$out/$update" "$out/$update.sig")
+  notes="$notes Installed apps also update themselves."
+fi
+if ((!signed)); then
+  notes="$notes This build is signed ad hoc, not with an Apple Developer ID: the cask lets it open, and a copy downloaded by hand needs its quarantine cleared first."
+fi
+
+gh release create "$tag" --repo "$publish_to" --title "Arbetern Desktop $version" --notes "$notes" "${assets[@]}"
+if ((updates)); then
+  if ! gh release view "$feed" --repo "$publish_to" >/dev/null 2>&1; then
+    gh release create "$feed" --repo "$publish_to" --prerelease --title "Arbetern Desktop update feed" \
+      --notes "Installed apps read latest.json from here. The versions themselves are the desktop-v releases."
+  fi
+  gh release upload "$feed" --repo "$publish_to" --clobber "$out/latest.json"
+fi
 
 sed -i '' -E "s/^  version \"[^\"]*\"/  version \"$version\"/; s/^  sha256 \"[^\"]*\"/  sha256 \"$sha\"/" "$cask"
 echo "published $tag; $cask now names $version ($sha): commit it"
