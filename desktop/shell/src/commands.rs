@@ -59,9 +59,17 @@ pub fn connect_state(app: AppHandle) -> ConnectState {
 pub async fn check_host(app: AppHandle, address: String) -> Result<Checked, Failure> {
     let host = conn::parse_host(&app, &address)?;
     let server = conn::check(&app, &host).await?;
-    let signed_in = lock(&hub(&app).conns)
+    let running = lock(&hub(&app).conns)
         .get(&host.authority())
         .is_some_and(|c| c.client.state() == AuthState::SignedIn);
+    let store = hub(&app).store.clone();
+    let stored = {
+        let host = host.clone();
+        tauri::async_runtime::spawn_blocking(move || store.load(&host).ok().flatten().is_some())
+            .await
+            .unwrap_or(false)
+    };
+    let signed_in = running || stored;
     Ok(Checked {
         host: host.to_string(),
         name: server.header,
@@ -95,6 +103,10 @@ pub async fn sign_in(app: AppHandle, host: String) -> Result<(), Failure> {
         let _one_at_a_time = hub.activating.lock().await;
         if conn.is_running() {
             conn::retire(&app, &conn).await;
+        } else if conn.client.state() == AuthState::SignedIn
+            && let Err(e) = conn.client.sign_out().await
+        {
+            log::warn!("ending the earlier sign-in to {authority}: {e}");
         }
         approval.redeem().await
     };
@@ -105,6 +117,7 @@ pub async fn sign_in(app: AppHandle, host: String) -> Result<(), Failure> {
     let path = lock(&hub.after_sign_in)
         .take_if(|(wanted, _)| *wanted == authority)
         .map(|(_, path)| path);
+    let _ = lock(&hub.link).take_if(|asked| *asked == authority);
     conn::activate(&app, &host, path.as_deref(), true).await
 }
 

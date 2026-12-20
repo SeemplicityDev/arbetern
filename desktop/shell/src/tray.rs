@@ -26,6 +26,7 @@ struct Model {
     open_at_login: bool,
     quick_ask: bool,
     auto_update: bool,
+    updates: bool,
     update: Option<String>,
 }
 
@@ -46,6 +47,7 @@ fn model(app: &AppHandle) -> Model {
         open_at_login: prefs.open_at_login,
         quick_ask: prefs.quick_ask,
         auto_update: prefs.auto_update,
+        updates: update::configured(app),
         update: update::ready(app),
         ..Model::default()
     };
@@ -123,7 +125,7 @@ fn menu(app: &AppHandle, model: &Model) -> tauri::Result<Menu<tauri::Wry>> {
                 .build(app)?,
         );
     }
-    let settings = SubmenuBuilder::new(app, "Settings")
+    let mut settings = SubmenuBuilder::new(app, "Settings")
         .item(
             &CheckMenuItemBuilder::with_id("pref:open_at_login", "Open at login")
                 .checked(model.open_at_login)
@@ -133,13 +135,15 @@ fn menu(app: &AppHandle, model: &Model) -> tauri::Result<Menu<tauri::Wry>> {
             &CheckMenuItemBuilder::with_id("pref:quick_ask", "Quick ask with ⌥Space")
                 .checked(model.quick_ask)
                 .build(app)?,
-        )
-        .item(
+        );
+    if model.updates {
+        settings = settings.item(
             &CheckMenuItemBuilder::with_id("pref:auto_update", "Update automatically")
                 .checked(model.auto_update)
                 .build(app)?,
-        )
-        .build()?;
+        );
+    }
+    let settings = settings.build()?;
     menu = menu
         .separator()
         .item(&settings)

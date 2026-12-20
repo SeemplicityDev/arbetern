@@ -26,7 +26,7 @@ pub struct Pending {
 }
 
 // The release build passes the key and the feed with --config; a build without them has no updates.
-fn configured(app: &AppHandle) -> bool {
+pub fn configured(app: &AppHandle) -> bool {
     let Some(config) = app.config().plugins.0.get("updater") else {
         return false;
     };
@@ -96,7 +96,7 @@ pub async fn check(app: &AppHandle, asked: bool) {
                 app,
                 MessageDialogKind::Info,
                 format!(
-                    "This copy of Arbetern ({version}) was built without an update feed. Install a release to get updates."
+                    "Arbetern {version} does not update itself. If you installed it with Homebrew, update it with: brew upgrade --cask arbetern"
                 ),
             );
         }

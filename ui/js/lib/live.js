@@ -69,13 +69,14 @@ export function openStream(path, { after = 0, client = '', onFrame = () => {}, o
     if (closed || !frame || !frame.event) return;
     const data = parsed(frame.data);
     if (data === undefined) return;
-    clearTimeout(watchdog);
-    // The app reconnects by itself and resumes after the last event; it only says whether the stream is down.
+    // The app reconnects by itself and resumes after the last event; it only says whether the stream is down. Only a
+    // frame with data proves the stream works, so a status leaves the first-frame watchdog running.
     if (topic && frame.event === 'status') {
       const next = data && data.status;
       if (next === 'live' || next === 'retrying') report(next);
       return;
     }
+    clearTimeout(watchdog);
     failures = 0;
     everLive = true;
     report('live');
