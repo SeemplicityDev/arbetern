@@ -1,7 +1,7 @@
 /** What the whole console knows about the caller and the deployment. */
 export const state = {
   me: null,
-  settings: { header: 'arbetern', projects: false },
+  settings: { header: 'arbetern', projects: false, desktop: null, version: '' },
   days: 30,
 };
 

@@ -69,6 +69,7 @@ type Options struct {
 	MembershipTTL   time.Duration
 	OnShadow        func(p Principal, r Request, guardrail, derived bool)
 	Audit           *Audit
+	Devices         DeviceOptions
 }
 
 // Engine answers every access question from the org guardrail; anything it cannot verify is denied.
@@ -78,6 +79,7 @@ type Engine struct {
 	opts    Options
 	cache   *lookups
 	keys    *keyring
+	devices *deviceRing
 
 	write sync.Mutex
 
@@ -105,6 +107,7 @@ func New(ctx context.Context, b *store.Backend, dir Directory, opts Options) (*E
 		opts.MembershipTTL = defaultTTL
 	}
 	opts.BootstrapAdmins = slices.Clone(opts.BootstrapAdmins)
+	opts.Devices = opts.Devices.withDefaults()
 	e := &Engine{backend: b, dir: dir, opts: opts, cache: newLookups(), seen: "unread", derivers: map[string]Deriver{}}
 	l, err := e.load(ctx)
 	if err != nil {
@@ -115,6 +118,9 @@ func New(ctx context.Context, b *store.Backend, dir Directory, opts Options) (*E
 		return nil, fmt.Errorf("access: load API keys: %w", err)
 	}
 	opts.Audit.nameKeys(e.keys.nameOf)
+	if e.devices, err = loadDevices(ctx, b); err != nil {
+		return nil, fmt.Errorf("access: load devices: %w", err)
+	}
 	if dir == nil {
 		log.Printf("[access] no directory configured: every person is denied")
 	}
@@ -210,7 +216,7 @@ func (e *Engine) Refresh(ctx context.Context) error {
 	return l.invalid
 }
 
-// StartRefresh re-reads the policy and the API keys on a ticker so edits made on other replicas arrive here.
+// StartRefresh re-reads the policy, the API keys and the desktop devices on a ticker so edits made on other replicas arrive here.
 func (e *Engine) StartRefresh(ctx context.Context, interval time.Duration) {
 	if e == nil {
 		return
@@ -219,6 +225,7 @@ func (e *Engine) StartRefresh(ctx context.Context, interval time.Duration) {
 		interval = defaultRefresh
 	}
 	safego.Tick(ctx, "access: refresh API keys", interval, func() { e.keys.refresh(ctx) })
+	safego.Tick(ctx, "access: refresh devices", interval, func() { e.devices.refresh(ctx) })
 	go func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()

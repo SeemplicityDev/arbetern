@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -742,6 +743,14 @@ func (c *Controller) Record(ctx context.Context, id string, events []Event) erro
 	cur, err := c.load(ctx, id)
 	if err != nil {
 		return err
+	}
+	if t := cur.Turn; t != nil && !t.Speaker.IsZero() {
+		events = slices.Clone(events)
+		for i := range events {
+			if events[i].Type == EventTurnStarted && events[i].Turn == t.Key {
+				events[i].By, events[i].ByID = cmp.Or(t.Speaker.Name, t.Speaker.Email), t.Speaker.ID
+			}
+		}
 	}
 	stored := events
 	if cur.Withholds() {

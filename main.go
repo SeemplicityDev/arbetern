@@ -1816,6 +1816,8 @@ func main() {
 	// The shell is public; what it shows comes from the API, which is where access is decided.
 	uiContent, _ := fs.Sub(uiFS, "ui")
 	uiStatic := http.StripPrefix("/ui/", newConsoleAssets(uiContent))
+	// One mux holds everything the console is made of, so the desktop app can be served the same files under /api/desktop.
+	consoleUI := http.NewServeMux()
 	if indexHTML, err := uiFS.ReadFile("ui/index.html"); err == nil {
 		serveShell := func(w http.ResponseWriter) {
 			consoleHeaders(w)
@@ -1824,11 +1826,12 @@ func main() {
 			_, _ = w.Write(indexHTML)
 		}
 		// One handler for every two-segment page: the mux would refuse two wildcard patterns of the same shape as ambiguous.
-		http.HandleFunc("/ui/{first}/{second}", func(w http.ResponseWriter, r *http.Request) {
+		consoleUI.HandleFunc("/ui/{first}/{second}", func(w http.ResponseWriter, r *http.Request) {
 			first, second := r.PathValue("first"), r.PathValue("second")
 			switch {
 			case first == "project" && projRegistry != nil && store.IDRe.MatchString(second),
-				first == "session" && sessions.ValidID(second):
+				first == "session" && sessions.ValidID(second),
+				first == "desktop" && second == "link":
 				serveShell(w)
 			default:
 				uiStatic.ServeHTTP(w, r)
@@ -1841,9 +1844,9 @@ func main() {
 			}
 			serveShell(w)
 		}
-		http.HandleFunc("/ui/{label}/workflow/{id}", detailPage)
-		http.HandleFunc("/ui/{label}/dashboard/{id}", detailPage)
-		http.HandleFunc("/ui/{page}", func(w http.ResponseWriter, r *http.Request) {
+		consoleUI.HandleFunc("/ui/{label}/workflow/{id}", detailPage)
+		consoleUI.HandleFunc("/ui/{label}/dashboard/{id}", detailPage)
+		consoleUI.HandleFunc("/ui/{page}", func(w http.ResponseWriter, r *http.Request) {
 			if uiPages[r.PathValue("page")] {
 				serveShell(w)
 				return
@@ -1880,8 +1883,10 @@ func main() {
 	if len(uiCIDRs) > 0 {
 		log.Printf("UI IP whitelist enabled: %s", cfg.UIAllowedCIDRs)
 	}
-	http.Handle("/ui/", uiStatic)
-	http.HandleFunc("/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
+	consoleUI.Handle("/ui/", uiStatic)
+	http.Handle("/ui/", consoleUI)
+	http.Handle("/favicon.svg", consoleUI)
+	consoleUI.HandleFunc("/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
 		b, err := uiFS.ReadFile("ui/favicon.svg")
 		if err != nil {
 			http.NotFound(w, r)
@@ -1901,6 +1906,7 @@ func main() {
 
 	apiMux := apidoc.NewMux()
 	rt.registerAPI(apiMux)
+	rt.registerDesktopAPI(apiMux, consoleUI)
 	apiMux.HandleFunc("GET /api/openapi.json", serveOpenAPI(apiMux, cfg.ProjectsEnabled))
 
 	// Reads only the documents keyed to the identities this request authenticated as, so it takes no role.
@@ -1925,7 +1931,7 @@ func main() {
 		if headerTitle == "" {
 			headerTitle = "arbetern"
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"header": headerTitle, "projects": cfg.ProjectsEnabled})
+		httpx.WriteJSON(w, http.StatusOK, settingsAnswer{Header: headerTitle, Projects: cfg.ProjectsEnabled, Version: buildVersion(), Desktop: rt.desktopSettings()})
 	})
 
 	apiMux.HandleFunc("/api/integrations", func(w http.ResponseWriter, r *http.Request) {

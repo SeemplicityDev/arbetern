@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/access"
@@ -16,13 +17,16 @@ import (
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/gateway"
 	"github.com/justmike1/arbetern/harness"
+	"github.com/justmike1/arbetern/inbox"
 	"github.com/justmike1/arbetern/instructions"
 	"github.com/justmike1/arbetern/integrations/databricks"
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/kube"
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sensitive"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/live"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/planner"
@@ -40,6 +44,9 @@ const (
 	auditFlush          = 10 * time.Second
 )
 
+// slackText escapes what Slack reads as markup in text that is not ours.
+var slackText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 type runtime struct {
 	access    *access.Engine
 	audit     *access.Audit
@@ -56,6 +63,18 @@ type runtime struct {
 
 	sessionLists *dayCache[[]sessions.Summary]
 	auditDays    *dayCache[[]access.Entry]
+
+	// rooms serve the live streams of sessions, inbox holds each person's notices, joins dedupes the join audit.
+	rooms *live.Rooms
+	inbox *inbox.Store
+	joins joinLog
+	// shareDM tells a person in Slack that a session was shared with them; nil when that is off.
+	shareDM func(slackID string, s *sessions.Session, by access.Principal)
+	desktop struct {
+		minVersion              string
+		refreshIdle, refreshMax time.Duration
+		attempts                attemptLimiter
+	}
 	// browser and downloads report whether code sessions have a browser and downloads, which the access policy then governs.
 	browser   bool
 	downloads bool
@@ -117,7 +136,9 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		return nil, fmt.Errorf("slack identity: %w", err)
 	}
 	rt := &runtime{directory: slack.NewDirectory(d.slack, teamID), audit: access.NewAudit(d.backend)}
-	if rt.access, err = access.New(ctx, d.backend, rt.directory, access.Options{BootstrapAdmins: cfg.AccessAdmins, Audit: rt.audit}); err != nil {
+	rt.desktop.minVersion, rt.desktop.refreshIdle, rt.desktop.refreshMax = cfg.DesktopMinVersion, cfg.DesktopRefreshIdle, cfg.DesktopRefreshMax
+	devices := access.DeviceOptions{Enabled: cfg.DesktopEnabled, RefreshIdle: cfg.DesktopRefreshIdle, RefreshMax: cfg.DesktopRefreshMax}
+	if rt.access, err = access.New(ctx, d.backend, rt.directory, access.Options{BootstrapAdmins: cfg.AccessAdmins, Audit: rt.audit, Devices: devices}); err != nil {
 		return nil, fmt.Errorf("access policy: %w", err)
 	}
 	if len(cfg.AccessAdmins) == 0 {
@@ -181,6 +202,20 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		Memory: d.memory, Person: rt.person, CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
 		RewriteWait: cfg.PlannerRewriteTimeout + time.Second,
 	})
+	rt.inbox = inbox.New(d.backend)
+	rt.rooms = live.NewRooms(rt.ctrl, d.backend, live.Config{})
+	rt.watchConsole()
+	if appURL := strings.TrimRight(d.cfg.AppURL, "/"); cfg.SessionsShareDM && appURL != "" {
+		rt.shareDM = func(slackID string, s *sessions.Session, by access.Principal) {
+			safego.Go("share: tell in Slack", func() {
+				text := fmt.Sprintf("%s shared a session with you: *%s*\n<%s/ui/session/%s|Open it in the console>",
+					slackText.Replace(cmp.Or(by.Name, by.Email, "Someone")), slackText.Replace(cmp.Or(s.Title, "untitled")), appURL, s.ID)
+				if _, err := d.slack.PostMessage(slackID, text); err != nil {
+					log.Printf("[api] telling %s about a shared session: %v", slackID, err)
+				}
+			})
+		}
+	}
 	rt.listener = slack.NewListener(d.cfg.SlackAppToken, d.cfg.SlackBotToken, cfg.SlackAPIURL, slack.Handlers{
 		OnMessage: func(ctx context.Context, m slack.Inbound) error {
 			return rt.entry.HandleMessage(ctx, entry.Message{
@@ -230,6 +265,7 @@ func (rt *runtime) drain() {
 		rt.local.Close()
 	}
 	rt.ctrl.Drain()
+	rt.rooms.Close()
 }
 
 func (rt *runtime) stop(ctx context.Context) {

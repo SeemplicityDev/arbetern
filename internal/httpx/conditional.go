@@ -39,7 +39,7 @@ func (t *taggingWriter) WriteHeader(code int) {
 	}
 	t.wroteHeader = true
 	t.status = code
-	if code != http.StatusOK || t.Header().Get("ETag") != "" {
+	if code != http.StatusOK || t.Header().Get("ETag") != "" || strings.HasPrefix(t.Header().Get("Content-Type"), "text/event-stream") {
 		t.passthrough = true
 		t.ResponseWriter.WriteHeader(code)
 	}

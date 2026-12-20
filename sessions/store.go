@@ -61,15 +61,17 @@ type keyRecord struct {
 
 // Summary is the index entry of a session.
 type Summary struct {
-	ID        string    `json:"id"`
-	Kind      Kind      `json:"kind"`
-	Key       string    `json:"key,omitempty"`
-	Opener    string    `json:"opener"`
-	Title     string    `json:"title,omitempty"`
-	State     State     `json:"state"`
-	Reason    string    `json:"reason,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	EndedAt   time.Time `json:"ended_at,omitzero"`
+	ID         string       `json:"id"`
+	Kind       Kind         `json:"kind"`
+	Key        string       `json:"key,omitempty"`
+	Opener     string       `json:"opener"`
+	OpenerName string       `json:"opener_name,omitempty"`
+	Title      string       `json:"title,omitempty"`
+	State      State        `json:"state"`
+	Reason     string       `json:"reason,omitempty"`
+	Share      []ShareEntry `json:"share,omitempty"`
+	CreatedAt  time.Time    `json:"created_at"`
+	EndedAt    time.Time    `json:"ended_at,omitzero"`
 }
 
 type index struct {
@@ -77,7 +79,10 @@ type index struct {
 }
 
 func summarize(s *Session) Summary {
-	return Summary{ID: s.ID, Kind: s.Kind, Key: s.Key, Opener: s.Opener.ID, Title: s.Title, State: s.State, Reason: s.Reason, CreatedAt: s.CreatedAt, EndedAt: s.EndedAt}
+	return Summary{
+		ID: s.ID, Kind: s.Kind, Key: s.Key, Opener: s.Opener.ID, OpenerName: s.Opener.Name, Title: s.Title, State: s.State, Reason: s.Reason,
+		Share: s.Share, CreatedAt: s.CreatedAt, EndedAt: s.EndedAt,
+	}
 }
 
 func (c *Controller) load(ctx context.Context, id string) (*Session, error) {

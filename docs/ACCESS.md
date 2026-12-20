@@ -301,6 +301,24 @@ A request to `/api/` without a sign-in reaches arbetern, which answers it 401 un
 
 An auth proxy of your own has to do the same: pass a request to `/api/` that has no session on to arbetern, without an identity header.
 
+## Desktop devices
+
+The [desktop app](DESKTOP.md) calls the console API as the person who linked it. It has no permissions of its own: every request is that person, with their roles and whatever the policy grants them at that moment.
+
+**Linking.** The app opens the console page `/ui/desktop/link` in the person's default browser, behind the same sign-in as the rest of the console. The page names the device and asks to allow it. On **Allow** arbetern issues a one-time code and sends the browser to the app, which listens on `127.0.0.1`; the app exchanges the code at `POST /api/desktop/token`, proving with PKCE that it is the app that started the sign-in. The app never sees a password or the proxy's cookie. A code lives 60 seconds, works once, and is bound to the app's challenge and its port.
+
+**Tokens.** A device holds an access token (`arbd_…`, one hour) that it sends as `Authorization: Bearer`, and a refresh token (`arbr_…`) that is replaced at every use. Only their SHA-256 is stored, in `desktop/devices/<id>.json`. A device stays signed in for `DESKTOP_REFRESH_IDLE` (30 days) without use and for `DESKTOP_REFRESH_MAX` (90 days) at most; then the person signs in again. A refresh token that is presented again more than a minute after it was replaced removes the device, since only a copy of it can do that.
+
+**What a device cannot do.** It cannot link another device: that takes a browser sign-in. A request that carries a device token is that device's person or nobody, whatever identity header came with it.
+
+**Attempts.** `POST /api/desktop/token` and `POST /api/desktop/revoke` answer without a sign-in, so each replica allows one client address 30 of them a minute. The address is the one `TRUSTED_PROXY_CIDRS` lets arbetern believe, else the connection's own, and an IPv6 client counts as its /64. Past 4,096 addresses in a minute the rest are not counted, and the server log says so once: codes and refresh tokens cannot be guessed, so the limit only spares the server work and must not let one flood shut every app out.
+
+**Removing one.** A person removes their own devices under **Profile → Devices**, or the app's Sign out does it. Access admins see and remove everyone's under **Admin**. A removed device stops at once on the replica that removed it and within 30 seconds on the others. `DESKTOP_ENABLED=false` refuses new sign-ins and every token already issued. At most 10 devices are linked per person.
+
+**The auth proxy.** Like API keys, device tokens reach arbetern through the proxy's `^/api/` skip route ([Keys and the auth proxy](#keys-and-the-auth-proxy)). The console's own files are served to a device under `/api/desktop/ui/`, because the proxy guards `/ui/` and does not know device tokens.
+
+Linking, signing out and removing a device are in the audit log as `device`.
+
 ## A session never reaches further than its opener
 
 When a session opens, arbetern records what its opener may reach at that moment. That grant is the session's ceiling.
@@ -311,6 +329,7 @@ In practice:
 - Every tool call is checked again, at the time of the call, against the live policy for the person the current request runs for. Access removed while a session is open is gone on the next call.
 - When someone other than the opener writes in the thread, each call must be allowed for that person **and** for the opener. If the opener may not, the call is refused with "the person who opened it is not allowed to, and a session never reaches further than its opener."
 - A person whose own access does not cover what the session has already used does not join it. Their message opens a session of their own in the same thread.
+- A console session that its opener [shared](SESSIONS.md#shared-sessions) follows the same rule for collaborators, except that nobody gets a session of their own: a collaborator whose access does not cover what the session has used can only watch it, and is told what is missing.
 - Access the opener gains later does not widen a session that is already open. A new session picks it up.
 - Tool calls and pushes are refused outside a request in progress, so a pod cannot act on its own between requests.
 
@@ -340,6 +359,9 @@ Every tool call a session makes is recorded, and so is every refusal, every conf
 | `policy` | The policy was saved. |
 | `key` | An API key was created, changed, enabled, disabled or deleted. Carries the admin, the key's name and id, and the permission set before and after a change. Never the token. |
 | `api` | An API key changed something through the console API: the method and path of each accepted call that is not a read. |
+| `device` | A desktop device was linked, signed out or removed, or was removed because an old refresh token was presented. Carries the person and the device's id and name. Never a token. |
+| `share` | The opener of a console session changed who it is shared with. Carries the session and the new list. |
+| `join` | A person other than the opener opened a session's live stream for the first time, with the role they hold. |
 
 An entry whose principal is an API key carries the key's name in `key`, next to its id in `principal`, as the key was called at that moment. The console shows it as "ci-deploy API key". A call a key was refused at the API is written to the server log, not to the audit log.
 

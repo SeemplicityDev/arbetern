@@ -24,6 +24,9 @@ const (
 	AuditPolicy  = "policy"
 	AuditKey     = "key"
 	AuditAPI     = "api"
+	AuditDevice  = "device"
+	AuditShare   = "share"
+	AuditJoin    = "join"
 )
 
 const (
@@ -41,7 +44,8 @@ type Entry struct {
 	At          time.Time `json:"at"`
 	Session     string    `json:"session,omitempty"`
 	Principal   string    `json:"principal,omitempty"`
-	Key         string    `json:"key,omitempty"` // the name of the API key the principal is, when it is one
+	Key         string    `json:"key,omitempty"`    // the name of the API key the principal is, when it is one
+	Device      string    `json:"device,omitempty"` // the id of the desktop device the entry is about
 	Kind        string    `json:"kind,omitempty"`
 	Tool        string    `json:"tool,omitempty"`
 	Integration string    `json:"integration,omitempty"`

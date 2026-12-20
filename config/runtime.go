@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ const (
 const MemoryBackend = "memory"
 
 const defaultSessionTokens = 60_000_000
+
+var desktopVersionRe = regexp.MustCompile(`^\d{1,4}(?:\.\d{1,4}){1,2}$`)
 
 // Runtime holds what the session runtime needs: where sessions run, the planner, the model of each tier and who administers access.
 type Runtime struct {
@@ -82,6 +85,26 @@ type Runtime struct {
 
 	// DownloadHosts are where the commands of code sessions may download from through the gateway; empty turns downloads off.
 	DownloadHosts []string
+
+	// DesktopEnabled lets people link the desktop app to their sign-in; DesktopMinVersion is the oldest app accepted.
+	DesktopEnabled     bool
+	DesktopMinVersion  string
+	DesktopRefreshIdle time.Duration
+	DesktopRefreshMax  time.Duration
+	// SessionsShareDM sends a Slack direct message to a person a session is shared with.
+	SessionsShareDM bool
+}
+
+func envBool(name string, fallback bool) (bool, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return fallback, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s %q: must be true or false", name, v)
+	}
+	return b, nil
 }
 
 func envDuration(name string, fallback time.Duration) (time.Duration, error) {
@@ -169,6 +192,8 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_START_GRACE", &r.SessionsStartGrace, 8 * time.Minute},
 		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, 20 * time.Second},
 		{"PLANNER_REWRITE_TIMEOUT", &r.PlannerRewriteTimeout, 4 * time.Second},
+		{"DESKTOP_REFRESH_IDLE", &r.DesktopRefreshIdle, 30 * 24 * time.Hour},
+		{"DESKTOP_REFRESH_MAX", &r.DesktopRefreshMax, 90 * 24 * time.Hour},
 	}
 	for _, d := range durations {
 		if *d.into, err = envDuration(d.name, d.fallback); err != nil {
@@ -196,6 +221,19 @@ func loadRuntime() (Runtime, error) {
 		return r, err
 	}
 	r.SessionsMaxTokens = int64(maxTokens)
+	if r.DesktopEnabled, err = envBool("DESKTOP_ENABLED", true); err != nil {
+		return r, err
+	}
+	if r.SessionsShareDM, err = envBool("SESSIONS_SHARE_DM", true); err != nil {
+		return r, err
+	}
+	r.DesktopMinVersion = strings.TrimSpace(os.Getenv("DESKTOP_MIN_VERSION"))
+	switch {
+	case r.DesktopMinVersion != "" && !desktopVersionRe.MatchString(r.DesktopMinVersion):
+		return r, fmt.Errorf("invalid DESKTOP_MIN_VERSION %q: must look like 1.2.3", r.DesktopMinVersion)
+	case r.DesktopRefreshIdle < time.Hour || r.DesktopRefreshMax < r.DesktopRefreshIdle:
+		return r, fmt.Errorf("invalid DESKTOP_REFRESH_IDLE %s and DESKTOP_REFRESH_MAX %s: the first must be at least 1h and the second no shorter than the first", r.DesktopRefreshIdle, r.DesktopRefreshMax)
+	}
 	models := []struct {
 		name     string
 		into     *string

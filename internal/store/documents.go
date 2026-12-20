@@ -227,6 +227,37 @@ func (d *Documents[T]) Update(ctx context.Context, key string, fn func(*T) error
 	}
 }
 
+// Reload re-reads one document, keeping a copy this replica wrote or dropped while the read was under way.
+func (d *Documents[T]) Reload(ctx context.Context, key string) (*T, error) {
+	if !d.accepts(key) {
+		return nil, ErrNotFound
+	}
+	d.mu.RLock()
+	before, known := d.items[key]
+	d.mu.RUnlock()
+	fresh, err := d.fetch(ctx, key)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if cur, ok := d.items[key]; ok != known || (ok && cur.etag != before.etag) {
+		if !ok {
+			return nil, ErrNotFound
+		}
+		cp := *cur.val
+		return &cp, nil
+	}
+	switch {
+	case errors.Is(err, ErrNotFound):
+		delete(d.items, key)
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, err
+	}
+	d.items[key] = fresh
+	delete(d.rejected, key)
+	cp := *fresh.val
+	return &cp, nil
+}
+
 // Delete removes the document; a missing document is not an error.
 func (d *Documents[T]) Delete(ctx context.Context, key string) error {
 	if err := d.b.Delete(ctx, d.prefix+key, ""); err != nil {

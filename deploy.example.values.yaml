@@ -99,6 +99,11 @@ access:
 # Console sign-in. The auth proxy below runs as pods, so the trusted range is
 # the cluster's pod network. The proxy also proves itself with a secret the
 # chart generates and keeps in the Secret "<release>-proxy-secret".
+# The desktop app (docs/DESKTOP.md) is on unless turned off here.
+# desktop:
+#   enabled: true
+#   minVersion: "1.0.0"   # the oldest app accepted; empty accepts any
+
 console:
   trustedProxyCIDRs:
     - 10.0.0.0/8

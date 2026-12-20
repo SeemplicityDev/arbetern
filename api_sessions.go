@@ -20,6 +20,7 @@ import (
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -59,44 +60,48 @@ func (rt *runtime) writer(w http.ResponseWriter, r *http.Request) (access.Princi
 	return rt.caller(w, r)
 }
 
-func (rt *runtime) maySee(r *http.Request, p access.Principal, s *sessions.Session) bool {
-	ctx := r.Context()
-	if s.Opener.ID == p.ID || rt.access.HasRole(ctx, p, access.RoleStateViewer) {
-		return true
-	}
-	if !rt.mayView(ctx, p, s.Viewers) || !rt.access.Grant(ctx, p).Covers(s.Used) {
-		return false
-	}
-	switch s.Kind {
-	case sessions.KindThread:
-		return !strings.HasPrefix(s.Channel, "D") && rt.access.InChannel(ctx, p, s.Channel)
-	case sessions.KindWorkflow, sessions.KindDashboard, sessions.KindProject:
-		return true
-	}
-	return false
-}
-
 type sessionView struct {
 	*sessions.Session
 	TokenHash string `json:"token_hash,omitempty"`
+	// Role is what the caller is in the session: opener, collaborator or viewer; empty for a state viewer looking in.
+	Role     string `json:"role,omitempty"`
+	MayAsk   bool   `json:"may_ask"`
+	MayShare bool   `json:"may_share"`
+	// Missing is what the caller's access lacks to send requests, when the share list makes them a collaborator.
+	Missing *access.Grant `json:"missing,omitempty"`
 }
 
 func (rt *runtime) session(w http.ResponseWriter, r *http.Request) (access.Principal, *sessions.Session, bool) {
+	p, s, _, ok := rt.seat(w, r)
+	return p, s, ok
+}
+
+// seat reads the session a request names and what its caller may do there; it answers the request itself when they may not see it.
+func (rt *runtime) seat(w http.ResponseWriter, r *http.Request) (access.Principal, *sessions.Session, standing, bool) {
 	p, ok := rt.caller(w, r)
 	if !ok {
-		return p, nil, false
+		return p, nil, standing{}, false
 	}
 	s, err := rt.ctrl.Get(r.Context(), r.PathValue("id"))
-	if errors.Is(err, sessions.ErrNotFound) || (err == nil && !rt.maySee(r, p, s)) {
+	if errors.Is(err, sessions.ErrNotFound) {
 		apiError(w, http.StatusNotFound, "no such session")
-		return p, nil, false
+		return p, nil, standing{}, false
 	}
 	if err != nil {
 		log.Printf("[api] session %s: %v", r.PathValue("id"), err)
 		apiError(w, http.StatusBadGateway, "could not read the session")
-		return p, nil, false
+		return p, nil, standing{}, false
 	}
-	return p, s, true
+	st := rt.standingOf(r.Context(), p, s)
+	switch {
+	case st.see:
+		return p, s, st, true
+	case !grantEmpty(st.missing):
+		refuseMissing(w, "You cannot open this session", st.missing)
+	default:
+		apiError(w, http.StatusNotFound, "no such session")
+	}
+	return p, nil, standing{}, false
 }
 
 func (rt *runtime) registerAPI(mux httpx.Router) {
@@ -111,6 +116,10 @@ func (rt *runtime) registerAPI(mux httpx.Router) {
 	mux.HandleFunc("GET /api/sessions/{id}/events", rt.handleSessionEvents)
 	mux.HandleFunc("GET /api/sessions/{id}/inference", rt.handleSessionInference)
 	mux.HandleFunc("POST /api/sessions/{id}/prompts", rt.handleCompose)
+	mux.HandleFunc("DELETE /api/sessions/{id}/prompts/{key}", rt.handleWithdraw)
+	mux.HandleFunc("GET /api/sessions/{id}/share", rt.handleShare)
+	mux.HandleFunc("PUT /api/sessions/{id}/share", rt.handleSetShare)
+	mux.HandleFunc("GET /api/directory", rt.handleDirectory)
 	mux.HandleFunc("POST /api/sessions/{id}/stop", rt.handleSessionStop)
 	mux.HandleFunc("GET /api/sessions/{id}/confirmations", rt.handleConfirmations)
 	mux.HandleFunc("POST /api/sessions/{id}/confirmations/{confirmation}", rt.handleConfirmation)
@@ -120,6 +129,7 @@ func (rt *runtime) registerAPI(mux httpx.Router) {
 	mux.HandleFunc("GET /api/access/catalog", rt.handlePolicyCatalog)
 	mux.HandleFunc("GET /api/access/audit", rt.handleAudit)
 	rt.registerKeyAPI(mux)
+	rt.registerLiveAPI(mux)
 }
 
 func (rt *runtime) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -158,14 +168,19 @@ func (rt *runtime) handleSessions(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "could not list sessions")
 		return
 	}
-	all := rt.access.HasRole(r.Context(), p, access.RoleStateViewer)
-	out := []sessions.Summary{}
+	ctx := r.Context()
+	all := rt.access.HasRole(ctx, p, access.RoleStateViewer)
+	out, shared := []sessions.Summary{}, []sessions.Summary{}
 	for _, s := range list {
-		if all || s.Opener == p.ID {
+		mine := s.Opener == p.ID
+		switch {
+		case !mine && s.Kind == sessions.KindConsole && rt.shareRole(ctx, p, s.Share) != "":
+			shared = append(shared, s)
+		case all || mine:
 			out = append(out, s)
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sessions": out})
+	httpx.WriteJSON(w, http.StatusOK, sessionsAnswer{Sessions: out, Shared: shared})
 }
 
 func (rt *runtime) listSessions(ctx context.Context, day string) ([]sessions.Summary, error) {
@@ -176,9 +191,9 @@ func (rt *runtime) listSessions(ctx context.Context, day string) ([]sessions.Sum
 }
 
 func (rt *runtime) handleSession(w http.ResponseWriter, r *http.Request) {
-	if _, s, ok := rt.session(w, r); ok {
+	if _, s, st, ok := rt.seat(w, r); ok {
 		w.Header().Set("Cache-Control", "no-store")
-		httpx.WriteJSON(w, http.StatusOK, sessionView{Session: s})
+		httpx.WriteJSON(w, http.StatusOK, rt.viewOf(s, st))
 	}
 }
 
@@ -222,6 +237,15 @@ func (rt *runtime) handleSessionInference(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"inference": list})
 }
 
+func consoleTitle(prompt string) string {
+	const most = 80
+	title := strings.Join(strings.Fields(prompt), " ")
+	if len(title) <= most {
+		return title
+	}
+	return strings.TrimRight(text.TruncatePlain(title, most-len(text.Ellipsis)), " ") + text.Ellipsis
+}
+
 func (rt *runtime) handleCompose(w http.ResponseWriter, r *http.Request) {
 	p, ok := rt.writer(w, r)
 	if !ok {
@@ -243,20 +267,34 @@ func (rt *runtime) handleCompose(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, "could not start the request")
 		return
 	}
-	key := "console:" + p.ID + ":" + turn
+	key, existing := "console:"+p.ID+":"+turn, false
 	if id := r.PathValue("id"); id != "" {
 		s, err := rt.ctrl.Get(r.Context(), id)
-		if err != nil || s.Opener.ID != p.ID || s.Kind != sessions.KindConsole {
+		if err != nil || s.Kind != sessions.KindConsole {
 			apiError(w, http.StatusNotFound, "no such session")
 			return
 		}
-		key = s.Key
+		st := rt.standingOf(r.Context(), p, s)
+		switch {
+		case !st.see && grantEmpty(st.missing):
+			apiError(w, http.StatusNotFound, "no such session")
+			return
+		case !st.mayAsk && !grantEmpty(st.missing):
+			refuseMissing(w, "You cannot send this session a request", st.missing)
+			return
+		case !st.mayAsk:
+			apiError(w, http.StatusForbidden, "you can watch this session, but only its opener and collaborators send it requests")
+			return
+		}
+		key, existing = s.Key, true
 	}
 	out, err := rt.entry.Submit(r.Context(), entry.Ask{
 		Kind: sessions.KindConsole, Source: origin.Chat, Key: key, PromptKey: "console:" + turn, Speaker: p, Text: text,
-		Title: text[:min(len(text), 80)],
+		Title: consoleTitle(text), Existing: existing,
 	})
 	switch {
+	case errors.Is(err, sessions.ErrClosed):
+		apiError(w, http.StatusConflict, "this session has ended")
 	case errors.Is(err, sessions.ErrCapacity):
 		apiError(w, http.StatusTooManyRequests, err.Error())
 	case err != nil && out.Session == nil && strings.Contains(err.Error(), "not allowed"):
@@ -318,6 +356,16 @@ func (rt *runtime) handleConfirmation(w http.ResponseWriter, r *http.Request) {
 	}
 	if !readJSON(w, r, 1024, &in) {
 		return
+	}
+	if s, err := rt.ctrl.Get(r.Context(), r.PathValue("id")); err == nil && s.Kind == sessions.KindConsole {
+		if st := rt.standingOf(r.Context(), p, s); !st.mayAsk {
+			if st.see {
+				apiError(w, http.StatusForbidden, "you can watch this session, but only its opener and collaborators answer for their requests")
+			} else {
+				apiError(w, http.StatusNotFound, "no such confirmation")
+			}
+			return
+		}
 	}
 	q, err := rt.ctrl.Answer(r.Context(), r.PathValue("id"), r.PathValue("confirmation"), p, in.Approve)
 	switch {

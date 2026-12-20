@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Builds, signs, notarizes and publishes one version of the desktop app, and writes it into the cask.
+# docs/DESKTOP.md ("Releasing") says what each variable is.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: desktop/scripts/release <version> [--dry-run]
+
+  <version>   such as 1.2.3; the release is tagged desktop-v<version>
+  --dry-run   build and pack without a signing identity, notarization or publishing
+
+Environment (not needed with --dry-run):
+  APPLE_SIGNING_IDENTITY                                 Developer ID Application: ... (TEAMID)
+  APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD          base64 .p12, where the Keychain does not hold the certificate
+  APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_PATH    App Store Connect key for notarization
+  TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]                   the updater's signing key
+  ARBETERN_UPDATER_PUBKEY                                its public key, compiled into the app
+  GH_TOKEN                                               publishes the release
+  ARBETERN_REPOSITORY                                    owner/name in download addresses (default justmike1/arbetern)
+EOF
+}
+
+version=""
+dry_run=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    -h | --help) usage; exit 0 ;;
+    -*) echo "unknown option: $arg" >&2; usage >&2; exit 2 ;;
+    *) version="$arg" ;;
+  esac
+done
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "the version must look like 1.2.3" >&2
+  usage >&2
+  exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+repository="${ARBETERN_REPOSITORY:-justmike1/arbetern}"
+publish_to="${GITHUB_REPOSITORY:-$repository}"
+tag="desktop-v$version"
+feed="desktop-latest"
+target="universal-apple-darwin"
+bundle="$root/desktop/target/$target/release/bundle"
+out="$root/desktop/target/release-artifacts"
+cask="$root/Casks/arbetern.rb"
+dmg="Arbetern-$version-universal.dmg"
+update="Arbetern-$version-universal.app.tar.gz"
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || { echo "missing: $1" >&2; exit 1; }
+}
+need cargo
+need rustup
+need shasum
+cargo tauri --version >/dev/null 2>&1 || {
+  echo 'missing: the Tauri CLI (cargo install tauri-cli --version "^2" --locked)' >&2
+  exit 1
+}
+if ((!dry_run)); then
+  need gh
+  for name in APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH TAURI_SIGNING_PRIVATE_KEY ARBETERN_UPDATER_PUBKEY GH_TOKEN; do
+    [[ -n "${!name:-}" ]] || { echo "$name is not set" >&2; exit 1; }
+  done
+  if gh release view "$tag" --repo "$publish_to" >/dev/null 2>&1; then
+    echo "the release $tag exists already" >&2
+    exit 1
+  fi
+fi
+
+(cd "$root/desktop" && rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null)
+
+config="$(mktemp -t arbetern-release.XXXXXX)"
+trap 'rm -f "$config"' EXIT
+if ((dry_run)); then
+  printf '{"version":"%s","bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}\n' "$version" >"$config"
+else
+  printf '{"version":"%s","bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://github.com/%s/releases/download/%s/latest.json"]}}}\n' \
+    "$version" "$ARBETERN_UPDATER_PUBKEY" "$repository" "$feed" >"$config"
+fi
+
+echo "building Arbetern $version ($target)"
+(cd "$root/desktop/shell" && cargo tauri build --target "$target" --bundles app,dmg --config "$config")
+
+rm -rf "$out"
+mkdir -p "$out"
+built_dmg="$(find "$bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
+[[ -n "$built_dmg" ]] || { echo "the build produced no .dmg under $bundle/dmg" >&2; exit 1; }
+cp "$built_dmg" "$out/$dmg"
+sha="$(shasum -a 256 "$out/$dmg" | cut -d ' ' -f 1)"
+
+if ((dry_run)); then
+  echo "dry run: $out/$dmg"
+  echo "sha256 $sha"
+  exit 0
+fi
+
+xcrun stapler validate "$bundle/macos/Arbetern.app"
+spctl --assess --type execute --verbose=2 "$bundle/macos/Arbetern.app"
+
+cp "$bundle/macos/Arbetern.app.tar.gz" "$out/$update"
+cp "$bundle/macos/Arbetern.app.tar.gz.sig" "$out/$update.sig"
+signature="$(tr -d '\n' <"$out/$update.sig")"
+download="https://github.com/$repository/releases/download/$tag"
+printf '{"version":"%s","notes":"https://github.com/%s/releases/tag/%s","pub_date":"%s","platforms":{"darwin-aarch64":{"signature":"%s","url":"%s/%s"},"darwin-x86_64":{"signature":"%s","url":"%s/%s"}}}\n' \
+  "$version" "$repository" "$tag" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$signature" "$download" "$update" "$signature" "$download" "$update" >"$out/latest.json"
+
+gh release create "$tag" --repo "$publish_to" --title "Arbetern Desktop $version" \
+  --notes "Install or update with Homebrew: see docs/DESKTOP.md. Installed apps update themselves." \
+  "$out/$dmg" "$out/$update" "$out/$update.sig"
+if ! gh release view "$feed" --repo "$publish_to" >/dev/null 2>&1; then
+  gh release create "$feed" --repo "$publish_to" --prerelease --title "Arbetern Desktop update feed" \
+    --notes "Installed apps read latest.json from here. The versions themselves are the desktop-v releases."
+fi
+gh release upload "$feed" --repo "$publish_to" --clobber "$out/latest.json"
+
+sed -i '' -E "s/^  version \"[^\"]*\"/  version \"$version\"/; s/^  sha256 \"[^\"]*\"/  sha256 \"$sha\"/" "$cask"
+echo "published $tag; $cask now names $version ($sha): commit it"

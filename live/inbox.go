@@ -1,0 +1,66 @@
+package live
+
+import (
+	"context"
+	"log"
+	"strconv"
+	"time"
+
+	"github.com/justmike1/arbetern/inbox"
+)
+
+// ServeInbox streams a person's notices after a cursor until the request ends or Lifetime passes; a negative cursor means only new ones.
+func ServeInbox(ctx context.Context, st *Stream, box *inbox.Store, person string, after int64, cfg Config) error {
+	cfg = cfg.withDefaults()
+	lifetime := time.NewTimer(cfg.Lifetime)
+	defer lifetime.Stop()
+	ping := time.NewTicker(cfg.Ping)
+	defer ping.Stop()
+	check := time.NewTicker(cfg.inbox)
+	defer check.Stop()
+
+	changed := box.Changed(person)
+	notices, latest, err := box.After(ctx, person, after)
+	if err != nil {
+		return err
+	}
+	if err := st.Send(Frame{Event: eventReady, Data: map[string]int64{"latest": latest}}); err != nil {
+		return err
+	}
+	// A cursor ahead of the inbox belongs to an inbox that has since been reset.
+	cursor := after
+	if after < 0 || after > latest {
+		cursor = latest
+	}
+	failures := 0
+	for {
+		for _, n := range notices {
+			if err := st.Send(Frame{Event: eventNotice, ID: strconv.FormatInt(n.Seq, 10), Data: n}); err != nil {
+				return err
+			}
+			cursor = n.Seq
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-lifetime.C:
+			return st.Send(Bye(ByeLifetime))
+		case <-ping.C:
+			if err := st.Ping(); err != nil {
+				return err
+			}
+			notices = nil
+			continue
+		case <-changed:
+		case <-check.C:
+		}
+		changed = box.Changed(person)
+		if notices, _, err = box.After(ctx, person, cursor); err != nil {
+			if failures++; failures == 1 || failures%30 == 0 {
+				log.Printf("[live] inbox of %s: %v (failure %d)", person, err, failures)
+			}
+			continue
+		}
+		failures = 0
+	}
+}

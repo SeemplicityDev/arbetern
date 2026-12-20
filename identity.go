@@ -40,26 +40,42 @@ func redactEmail(email string) string {
 	return email[:1] + "***@" + email[at+1:]
 }
 
-// caller is who a console request authenticated as; refused says why the API key it presented was not accepted.
+// caller is who a console request authenticated as; refused says why the credential it presented was not accepted,
+// and device names the desktop device a person signed in through.
 type caller struct {
 	principal access.Principal
 	ok        bool
 	refused   string
+	device    string
+	// busy says the credential could not be checked just now; nothing was decided about it.
+	busy bool
 }
 
 type callerKey struct{}
 
-func keyToken(r *http.Request) (string, bool) {
+func bearer(r *http.Request) string {
 	vals := r.Header.Values("Authorization")
 	if len(vals) != 1 {
-		return "", false
+		return ""
 	}
 	scheme, token, _ := strings.Cut(strings.TrimSpace(vals[0]), " ")
-	token = strings.TrimSpace(token)
-	return token, strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(token, access.KeyTokenPrefix)
+	if !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(token)
 }
 
-// A request that presents an API key acts as that key or as nobody: a refused key never falls back to the signed-in person.
+func keyToken(r *http.Request) (string, bool) {
+	token := bearer(r)
+	return token, strings.HasPrefix(token, access.KeyTokenPrefix)
+}
+
+func deviceToken(r *http.Request) (string, bool) {
+	token := bearer(r)
+	return token, strings.HasPrefix(token, access.DeviceAccessPrefix)
+}
+
+// A request that presents an API key or a device token acts as that credential or as nobody: a refused one never falls back to the signed-in person.
 func (rt *runtime) authenticate(r *http.Request) caller {
 	if token, ok := keyToken(r); ok {
 		p, err := rt.access.AuthenticateKey(r.Context(), token)
@@ -70,6 +86,18 @@ func (rt *runtime) authenticate(r *http.Request) caller {
 			return caller{refused: "this API key is not valid"}
 		}
 		return caller{principal: p, ok: true}
+	}
+	if token, ok := deviceToken(r); ok {
+		p, d, err := rt.access.AuthenticateDevice(r.Context(), token)
+		switch {
+		case errors.Is(err, access.ErrDeviceUnknown), errors.Is(err, access.ErrDeviceExpired), errors.Is(err, access.ErrDeviceOff):
+			return caller{refused: "this device is not signed in"}
+		case err != nil:
+			return caller{busy: true}
+		case p.IsZero():
+			return caller{refused: "this device is not signed in"}
+		}
+		return caller{principal: p, ok: true, device: d.ID}
 	}
 	email := clientEmail(r)
 	if email == "" {
@@ -82,13 +110,21 @@ func (rt *runtime) authenticate(r *http.Request) caller {
 	return caller{principal: p, ok: true}
 }
 
-func (rt *runtime) principalOf(r *http.Request) (access.Principal, bool) {
+func (rt *runtime) callerOf(r *http.Request) caller {
 	c, ok := r.Context().Value(callerKey{}).(caller)
 	if !ok {
 		c = rt.authenticate(r)
 	}
+	return c
+}
+
+func (rt *runtime) principalOf(r *http.Request) (access.Principal, bool) {
+	c := rt.callerOf(r)
 	return c.principal, c.ok
 }
+
+// deviceOf names the desktop device a request signed in through, "" for a browser sign-in or an API key.
+func (rt *runtime) deviceOf(r *http.Request) string { return rt.callerOf(r).device }
 
 // actor names whoever a request acts for in the records it leaves: a person by address, an API key by its label.
 func (rt *runtime) actor(r *http.Request) string {
@@ -176,6 +212,10 @@ type keyRoute struct {
 }
 
 var keyOpenPaths = []string{"/api/me", "/api/settings", "/api/openapi.json"}
+
+// openPaths answer without a signed-in identity: who the caller is, what the console is called, and the desktop
+// app's token exchange, which authenticates by a one-time code or a refresh token.
+var openPaths = []string{"/api/me", "/api/settings", "/api/desktop/token", "/api/desktop/revoke"}
 
 // The first path segment after /api/ decides the area; a segment not listed here is closed to every key.
 var keyRouteAreas = map[string]string{
@@ -270,6 +310,11 @@ func (rt *runtime) serveKey(w http.ResponseWriter, r *http.Request, p access.Pri
 func (rt *runtime) consoleGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c := rt.authenticate(r)
+		if c.busy {
+			w.Header().Set("Retry-After", "2")
+			apiError(w, http.StatusServiceUnavailable, "the sign-in could not be checked just now; try again in a moment")
+			return
+		}
 		if c.refused != "" {
 			apiError(w, http.StatusUnauthorized, c.refused)
 			return
@@ -279,7 +324,7 @@ func (rt *runtime) consoleGate(next http.Handler) http.Handler {
 			rt.serveKey(w, r, c.principal, next)
 			return
 		}
-		if r.URL.Path != "/api/me" && r.URL.Path != "/api/settings" {
+		if !slices.Contains(openPaths, r.URL.Path) {
 			if !c.ok {
 				apiError(w, http.StatusUnauthorized, "sign in to use this")
 				return

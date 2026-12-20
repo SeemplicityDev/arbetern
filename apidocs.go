@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/dashboards"
+	"github.com/justmike1/arbetern/inbox"
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
@@ -52,10 +52,15 @@ type meAnswer struct {
 type settingsAnswer struct {
 	Header   string `json:"header"`
 	Projects bool   `json:"projects"`
+	// Version is the build the server runs; Desktop says whether the desktop app may connect and which one.
+	Version string          `json:"version"`
+	Desktop desktopSettings `json:"desktop"`
 }
 
 type sessionsAnswer struct {
 	Sessions []sessions.Summary `json:"sessions"`
+	// Shared are the sessions other people shared with the caller.
+	Shared []sessions.Summary `json:"shared"`
 }
 
 type composeRequest struct {
@@ -127,19 +132,25 @@ func automationOps(kind, tag, role string) []apidoc.Op {
 }
 
 func apiOps() []apidoc.Op {
-	const consoleTag, sessionsTag, accessTag, stateTag, activityTag = "Console", "Sessions", "Access", "State", "Activity"
+	const consoleTag, sessionsTag, accessTag, stateTag, activityTag, desktopTag = "Console", "Sessions", "Access", "State", "Activity", "Desktop app"
 	session, key := "/api/sessions/{id}", "/api/access/keys/{id}"
+	afterParam := apidoc.Param{Name: "after", Type: "integer", Doc: "The last sequence number already received; a reconnect sends it as Last-Event-ID instead."}
 	ops := []apidoc.Op{
 		{Method: http.MethodGet, Path: "/api/me", Tag: consoleTag, Summary: "Who you are signed in as, your roles and what the access policy grants you",
 			Notes: "Answers without a sign-in too, as {\"anonymous\": true}. Called with an API key, it describes the key.", Answer: meAnswer{}},
 		{Method: http.MethodGet, Path: "/api/me/context", Tag: consoleTag, Summary: "What the assistant remembers about you", Answer: commands.UserContextProfile{}},
-		{Method: http.MethodGet, Path: "/api/settings", Tag: consoleTag, Summary: "The console's title and which optional pages are on", Notes: "Answers without a sign-in.", Answer: settingsAnswer{}},
+		{Method: http.MethodGet, Path: "/api/settings", Tag: consoleTag, Summary: "The console's title, the server's build, which optional pages are on and whether the desktop app may connect",
+			Notes: "Answers without a sign-in.", Answer: settingsAnswer{}},
+		{Method: http.MethodGet, Path: "/api/directory", Tag: consoleTag, Summary: "Find who a session can be shared with",
+			Notes: "Slack user groups by name; a person by email address or Slack id.", Query: []apidoc.Param{{Name: "q", Doc: "A group name, an email address or a Slack user id.", Required: true}}, Answer: directoryAnswer{}},
+		{Method: http.MethodGet, Path: "/api/me/stream", Tag: consoleTag, Summary: "Your notices as Server-Sent Events: a session shared with you, a write to approve, an answer to your request",
+			Notes: "Frames: ready, notice, bye. The stream ends after a few minutes; reconnect with Last-Event-ID.", Query: []apidoc.Param{afterParam}, Answer: inbox.Notice{}},
 		{Method: http.MethodGet, Path: "/api/integrations", Tag: consoleTag, Summary: "What arbetern is connected to, with each integration's permissions and tools", Answer: []integrationView{}},
 		{Method: http.MethodGet, Path: "/api/instructions", Tag: consoleTag, Summary: "The global instructions every session runs under", Answer: instructionsAnswer{}},
 		{Method: http.MethodGet, Path: "/api/changes", Tag: consoleTag, Summary: "The latest commits to arbetern", Answer: []github.CommitSummary{}},
 		{Method: http.MethodGet, Path: "/api/openapi.json", Tag: consoleTag, Summary: "This description of the API, as OpenAPI 3.1", Answer: apidoc.Schema{"type": "object"}},
 
-		{Method: http.MethodGet, Path: "/api/sessions", Tag: sessionsTag, Summary: "The open sessions, or those that ended on a day",
+		{Method: http.MethodGet, Path: "/api/sessions", Tag: sessionsTag, Summary: "The open sessions, or those that ended on a day: yours, and those shared with you",
 			Query: []apidoc.Param{dayParam}, Answer: sessionsAnswer{}},
 		{Method: http.MethodPost, Path: "/api/sessions", Tag: sessionsTag, Summary: "Ask the assistant something in a new session",
 			Notes: "Answers 429 when no capacity is left.", Body: composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
@@ -148,13 +159,39 @@ func apiOps() []apidoc.Op {
 			Query: []apidoc.Param{{Name: "after", Type: "integer", Doc: "The last sequence number already read; 0 reads from the start."}}, Answer: eventsAnswer{}},
 		{Method: http.MethodGet, Path: session + "/inference", Tag: sessionsTag, Summary: "How the inference model prepared each request: what it read, what it answered and what the session got",
 			Notes: "For the person who opened the session and state viewers. The newest 100 records, oldest first.", Answer: inferenceAnswer{}},
-		{Method: http.MethodPost, Path: session + "/prompts", Tag: sessionsTag, Summary: "Send a follow-up to a console session you opened",
-			Body: composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
+		{Method: http.MethodPost, Path: session + "/prompts", Tag: sessionsTag, Summary: "Send a request to an open console session",
+			Notes: "For the person who opened it and its collaborators; the turn runs for whoever sends it. Answers 409 once the session has ended.",
+			Body:  composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
+		{Method: http.MethodDelete, Path: session + "/prompts/{key}", Tag: sessionsTag, Summary: "Withdraw a request that still waits for its turn",
+			Notes: "For whoever sent it, and for the session's opener.", Answer: withdrawAnswer{}},
+		{Method: http.MethodGet, Path: session + "/share", Tag: sessionsTag, Summary: "Who a session is shared with, and what each person's own access lets them be in it",
+			Notes: "For the person who opened the session.", Answer: shareAnswer{}},
+		{Method: http.MethodPut, Path: session + "/share", Tag: sessionsTag, Summary: "Replace who a console session is shared with",
+			Notes: "For the person who opened the session. Name a person as user:<Slack id> or email:<address>, a Slack user group as group:<id>. " +
+				"A viewer must be able to read everything the session has used; a collaborator must cover all of it.",
+			Body: shareRequest{}, Answer: shareAnswer{}},
+		{Method: http.MethodGet, Path: session + "/stream", Tag: sessionsTag, Summary: "Follow a session as Server-Sent Events",
+			Notes: "Frames: session, events, confirmations, presence, bye. The stream ends after a few minutes; reconnect with Last-Event-ID.",
+			Query: []apidoc.Param{afterParam}, Answer: eventsAnswer{}},
+		{Method: http.MethodPost, Path: session + "/presence", Tag: sessionsTag, Summary: "Say whether you are here, away or drafting in a session you follow",
+			Body: presenceRequest{}, Status: http.StatusNoContent},
 		{Method: http.MethodPost, Path: session + "/stop", Tag: sessionsTag, Summary: "Stop the turn in progress",
 			Notes: "For the person who opened the session or who asked the current request.", Answer: apidoc.Fields(map[string]string{"stopping": "boolean"})},
 		{Method: http.MethodGet, Path: session + "/confirmations", Tag: sessionsTag, Summary: "The writes waiting for their asker to confirm", Answer: confirmationsAnswer{}},
 		{Method: http.MethodPost, Path: session + "/confirmations/{confirmation}", Tag: sessionsTag, Summary: "Approve or deny a write",
 			Notes: "Only the person it was asked of may answer.", Body: confirmationRequest{}, Answer: sessions.Confirmation{}},
+
+		{Method: http.MethodPost, Path: "/api/desktop/authorizations", Tag: desktopTag, Summary: "Let the desktop app sign in as you",
+			Notes: "Called by the console's own page from a signed-in browser. The answer redirects to the app on 127.0.0.1 with a one-time code.",
+			Body:  authorizationRequest{}, Answer: authorizationAnswer{}},
+		{Method: http.MethodPost, Path: "/api/desktop/token", Tag: desktopTag, Summary: "Exchange a one-time code, or a refresh token, for a device's tokens",
+			Notes: "Answers without a sign-in: the code with its PKCE verifier, or the refresh token, is the credential.", Body: deviceTokenRequest{}, Answer: deviceTokenAnswer{}},
+		{Method: http.MethodPost, Path: "/api/desktop/revoke", Tag: desktopTag, Summary: "Sign a device out", Notes: "Answers without a sign-in.", Body: deviceRevokeRequest{}, Status: http.StatusNoContent},
+		{Method: http.MethodGet, Path: "/api/desktop/devices", Tag: desktopTag, Summary: "The devices linked to your sign-in",
+			Query: []apidoc.Param{{Name: "all", Doc: "1 lists everyone's devices, for access admins."}}, Answer: devicesAnswer{}},
+		{Method: http.MethodDelete, Path: "/api/desktop/devices/{id}", Tag: desktopTag, Summary: "Remove a linked device", Notes: "Yours, or anyone's for access admins. Its tokens stop working.", Status: http.StatusNoContent},
+		{Method: http.MethodGet, Path: "/api/desktop/ui/{path...}", Tag: desktopTag, Summary: "The console's own files, for a signed-in device", Answer: apidoc.Schema{"type": "string"}},
+		{Method: http.MethodGet, Path: "/api/desktop/favicon.svg", Tag: desktopTag, Summary: "The console's icon, for a signed-in device", Answer: apidoc.Schema{"type": "string"}},
 
 		{Method: http.MethodGet, Path: "/api/pulls", Tag: activityTag, Summary: "Open pull requests arbetern authored", Answer: []github.AutomatedPR{}},
 		{Method: http.MethodGet, Path: "/api/tickets", Tag: activityTag, Summary: "Unresolved Jira issues assigned to or reported by arbetern's account", Answer: []atlassian.OwnIssue{}},
@@ -208,27 +245,19 @@ func keyNeed(route keyRoute) string {
 }
 
 func apiInfo(projectsOn bool) apidoc.Info {
-	version := "dev"
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range bi.Settings {
-			if s.Key == "vcs.revision" && len(s.Value) >= 7 {
-				version = s.Value[:7]
-			}
-		}
-	}
 	projectsDoc := "Standing goals: sessions keep fixing what a signal finds in a repository and follow the pull requests."
 	if !projectsOn {
 		projectsDoc = "Not enabled in this deployment: every call answers 503."
 	}
 	return apidoc.Info{
 		Title:   "arbetern console API",
-		Version: version,
+		Version: buildVersion(),
 		Doc: "Everything the console shows and does goes through this API, with the access of whoever calls it. " +
 			"Inside the browser the session cookie is sent with every call; a script sends an API key, or that cookie.",
 		Cookie: sessionCookie,
 		Tags: []apidoc.Tag{
 			{Name: "Console", Doc: "Who you are and what this deployment is connected to."},
-			{Name: "Sessions", Doc: "Every request runs as a session in its own pod. You see the sessions you opened; state viewers see all."},
+			{Name: "Sessions", Doc: "Every request runs as a session in its own pod. You see the sessions you opened and those shared with you; state viewers see all."},
 			{Name: "Workflows", Doc: "Scheduled and event-driven runs, addressed by label and id."},
 			{Name: "Dashboards", Doc: "Recurring data snapshots and prompt-rendered reports, addressed by label and id."},
 			{Name: "Projects", Doc: projectsDoc},
@@ -237,6 +266,7 @@ func apiInfo(projectsOn bool) apidoc.Info {
 			{Name: "Activity", Doc: "Pull requests and Jira tickets arbetern works on."},
 			{Name: "Usage", Doc: "Estimated model spend and response times."},
 			{Name: "Access", Doc: "The access policy, the API keys and the audit log."},
+			{Name: "Desktop app", Doc: "How the desktop app signs in as a person, and the devices linked that way. Closed to API keys."},
 			{Name: "State", Doc: "A read-only view of the state bucket and the vector index."},
 		},
 	}
@@ -265,7 +295,13 @@ func checkAPICatalog(mux *apidoc.Mux) {
 	}
 }
 
-// closedToKeys reports the paths no key is meant to reach: access management, and the per-person memory a key has none of.
+// closedToKeys reports the paths no key is meant to reach: access management, what belongs to a person (memory, notices,
+// devices) and the directory people share sessions from.
 func closedToKeys(path string) bool {
-	return strings.HasPrefix(path, "/api/access/") || strings.HasPrefix(path, "/api/me/")
+	for _, prefix := range []string{"/api/access/", "/api/me/", "/api/desktop/", "/api/directory"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }

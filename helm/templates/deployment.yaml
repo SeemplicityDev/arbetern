@@ -603,6 +603,20 @@ spec:
             - name: PROJECTS_ENABLED
               value: "true"
             {{- end }}
+            {{- if eq (toString .Values.desktop.enabled) "false" }}
+            - name: DESKTOP_ENABLED
+              value: "false"
+            {{- end }}
+            {{- range $name, $key := dict "DESKTOP_MIN_VERSION" "minVersion" "DESKTOP_REFRESH_IDLE" "refreshIdle" "DESKTOP_REFRESH_MAX" "refreshMax" }}
+            {{- with get $.Values.desktop $key }}
+            - name: {{ $name }}
+              value: {{ include "arbetern.envValue" . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if eq (toString .Values.sessions.shareDM) "false" }}
+            - name: SESSIONS_SHARE_DM
+              value: "false"
+            {{- end }}
           {{- with .Values.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}

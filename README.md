@@ -93,6 +93,8 @@ When context disagrees, the order is fixed: the rules first, then the person's r
 - **One policy.** A single document grants each integration's reads and writes to people, Slack user groups, email addresses or domains, and declares the service principals for unattended work. Roles in it decide who may manage workflows, dashboards and projects; who may edit the policy itself is set by `ACCESS_ADMINS`. See [docs/ACCESS.md](docs/ACCESS.md).
 - **The opener is the ceiling.** A session records what its opener may reach when it opens. Tools outside that are not shown, every call is checked again against the live policy, and when someone else writes in the thread, each call must be allowed for them and for the opener.
 - **Confirmations.** Some writes, and every write the policy's `confirm` list names, wait for the person the request runs for to approve the exact call: with Approve in the Slack thread, or on the session's page in the console. Unattended runs are never asked.
+- **Shared sessions.** The opener of a console session can share it with people and Slack user groups. A turn runs for whoever sent the request, each call must be allowed for that person and for the opener, and nobody joins a session whose history their own access does not cover. See [docs/SESSIONS.md](docs/SESSIONS.md#shared-sessions).
+- **Desktop devices.** The desktop app is linked from a signed-in browser and then acts as that person, with a token for the one device that only a hash is stored of.
 - **API keys.** A script calls the console API with a key an access admin created. A key is a principal of its own with its own permission set, only a hash of it is stored, and it can never change the policy or manage keys.
 - **Audit.** Every tool call, every refusal and every confirmation is logged with who it ran for, and what an API key did is logged under the key's name.
 - **Git.** Repositories are reached through the gateway with the GitHub identity arbetern is given, and only those the person may read or write. A conversation updates only branches it created itself. Work on any other branch goes on a new branch with a pull request into it. A project pushes only to the branch of its work order.
@@ -116,7 +118,8 @@ Workflows and dashboards can be defined in a git repository, where pull requests
 | **Planner** | Optional. A small open model (Qwen3.5 4B) served by llama.cpp, on CPU. It plans requests, rewrites follow-ups and writes profiles. Chart [`helm-planner/`](helm-planner), see [docs/PLANNER.md](docs/PLANNER.md). |
 | **Session pods** | opencode with a supervisor, one Kubernetes Job per session, light or with a workspace for code. Chart [`helm-sessions/`](helm-sessions) holds the Job templates and the fence, see [docs/SESSIONS.md](docs/SESSIONS.md). |
 | **State** | One S3 bucket for everything, plus an optional S3 Vectors index for recalling a person's earlier requests. See [docs/STATE.md](docs/STATE.md). |
-| **Console** | A web UI behind your auth proxy: sessions with their harness and transcript, profiles, integrations, skills, connectors, workflows, dashboards, projects, pull requests, tickets, usage and the access policy. |
+| **Console** | A web UI behind your auth proxy: sessions with their harness and transcript, followed live and shared with other people, profiles, integrations, skills, connectors, workflows, dashboards, projects, pull requests, tickets, usage and the access policy. |
+| **Desktop app** | Optional. A macOS app that shows the console of a deployment in a window of its own and tells a person when a session waits for them. Installed with Homebrew from this repository, see [docs/DESKTOP.md](docs/DESKTOP.md). Sources in [`desktop/`](desktop). |
 
 ## Integrations
 
@@ -130,7 +133,8 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | Every setting and its Helm value | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) |
 | The Slack app: Socket Mode, events, scopes, how threads behave | [docs/SLACK_BOT.md](docs/SLACK_BOT.md) |
 | Who may do what: the policy, roles, service principals, API keys, confirmations, audit | [docs/ACCESS.md](docs/ACCESS.md) |
-| Sessions, their limits, the gateway and the Kubernetes side | [docs/SESSIONS.md](docs/SESSIONS.md) |
+| Sessions, their limits, sharing, live updates, the gateway and the Kubernetes side | [docs/SESSIONS.md](docs/SESSIONS.md) |
+| The desktop app: installing it, signing in, releasing it | [docs/DESKTOP.md](docs/DESKTOP.md) |
 | The planner model | [docs/PLANNER.md](docs/PLANNER.md) |
 | Workflows and dashboards | [docs/WORKFLOWS.md](docs/WORKFLOWS.md) |
 | Workflows and dashboards from a git repository | [docs/GITOPS.md](docs/GITOPS.md) |

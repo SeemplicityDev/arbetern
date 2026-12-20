@@ -33,6 +33,10 @@ the access policy and the IAM role allow.
 | `sessions/<id>/inference/<time>-<id>.json` | One call the [planner](PLANNER.md) made for a request of the session: what it read, what it answered, how long it took and the text the session was given. The console's session page reads these |
 | `sessions/<id>/state/<name>` | Small values the tool calls of one session share, and the lease that makes its writes to repositories run one at a time |
 | `sessions/<id>/confirm/<id>.json` | One confirmation asked of a person: the tool, the summary shown, a hash of the arguments and the answer |
+| `sessions/<id>/presence/<instance>.json` | Who follows a [shared session](SESSIONS.md#shared-sessions) through one replica right now. That replica rewrites it every 10 seconds while someone is connected and deletes it when nobody is; one left behind by a replica that died is ignored after 30 seconds and removed after 5 minutes |
+| `inbox/<person>.json` | The newest 50 notices of one person: a session shared with them, a write waiting for their approval, an answer to their request. The console and the desktop app read it as a stream |
+| `desktop/devices/<id>.json` | One [desktop device](ACCESS.md#desktop-devices): the person it signs in as, its name and app version, when it was linked and last used, when its sign-in ends, and the SHA-256 of its two tokens. The tokens themselves are stored nowhere |
+| `desktop/codes/<hash>.json` | A one-time sign-in code waiting for the desktop app to redeem it, stored under its hash with the person and the PKCE challenge. Removed when redeemed; one that was never redeemed is swept after 10 minutes |
 | `session-keys/<hash>.json` | Maps a conversation key (a Slack thread, a console conversation) to its open session, so a follow-up reaches the same session from any replica. Written with a conditional write once the session's record exists, so replicas that open the same conversation at the same moment end up with one session |
 | `session-branches/<hash>.json` | The branches a conversation created, at most 200: the only ones its sessions may push to or commit onto. Without it a later session of the conversation opens pull requests into them instead |
 | `session-index/open.json`, `session-index/done/<YYYY-MM-DD>.json` | Summaries of the open sessions, and of the sessions that ended on each UTC day. The Sessions page lists from these |
@@ -75,6 +79,7 @@ want them to expire.
   (sheet rows and ranges, Drive file names, knowledge-base search terms) are
   recorded as their shape only, for example `<3 items redacted>`.
 - `mcp/` holds connector headers that were entered as literal values.
+- `inbox/` holds the titles of sessions and the first 140 characters of answers.
 - `user-context/`, `user-profiles/` and `queue/user-context/` hold questions
   and answers. `user-profiles/` also holds what the planner wrote about each
   person.

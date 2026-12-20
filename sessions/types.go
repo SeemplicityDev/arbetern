@@ -316,6 +316,9 @@ type Event struct {
 	Failed  bool      `json:"failed,omitempty"`
 	Outcome string    `json:"outcome,omitempty"`
 	Steps   int       `json:"steps,omitempty"`
+	// By and ByID name who a turn runs for, on the event that starts it.
+	By   string `json:"by,omitempty"`
+	ByID string `json:"by_id,omitempty"`
 	// Withheld marks an event stored without its text because its session had read sensitive data.
 	Withheld bool `json:"withheld,omitempty"`
 }
@@ -353,6 +356,7 @@ type Session struct {
 	Title       string            `json:"title,omitempty"`
 	Ref         map[string]string `json:"ref,omitempty"`
 	Viewers     []string          `json:"viewers,omitempty"`
+	Share       []ShareEntry      `json:"share,omitempty"`
 	Marks       map[string]string `json:"marks,omitempty"`
 	Harness     *Harness          `json:"harness,omitempty"`
 	State       State             `json:"state"`

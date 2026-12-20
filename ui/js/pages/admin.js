@@ -4,12 +4,13 @@ import { hasRole } from '../state.js';
 import { renderPolicy, policyActions } from './admin-policy.js';
 import { renderKeys, keysActions } from './admin-keys.js';
 import { renderState, stateActions } from './admin-state.js';
+import { devicesHtml, loadDevices, deviceActions } from '../lib/devices.js';
 
 const audit = { day: '', entries: [], query: '', ctx: null };
 
 function sections() {
   const out = [];
-  if (hasRole('access_admin')) out.push(['policy', 'Access policy', '/ui/access'], ['keys', 'API keys', '/ui/access?tab=keys'], ['audit', 'Audit log', '/ui/access?tab=audit']);
+  if (hasRole('access_admin')) out.push(['policy', 'Access policy', '/ui/access'], ['keys', 'API keys', '/ui/access?tab=keys'], ['devices', 'Devices', '/ui/access?tab=devices'], ['audit', 'Audit log', '/ui/access?tab=audit']);
   if (hasRole('state_viewer')) out.push(['state', 'State', '/ui/backend']);
   return out;
 }
@@ -90,7 +91,7 @@ export default {
   render(ctx) {
     const tabs = sections();
     const tab = ctx.query.get('tab');
-    const want = ctx.params.section === 'state' ? 'state' : tab === 'audit' || tab === 'keys' ? tab : 'policy';
+    const want = ctx.params.section === 'state' ? 'state' : ['audit', 'keys', 'devices'].includes(tab) ? tab : 'policy';
     const allowed = tabs.some(([id]) => id === want);
     ctx.root.innerHTML = `<div class="page-head"><div>
         <h1 class="page-title">Admin</h1>
@@ -108,8 +109,12 @@ export default {
     if (want === 'state') return renderState(ctx, body);
     if (want === 'audit') return renderAudit(ctx, body);
     if (want === 'keys') return renderKeys(ctx, body);
+    if (want === 'devices') {
+      body.innerHTML = `<section class="panel"><h2>Devices <small>signed in with the desktop app</small></h2>${devicesHtml(true)}</section>`;
+      return loadDevices(ctx, true);
+    }
     return renderPolicy(ctx, body);
   },
 
-  actions: { ...policyActions, ...keysActions, ...auditActions, ...stateActions },
+  actions: { ...policyActions, ...keysActions, ...deviceActions, ...auditActions, ...stateActions },
 };

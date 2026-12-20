@@ -5,6 +5,7 @@ import {
 import { state, ROLE_LABELS, policyCards } from '../state.js';
 import { renderMarkdownDoc, renderSlackMarkdown } from '../lib/markdown.js';
 import { logoHtml } from '../lib/logos.js';
+import { devicesHtml, loadDevices, deviceActions } from '../lib/devices.js';
 
 const view = { tab: 'summary', query: '', profile: null, open: new Set() };
 
@@ -161,8 +162,10 @@ export default {
         <section class="panel"><h2>Who you are</h2>${identityHtml(me)}</section>
         <section class="panel"><h2>Your roles</h2>${rolesHtml(me)}</section>
         <section class="panel span-all"><h2>Your access <small>per integration</small></h2><div id="profile-access" class="scroll-x">${emptyHtml('Loading…')}</div></section>
+        ${state.settings.desktop && state.settings.desktop.signin ? `<section class="panel span-all"><h2>Devices <small>signed in with the desktop app</small></h2>${devicesHtml(false)}</section>` : ''}
         <section class="panel span-all"><h2>What the assistant remembers about you</h2><div id="profile-memory">${memoryHtml()}</div></section>
       </div>`;
+    if (state.settings.desktop && state.settings.desktop.signin) loadDevices(ctx, false);
     await api.swr(['/api/integrations', '/api/me/context'], ([integrations, profile]) => {
       if (!ctx.alive()) return;
       byId('profile-access').innerHTML = accessHtml(me, integrations.data);
@@ -172,6 +175,7 @@ export default {
   },
 
   actions: {
+    ...deviceActions,
     'memory-tab': el => { view.tab = el.dataset.value; paintMemory(); },
     'memory-search': el => {
       view.query = el.value;

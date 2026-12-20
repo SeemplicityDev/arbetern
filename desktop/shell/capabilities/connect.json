@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "connect",
+  "description": "The app's own pages. Console windows are matched by no capability and get no IPC.",
+  "local": true,
+  "windows": ["connect"],
+  "permissions": [
+    "allow-connect-state",
+    "allow-check-host",
+    "allow-sign-in",
+    "allow-cancel-sign-in",
+    "allow-open-connection",
+    "allow-forget-connection"
+  ]
+}

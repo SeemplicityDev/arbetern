@@ -1,5 +1,6 @@
 import { elem, escapeHtml, fmtClock, fmtDateTime, personLabel } from '../dom.js';
 import { renderMarkdownDoc } from './markdown.js';
+import { faceHtml } from './share.js';
 
 const OUTCOMES = {
   succeeded: ['ok', 'answered'],
@@ -8,13 +9,17 @@ const OUTCOMES = {
   max_steps: ['auto', 'hit the step limit'],
 };
 
+// The pod is told who wrote a request that is not the opener's; that line is the server's, not the person's words.
+const WRITTEN_BY = /^Written by [^\n]*, not by the person in the request context\.\n\s*\n/;
+
 /**
  * Append-only view of a session's events. Events arrive in seq order; a tool call's row is updated in place when its
  * result arrives, everything else is added below what is already there so scroll position and selection survive.
  */
 export class Transcript {
-  constructor(root) {
+  constructor(root, { roleOf = () => '' } = {}) {
     this.root = root;
+    this.roleOf = roleOf;
     this.lastSeq = 0;
     this.turns = new Map();
     this.calls = new Map();
@@ -36,6 +41,15 @@ export class Transcript {
     this.parked.get(key).nodes.push(node);
   }
 
+  /** Labels the calls still open that wait for an approval; waitFor gets a call's tool name and answers what to show, or ''. */
+  markWaiting(waitFor) {
+    for (const { row } of this.calls.values()) {
+      const wait = waitFor(row.querySelector('code').textContent);
+      row.classList.toggle('waiting', !!wait);
+      row.querySelector('.tr-tool-state').textContent = wait || 'running…';
+    }
+  }
+
   /** Shows what is still waiting for a turn that will never begin, under a section of its own. */
   settle() {
     for (const [key, { at }] of this.parked) this.turn(key, at, 'Not run');
@@ -43,20 +57,34 @@ export class Transcript {
 
   /** Records what was asked in a turn, when the console knows it; events carry only the turn's key. */
   setPrompt(key, text, speaker) {
+    text = String(text || '').replace(WRITTEN_BY, '');
     if (!key || !text) return;
-    this.prompts.set(key, { text, speaker });
+    const known = this.prompts.get(key);
+    this.prompts.set(key, { text, speaker: speaker || (known && known.speaker) });
     const turn = this.turns.get(key);
     if (turn) this.fillPrompt(turn, key);
   }
 
+  fillWho(turn, speaker) {
+    const name = personLabel(speaker);
+    if (!name || turn.who) return;
+    const role = this.roleOf(speaker);
+    turn.who = elem('div', 'turn-who');
+    turn.who.innerHTML = `${faceHtml(name, { small: true })}<span>${escapeHtml(name)}${role ? ` · ${escapeHtml(role)}` : ''}</span>`;
+    turn.ask.before(turn.who);
+  }
+
   fillPrompt(turn, key) {
     const p = this.prompts.get(key);
-    if (!p || turn.prompted) return;
-    turn.prompted = true;
-    const box = elem('div', 'turn-prompt');
-    if (p.speaker) box.appendChild(elem('div', 'turn-who', personLabel(p.speaker)));
-    box.appendChild(elem('div', 'turn-ask', p.text));
-    turn.head.after(box);
+    if (!p) return;
+    if (!turn.prompted) {
+      turn.prompted = true;
+      const box = elem('div', 'turn-prompt');
+      turn.ask = elem('div', 'turn-ask', p.text);
+      box.appendChild(turn.ask);
+      turn.head.after(box);
+    }
+    this.fillWho(turn, p.speaker);
   }
 
   turn(key, at, name) {
@@ -101,7 +129,7 @@ export class Transcript {
     const turn = this.turn(key, e.at);
     switch (e.type) {
       case 'turn.started':
-        if (e.text) this.setPrompt(key, e.text);
+        if (e.text) this.setPrompt(key, e.text, e.by || e.by_id ? { id: e.by_id, name: e.by } : undefined);
         this.open = key;
         turn.section.classList.add('running');
         turn.state.innerHTML = '<span class="status-pill info live">working</span>';

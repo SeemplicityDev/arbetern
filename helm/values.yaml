@@ -155,6 +155,9 @@ sessions:
   maxPerPerson: ""    # 4     sessions one person may have open
   maxSteps: ""        # 200   model steps in one request
   maxTokens: ""       # 60000000  model tokens one session may spend, cached input included
+  # A Slack direct message tells a person that a console session was shared with them, with a link to it. It needs
+  # env.APP_URL for the link; without one nothing is sent.
+  shareDM: true
   # A browser for code sessions (docs/BROWSER.md): headless Chromium in the session pod, which reaches only these
   # hosts, through the gateway, while a request runs. Empty turns it off. An entry is a host name, a "*." suffix (its
   # subdomains only) or either with a port (443 without one); "host=other.example.com:8443" lets the browser open
@@ -263,6 +266,18 @@ console:
     # a load balancer that signs people in itself, sets X-Auth-Request-Email
     # and removes any copy sent by the client.
     bypass: false
+
+# The desktop app (docs/DESKTOP.md) connects to this deployment by its address. A person links it from a browser
+# they are signed in to, and the app then calls the console API with a token for that one device, which reaches
+# arbetern through the proxy's "^/api/" skip route like an API key does.
+desktop:
+  # false refuses new sign-ins from the app and every device token already issued.
+  enabled: true
+  # The oldest app version this deployment accepts, such as "1.2.0"; an older app is told to update. Empty: any.
+  minVersion: ""
+  # How long a device stays signed in. Empty keeps the default named on each line; values are Go durations.
+  refreshIdle: ""   # 720h   without the app being used
+  refreshMax: ""    # 2160h  in all, after which the person signs in again
 
 # Limits who may connect to the arbetern pods: the gateway port admits only
 # session pods (sessions.podSelector in sessions.namespace), the console port

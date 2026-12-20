@@ -4,6 +4,7 @@ import { byId, $$, escapeHtml, avatarHtml, personLabel, errorHtml, watchCss } fr
 import { state, hasRole } from './state.js';
 import * as dialog from './lib/dialog.js';
 import { renderGate } from './pages/gate.js';
+import { initDesktop } from './lib/desktop.js';
 
 const ID = '([a-z0-9][a-z0-9-]{0,62})';
 
@@ -23,6 +24,7 @@ const PAGES = {
   changelog: { title: 'Changelog', load: () => import('./pages/changelog.js') },
   admin: { title: 'Admin', load: () => import('./pages/admin.js') },
   api: { title: 'API', load: () => import('./pages/api.js') },
+  'desktop-link': { title: 'Link the desktop app', load: () => import('./pages/desktop-link.js') },
 };
 
 // Paths are the ones the server answers with the shell; each maps to a page module and its route parameters.
@@ -49,6 +51,7 @@ const ROUTES = [
   [/^\/ui\/access\/?$/, 'admin', [], { section: 'access' }],
   [/^\/ui\/backend\/?$/, 'admin', [], { section: 'state' }],
   [/^\/ui\/api\/?$/, 'api'],
+  [/^\/ui\/desktop\/link\/?$/, 'desktop-link'],
 ];
 
 const view = byId('view');
@@ -282,6 +285,7 @@ function loadLogo() {
 
 async function boot() {
   watchCss();
+  initDesktop({ go });
   syncThemeToggle();
   syncSidebarToggle();
   loadLogo();
@@ -291,6 +295,8 @@ async function boot() {
     const settings = await api.get('/api/settings');
     if (settings && settings.header) state.settings.header = String(settings.header);
     state.settings.projects = !!(settings && settings.projects === true);
+    state.settings.desktop = (settings && settings.desktop) || null;
+    state.settings.version = (settings && settings.version) || '';
     byId('header-title').textContent = state.settings.header;
   } catch (e) { /* the defaults stand */ }
   try {

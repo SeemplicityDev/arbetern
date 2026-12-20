@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["core", "shell"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/justmike1/arbetern"
+
+[workspace.dependencies]
+base64 = "0.23.1"
+keyring = "4.2.0"
+rand = "0.10.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "system-proxy"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tokio = "1.54.2"
+tracing = "0.1.45"
+url = "2.5.9"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

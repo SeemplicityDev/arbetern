@@ -4,9 +4,12 @@ import {
   fmtDateTime, timeAgo, fmtInt, tok, money, utcDay, safeId, sessionPath, dataTable,
 } from '../dom.js';
 import { state, hasRole } from '../state.js';
-import { uiConfirm } from '../lib/dialog.js';
+import { uiAlert, uiConfirm } from '../lib/dialog.js';
 import { Transcript } from '../lib/transcript.js';
 import { inferenceNode, inferenceLine } from '../lib/inference.js';
+import { desktop, inDesktop } from '../lib/desktop.js';
+import { openStream } from '../lib/live.js';
+import { openShare, shareActions, faceHtml, stackHtml, missingText, isGroup } from '../lib/share.js';
 
 const KINDS = { thread: 'Slack thread', console: 'Console', workflow: 'Workflow run', dashboard: 'Dashboard render', project: 'Project task' };
 const AUTOMATED = new Set(['workflow', 'dashboard', 'project']);
@@ -19,6 +22,12 @@ const POLL_RUNNING_MS = 2000;
 const POLL_IDLE_MS = 8000;
 const POLL_LIST_MS = 10000;
 const PROMPTS_KEY = 'arbetern-console-prompts';
+const DRAFTING_EVERY_MS = 4000;
+const DRAFTING_IDLE_MS = 6000;
+const PRESENCE = {
+  here: ['ok', 'here'], away: ['paused', 'away'], drafting: ['info', 'drafting'],
+  speaking: ['running', 'speaking'], approving: ['auto', 'approving'],
+};
 
 const isOpen = s => s === 'starting' || s === 'live';
 const reasonLabel = r => REASONS[r] || r || '';
@@ -51,7 +60,7 @@ function rememberedPrompts() {
 
 function composerHtml(placeholder, button, hint) {
   return `<form class="composer panel" data-action="compose">
-      <textarea class="form-textarea composer-input" id="composer-text" rows="3" maxlength="60000" placeholder="${escapeHtml(placeholder)}" data-enter="compose-key"></textarea>
+      <textarea class="form-textarea composer-input" id="composer-text" rows="3" maxlength="60000" placeholder="${escapeHtml(placeholder)}" data-enter="compose-key" data-input="compose-typing"></textarea>
       <div class="composer-foot">
         <span class="composer-hint" id="composer-note">${escapeHtml(hint)}</span>
         <button class="btn-mini primary" type="submit" id="composer-send">${escapeHtml(button)}</button>
@@ -88,14 +97,46 @@ async function submitComposer(url, ctx) {
 
 const list = { day: '' };
 
-function sessionRowHtml(s, everyone) {
+function summaryPeople(s) {
+  const opener = s.opener_name || s.opener || '';
+  const people = opener ? [{ name: opener, title: `${opener} · opener` }] : [];
+  for (const e of s.share || []) {
+    const name = e.label || e.subject;
+    people.push({ name, group: isGroup(e.subject), title: `${name} · ${e.role}` });
+  }
+  return people;
+}
+
+function titleCellHtml(s) {
   const href = sessionPath(s.id);
   const title = s.title || '(untitled)';
-  return `<td>${href ? `<a class="row-link" href="${href}">${escapeHtml(title)}</a>` : escapeHtml(title)}</td>
+  return `<td>${href ? `<a class="row-link" href="${href}">${escapeHtml(title)}</a>` : escapeHtml(title)}</td>`;
+}
+
+function stateCellHtml(s) {
+  return `<td>${statePill(s)}${s.reason && !isOpen(s.state) ? ` <span class="muted small">${escapeHtml(reasonLabel(s.reason))}</span>` : ''}</td>`;
+}
+
+function sessionRowHtml(s, everyone) {
+  return `${titleCellHtml(s)}
     <td>${tagHtml(kindLabel(s.kind), s.kind)}</td>
-    <td>${statePill(s)}${s.reason && !isOpen(s.state) ? ` <span class="muted small">${escapeHtml(reasonLabel(s.reason))}</span>` : ''}</td>
+    ${stateCellHtml(s)}
+    <td>${stackHtml(summaryPeople(s))}</td>
     ${everyone ? `<td class="mono small">${escapeHtml(s.opener || '')}</td>` : ''}
     ${timeCellHtml(s.created_at)}`;
+}
+
+function paintShared(rows) {
+  byId('shared-panel').hidden = !rows.length;
+  byId('shared-meta').textContent = rows.length ? `${fmtInt(rows.length)} open` : '';
+  dataTable(byId('shared-sessions'), '', ['Session', 'Opened by', 'State', 'People', ''], rows, s => {
+    const href = sessionPath(s.id);
+    return `${titleCellHtml(s)}
+      <td>${escapeHtml(s.opener_name || s.opener || '')}</td>
+      ${stateCellHtml(s)}
+      <td>${stackHtml(summaryPeople(s))}</td>
+      <td class="row-actions">${href ? `<a class="btn-mini" href="${href}">Open</a>` : ''}</td>`;
+  });
 }
 
 function loadOpen(ctx) {
@@ -104,10 +145,12 @@ function loadOpen(ctx) {
     const el = byId('open-sessions');
     if (r.error) { el.innerHTML = errorHtml(r.error, 'The open sessions could not be listed.'); return; }
     const everyone = hasRole('state_viewer');
-    const rows = (r.data.sessions || []).slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const newest = (a, b) => String(b.created_at).localeCompare(String(a.created_at));
+    const rows = (r.data.sessions || []).slice().sort(newest);
     byId('open-meta').textContent = rows.length ? `${fmtInt(rows.length)} open` : '';
     dataTable(el, everyone ? 'No session is open.' : 'You have no open session. Ask something above, or mention the assistant in Slack.',
-      ['Session', 'Kind', 'State', ...(everyone ? ['Opened by'] : []), 'Started'], rows, s => sessionRowHtml(s, everyone));
+      ['Session', 'Kind', 'State', 'People', ...(everyone ? ['Opened by'] : []), 'Started'], rows, s => sessionRowHtml(s, everyone));
+    paintShared((r.data.shared || []).slice().sort(newest));
   });
 }
 
@@ -121,7 +164,7 @@ function loadEnded(ctx) {
     const rows = (r.data.sessions || []).slice().sort((a, b) => String(b.ended_at).localeCompare(String(a.ended_at)));
     byId('ended-meta').textContent = rows.length ? `${fmtInt(rows.length)} ended` : '';
     dataTable(el, `No session ended on ${day}.`,
-      ['Session', 'Kind', 'Outcome', ...(everyone ? ['Opened by'] : []), 'Started', 'Ended'], rows,
+      ['Session', 'Kind', 'Outcome', 'People', ...(everyone ? ['Opened by'] : []), 'Started', 'Ended'], rows,
       s => sessionRowHtml(s, everyone) + timeCellHtml(s.ended_at));
   });
 }
@@ -133,13 +176,17 @@ function renderList(ctx) {
   ctx.root.innerHTML = `<div class="page-head">
       <div>
         <h1 class="page-title">Sessions</h1>
-        <p class="page-desc">Every request runs as a session in its own pod. ${everyone ? 'As a state viewer you see everyone\'s sessions.' : 'These are the sessions you opened.'}</p>
+        <p class="page-desc">Every request runs as a session in its own pod. ${everyone ? 'As a state viewer you see everyone\'s sessions.' : 'These are the sessions you opened and the ones shared with you.'}</p>
       </div>
     </div>
     ${composerHtml('Ask the assistant something. It can only reach what you can.', 'Start session', 'Enter sends, Shift+Enter adds a line.')}
     <section class="panel">
       <h2>Open now <small id="open-meta"></small></h2>
       <div id="open-sessions" class="scroll-x">${emptyHtml('Loading…')}</div>
+    </section>
+    <section class="panel" id="shared-panel" hidden>
+      <h2>Shared with you <small id="shared-meta"></small></h2>
+      <div id="shared-sessions" class="scroll-x"></div>
     </section>
     <section class="panel">
       <h2>Ended <small id="ended-meta"></small>
@@ -166,6 +213,18 @@ function shiftDay(day, by) {
 /* Detail */
 
 let detail = null;
+const painted = new WeakMap();
+
+// Repaints only what changed, so a frame that brings nothing new leaves focus, selection and scroll alone.
+function paint(el, html) {
+  if (!el || painted.get(el) === html) return;
+  painted.set(el, html);
+  el.innerHTML = html;
+}
+
+const firstName = p => personLabel(p).trim().split(/\s+/)[0] || 'someone';
+const isMe = p => !!(p && state.me && p.id === state.me.id);
+const isOpener = s => s.role === 'opener' || isMe(s.opener);
 
 function grantHtml(g) {
   const read = (g && g.read) || [];
@@ -287,74 +346,192 @@ function harnessHtml(s, plan) {
     </details>` : ''}`;
 }
 
+// Without a presence frame (the page is polling) the people are the ones the record names, with no state.
+function rosterOf(d) {
+  const s = d.record;
+  const named = s.opener && s.opener.id ? [{ id: s.opener.id, name: personLabel(s.opener), role: 'opener' }] : [];
+  for (const e of s.share || []) {
+    named.push({ id: String(e.subject).replace(/^user:/, ''), name: e.label || e.subject, role: e.role, group: isGroup(e.subject) });
+  }
+  if (!d.people) return named;
+  const here = new Set(d.people.map(p => p.id));
+  return [...d.people, ...named.filter(p => !here.has(p.id)).map(p => ({ ...p, absent: !p.group }))];
+}
+
+function nameOf(id) {
+  const d = detail;
+  const s = d.record;
+  const seen = (d.people || []).find(p => p.id === id);
+  if (seen && seen.name) return seen.name;
+  for (const p of [s.turn && s.turn.speaker, s.opener, ...(s.pending || []).map(x => x.speaker)]) {
+    if (p && p.id === id) return personLabel(p);
+  }
+  const entry = (s.share || []).find(e => e.subject === 'user:' + id);
+  return (entry && entry.label) || id;
+}
+
+function peopleHtml(d) {
+  const s = d.record;
+  const rows = rosterOf(d).map(p => {
+    const name = p.name || p.id;
+    const [cls, label] = PRESENCE[p.state] || [];
+    const sub = [p.role, p.group ? 'Slack group' : p.client].filter(Boolean).join(' · ');
+    return `<div class="person-row${p.absent ? ' absent' : ''}">
+        ${faceHtml(name, { group: p.group })}
+        <span class="person-name"><b>${escapeHtml(name)}${isMe(p) ? ' (you)' : ''}</b><small>${escapeHtml(sub)}</small></span>
+        ${label ? statusPillHtml([cls, label, hasTime(p.since) ? `since ${fmtDateTime(p.since)}` : '']) : p.absent ? '<span class="person-absent">not here</span>' : ''}
+      </div>`;
+  }).join('');
+  const note = AUTOMATED.has(s.kind) ? ''
+    : `<p class="people-note">A request runs for the person who sent it, and never reaches further than ${isOpener(s) ? 'you, the opener, may' : 'the opener may'}.</p>`;
+  return `<div class="people">${rows}</div>${note}`;
+}
+
 function headHtml(s) {
-  const mine = state.me && s.opener && s.opener.id === state.me.id;
-  const speaking = state.me && s.turn && s.turn.speaker && s.turn.speaker.id === state.me.id;
-  const canStop = s.state === 'live' && s.turn && (mine || speaking);
+  const d = detail;
+  const speaking = isMe(s.turn && s.turn.speaker);
+  const canStop = s.state === 'live' && s.turn && (isOpener(s) || speaking);
+  const path = sessionPath(s.id);
+  const shared = (s.share || []).length;
+  const roster = rosterOf(d);
+  const ownWindow = document.documentElement.dataset.window === 'session';
   return `<div class="page-head detail-head">
       <div class="detail-title">
         <div class="crumbs"><a href="/ui/sessions">Sessions</a></div>
         <h1 class="page-title">${escapeHtml(s.title || '(untitled session)')}</h1>
-        <div class="detail-tags">${tagHtml(kindLabel(s.kind), s.kind)}${statePill(s)}${s.turn ? statusPillHtml(['info', 'turn in progress', '']) : ''}<code class="mono small">${escapeHtml(s.id)}</code></div>
+        <div class="detail-tags">${tagHtml(kindLabel(s.kind), s.kind)}${statePill(s)}${s.turn ? statusPillHtml(['info', 'turn in progress', '']) : ''}${shared ? tagHtml(`shared with ${fmtInt(shared)}`) : ''}<code class="mono small">${escapeHtml(s.id)}</code></div>
       </div>
       <div class="page-actions detail-actions">
+        ${roster.length > 1 ? stackHtml(roster.map(p => ({ name: p.name || p.id, group: p.group, title: [p.name || p.id, p.role].filter(Boolean).join(' · ') })), { small: false }) : ''}
         ${canStop ? `<button type="button" class="btn-mini danger" data-action="stop-turn"${s.stop ? ' disabled' : ''}>${s.stop ? 'Stopping…' : 'Stop this turn'}</button>` : ''}
+        ${inDesktop() && !ownWindow && path ? '<button type="button" class="btn-mini" data-action="open-window">Open in new window</button>' : ''}
+        ${!inDesktop() && d.hasDevice && path ? `<a class="btn-mini" href="arbetern://${escapeHtml(location.host)}${path}">Open in the desktop app</a>` : ''}
+        ${s.may_share ? '<button type="button" class="btn-mini primary" data-action="share-session">Share</button>' : ''}
       </div>
     </div>`;
 }
 
 function confirmationsHtml(listOf) {
-  if (!listOf.length) return '';
-  const meId = state.me && state.me.id;
   return listOf.map(c => {
     const id = escapeHtml(c.id);
-    const mine = c.speaker === meId;
+    const name = nameOf(c.speaker);
     return `<div class="confirm-card" data-id="${id}">
         <div class="confirm-head"><strong>Waiting for a confirmation</strong><code>${escapeHtml(c.tool)}</code><span class="muted small" title="${escapeHtml(fmtDateTime(c.asked_at))}">asked ${escapeHtml(timeAgo(c.asked_at))}</span></div>
         <pre class="content confirm-summary">${escapeHtml(c.summary)}</pre>
         <div class="confirm-foot">
-          ${mine
+          ${isMe({ id: c.speaker })
             ? `<span class="muted small">This write runs only if you approve it.</span>
                <div class="actions"><button type="button" class="btn-mini danger" data-action="confirm-answer" data-id="${id}" data-value="deny">Deny</button><button type="button" class="btn-mini primary" data-action="confirm-answer" data-id="${id}" data-value="approve">Approve</button></div>`
-            : `<span class="muted small">Only the person who asked (<code>${escapeHtml(c.speaker)}</code>) may answer.</span>`}
+            : `<span class="confirm-who">${faceHtml(name, { small: true })}<span class="muted small">Only ${escapeHtml(name)} may answer: this turn runs for them.</span></span>`}
         </div>
         <div class="form-error" data-role="confirm-error"></div>
       </div>`;
   }).join('');
 }
 
+function queueHtml(s) {
+  const pending = s.pending || [];
+  if (!pending.length) return '';
+  const rows = pending.map(p => {
+    const name = personLabel(p.speaker) || 'someone';
+    const text = String(p.original || p.text || '').replace(/\s+/g, ' ').trim();
+    const control = isMe(p.speaker) ? 'Withdraw' : isOpener(s) ? 'Remove' : '';
+    return `<div class="queue-row">
+        ${faceHtml(name, { small: true })}
+        <span class="queue-who">${escapeHtml(isMe(p.speaker) ? 'You' : name)}</span>
+        <span class="queue-text" title="${escapeHtml(text)}">${escapeHtml(text)}</span>
+        ${control && p.key ? `<button type="button" class="btn-mini" data-action="withdraw-prompt" data-key="${escapeHtml(p.key)}">${control}</button>` : ''}
+      </div>`;
+  }).join('');
+  return `<div class="queue-strip"><span class="queue-label">Waiting · ${fmtInt(pending.length)}</span><div class="queue-rows">${rows}</div></div>`;
+}
+
+function composerHint(s) {
+  const ahead = [s.turn, ...(s.pending || [])].filter(Boolean);
+  const own = 'It runs with your access.';
+  if (!ahead.length) return `Enter sends, Shift+Enter adds a line. ${own}`;
+  if (ahead.length > 1) return `Goes after ${fmtInt(ahead.length)} requests. ${own}`;
+  const who = ahead[0].speaker;
+  return `Goes after ${isMe(who) ? 'your' : who && who.id ? firstName(who) + '\'s' : 'the'} request${s.turn ? ' in progress' : ''}. ${own}`;
+}
+
+function watchNoteHtml(s) {
+  if (s.kind === 'thread') return '<div class="note-line">This session belongs to a Slack thread: follow up there.</div>';
+  if (s.kind !== 'console') return '';
+  if (!isOpen(s.state)) {
+    return isOpener(s) || s.role === 'collaborator'
+      ? '<div class="note-line">This session has ended. Start a new one from <a href="/ui/sessions">Sessions</a>.</div>' : '';
+  }
+  const lacks = missingText(s.missing);
+  return lacks
+    ? `<div class="note-line access-note">You are watching this session. To send it requests, your access would also need ${escapeHtml(lacks)}.</div>`
+    : '<div class="note-line">You are watching this session. Its opener and collaborators send the requests.</div>';
+}
+
+function paintComposer() {
+  const s = detail.record;
+  const el = byId('session-composer');
+  if (!(s.kind === 'console' && s.may_ask && isOpen(s.state))) {
+    paint(el, detail.cut ? '' : watchNoteHtml(s));
+    return;
+  }
+  const hint = composerHint(s);
+  if (!byId('composer-text')) {
+    painted.delete(el);
+    el.innerHTML = composerHtml('Send a request to this session.', 'Send request', hint);
+    return;
+  }
+  const note = byId('composer-note');
+  if (!note.classList.contains('error') && !byId('composer-send').disabled) note.textContent = hint;
+}
+
 function paintHarness() {
   const d = detail;
   const harness = byId('session-harness');
+  const html = harnessHtml(d.record, d.inference.plan);
+  if (painted.get(harness) === html) return;
   const open = new Set([...harness.querySelectorAll('details[open]')].map(x => x.dataset.key));
-  harness.innerHTML = harnessHtml(d.record, d.inference.plan);
+  paint(harness, html);
   harness.querySelectorAll('details').forEach(x => { if (open.has(x.dataset.key)) x.open = true; });
+}
+
+function paintPeople() {
+  const d = detail;
+  const count = rosterOf(d).length;
+  byId('session-people-panel').hidden = !count;
+  byId('session-people-count').textContent = !count ? '' : d.people ? `${fmtInt(d.people.length)} here` : fmtInt(count);
+  paint(byId('session-people'), count ? peopleHtml(d) : '');
+}
+
+function paintConfirmations() {
+  paint(byId('session-confirmations'), confirmationsHtml(detail.confirmations));
+  markWaiting(detail);
+}
+
+function markWaiting(d) {
+  const waiting = d.confirmations || [];
+  d.transcript.markWaiting(tool => {
+    // The engine names a call after its tool server too, as arbetern_<tool>; a confirmation names the tool alone.
+    const c = waiting.find(q => q.tool && (tool === q.tool || tool.endsWith('_' + q.tool)));
+    if (!c) return '';
+    return isMe({ id: c.speaker }) ? 'waiting for your approval' : `waiting for ${nameOf(c.speaker)} to approve`;
+  });
 }
 
 function paintRecord() {
   const d = detail;
   const s = d.record;
   d.ctx.title(s.title || 'Session');
-  byId('session-head').innerHTML = headHtml(s);
-  byId('session-facts').innerHTML = factsHtml(s);
+  paint(byId('session-head'), headHtml(s));
+  paint(byId('session-facts'), factsHtml(s));
   paintHarness();
-
-  const mine = state.me && s.opener && s.opener.id === state.me.id;
-  const composer = byId('session-composer');
-  const wantComposer = s.kind === 'console' && mine && isOpen(s.state);
-  if (wantComposer && !composer.firstElementChild) {
-    composer.innerHTML = composerHtml('Send a follow-up to this session.', 'Send follow-up', 'Enter sends, Shift+Enter adds a line.');
-  } else if (!wantComposer) {
-    composer.innerHTML = s.kind === 'console' && mine
-      ? '<div class="note-line">This session has ended. Start a new one from <a href="/ui/sessions">Sessions</a>.</div>'
-      : s.kind === 'thread' ? '<div class="note-line">This session belongs to a Slack thread: follow up there.</div>' : '';
-  }
-
+  paintPeople();
+  paintComposer();
+  paint(byId('session-queue'), queueHtml(s));
+  paintConfirmations();
   for (const p of [s.turn, ...(s.pending || [])]) {
     if (p && p.key) d.transcript.setPrompt(p.key, p.original || p.text, p.speaker);
   }
-  const waiting = (s.pending || []).length;
-  byId('session-queue').textContent = waiting ? `${fmtInt(waiting)} more request${waiting === 1 ? '' : 's'} waiting for this turn to end.` : '';
   paintEmpty();
 }
 
@@ -407,31 +584,37 @@ async function refreshConfirmations() {
   const r = await api.get(`/api/sessions/${encodeURIComponent(d.id)}/confirmations`);
   if (detail !== d || !d.ctx.alive()) return;
   d.confirmations = r.confirmations || [];
-  const sig = d.confirmations.map(c => c.id).join(',');
-  if (sig !== d.confirmSig) {
-    d.confirmSig = sig;
-    byId('session-confirmations').innerHTML = confirmationsHtml(d.confirmations);
-  }
+  paintConfirmations();
+}
+
+function setBanner(text) {
+  const el = byId('session-stale');
+  if (!el) return;
+  el.hidden = !text;
+  el.textContent = text || '';
 }
 
 function setStale(err) {
-  const el = byId('session-stale');
-  if (!el) return;
-  el.hidden = !err;
-  el.textContent = err ? `Live updates paused: ${err.message} Retrying.` : '';
+  setBanner(err ? `Live updates paused: ${err.message} Retrying.` : '');
+}
+
+function addEvents(d, events) {
+  const nearEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
+  const added = d.transcript.add(events);
+  if (added) { paintEmpty(); markWaiting(d); if (nearEnd) window.scrollTo(0, document.body.scrollHeight); }
+  return added;
 }
 
 async function tick() {
   const d = detail;
-  if (!d || !d.ctx.alive()) return;
+  if (!d || !d.polling || !d.ctx.alive()) return;
   let delay = POLL_IDLE_MS;
   if (document.visibilityState === 'visible') {
     try {
       const wasRunning = d.transcript.running;
       const r = await api.get(`/api/sessions/${encodeURIComponent(d.id)}/events?after=${d.transcript.lastSeq}`);
       if (detail !== d || !d.ctx.alive()) return;
-      const nearEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
-      const added = d.transcript.add(r.events);
+      const added = addEvents(d, r.events);
       if (!isOpen(r.state)) d.final = true;
       d.polls++;
       const boundary = wasRunning !== d.transcript.running;
@@ -440,7 +623,6 @@ async function tick() {
       if (isOpen(d.record.state) || d.confirmations.length) await refreshConfirmations();
       if (detail !== d || !d.ctx.alive()) return;
       syncInference();
-      if (added) { paintEmpty(); if (nearEnd) window.scrollTo(0, document.body.scrollHeight); }
       setStale(null);
       d.failures = 0;
       if (!isOpen(d.record.state) && !added) { d.done = true; return; }
@@ -460,8 +642,135 @@ function pollNow() {
   const d = detail;
   if (!d) return;
   clearTimeout(d.timer);
+  d.polling = true;
   d.done = false;
   tick();
+}
+
+// After something the person did here: a live stream brings the change by itself, polling is asked at once.
+function nudge() {
+  if (detail && detail.polling) pollNow();
+}
+
+function sendPresence(next) {
+  const d = detail;
+  if (!d || !d.live) return;
+  d.presence.state = next;
+  d.presence.at = Date.now();
+  api.post(`/api/sessions/${encodeURIComponent(d.id)}/presence`, { state: next }).catch(() => {});
+}
+
+function restPresence(d) {
+  clearTimeout(d.presence.idle);
+  if (d.presence.state === 'drafting') sendPresence('here');
+}
+
+async function loadHarness(d) {
+  if (d.harnessBusy) return;
+  d.harnessBusy = true;
+  try {
+    const rec = await api.get('/api/sessions/' + encodeURIComponent(d.id));
+    if (detail !== d || !d.ctx.alive() || !rec.harness) return;
+    d.record = { ...d.record, harness: rec.harness };
+    paintHarness();
+  } catch (err) {
+    /* the next session frame asks again */
+  } finally {
+    d.harnessBusy = false;
+  }
+}
+
+function onFrame(d, { event, data }) {
+  switch (event) {
+    case 'session': {
+      const { has_harness: hasHarness, ...rec } = data || {};
+      d.record = { ...rec, harness: d.record.harness };
+      if (!isOpen(d.record.state)) d.final = true;
+      paintRecord();
+      if (hasHarness && !d.record.harness) loadHarness(d);
+      syncInference();
+      break;
+    }
+    case 'events': {
+      const wasRunning = d.transcript.running;
+      addEvents(d, data && data.events);
+      if (wasRunning !== d.transcript.running) syncInference();
+      break;
+    }
+    case 'confirmations':
+      d.confirmations = (data && data.confirmations) || [];
+      paintConfirmations();
+      break;
+    case 'presence':
+      d.people = (data && data.people) || [];
+      paint(byId('session-head'), headHtml(d.record));
+      paintPeople();
+      paintConfirmations();
+      break;
+    case 'bye':
+      d.live = false;
+      d.stream = null;
+      if (data && data.reason === 'full') { pollNow(); break; }
+      d.done = true;
+      d.people = null;
+      if (data && data.reason === 'access') {
+        d.cut = true;
+        d.record = { ...d.record, may_ask: false, may_share: false };
+        paintRecord();
+        setBanner('This session is no longer shared with you.');
+        break;
+      }
+      d.final = true;
+      refreshRecord().then(() => { if (detail === d && d.ctx.alive()) syncInference(); }).catch(() => {});
+      break;
+  }
+}
+
+function onStreamStatus(d, status) {
+  d.live = status === 'live';
+  if (status === 'live') {
+    setStale(null);
+  } else if (status === 'retrying') {
+    setStale({ message: 'the connection was lost.' });
+  } else {
+    d.stream = null;
+    d.people = null;
+    paintRecord();
+    pollNow();
+  }
+}
+
+function startStream(d) {
+  const guard = fn => (...args) => { if (detail === d && d.ctx.alive()) fn(d, ...args); };
+  d.stream = openStream(`/api/sessions/${encodeURIComponent(d.id)}/stream`, {
+    after: d.transcript.lastSeq, onFrame: guard(onFrame), onStatus: guard(onStreamStatus),
+  });
+}
+
+// The link to the app is offered only to someone who has it: a person with at least one linked device.
+async function findDevice(d) {
+  try {
+    const settings = await api.get('/api/settings');
+    if (!settings || !settings.desktop || !settings.desktop.signin) return;
+    const r = await api.get('/api/desktop/devices');
+    if (detail !== d || !d.ctx.alive() || !(r.devices || []).length) return;
+    d.hasDevice = true;
+    paint(byId('session-head'), headHtml(d.record));
+  } catch (err) {
+    /* the link is simply not offered */
+  }
+}
+
+function refusedHtml(err) {
+  const head = `<div class="page-head"><div><div class="crumbs"><a href="/ui/sessions">Sessions</a></div><h1 class="page-title">Session</h1></div></div>`;
+  const missing = err.status === 403 && err.data && err.data.missing;
+  if (!missing) return head + errorHtml(err, err.status === 404 ? 'There is no such session, or you may not see it.' : 'The session could not be read.');
+  return `${head}<section class="panel access-refused">
+      <h2>Shared with you, but out of your reach</h2>
+      <p>This session was shared with you, but it has used integrations that your access does not include, so you cannot open it.</p>
+      <dl class="facts"><dt>It has used</dt><dd><div class="tool-chips">${grantHtml(missing)}</div></dd></dl>
+      <p class="muted">An access admin can give you these; the person who shared the session cannot.</p>
+    </section>`;
 }
 
 async function renderDetail(ctx) {
@@ -470,9 +779,7 @@ async function renderDetail(ctx) {
   try {
     rec = await api.get('/api/sessions/' + encodeURIComponent(id));
   } catch (err) {
-    if (!ctx.alive()) return;
-    ctx.root.innerHTML = `<div class="page-head"><div><div class="crumbs"><a href="/ui/sessions">Sessions</a></div><h1 class="page-title">Session</h1></div></div>`
-      + errorHtml(err, err.status === 404 ? 'There is no such session, or you may not see it.' : 'The session could not be read.');
+    if (ctx.alive()) ctx.root.innerHTML = refusedHtml(err);
     return;
   }
   if (!ctx.alive()) return;
@@ -480,52 +787,85 @@ async function renderDetail(ctx) {
     <div class="session-grid">
       <div class="session-main">
         <div id="session-composer"></div>
+        <div id="session-queue"></div>
         <div id="session-confirmations"></div>
         <section class="panel transcript-panel">
-          <h2>Transcript <small id="session-queue"></small></h2>
+          <h2>Transcript</h2>
           <div class="detail-banner" id="session-stale" hidden></div>
           <div class="empty" id="session-empty">Loading…</div>
           <div class="transcript" id="session-transcript"></div>
         </section>
       </div>
       <aside class="session-side">
+        <section class="panel" id="session-people-panel" hidden><h2>In this session <small id="session-people-count"></small></h2><div id="session-people"></div></section>
         <section class="panel"><h2>Session</h2><div id="session-facts"></div></section>
         <section class="panel"><h2>Why this harness</h2><div id="session-harness"></div></section>
       </aside>
     </div>`;
-  const transcript = new Transcript(byId('session-transcript'));
+  const openerId = rec.opener && rec.opener.id;
+  const transcript = new Transcript(byId('session-transcript'), {
+    roleOf: p => (rec.kind !== 'console' || !p || !p.id ? '' : p.id === openerId ? 'opener' : 'collaborator'),
+  });
   for (const [key, text] of Object.entries(rememberedPrompts())) transcript.setPrompt(key, text, state.me);
-  detail = {
-    id, ctx, record: rec, transcript, confirmations: [], confirmSig: '', polls: 0, failures: 0, timer: 0, done: false, final: false,
+  const d = {
+    id, ctx, record: rec, transcript, confirmations: [], polls: 0, failures: 0, timer: 0, done: false, final: false,
     inference: { count: 0, busy: false, shown: new Set(), plan: null },
+    stream: null, live: false, polling: false, cut: false, people: null, hasDevice: false, harnessBusy: false,
+    presence: { state: 'here', at: 0, idle: 0 },
   };
+  detail = d;
   paintRecord();
-  tick();
+  if (desktop) desktop.viewing(id);
+  else findDevice(d);
+  startStream(d);
 }
 
 function onVisible() {
-  if (detail && document.visibilityState === 'visible' && !detail.done) pollNow();
+  const d = detail;
+  if (!d) return;
+  const visible = document.visibilityState === 'visible';
+  if (d.live) {
+    clearTimeout(d.presence.idle);
+    sendPresence(visible ? 'here' : 'away');
+  } else if (visible && d.polling && !d.done) {
+    pollNow();
+  }
+}
+
+function leaveDetail() {
+  const d = detail;
+  detail = null;
+  if (!d) return;
+  clearTimeout(d.presence.idle);
+  if (d.stream) d.stream.close();
+  if (desktop) desktop.viewing(null);
 }
 
 export default {
   render(ctx) {
-    detail = null;
+    leaveDetail();
     document.addEventListener('visibilitychange', onVisible);
     return ctx.params.id ? renderDetail(ctx) : renderList(ctx);
   },
 
   leave() {
     document.removeEventListener('visibilitychange', onVisible);
-    detail = null;
+    leaveDetail();
   },
 
   actions: {
+    ...shareActions,
+
     async compose(el, e, ctx) {
-      if (detail) {
-        const sent = await submitComposer(`/api/sessions/${encodeURIComponent(detail.id)}/prompts`, ctx);
-        if (sent && detail) {
-          if (sent.out && sent.out.prompt) detail.transcript.setPrompt(sent.out.prompt, sent.text, state.me);
-          pollNow();
+      const d = detail;
+      if (d) {
+        const sent = await submitComposer(`/api/sessions/${encodeURIComponent(d.id)}/prompts`, ctx);
+        if (detail !== d) return;
+        if (sent) {
+          if (sent.out && sent.out.prompt) d.transcript.setPrompt(sent.out.prompt, sent.text, state.me);
+          restPresence(d);
+          paintComposer();
+          nudge();
         }
         return;
       }
@@ -536,9 +876,54 @@ export default {
 
     'compose-key': (el) => { el.form.requestSubmit(); },
 
+    'compose-typing'() {
+      const d = detail;
+      if (!d || !d.live) return;
+      clearTimeout(d.presence.idle);
+      d.presence.idle = setTimeout(() => { if (detail === d) restPresence(d); }, DRAFTING_IDLE_MS);
+      if (d.presence.state !== 'drafting' || Date.now() - d.presence.at >= DRAFTING_EVERY_MS) sendPresence('drafting');
+    },
+
     'day-step': (el, e, ctx) => ctx.go('/ui/sessions?day=' + shiftDay(list.day, Number(el.dataset.value))),
 
     'day-pick': (el, e, ctx) => { if (/^\d{4}-\d{2}-\d{2}$/.test(el.value)) ctx.go('/ui/sessions?day=' + el.value); },
+
+    'share-session'() {
+      const d = detail;
+      if (!d) return null;
+      return openShare(d.id, share => {
+        if (detail !== d) return;
+        d.record = { ...d.record, share };
+        paintRecord();
+        nudge();
+      });
+    },
+
+    'open-window'() {
+      const path = detail && sessionPath(detail.id);
+      if (desktop && path) desktop.openWindow(path + '?window=session');
+    },
+
+    async 'withdraw-prompt'(el) {
+      const d = detail;
+      if (!d) return;
+      const key = el.dataset.key;
+      el.disabled = true;
+      let out;
+      try {
+        out = await api.del(`/api/sessions/${encodeURIComponent(d.id)}/prompts/${encodeURIComponent(key)}`);
+      } finally {
+        el.disabled = false;
+      }
+      if (detail !== d) return;
+      if (out && out.withdrawn === false) {
+        await uiAlert('That request is no longer waiting: it has started or was already removed.', { title: 'Nothing to withdraw' });
+      } else {
+        d.record = { ...d.record, pending: (d.record.pending || []).filter(p => p.key !== key) };
+        paintRecord();
+      }
+      nudge();
+    },
 
     async 'stop-turn'(el) {
       const d = detail;
@@ -546,10 +931,11 @@ export default {
       const yes = await uiConfirm('The request in progress is interrupted. The session stays open and can take another request.', { title: 'Stop this turn?', tone: 'danger', okLabel: 'Stop' });
       if (!yes || detail !== d) return;
       el.disabled = true;
+      painted.delete(byId('session-head'));
       const out = await api.post(`/api/sessions/${encodeURIComponent(d.id)}/stop`);
       if (detail !== d) return;
       if (out && out.stopping === false) el.textContent = 'Nothing to stop';
-      pollNow();
+      nudge();
     },
 
     async 'confirm-answer'(el) {
@@ -570,8 +956,9 @@ export default {
         }
       }
       if (detail !== d) return;
-      d.confirmSig = '?';
-      pollNow();
+      painted.delete(byId('session-confirmations'));
+      if (d.polling) pollNow();
+      else await refreshConfirmations();
     },
   },
 };

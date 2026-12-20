@@ -25,6 +25,7 @@ arbetern
 *.png
 !assets/*.png
 !ui/logo.png
+!desktop/shell/icons/*.png
 
 # Test binary, built with `go test -c`
 *.test

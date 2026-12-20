@@ -111,6 +111,8 @@ type Ask struct {
 	ThreadTS  string
 	MessageTS string
 	Title     string
+	// Existing keeps the request to the open session that holds Key: none is opened, and none is started beside it.
+	Existing bool
 }
 
 // Outcome says what happened to a request.
@@ -134,6 +136,9 @@ func (e *Entry) Submit(ctx context.Context, a Ask) (Outcome, error) {
 		return Outcome{}, err
 	}
 	if s != nil && s.Opener.ID != a.Speaker.ID && !grant.Covers(s.Used) {
+		if a.Existing {
+			return Outcome{}, fmt.Errorf("%w: your access does not cover what this session has used", errDenied)
+		}
 		a.Key += "#" + a.Speaker.ID
 		if s, err = e.o.Sessions.Find(ctx, a.Key); err != nil {
 			return Outcome{}, err
@@ -144,6 +149,9 @@ func (e *Entry) Submit(ctx context.Context, a Ask) (Outcome, error) {
 		if !errors.Is(err, sessions.ErrClosed) {
 			return out, err
 		}
+	}
+	if a.Existing {
+		return Outcome{}, sessions.ErrClosed
 	}
 	return e.open(ctx, a, grant)
 }

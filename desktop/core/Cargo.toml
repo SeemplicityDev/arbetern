@@ -1,0 +1,31 @@
+[package]
+name = "arbetern-core"
+description = "Connections, sign-in, tokens, API and stream client of the Arbetern desktop app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+keychain = ["dep:keyring"]
+
+[dependencies]
+base64.workspace = true
+keyring = { workspace = true, optional = true }
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "io-util", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

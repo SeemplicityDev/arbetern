@@ -52,6 +52,18 @@ See [SESSIONS.md](SESSIONS.md).
 | `SESSIONS_MAX_PER_PERSON` | Sessions one person may have open. | `4` | `sessions.maxPerPerson` |
 | `SESSIONS_MAX_STEPS` | Model steps in one request of a session. | `200` | `sessions.maxSteps` |
 | `SESSIONS_MAX_TOKENS` | Model tokens one session may spend, cached input included. `0` removes the cap. | `60000000` | `sessions.maxTokens` |
+| `SESSIONS_SHARE_DM` | A Slack direct message tells a person that a console session was shared with them. Needs `APP_URL` for the link. | `true` | `sessions.shareDM` |
+
+## Desktop app
+
+See [DESKTOP.md](DESKTOP.md).
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `DESKTOP_ENABLED` | Lets people link the desktop app to their sign-in. `false` refuses new sign-ins and every device token already issued. | `true` | `desktop.enabled` |
+| `DESKTOP_MIN_VERSION` | The oldest app version accepted, such as `1.2.0`. An older app is told to update. | any | `desktop.minVersion` |
+| `DESKTOP_REFRESH_IDLE` | How long a device stays signed in without the app being used. | `720h` | `desktop.refreshIdle` |
+| `DESKTOP_REFRESH_MAX` | How long a device stays signed in at most; then the person signs in again. | `2160h` | `desktop.refreshMax` |
 
 ## Browser
 

@@ -63,6 +63,47 @@ In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sess
 
 Session pods have their own hard caps as a ResourceQuota (`quota` in `helm-sessions`): 20 pods, 16 CPU and 32Gi of memory requested by default, and 100Gi of ephemeral storage in a separate namespace. Keep `SESSIONS_MAX_OPEN` and the quota in step: a Job the quota refuses has no pod, and its session ends as `interrupted:not_started`.
 
+## Shared sessions
+
+A session opened in the console belongs to the person who opened it. That person can share it while it is open, with the **Share** button on its page or `PUT /api/sessions/{id}/share`, naming people and Slack user groups and giving each a role:
+
+| Role | May |
+|---|---|
+| Opener | Everything a participant may, and share the session, remove any waiting request and stop any turn. |
+| Collaborator | See the session live and send it requests. |
+| Viewer | See the session live. |
+
+The rules are the ones a Slack thread already follows, with the share list in place of the channel:
+
+- **A turn runs for whoever sent it.** Each tool call must be allowed for that person and for the opener, inside the opener's ceiling, and only that person can approve a write that waits for confirmation. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
+- **Access decides what a role is worth.** To watch, a person must be allowed to read every integration the session has used. To send requests, they must be allowed everything it has used, writes included. Someone the list names as a collaborator who lacks a write can still watch, and the page says what they would need. Someone who cannot even read what was used cannot be added, and loses the session if it comes to use something they may not read.
+- **One turn at a time.** A request sent while another runs waits its turn. Everyone sees the queue with who asked. A person can withdraw their own waiting request, and the opener can remove any.
+- **Taking someone off takes back their requests.** When the opener removes a collaborator or makes them a viewer, their waiting requests are withdrawn and their request in progress is stopped, and they can no longer answer a confirmation. A request whose sender lost the right to ask while it waited, through the policy, a Slack group or what the session came to use, is stopped as its turn begins.
+- **What others see of the opener.** The transcript, the usage and what the session may reach and has used. They do not see what the planner wrote about the opener (the context and the brief), the text of the skills the session was offered, or how the planner prepared each request.
+- **Sensitive integrations** stay closed to console sessions, shared or not.
+
+A person a session is newly shared with gets a notice in the console and the desktop app and, unless `SESSIONS_SHARE_DM` is `false` or `APP_URL` is empty, a Slack direct message with a link. Slack user groups get no notice: their members find the session under **Shared with you**. Sharing and joining are in the [audit log](ACCESS.md#audit-log) as `share` and `join`.
+
+Slack-thread, workflow, dashboard and project sessions are not shared this way. Who sees them is unchanged, and a thread's session is still continued in its thread.
+
+## Following a session live
+
+The console's session page follows a session over Server-Sent Events, `GET /api/sessions/{id}/stream`, instead of asking again every two seconds:
+
+| Frame | Carries |
+|---|---|
+| `session` | The record without the harness: state, the turn in progress, the waiting requests, the share list, usage. Sent first and whenever it changes. |
+| `events` | New transcript events. Its id is the last sequence number, so a reconnect resumes exactly there with `Last-Event-ID`. |
+| `confirmations` | The writes waiting for an answer, whenever that set changes. |
+| `presence` | Who has the session open, on which client, and whether they are here, away, drafting, speaking or approving. |
+| `bye` | Why the server ends the stream: `ended`, `access`, `full`, `restart` or `lifetime`. |
+
+A stream is ended with `lifetime` after five minutes and the client reconnects at once, which keeps streams under the listener's write timeout. The server checks every viewer's access again whenever the share list or what the session has used changes, before passing on the events that came with the change, and at least every 30 seconds for changes to the policy or to Slack groups. `GET /api/me/stream` is the same kind of stream for a person's notices.
+
+Every replica serves streams. On each replica one loop per followed session reads the record when the session changes there, and otherwise once a second while a turn runs and every three seconds when it does not, so the replica that received a batch of events passes it on at once and any other within a second. Viewers cost no reads of their own. Presence is shared through one small object per replica and session in the state bucket ([STATE.md](STATE.md#layout)). At most 32 people follow one session through one replica.
+
+The streams need a proxy and a load balancer that do not buffer responses. The bundled oauth2-proxy passes them through, and a comment line every 20 seconds keeps a connection inside idle timeouts. Where a stream cannot be opened, the page falls back to `GET /api/sessions/{id}/events?after=`, which stays for scripts.
+
 ## The gateway
 
 The session gateway is a second listener on the arbetern pods (`SESSIONS_GATEWAY_PORT`, default 8081) with its own ClusterIP Service. No Ingress or HTTPRoute routes to it. It is the only thing a session pod can reach besides cluster DNS.
@@ -250,7 +291,7 @@ Also:
 
 ## Reading a session in the console
 
-**Sessions** lists the sessions open now and, per UTC day, the ones that ended. You see your own; a `state_viewer` sees everyone's. When a dashboard names its `viewers`, its render sessions are shown only to them and to state viewers, even to someone who has a session's address.
+**Sessions** lists the sessions open now and, per UTC day, the ones that ended. You see your own and, under **Shared with you**, the ones other people [shared](#shared-sessions) with you; a `state_viewer` sees everyone's. When a dashboard names its `viewers`, its render sessions are shown only to them and to state viewers, even to someone who has a session's address.
 
 A session's page shows:
 
@@ -262,7 +303,7 @@ A session's page shows:
 - **The harness**: whether the planner, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets.
 - **The transcript**: every turn with its text and tool calls, and any confirmation waiting for an answer. Under each request of a thread or console session, the console calls the planner the inference model: how its call went, how long it took, what it read, what it answered and the text the session was given. Only the opener and a `state_viewer` see this part, since it carries the opener's earlier requests from other conversations.
 
-The opener, or the person a request runs for, can stop a running request from here.
+The opener, or the person a request runs for, can stop a running request from here. On a shared session the page also lists everyone it is shared with, those who have it open first with what they are doing, shows the requests waiting for their turn, names who must approve a call that waits for a confirmation, and offers the composer to the opener and collaborators.
 
 ## A session pod's log
 
