@@ -2,8 +2,9 @@ import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, fmtInt, money, money4, tok, plural, timeAgo, timeCellHtml, safeExternalUrl, sessionPath, pillsHtml } from '../dom.js';
 import { state, WINDOWS, windowLabel, hasRole } from '../state.js';
 import {
-  SOURCE_LABELS, sourceClass, sourceTagHtml, labelChip, userLabel, userNamesFrom, eventSubject, fillDaily, renderBars, perfGlanceHtml,
+  SOURCE_LABELS, sourceClass, sourceTagHtml, labelChip, userNamesFrom, eventSubject, fillDaily, renderBars, perfGlanceHtml,
 } from '../lib/usage.js';
+import { personHtml } from '../lib/people.js';
 
 const KIND_LABELS = { thread: 'Slack threads', console: 'Console', workflow: 'Workflow runs', dashboard: 'Dashboard renders', project: 'Project tasks' };
 
@@ -22,7 +23,7 @@ function paintTopUsers(sum) {
   if (!rows.length) { el.innerHTML = emptyHtml('No user-attributed turns yet.'); return; }
   el.innerHTML = rows.slice(0, 8).map((r, i) => `<div class="ur-row">
       <span class="ur-rank">${i + 1}</span>
-      <div><div class="lb-name" title="${escapeHtml(r.key)}">${escapeHtml(userLabel(r))}</div>
+      <div><div class="lb-name">${personHtml(r.key, r.name)}</div>
         <div class="lb-sub">${tok(r.counts.total_tokens)} tokens · ${money4(r.counts.cost_usd)}</div></div>
       <span class="lb-num">${fmtInt(r.counts.requests)}</span>
     </div>`).join('');
@@ -49,7 +50,7 @@ function paintRecent(sum) {
   const who = e => {
     const subject = eventSubject(e);
     if (subject) return `${escapeHtml(subject.name || subject.id)}<span class="sub">${subject.label}</span>`;
-    if (e.user_id) return `<span title="${escapeHtml(e.user_id)}">${escapeHtml(names.get(e.user_id) || e.user_id)}</span>`;
+    if (e.user_id) return personHtml(e.user_id, names.get(e.user_id));
     return '<span class="muted">—</span>';
   };
   el.innerHTML = `<table class="data-table"><thead><tr><th>When</th><th>Who</th><th>Label</th><th>Source</th><th class="n">Tokens</th><th class="n">Cost</th></tr></thead><tbody>${

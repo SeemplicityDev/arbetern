@@ -3,6 +3,7 @@ import { byId, $$, escapeHtml, emptyHtml, errorHtml, timeAgo, fmtDateTime, hasTi
 import { KEY_AREA_LABELS, policyCards } from '../state.js';
 import { logoHtml } from '../lib/logos.js';
 import { openForm, formField, formValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
+import { personHtml } from '../lib/people.js';
 
 const LEVEL_LEGEND = 'R read · W write, which includes read';
 
@@ -49,7 +50,7 @@ function keyCard(k) {
       ${areas || start || reach ? '' : '<div class="card-desc muted">No permissions yet: it can only ask who it is.</div>'}
       ${scopeHtml('API', areas)}${scopeHtml('Starts', start)}${scopeHtml('Its sessions reach', reach)}${scopeHtml('Slack channels', channels)}
       <div class="card-foot">
-        <span title="${escapeHtml(fmtDateTime(k.created_at))}">created ${escapeHtml(timeAgo(k.created_at))}${k.created_by ? ' by ' + escapeHtml(k.created_by) : ''}</span>
+        <span title="${escapeHtml(fmtDateTime(k.created_at))}">created ${escapeHtml(timeAgo(k.created_at))}${k.created_by ? ' by ' + personHtml(k.created_by) : ''}</span>
         <span title="${escapeHtml(hasTime(k.last_used_at) ? fmtDateTime(k.last_used_at) + ', recorded every ten minutes at most' : '')}">${escapeHtml(used)}</span>
         <div class="actions">
           <button class="btn-mini" type="button" data-action="key-toggle" data-id="${id}">${k.enabled ? 'Disable' : 'Enable'}</button>

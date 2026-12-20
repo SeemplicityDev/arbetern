@@ -10,6 +10,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/inbox"
@@ -19,16 +22,21 @@ import (
 )
 
 const (
-	maxShareBytes      = 16 << 10
-	maxDirectoryQuery  = 80
-	maxDirectoryGroups = 8
-	userSubject        = "user:"
-	groupSubject       = "group:"
-	emailSubject       = "email:"
-	canNothing         = "none"
+	maxShareBytes       = 16 << 10
+	maxDirectoryQuery   = 80
+	maxDirectoryGroups  = 8
+	maxDirectoryNames   = 100
+	maxDirectoryLookups = 8
+	userSubject         = "user:"
+	groupSubject        = "group:"
+	emailSubject        = "email:"
+	canNothing          = "none"
 )
 
-var slackUserRe = regexp.MustCompile(`^[UW][A-Z0-9]{2,23}$`)
+var (
+	slackUserRe  = regexp.MustCompile(`^[UW][A-Z0-9]{2,23}$`)
+	slackGroupRe = regexp.MustCompile(`^S[A-Z0-9]{2,23}$`)
+)
 
 type standing struct {
 	see    bool
@@ -75,6 +83,10 @@ type directoryGroup struct {
 type directoryAnswer struct {
 	People []directoryPerson `json:"people"`
 	Groups []directoryGroup  `json:"groups"`
+}
+
+type namesAnswer struct {
+	Names map[string]string `json:"names"`
 }
 
 type withdrawAnswer struct {
@@ -446,4 +458,76 @@ func (rt *runtime) handleDirectory(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (rt *runtime) handleDirectoryNames(w http.ResponseWriter, r *http.Request) {
+	p, ok := rt.caller(w, r)
+	if !ok {
+		return
+	}
+	if p.Kind != access.Person {
+		apiError(w, http.StatusForbidden, "the directory answers people")
+		return
+	}
+	ids, err := directoryIDs(r.URL.Query().Get("ids"))
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), groupListWait)
+	defer cancel()
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, namesAnswer{Names: rt.directoryNames(ctx, ids)})
+}
+
+func directoryIDs(list string) ([]string, error) {
+	var ids []string
+	for id := range strings.SplitSeq(list, ",") {
+		switch {
+		case id == "" || slices.Contains(ids, id):
+			continue
+		case !slackUserRe.MatchString(id) && !slackGroupRe.MatchString(id):
+			return nil, errors.New("ids are Slack user or user group ids, separated by commas")
+		case len(ids) == maxDirectoryNames:
+			return nil, fmt.Errorf("ask for at most %d ids at a time", maxDirectoryNames)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func (rt *runtime) directoryNames(ctx context.Context, ids []string) map[string]string {
+	names := make(map[string]string, len(ids))
+	var mu sync.Mutex
+	name := func(id, label string) {
+		mu.Lock()
+		defer mu.Unlock()
+		names[id] = label
+	}
+	var people errgroup.Group
+	people.SetLimit(maxDirectoryLookups)
+	for _, id := range ids {
+		if !slackUserRe.MatchString(id) {
+			continue
+		}
+		people.Go(func() error {
+			if who, err := rt.access.Principal(ctx, id); err == nil && who.Name != "" {
+				name(id, who.Name)
+			}
+			return nil
+		})
+	}
+	if slices.ContainsFunc(ids, slackGroupRe.MatchString) {
+		groups, err := rt.directory.Groups(ctx)
+		if err != nil {
+			log.Printf("[api] directory names: %v", err)
+		}
+		for _, g := range groups {
+			if slices.Contains(ids, g.ID) {
+				name(g.ID, groupLabel(g))
+			}
+		}
+	}
+	_ = people.Wait()
+	return names
 }

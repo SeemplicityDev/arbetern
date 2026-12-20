@@ -7,6 +7,7 @@ import { state, hasRole } from '../state.js';
 import { openForm, formField, formValue, uiConfirm, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
 import { detailHeadHtml, PROJECT_RUN_AS } from '../lib/automation.js';
+import { personHtml } from '../lib/people.js';
 
 const DELETE_NOTE = 'This stops the project and removes its tasks, memory and statistics. Sessions still running can no longer report back; pull requests it opened stay on GitHub.';
 
@@ -580,7 +581,7 @@ function pjdMetaHtml(p) {
       ${metaItemHtml('Max turns', fmtInt(se.max_turns || 200))}
       ${metaItemHtml('Follow-through', follow)}
       ${metaItemHtml('Slack channel', (p.notify || {}).slack_channel || 'none')}
-      ${metaItemHtml('Created by', p.created_by || '—')}
+      ${metaItemHtml('Created by', '—', p.created_by && personHtml(p.created_by))}
       ${metaItemHtml('Created', fmtDateTime(p.created_at))}
       ${metaItemHtml('Last tick', p.last_tick ? fmtDateTime(p.last_tick) : '—')}
       ${wide('Skills', skills.length ? `<div class="chip-row">${skills.map(n => `<span class="chip">${escapeHtml(n)}</span>`).join('')}</div>` : '<span class="muted">none</span>')}
@@ -593,7 +594,7 @@ function pjdMetaHtml(p) {
 
 function pjdNoteHtml(n, manage) {
   const src = PJD_NOTE_SOURCES.includes(n.source) ? n.source : 'session';
-  const meta = [n.by, n.task ? 'task ' + n.task : '', n.at ? timeAgo(n.at) : ''].filter(Boolean).map(escapeHtml).join(' · ');
+  const meta = [n.by && personHtml(n.by), n.task ? escapeHtml('task ' + n.task) : '', n.at ? escapeHtml(timeAgo(n.at)) : ''].filter(Boolean).join(' · ');
   return `<div class="proj-note">
       <span class="tag proj-src-${src}">${escapeHtml(n.source || src)}</span>
       <div><div class="proj-note-text">${escapeHtml(n.text)}</div>${meta ? `<div class="proj-note-meta" title="${escapeHtml(n.at ? fmtDateTime(n.at) : '')}">${meta}</div>` : ''}</div>

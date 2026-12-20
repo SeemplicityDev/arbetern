@@ -2,6 +2,7 @@ import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, errorHtml, timeCellHtml, plural, safeExternalUrl, safeId, fmtInt } from '../dom.js';
 import { sourceTagHtml } from '../lib/usage.js';
 import { itemPath } from '../lib/automation.js';
+import { nameOf, personHtml } from '../lib/people.js';
 
 const view = { list: null, query: '' };
 
@@ -12,7 +13,7 @@ function originLink(o, title, unnamed, href) {
 }
 
 const ORIGINS = {
-  user: o => (o.name || o.id ? `<span title="${escapeHtml(o.id || '')}">${escapeHtml(o.name || o.id)}</span><span class="sub">a person's session</span>` : ''),
+  user: o => (o.name || o.id ? `${personHtml(o.id, o.name)}<span class="sub">a person's session</span>` : ''),
   workflow: (o, p) => originLink(o, 'Workflow', 'a workflow', itemPath('workflow', p.label, o.id)) + '<span class="sub">workflow</span>',
   dashboard: (o, p) => originLink(o, 'Dashboard', 'a dashboard', itemPath('dashboard', p.label, o.id)) + '<span class="sub">dashboard</span>',
   project: o => originLink(o, 'Project', 'a project', safeId(o.id) ? '/ui/project/' + o.id : '') + '<span class="sub">project</span>',
@@ -31,7 +32,8 @@ function paint() {
   const words = view.query.split(/\s+/).filter(Boolean);
   const rows = view.list.filter(p => {
     if (!words.length) return true;
-    const hay = [p.title, p.repo, '#' + p.number, (p.origin || {}).name, (p.origin || {}).id, p.label, p.source].join('\n').toLowerCase();
+    const o = p.origin || {};
+    const hay = [p.title, p.repo, '#' + p.number, o.kind === 'user' ? nameOf(o.id, o.name) : o.name, o.id, p.label, p.source].join('\n').toLowerCase();
     return words.every(w => hay.includes(w));
   });
   note.hidden = !words.length;

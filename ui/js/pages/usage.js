@@ -2,9 +2,10 @@ import * as api from '../api.js';
 import { byId, escapeHtml, errorHtml, fmtInt, money, money4, tok, plural, pct, timeAgo, safeExternalUrl, pillsHtml } from '../dom.js';
 import { state, WINDOWS, windowLabel } from '../state.js';
 import {
-  sourceTagHtml, labelChip, userLabel, userNamesFrom, eventSubject, fillDaily, fillDailyLatency, renderBars, statTable, num, ms,
+  sourceTagHtml, labelChip, userNamesFrom, eventSubject, fillDaily, fillDailyLatency, renderBars, statTable, num, ms,
   renderHistogram, perfTurnTable, perfCallTable, perfToolTable, perfOutcomes, perfQueue, perfDeps, perfSlowest,
 } from '../lib/usage.js';
+import { personHtml } from '../lib/people.js';
 
 const COST_HTML = `<section class="ledger">
     <div class="meter">
@@ -103,7 +104,7 @@ function paintCost(d) {
   renderBars(byId('bars'), fillDaily(d.daily), r => r.counts.cost_usd || 0, v => money4(v), byId('axis-from'), byId('axis-to'));
   billingRows(byId('t-label'), d.by_label, r => labelChip(r.key));
   billingRows(byId('t-source'), d.by_source, r => sourceTagHtml(r.key));
-  billingRows(byId('t-user'), d.by_user, r => `<span title="${escapeHtml(r.key)}">${escapeHtml(userLabel(r))}</span>`);
+  billingRows(byId('t-user'), d.by_user, r => personHtml(r.key, r.name));
   billingRows(byId('t-model'), d.by_model, r => escapeHtml(r.key));
   billingRows(byId('t-wf'), d.by_workflow, r => escapeHtml(r.name || r.key) + (r.label ? ` <small class="muted">${escapeHtml(r.label)}</small>` : ''));
   statTable(byId('t-recent'), 'No turns recorded yet',
@@ -111,7 +112,7 @@ function paintCost(d) {
     (d.recent || []).slice(0, 30),
     e => {
       const subject = eventSubject(e);
-      const who = subject && subject.name ? ` · ${escapeHtml(subject.name)}` : (e.user_id ? ` · ${escapeHtml(names.get(e.user_id) || e.user_id)}` : '');
+      const who = subject && subject.name ? ` · ${escapeHtml(subject.name)}` : (e.user_id ? ` · ${personHtml(e.user_id, names.get(e.user_id))}` : '');
       return [escapeHtml(new Date(e.at).toLocaleString()), labelChip(e.label), `${sourceTagHtml(e.source)}${who}`, escapeHtml(e.model),
         num(tok(e.total_tokens)), num(money4(e.cost_usd), 'cost')];
     });

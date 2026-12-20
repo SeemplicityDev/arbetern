@@ -10,6 +10,7 @@ import {
   labelPillsHtml, groupedRowsHtml, searchRank, runSearch, searchNoteText, confirmDelete, detailHeadHtml, skillPickerHtml,
   pickedSkills, runAsText,
 } from '../lib/automation.js';
+import { personHtml } from '../lib/people.js';
 
 const RUN_NOTE = 'It runs unattended as a session of its service principal and counts toward usage.';
 const DELETE_NOTE = 'This stops its schedule and removes its stored data.';
@@ -220,7 +221,7 @@ function paintDetail() {
     ['Cron (UTC)', trigType === 'schedule' ? (w.cron || '—') : '—'],
     ['Trigger', trigType + (trig.ref ? ' · ' + trig.ref : '')],
     ['Enabled', w.enabled ? 'yes' : 'no'],
-    ['Created by', w.created_by || '—'],
+    ['Created by', '—', w.created_by && personHtml(w.created_by)],
     ['Created', fmtDateTime(w.created_at)],
     ['Last run', w.last_run ? fmtDateTime(w.last_run) : '—'],
   ];
@@ -232,7 +233,7 @@ function paintDetail() {
     const first = !root.querySelector('details.run');
     root.innerHTML = detailHeadHtml({ parent: 'workflows', parentTitle: 'Workflows', label: w.label, name: w.name || w.id, description: w.description, tags, actions })
       + banners
-      + `<div class="meta-grid">${meta.map(([k, v]) => metaItemHtml(k, v)).join('')}</div>
+      + `<div class="meta-grid">${meta.map(([k, v, html]) => metaItemHtml(k, v, html)).join('')}</div>
       <div class="detail-stack">
         <section class="panel"><h2>Pinned skills <small>${skills.length ? plural(skills.length, 'skill') : 'none'}</small></h2>
           ${skills.length ? `<div class="tool-chips">${chipsHtml(skills)}</div><div class="rows-note">Every run is given these on top of what the planner picks.</div>` : '<div class="empty">No skill is pinned: each run gets what the planner picks for it.</div>'}</section>

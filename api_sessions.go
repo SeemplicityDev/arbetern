@@ -120,6 +120,7 @@ func (rt *runtime) registerAPI(mux httpx.Router) {
 	mux.HandleFunc("GET /api/sessions/{id}/share", rt.handleShare)
 	mux.HandleFunc("PUT /api/sessions/{id}/share", rt.handleSetShare)
 	mux.HandleFunc("GET /api/directory", rt.handleDirectory)
+	mux.HandleFunc("GET /api/directory/names", rt.handleDirectoryNames)
 	mux.HandleFunc("POST /api/sessions/{id}/stop", rt.handleSessionStop)
 	mux.HandleFunc("GET /api/sessions/{id}/confirmations", rt.handleConfirmations)
 	mux.HandleFunc("POST /api/sessions/{id}/confirmations/{confirmation}", rt.handleConfirmation)

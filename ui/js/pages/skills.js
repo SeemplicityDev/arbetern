@@ -3,6 +3,7 @@ import { byId, escapeHtml, emptyHtml, errorHtml, timeAgo, plural, chipsHtml } fr
 import { mayManage } from '../state.js';
 import { openForm, formField, formValue, listValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
+import { personHtml, subjectChipsHtml } from '../lib/people.js';
 
 const OUTPUTS = { slack: 'Slack answers', chat: 'Console answers', workflow: 'Workflow runs', dashboard: 'Dashboard renders', project: 'Project sessions' };
 
@@ -17,7 +18,7 @@ function audienceHtml(s) {
   if (s.kind === 'builtin') return '<span class="tag">offered to everyone</span>';
   const a = s.audience || [];
   if (!a.length || a.includes('*')) return '<span class="tag">offered to everyone</span>';
-  return chipsHtml(a);
+  return subjectChipsHtml(a);
 }
 
 function skillCard(s) {
@@ -25,12 +26,12 @@ function skillCard(s) {
   const manage = custom && mayManage('skills');
   const desc = s.description || (custom ? firstLine(s.instructions, 120) : '');
   const when = s.updated_at || s.created_at;
-  const sub = custom ? (s.created_by ? 'by ' + s.created_by : 'stored skill') : (s.source || 'built in');
+  const sub = custom ? (s.created_by ? 'by ' + personHtml(s.created_by) : 'stored skill') : escapeHtml(s.source || 'built in');
   const id = escapeHtml(s.id);
   const ints = s.integrations || [];
   return `<article class="card${!custom || s.enabled ? '' : ' off'}">
       <div class="card-head">
-        <div><div class="card-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</div><div class="card-sub">${escapeHtml(sub)}</div></div>
+        <div><div class="card-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</div><div class="card-sub">${sub}</div></div>
         <div class="card-scope">${audienceHtml(s)}</div>
       </div>
       ${desc ? `<div class="card-desc">${escapeHtml(desc)}</div>` : ''}

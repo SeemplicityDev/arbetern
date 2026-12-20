@@ -1,6 +1,7 @@
 import * as api from '../api.js';
 import { byId, escapeHtml, errorHtml, emptyHtml, dataTable, fmtDateTime, timeAgo, hasTime, tagHtml } from '../dom.js';
 import { uiConfirm, uiError } from './dialog.js';
+import { personHtml } from './people.js';
 
 const PLATFORMS = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
 
@@ -16,7 +17,7 @@ function rowHtml(d) {
   const app = [PLATFORMS[d.platform] || d.platform, d.app_version].filter(Boolean).join(' · ');
   const ends = [d.idle_until, d.expires_at].filter(hasTime).sort()[0];
   return `<td><strong>${escapeHtml(d.name || 'Unnamed device')}</strong> ${d.current ? tagHtml('this device', 'console') : ''}<span class="sub mono">${escapeHtml(d.id)}</span></td>
-    ${view.all ? `<td>${escapeHtml(d.email || d.person || '')}<span class="sub mono">${escapeHtml(d.person || '')}</span></td>` : ''}
+    ${view.all ? `<td>${personHtml(d.person, d.email)}${d.email ? `<span class="sub">${escapeHtml(d.email)}</span>` : ''}</td>` : ''}
     <td class="muted">${escapeHtml(app || '—')}</td>
     ${whenCell(d.created_at, '—')}
     ${whenCell(d.last_used_at, 'not yet')}

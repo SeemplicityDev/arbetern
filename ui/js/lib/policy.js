@@ -5,7 +5,7 @@ const USER_RE = /^[UW][A-Z0-9]{2,}$/;
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const LOCAL_RE = /^[^\s@*]+$/;
 const SERVICE_RE = /^[a-z0-9][a-z0-9._:/-]{0,126}$/;
-const SERVICE_PREFIX = 'svc:';
+export const SERVICE_PREFIX = 'svc:';
 
 const asciiLower = s => s.replace(/[A-Z]/g, c => c.toLowerCase());
 

@@ -12,6 +12,7 @@ import {
   labelPillsHtml, groupedRowsHtml, searchRank, runSearch, searchNoteText, confirmDelete, detailHeadHtml, skillPickerHtml,
   pickedSkills, runAsText,
 } from '../lib/automation.js';
+import { subjectName, subjectChipsHtml } from '../lib/people.js';
 
 const DELETE_NOTE = 'This stops its sync and removes its stored data.';
 const REFRESH_WATCH_MS = 15 * 60 * 1000;
@@ -43,7 +44,7 @@ function kindHtml(d, byKey) {
 
 function restrictedTagHtml(d) {
   const viewers = d.viewers || [];
-  return viewers.length ? ` <span class="tag" title="${escapeHtml('Shown only to ' + viewers.join(', '))}">restricted</span>` : '';
+  return viewers.length ? ` <span class="tag" title="${escapeHtml('Shown only to ' + viewers.map(subjectName).join(', '))}">restricted</span>` : '';
 }
 
 function status(d) {
@@ -162,7 +163,7 @@ function runPanelHtml(d) {
       <dl class="facts"><dt>Label</dt><dd>${escapeHtml(d.label || '—')}</dd>
         <dt>Runs as</dt><dd><code>${escapeHtml(runAsText(d))}</code>${d.run_as ? '' : '<small>its label</small>'}</dd>
         <dt>Pinned skills</dt><dd>${skills.length ? `<div class="tool-chips">${chipsHtml(skills)}</div>` : '<span class="muted">none</span>'}</dd>
-        <dt>Shown to</dt><dd>${viewers.length ? `<div class="tool-chips">${chipsHtml(viewers)}</div>` : '<span class="muted">everyone who may use the console</span>'}</dd>
+        <dt>Shown to</dt><dd>${viewers.length ? `<div class="tool-chips">${subjectChipsHtml(viewers)}</div>` : '<span class="muted">everyone who may use the console</span>'}</dd>
       </dl></section>`;
 }
 

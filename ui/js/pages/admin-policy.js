@@ -4,6 +4,7 @@ import { state, ROLE_LABELS, policyCards } from '../state.js';
 import { logoHtml } from '../lib/logos.js';
 import { openForm, formField, formValue, checkRow, uiConfirm } from '../lib/dialog.js';
 import { runAsText, PROJECT_RUN_AS } from '../lib/automation.js';
+import { nameOf, personHtml, loadNames, subjectId } from '../lib/people.js';
 import {
   EVERYONE, fact, partsOf, subjectIn, serviceIn, factsOf, subjectsOf, servicesOf, integrationsOf, dropSubject, dropService,
   channelsOf, setChannels, diff, rebase, docOf, subjectOf, serviceError,
@@ -55,8 +56,11 @@ function subjectLabel(s) {
   const value = s.slice(kind.length + 1);
   const group = kind === 'group' ? ed.info.groupById.get(value) : null;
   if (group) return [group.name, group.handle ? '@' + group.handle : KIND_NAMES.group];
+  if (kind === 'user') return [nameOf(value), KIND_NAMES.user];
   return [value, KIND_NAMES[kind] || kind];
 }
+
+const usersIn = subjects => subjects.filter(s => s.startsWith('user:')).map(subjectId);
 
 const who = s => subjectLabel(s)[0];
 const kindOf = s => (s === EVERYONE ? EVERYONE : s.slice(0, s.indexOf(':')));
@@ -83,8 +87,8 @@ function usageText(service) {
   return u ? Object.entries(u).filter(([, n]) => n).map(([what, n]) => plural(n, what)).join(' · ') : '';
 }
 
-function metaText(doc) {
-  const when = hasTime(doc.updated_at) ? `saved ${timeAgo(doc.updated_at)}${doc.updated_by ? ' by ' + doc.updated_by : ''}` : 'never saved from the console';
+function metaHtml(doc) {
+  const when = hasTime(doc.updated_at) ? `saved ${escapeHtml(timeAgo(doc.updated_at))}${doc.updated_by ? ' by ' + personHtml(doc.updated_by) : ''}` : 'never saved from the console';
   return `Version ${fmtInt(doc.version)} · ${when}`;
 }
 
@@ -112,9 +116,9 @@ function matrixHtml(id, columns, groups) {
     </table></div>`;
 }
 
-function columnHead(key, name, sub, action) {
+function columnHead(key, name, sub, action, nameHtml = escapeHtml(name)) {
   return `<th scope="col" class="m-col${ed.fresh === key ? ' fresh' : ''}" title="${escapeHtml(key)}">
-      <span class="m-name">${escapeHtml(name)}</span><span class="m-sub">${escapeHtml(sub)}</span>
+      <span class="m-name">${nameHtml}</span><span class="m-sub">${escapeHtml(sub)}</span>
       <button type="button" class="m-x" data-action="${action}" data-key="${escapeHtml(key)}" aria-label="${escapeHtml('Remove ' + name)}" title="Remove">&times;</button>
     </th>`;
 }
@@ -146,7 +150,8 @@ function peopleHtml(subjects, services, rows) {
   if (!subjects.length) return emptyHtml('No audience yet, so nobody may use the assistant. Add one, such as your email domain, then tick what it may do.', true);
   const columns = subjects.map(s => {
     const [name, sub] = subjectLabel(s);
-    return { key: s, head: columnHead(s, name, sub, 'policy-subject-remove') };
+    const user = s.startsWith('user:') ? subjectId(s) : '';
+    return { key: s, head: columnHead(s, name, sub, 'policy-subject-remove', user ? personHtml(user, name) : undefined) };
   });
   const groups = [
     { title: 'Assistant', rows: [{ head: rowHead('Use the assistant', 'Without it nothing below applies'), cell: s => boxHtml(fact.use(s), `${who(s)} may use the assistant`) }] },
@@ -310,7 +315,7 @@ function paint() {
   const fresh = el.querySelector('.m-col.fresh');
   if (fresh) fresh.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   ed.fresh = '';
-  byId('policy-meta').textContent = metaText(ed.base);
+  byId('policy-meta').innerHTML = metaHtml(ed.base);
   paintChanges();
 }
 
@@ -331,7 +336,19 @@ function skippedHtml(version, skipped) {
 function load(ctx) {
   const urls = ['/api/access/policy', '/api/access/catalog', '/api/integrations', '/api/mcp', '/api/workflows', '/api/dashboards'];
   if (state.settings.projects) urls.push('/api/projects');
-  return api.swr(urls, results => { if (ctx.alive()) show(results); });
+  return api.swr(urls, results => {
+    if (!ctx.alive()) return;
+    show(results);
+    const doc = results[0].data;
+    if (doc) repaintNamed([...usersIn(subjectsOf(factsOf(doc))), doc.updated_by]);
+  });
+}
+
+function repaintNamed(ids) {
+  loadNames(ids).then(named => {
+    const el = byId('policy-editor');
+    if (named && ed.ctx.alive() && el && !el.contains(document.activeElement)) paint();
+  });
 }
 
 function show([doc, catalog, cards, connectors, workflows, dashboards, projects = { data: [] }]) {
@@ -402,6 +419,7 @@ function audienceForm() {
       ed.columns.push(...added);
       ed.fresh = added[0];
       paint();
+      repaintNamed(usersIn(added));
     },
   });
 }

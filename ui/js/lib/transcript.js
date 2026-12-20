@@ -1,6 +1,6 @@
 import { elem, escapeHtml, fmtClock, fmtDateTime, personLabel } from '../dom.js';
 import { renderMarkdownDoc } from './markdown.js';
-import { faceHtml } from './share.js';
+import { faceHtml, nameOf, personHtml } from './people.js';
 
 const OUTCOMES = {
   succeeded: ['ok', 'answered'],
@@ -66,11 +66,12 @@ export class Transcript {
   }
 
   fillWho(turn, speaker) {
-    const name = personLabel(speaker);
+    const id = speaker && speaker.id;
+    const name = nameOf(id, personLabel(speaker));
     if (!name || turn.who) return;
     const role = this.roleOf(speaker);
     turn.who = elem('div', 'turn-who');
-    turn.who.innerHTML = `${faceHtml(name, { small: true })}<span>${escapeHtml(name)}${role ? ` · ${escapeHtml(role)}` : ''}</span>`;
+    turn.who.innerHTML = `${faceHtml(name, { small: true, id })}<span>${personHtml(id, name)}${role ? ` · ${escapeHtml(role)}` : ''}</span>`;
     turn.ask.before(turn.who);
   }
 

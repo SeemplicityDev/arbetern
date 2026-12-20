@@ -9,7 +9,8 @@ import { Transcript } from '../lib/transcript.js';
 import { inferenceNode, inferenceLine } from '../lib/inference.js';
 import { desktop, inDesktop } from '../lib/desktop.js';
 import { openStream } from '../lib/live.js';
-import { openShare, shareActions, faceHtml, stackHtml, missingText, isGroup } from '../lib/share.js';
+import { openShare, shareActions, missingText, isGroup } from '../lib/share.js';
+import { nameOf, personHtml, faceHtml, stackHtml, subjectId } from '../lib/people.js';
 
 const KINDS = { thread: 'Slack thread', console: 'Console', workflow: 'Workflow run', dashboard: 'Dashboard render', project: 'Project task' };
 const AUTOMATED = new Set(['workflow', 'dashboard', 'project']);
@@ -98,11 +99,9 @@ async function submitComposer(url, ctx) {
 const list = { day: '' };
 
 function summaryPeople(s) {
-  const opener = s.opener_name || s.opener || '';
-  const people = opener ? [{ name: opener, title: `${opener} · opener` }] : [];
+  const people = s.opener ? [{ id: s.opener, name: s.opener_name, note: 'opener' }] : [];
   for (const e of s.share || []) {
-    const name = e.label || e.subject;
-    people.push({ name, group: isGroup(e.subject), title: `${name} · ${e.role}` });
+    people.push({ id: subjectId(e.subject), name: e.label || e.subject, group: isGroup(e.subject), note: e.role });
   }
   return people;
 }
@@ -122,7 +121,7 @@ function sessionRowHtml(s, everyone) {
     <td>${tagHtml(kindLabel(s.kind), s.kind)}</td>
     ${stateCellHtml(s)}
     <td>${stackHtml(summaryPeople(s))}</td>
-    ${everyone ? `<td class="mono small">${escapeHtml(s.opener || '')}</td>` : ''}
+    ${everyone ? `<td>${personHtml(s.opener, s.opener_name)}</td>` : ''}
     ${timeCellHtml(s.created_at)}`;
 }
 
@@ -132,7 +131,7 @@ function paintShared(rows) {
   dataTable(byId('shared-sessions'), '', ['Session', 'Opened by', 'State', 'People', ''], rows, s => {
     const href = sessionPath(s.id);
     return `${titleCellHtml(s)}
-      <td>${escapeHtml(s.opener_name || s.opener || '')}</td>
+      <td>${personHtml(s.opener, s.opener_name)}</td>
       ${stateCellHtml(s)}
       <td>${stackHtml(summaryPeople(s))}</td>
       <td class="row-actions">${href ? `<a class="btn-mini" href="${href}">Open</a>` : ''}</td>`;
@@ -222,7 +221,7 @@ function paint(el, html) {
   el.innerHTML = html;
 }
 
-const firstName = p => personLabel(p).trim().split(/\s+/)[0] || 'someone';
+const firstName = p => nameOf(p.id, personLabel(p)).trim().split(/\s+/)[0] || 'someone';
 const isMe = p => !!(p && state.me && p.id === state.me.id);
 const isOpener = s => s.role === 'opener' || isMe(s.opener);
 
@@ -234,11 +233,11 @@ function grantHtml(g) {
   return all.map(i => `<code class="tool-chip${write.has(i) ? ' rw' : ''}" title="${write.has(i) ? 'read and write' : 'read only'}">${escapeHtml(i)}${write.has(i) ? ' <b>rw</b>' : ''}</code>`).join('');
 }
 
-function personHtml(p) {
+function principalHtml(p) {
   if (!p || !p.id) return '<span class="muted">nobody</span>';
-  const label = personLabel(p);
+  const label = nameOf(p.id, personLabel(p));
   const sub = [p.kind === 'service' ? 'service principal' : '', label !== p.id ? p.id : '', p.external ? 'external' : ''].filter(Boolean).join(' · ');
-  return `<span class="who">${escapeHtml(label)}${sub ? `<small>${escapeHtml(sub)}</small>` : ''}</span>`;
+  return `<span class="who">${personHtml(p.id, label)}${sub ? `<small>${escapeHtml(sub)}</small>` : ''}</span>`;
 }
 
 function podLine(s) {
@@ -270,8 +269,8 @@ function factsHtml(s) {
   const rows = [
     ['Pod', `<strong>${escapeHtml(pod)}</strong>${podSub ? `<small>${escapeHtml(podSub)}</small>` : ''}${s.detail ? `<small class="warn">${escapeHtml(s.detail)}</small>` : ''}`],
     ['Runner', s.runner ? `<code>${escapeHtml(s.runner)}</code>` : '<span class="muted">not started</span>'],
-    ['Opened by', personHtml(s.opener)],
-    [speaking ? 'Speaking now' : 'Last spoke', personHtml(speaking || last || s.opener)],
+    ['Opened by', principalHtml(s.opener)],
+    [speaking ? 'Speaking now' : 'Last spoke', principalHtml(speaking || last || s.opener)],
     ['Comes from', originHtml(s)],
     ['Started', `${escapeHtml(fmtDateTime(s.created_at))}`],
     hasTime(s.ended_at) ? ['Ended', escapeHtml(fmtDateTime(s.ended_at))] : ['Last activity', hasTime(s.active_at) ? escapeHtml(timeAgo(s.active_at)) : '—'],
@@ -358,27 +357,26 @@ function rosterOf(d) {
   return [...d.people, ...named.filter(p => !here.has(p.id)).map(p => ({ ...p, absent: !p.group }))];
 }
 
-function nameOf(id) {
+function speakerName(id) {
   const d = detail;
   const s = d.record;
   const seen = (d.people || []).find(p => p.id === id);
-  if (seen && seen.name) return seen.name;
+  if (seen && seen.name) return nameOf(id, seen.name);
   for (const p of [s.turn && s.turn.speaker, s.opener, ...(s.pending || []).map(x => x.speaker)]) {
-    if (p && p.id === id) return personLabel(p);
+    if (p && p.id === id) return nameOf(id, personLabel(p));
   }
   const entry = (s.share || []).find(e => e.subject === 'user:' + id);
-  return (entry && entry.label) || id;
+  return nameOf(id, entry && entry.label);
 }
 
 function peopleHtml(d) {
   const s = d.record;
   const rows = rosterOf(d).map(p => {
-    const name = p.name || p.id;
     const [cls, label] = PRESENCE[p.state] || [];
     const sub = [p.role, p.group ? 'Slack group' : p.client].filter(Boolean).join(' · ');
     return `<div class="person-row${p.absent ? ' absent' : ''}">
-        ${faceHtml(name, { group: p.group })}
-        <span class="person-name"><b>${escapeHtml(name)}${isMe(p) ? ' (you)' : ''}</b><small>${escapeHtml(sub)}</small></span>
+        ${faceHtml(p.name, { id: p.id, group: p.group })}
+        <span class="person-name"><b>${personHtml(p.id, p.name)}${isMe(p) ? ' (you)' : ''}</b><small>${escapeHtml(sub)}</small></span>
         ${label ? statusPillHtml([cls, label, hasTime(p.since) ? `since ${fmtDateTime(p.since)}` : '']) : p.absent ? '<span class="person-absent">not here</span>' : ''}
       </div>`;
   }).join('');
@@ -402,7 +400,7 @@ function headHtml(s) {
         <div class="detail-tags">${tagHtml(kindLabel(s.kind), s.kind)}${statePill(s)}${s.turn ? statusPillHtml(['info', 'turn in progress', '']) : ''}${shared ? tagHtml(`shared with ${fmtInt(shared)}`) : ''}<code class="mono small">${escapeHtml(s.id)}</code></div>
       </div>
       <div class="page-actions detail-actions">
-        ${roster.length > 1 ? stackHtml(roster.map(p => ({ name: p.name || p.id, group: p.group, title: [p.name || p.id, p.role].filter(Boolean).join(' · ') })), { small: false }) : ''}
+        ${roster.length > 1 ? stackHtml(roster.map(p => ({ id: p.id, name: p.name, group: p.group, note: p.role })), { small: false }) : ''}
         ${canStop ? `<button type="button" class="btn-mini danger" data-action="stop-turn"${s.stop ? ' disabled' : ''}>${s.stop ? 'Stopping…' : 'Stop this turn'}</button>` : ''}
         ${inDesktop() && !ownWindow && path ? '<button type="button" class="btn-mini" data-action="open-window">Open in new window</button>' : ''}
         ${!inDesktop() && d.hasDevice && path ? `<a class="btn-mini" href="arbetern://${escapeHtml(location.host)}${path}">Open in the desktop app</a>` : ''}
@@ -414,7 +412,7 @@ function headHtml(s) {
 function confirmationsHtml(listOf) {
   return listOf.map(c => {
     const id = escapeHtml(c.id);
-    const name = nameOf(c.speaker);
+    const name = speakerName(c.speaker);
     return `<div class="confirm-card" data-id="${id}">
         <div class="confirm-head"><strong>Waiting for a confirmation</strong><code>${escapeHtml(c.tool)}</code><span class="muted small" title="${escapeHtml(fmtDateTime(c.asked_at))}">asked ${escapeHtml(timeAgo(c.asked_at))}</span></div>
         <pre class="content confirm-summary">${escapeHtml(c.summary)}</pre>
@@ -422,7 +420,7 @@ function confirmationsHtml(listOf) {
           ${isMe({ id: c.speaker })
             ? `<span class="muted small">This write runs only if you approve it.</span>
                <div class="actions"><button type="button" class="btn-mini danger" data-action="confirm-answer" data-id="${id}" data-value="deny">Deny</button><button type="button" class="btn-mini primary" data-action="confirm-answer" data-id="${id}" data-value="approve">Approve</button></div>`
-            : `<span class="confirm-who">${faceHtml(name, { small: true })}<span class="muted small">Only ${escapeHtml(name)} may answer: this turn runs for them.</span></span>`}
+            : `<span class="confirm-who">${faceHtml(name, { small: true, id: c.speaker })}<span class="muted small">Only ${personHtml(c.speaker, name)} may answer: this turn runs for them.</span></span>`}
         </div>
         <div class="form-error" data-role="confirm-error"></div>
       </div>`;
@@ -433,12 +431,13 @@ function queueHtml(s) {
   const pending = s.pending || [];
   if (!pending.length) return '';
   const rows = pending.map(p => {
-    const name = personLabel(p.speaker) || 'someone';
+    const who = p.speaker || {};
+    const name = nameOf(who.id, personLabel(who)) || 'someone';
     const text = String(p.original || p.text || '').replace(/\s+/g, ' ').trim();
-    const control = isMe(p.speaker) ? 'Withdraw' : isOpener(s) ? 'Remove' : '';
+    const control = isMe(who) ? 'Withdraw' : isOpener(s) ? 'Remove' : '';
     return `<div class="queue-row">
-        ${faceHtml(name, { small: true })}
-        <span class="queue-who">${escapeHtml(isMe(p.speaker) ? 'You' : name)}</span>
+        ${faceHtml(name, { small: true, id: who.id })}
+        <span class="queue-who">${isMe(who) ? 'You' : personHtml(who.id, name)}</span>
         <span class="queue-text" title="${escapeHtml(text)}">${escapeHtml(text)}</span>
         ${control && p.key ? `<button type="button" class="btn-mini" data-action="withdraw-prompt" data-key="${escapeHtml(p.key)}">${control}</button>` : ''}
       </div>`;
@@ -514,7 +513,7 @@ function markWaiting(d) {
     // The engine names a call after its tool server too, as arbetern_<tool>; a confirmation names the tool alone.
     const c = waiting.find(q => q.tool && (tool === q.tool || tool.endsWith('_' + q.tool)));
     if (!c) return '';
-    return isMe({ id: c.speaker }) ? 'waiting for your approval' : `waiting for ${nameOf(c.speaker)} to approve`;
+    return isMe({ id: c.speaker }) ? 'waiting for your approval' : `waiting for ${speakerName(c.speaker)} to approve`;
   });
 }
 

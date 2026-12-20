@@ -11,7 +11,6 @@ const OUTCOME_LABELS = {
 export const sourceClass = key => (Object.hasOwn(SOURCE_LABELS, key) ? key : 'other');
 export const sourceTagHtml = key => `<span class="tag ${sourceClass(key)}">${escapeHtml(key)}</span>`;
 export const labelChip = key => (key ? `<span class="label-chip">${escapeHtml(key)}</span>` : '<span class="muted">—</span>');
-export const userLabel = row => row.name || row.key;
 const outcomeLabel = k => OUTCOME_LABELS[k] || k;
 const dec = v => (Number(v) || 0).toFixed(2).replace(/\.?0+$/, '');
 

@@ -1,7 +1,8 @@
 import * as api from '../api.js';
-import { byId, escapeHtml, avatarHtml, sessionPath, plural, debounce } from '../dom.js';
+import { byId, escapeHtml, sessionPath, plural, debounce } from '../dom.js';
 import { openForm } from './dialog.js';
 import { copyText, inDesktop } from './desktop.js';
+import { faceHtml } from './people.js';
 
 const MAX_SHARE = 20;
 const ROLES = [['collaborator', 'Collaborator'], ['viewer', 'Viewer']];
@@ -9,20 +10,6 @@ const ROLES = [['collaborator', 'Collaborator'], ['viewer', 'Viewer']];
 let form = null;
 
 export const isGroup = subject => String(subject || '').startsWith('group:');
-
-/** An avatar with the name as its title; group draws the Slack-group mark instead of initials. */
-export function faceHtml(name, { small = false, group = false, title = name } = {}) {
-  const html = group ? '<span class="user-avatar muted">#</span>' : avatarHtml(name, !name);
-  return html.replace('class="user-avatar', `title="${escapeHtml(title || '')}" class="user-avatar${small ? ' sm' : ''}`);
-}
-
-/** Avatars of the people of a session, overlapping, with the ones past max counted. */
-export function stackHtml(people, { max = 5, small = true } = {}) {
-  const shown = people.slice(0, max);
-  const rest = people.slice(max);
-  return `<span class="avatar-stack">${shown.map(p => faceHtml(p.name, { small, group: p.group, title: p.title || p.name })).join('')}${
-    rest.length ? `<span class="user-avatar muted${small ? ' sm' : ''}" title="${escapeHtml(rest.map(p => p.name).join(', '))}">+${rest.length}</span>` : ''}</span>`;
-}
 
 /** What an access grant lacks, in the server's own form: "datadog (read), github (write)". */
 export function missingText(m) {

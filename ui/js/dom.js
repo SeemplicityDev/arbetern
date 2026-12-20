@@ -147,6 +147,13 @@ export function avatarHtml(name, muted) {
   return `<span class="user-avatar${muted ? ' muted' : ''}"${css}>${escapeHtml(muted ? '?' : initialsOf(name))}</span>`;
 }
 
+/** Redraws an avatarHtml avatar for another name. */
+export function redrawAvatar(el, name) {
+  el.classList.remove('muted');
+  el.dataset.css = `background:${hashColor(name)}`;
+  el.textContent = initialsOf(name);
+}
+
 /** A person as the console names them: name, else email, else id. */
 export function personLabel(p) {
   if (!p) return '';
@@ -154,8 +161,9 @@ export function personLabel(p) {
   return p.name || p.email || p.id || '';
 }
 
-export function metaItemHtml(label, value) {
-  return `<div class="meta-item"><div class="label">${escapeHtml(label)}</div><div class="value">${escapeHtml(value)}</div></div>`;
+/** A labelled value; html, when given, is markup shown instead of the value. */
+export function metaItemHtml(label, value, html) {
+  return `<div class="meta-item"><div class="label">${escapeHtml(label)}</div><div class="value">${html || escapeHtml(value)}</div></div>`;
 }
 
 export function pillsHtml(items, current, action) {

@@ -5,6 +5,7 @@ import { renderPolicy, policyActions } from './admin-policy.js';
 import { renderKeys, keysActions } from './admin-keys.js';
 import { renderState, stateActions } from './admin-state.js';
 import { devicesHtml, loadDevices, deviceActions } from '../lib/devices.js';
+import { nameOf, personHtml } from '../lib/people.js';
 
 const audit = { day: '', entries: [], query: '', ctx: null };
 
@@ -22,10 +23,10 @@ function auditRowHtml(e) {
   const verdict = e.allowed ? statusPillHtml(['ok', 'allowed', ''])
     : e.kind === 'deny' || e.kind === 'tool' ? statusPillHtml(['failed', 'denied', e.reason || '']) : '';
   const more = [e.reason, e.detail, e.args].filter(Boolean);
-  const who = e.key ? `<span title="${escapeHtml(e.principal || '')}">${escapeHtml(e.key)} API key</span>` : escapeHtml(e.principal || '');
+  const who = e.key ? `<span title="${escapeHtml(e.principal || '')}">${escapeHtml(e.key)} API key</span>` : personHtml(e.principal);
   return `<tr>
       <td class="mono small" title="${escapeHtml(fmtDateTime(e.at))}">${escapeHtml(fmtClock(e.at))}</td>
-      <td class="mono small">${who}</td>
+      <td class="small">${who}</td>
       <td>${escapeHtml(e.kind || '')}</td>
       <td class="mono small">${escapeHtml(e.tool || '')}</td>
       <td>${e.integration ? `<code>${escapeHtml(e.integration)}</code> ${escapeHtml(e.action || '')}` : ''}</td>
@@ -40,7 +41,7 @@ function paintAudit() {
   const el = byId('audit-body');
   if (!el) return;
   const q = audit.query;
-  const rows = audit.entries.filter(e => !q || JSON.stringify(e).toLowerCase().includes(q));
+  const rows = audit.entries.filter(e => !q || `${JSON.stringify(e)}\n${nameOf(e.principal)}`.toLowerCase().includes(q));
   byId('audit-meta').textContent = `${fmtInt(rows.length)}${q ? ' of ' + fmtInt(audit.entries.length) : ''} entr${rows.length === 1 ? 'y' : 'ies'}`;
   if (!rows.length) { el.innerHTML = emptyHtml(q ? 'No entry matches this filter.' : `Nothing was recorded on ${audit.day}.`, true); return; }
   el.innerHTML = `<div class="table-wrap"><table class="data-table audit-table"><thead><tr><th>Time</th><th>Who</th><th>Kind</th><th>Tool</th><th>Integration</th><th>Verdict</th><th>Reason and detail</th><th class="n">Took</th><th></th></tr></thead><tbody>${rows.map(auditRowHtml).join('')}</tbody></table></div>

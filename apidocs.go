@@ -143,6 +143,8 @@ func apiOps() []apidoc.Op {
 			Notes: "Answers without a sign-in.", Answer: settingsAnswer{}},
 		{Method: http.MethodGet, Path: "/api/directory", Tag: consoleTag, Summary: "Find who a session can be shared with",
 			Notes: "Slack user groups by name; a person by email address or Slack id.", Query: []apidoc.Param{{Name: "q", Doc: "A group name, an email address or a Slack user id.", Required: true}}, Answer: directoryAnswer{}},
+		{Method: http.MethodGet, Path: "/api/directory/names", Tag: consoleTag, Summary: "The names the console shows for Slack users and user groups",
+			Notes: "Ids the directory cannot name are left out.", Query: []apidoc.Param{{Name: "ids", Doc: fmt.Sprintf("Up to %d Slack user or user group ids, separated by commas.", maxDirectoryNames), Required: true}}, Answer: namesAnswer{}},
 		{Method: http.MethodGet, Path: "/api/me/stream", Tag: consoleTag, Summary: "Your notices as Server-Sent Events: a session shared with you, a write to approve, an answer to your request",
 			Notes: "Frames: ready, notice, bye. The stream ends after a few minutes; reconnect with Last-Event-ID.", Query: []apidoc.Param{afterParam}, Answer: inbox.Notice{}},
 		{Method: http.MethodGet, Path: "/api/integrations", Tag: consoleTag, Summary: "What arbetern is connected to, with each integration's permissions and tools", Answer: []integrationView{}},
