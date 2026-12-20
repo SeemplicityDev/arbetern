@@ -15,7 +15,8 @@ import (
 
 const (
 	groupMembersTTL  = 2 * time.Minute
-	groupListTTL     = 5 * time.Minute
+	groupListRefresh = 5 * time.Minute
+	groupListMaxAge  = 15 * time.Minute
 	maxCachedGroups  = 1024
 	groupFetchBudget = 30 * time.Second
 )
@@ -40,7 +41,7 @@ type Directory struct {
 func NewDirectory(c *Client, teamID string) *Directory {
 	d := &Directory{c: c, teamID: teamID}
 	d.members = ttlcache.NewKeyed(groupMembersTTL, maxCachedGroups, ttlcache.Detached(groupFetchBudget, d.fetchMembers))
-	d.groups = ttlcache.New(groupListTTL, d.fetchGroups)
+	d.groups = ttlcache.New(groupListMaxAge, d.fetchGroups, ttlcache.RefreshAfter(groupListRefresh))
 	return d
 }
 

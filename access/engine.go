@@ -14,6 +14,9 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
+
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 )
@@ -78,6 +81,7 @@ type Engine struct {
 	dir     Directory
 	opts    Options
 	cache   *lookups
+	flights singleflight.Group
 	keys    *keyring
 	devices *deviceRing
 
@@ -346,8 +350,11 @@ func (e *Engine) PrincipalByEmail(ctx context.Context, email string) (Principal,
 	if addr == "" {
 		return Principal{}, errNoSuchUser
 	}
-	now := time.Now()
-	if id, ok := e.cache.email(addr, now); ok {
+	id, ok, renew := e.cache.email(addr, time.Now())
+	if renew {
+		e.renew(func(ctx context.Context) { e.lookUpEmail(ctx, addr, true) })
+	}
+	if ok {
 		if id == "" {
 			return Principal{}, errNoSuchUser
 		}
@@ -360,7 +367,18 @@ func (e *Engine) PrincipalByEmail(ctx context.Context, email string) (Principal,
 		}
 		e.cache.dropEmail(addr)
 	}
-	gen := e.cache.gen()
+	found, err := shared(ctx, e, "email:"+addr, func(ctx context.Context) principalEntry { return e.lookUpEmail(ctx, addr, false) })
+	if err != nil {
+		return Principal{}, err
+	}
+	if found.err != nil {
+		return Principal{}, found.err
+	}
+	return clonePrincipal(found.principal), nil
+}
+
+func (e *Engine) lookUpEmail(ctx context.Context, addr string, renewal bool) principalEntry {
+	gen, now := e.cache.gen(), time.Now()
 	who, err := e.dir.UserByEmail(ctx, addr)
 	switch {
 	case err != nil:
@@ -371,18 +389,21 @@ func (e *Engine) PrincipalByEmail(ctx context.Context, email string) (Principal,
 		err = errNoSuchUser
 	}
 	if err != nil {
-		if ctx.Err() == nil {
-			e.cache.putEmail(gen, addr, "", now.Add(failCooldown), now)
+		if !renewal {
+			e.cache.putEmail(gen, addr, failedSlot("", now), now)
 		}
-		return Principal{}, err
+		return principalEntry{err: err}
 	}
-	e.cache.putEmail(gen, addr, who.ID, now.Add(e.opts.PrincipalTTL), now)
-	if hit, ok := e.cache.principal(who.ID, now); ok && hit.err == nil && hit.principal.Email == addr {
-		return clonePrincipal(hit.principal), nil
+	e.cache.putEmail(gen, addr, liveSlot(who.ID, now, e.opts.PrincipalTTL), now)
+	if hit, ok, renew := e.cache.principal(who.ID, now); ok && hit.err == nil && hit.principal.Email == addr {
+		if renew {
+			e.renewPrincipal(who.ID)
+		}
+		return hit
 	}
-	entry := e.build(ctx, who.ID, who, now)
-	e.cache.putPrincipal(gen, who.ID, entry, now)
-	return clonePrincipal(entry.principal), nil
+	entry := e.build(ctx, who.ID, who)
+	e.cache.putPrincipal(gen, who.ID, liveSlot(entry, now, e.opts.PrincipalTTL), now)
+	return entry
 }
 
 func (e *Engine) resolve(ctx context.Context, id string) (principalEntry, error) {
@@ -392,28 +413,42 @@ func (e *Engine) resolve(ctx context.Context, id string) (principalEntry, error)
 	if id == "" || unattendedID(id) {
 		return principalEntry{}, errNotPerson
 	}
-	now := time.Now()
-	if hit, ok := e.cache.principal(id, now); ok {
-		return hit, hit.err
+	hit, ok, renew := e.cache.principal(id, time.Now())
+	if renew {
+		e.renewPrincipal(id)
 	}
-	gen := e.cache.gen()
+	if !ok {
+		var err error
+		if hit, err = shared(ctx, e, "user:"+id, func(ctx context.Context) principalEntry { return e.lookUpPrincipal(ctx, id, false) }); err != nil {
+			return principalEntry{}, err
+		}
+	}
+	return hit, hit.err
+}
+
+func (e *Engine) renewPrincipal(id string) {
+	e.renew(func(ctx context.Context) { e.lookUpPrincipal(ctx, id, true) })
+}
+
+func (e *Engine) lookUpPrincipal(ctx context.Context, id string, renewal bool) principalEntry {
+	gen, now := e.cache.gen(), time.Now()
 	who, err := e.dir.User(ctx, id)
 	if err == nil && who.ID != id {
 		err = fmt.Errorf("the directory answered with %q", who.ID)
 	}
 	if err != nil {
-		err = fmt.Errorf("access: look up %s: %w", id, err)
-		if ctx.Err() == nil {
-			e.cache.putPrincipal(gen, id, principalEntry{err: err, expires: now.Add(failCooldown)}, now)
+		entry := principalEntry{err: fmt.Errorf("access: look up %s: %w", id, err)}
+		if !renewal {
+			e.cache.putPrincipal(gen, id, failedSlot(entry, now), now)
 		}
-		return principalEntry{}, err
+		return entry
 	}
-	entry := e.build(ctx, id, who, now)
-	e.cache.putPrincipal(gen, id, entry, now)
-	return entry, nil
+	entry := e.build(ctx, id, who)
+	e.cache.putPrincipal(gen, id, liveSlot(entry, now, e.opts.PrincipalTTL), now)
+	return entry
 }
 
-func (e *Engine) build(ctx context.Context, id string, who Identity, now time.Time) principalEntry {
+func (e *Engine) build(ctx context.Context, id string, who Identity) principalEntry {
 	p := Principal{
 		Kind:     Person,
 		ID:       id,
@@ -422,13 +457,30 @@ func (e *Engine) build(ctx context.Context, id string, who Identity, now time.Ti
 		External: who.Bot || who.Guest || who.Stranger || who.Deleted,
 	}
 	if !p.External {
-		for _, g := range e.snapshot().groups(e.opts.BootstrapAdmins) {
-			if e.member(ctx, inGroup, g, id) {
-				p.Groups = append(p.Groups, g)
-			}
+		p.Groups = e.groupsOf(ctx, id)
+	}
+	return principalEntry{principal: p, deleted: who.Deleted}
+}
+
+func (e *Engine) groupsOf(ctx context.Context, user string) []string {
+	groups := e.snapshot().groups(e.opts.BootstrapAdmins)
+	in := make([]bool, len(groups))
+	var g errgroup.Group
+	g.SetLimit(maxParallelLookups)
+	for i, group := range groups {
+		g.Go(func() error {
+			in[i] = e.member(ctx, inGroup, group, user)
+			return nil
+		})
+	}
+	_ = g.Wait()
+	var out []string
+	for i, group := range groups {
+		if in[i] {
+			out = append(out, group)
 		}
 	}
-	return principalEntry{principal: p, deleted: who.Deleted, expires: now.Add(e.opts.PrincipalTTL)}
+	return out
 }
 
 func normalEmail(raw string) string {
@@ -469,27 +521,34 @@ func (e *Engine) member(ctx context.Context, kind memberKind, container, user st
 		return false
 	}
 	key := memberKey{kind: kind, container: container, user: user}
-	now := time.Now()
-	if in, ok := e.cache.member(key, now); ok {
+	in, ok, renew := e.cache.member(key, time.Now())
+	if renew {
+		e.renew(func(ctx context.Context) { e.lookUpMember(ctx, key, true) })
+	}
+	if ok {
 		return in
 	}
-	gen := e.cache.gen()
+	in, err := shared(ctx, e, key.flight(), func(ctx context.Context) bool { return e.lookUpMember(ctx, key, false) })
+	return err == nil && in
+}
+
+func (e *Engine) lookUpMember(ctx context.Context, key memberKey, renewal bool) bool {
+	gen, now := e.cache.gen(), time.Now()
 	var in bool
 	var err error
-	if kind == inGroup {
-		in, err = e.dir.InGroup(ctx, user, container)
+	if key.kind == inGroup {
+		in, err = e.dir.InGroup(ctx, key.user, key.container)
 	} else {
-		in, err = e.dir.InChannel(ctx, user, container)
+		in, err = e.dir.InChannel(ctx, key.user, key.container)
 	}
 	if err != nil {
-		log.Printf("[access] membership of %s in %s could not be read: %v", user, container, err)
-		// A cancelled caller says nothing about membership, so its failure is not remembered.
-		if ctx.Err() == nil {
-			e.cache.putMember(gen, key, memberEntry{expires: now.Add(failCooldown)}, now)
+		log.Printf("[access] membership of %s in %s could not be read: %v", key.user, key.container, err)
+		if !renewal {
+			e.cache.putMember(gen, key, failedSlot(false, now), now)
 		}
 		return false
 	}
-	e.cache.putMember(gen, key, memberEntry{member: in, expires: now.Add(e.opts.MembershipTTL)}, now)
+	e.cache.putMember(gen, key, liveSlot(in, now, e.opts.MembershipTTL), now)
 	return in
 }
 

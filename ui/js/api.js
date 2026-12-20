@@ -116,18 +116,22 @@ export function peek(url) {
 
 /**
  * Stale-while-revalidate for one URL or a list of them: show gets the kept answers at once when every one is kept,
- * then, unless all of them were fresh, the server's. Each answer is {data} or {error}; kept ones also carry stale.
+ * then the server's unless nothing changed. Kept answers that are all fresh are not asked for again unless revalidate
+ * is set. Each answer is {data} or {error}; kept ones also carry stale.
  */
-export async function swr(urls, show) {
+export async function swr(urls, show, { revalidate = false } = {}) {
   const many = Array.isArray(urls);
   const list = many ? urls : [urls];
   const deliver = results => show(many ? results : results[0]);
   const kept = list.map(peek);
-  if (kept.every(Boolean)) {
+  const shown = kept.every(Boolean);
+  if (shown) {
     deliver(kept.map(k => ({ data: k.data, stale: !k.fresh })));
-    if (kept.every(k => k.fresh)) return;
+    if (!revalidate && kept.every(k => k.fresh)) return;
   }
-  deliver(await Promise.all(list.map(u => settle(get(u)))));
+  const results = await Promise.all(list.map(u => settle(get(u, { revalidate }))));
+  if (shown && results.every((r, i) => r.data === kept[i].data)) return;
+  deliver(results);
 }
 
 async function write(method, url, body) {

@@ -68,12 +68,12 @@ function paint() {
     : emptyHtml('No API key yet. Create one for a script that should call this API as itself.', true);
 }
 
-async function load(ctx) {
-  const get = url => api.settle(api.get(url));
-  const [keys, policy, catalog, cards, connectors] = await Promise.all([
-    get('/api/access/keys'), get('/api/access/policy'), get('/api/access/catalog'), get('/api/integrations'), get('/api/mcp'),
-  ]);
-  if (!ctx.alive() || !byId('key-list')) return;
+function load(ctx) {
+  const urls = ['/api/access/keys', '/api/access/policy', '/api/access/catalog', '/api/integrations', '/api/mcp'];
+  return api.swr(urls, results => { if (ctx.alive() && byId('key-list')) show(results); });
+}
+
+function show([keys, policy, catalog, cards, connectors]) {
   if (keys.error) {
     byId('key-list').innerHTML = errorHtml(keys.error, keys.error.status === 403 ? 'The server refused: API keys are for access admins.' : 'The API keys could not be listed.');
     return;

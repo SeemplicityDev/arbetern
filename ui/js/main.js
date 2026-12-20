@@ -172,14 +172,26 @@ function renderNav() {
   $$('.nav-item').forEach(a => { if (a.dataset.nav in show) a.hidden = !show[a.dataset.nav]; });
 }
 
-async function loadMe() {
-  const me = await api.get('/api/me');
+function adoptMe(me) {
   state.me = me;
   renderIdentity();
   renderNav();
   if (me.anonymous) { showGate('anonymous'); return false; }
   if (me.may_use === false && !hasRole('access_admin')) { showGate('forbidden', me.reason); return false; }
   return true;
+}
+
+async function loadMe() {
+  return adoptMe(await api.get('/api/me'));
+}
+
+function adoptSettings(settings) {
+  if (!settings) return;
+  if (settings.header) state.settings.header = String(settings.header);
+  state.settings.projects = settings.projects === true;
+  state.settings.desktop = settings.desktop || null;
+  state.settings.version = settings.version || '';
+  byId('header-title').textContent = state.settings.header;
 }
 
 let recheck = null;
@@ -291,16 +303,13 @@ async function boot() {
   loadLogo();
   api.onStatus('unauthorized', () => showGate('anonymous'));
   api.onStatus('forbidden', onForbidden);
+  const first = match(location.pathname);
+  if (first) PAGES[first.page].load().catch(() => {});
+  const [settings, me] = await Promise.all([api.settle(api.get('/api/settings')), api.settle(api.get('/api/me'))]);
+  adoptSettings(settings.data);
   try {
-    const settings = await api.get('/api/settings');
-    if (settings && settings.header) state.settings.header = String(settings.header);
-    state.settings.projects = !!(settings && settings.projects === true);
-    state.settings.desktop = (settings && settings.desktop) || null;
-    state.settings.version = (settings && settings.version) || '';
-    byId('header-title').textContent = state.settings.header;
-  } catch (e) { /* the defaults stand */ }
-  try {
-    if (await loadMe()) await route_();
+    if (me.error) throw me.error;
+    if (adoptMe(me.data)) await route_();
   } catch (err) {
     if (!gate) view.innerHTML = errorHtml(err, 'The console could not find out who you are.');
   }

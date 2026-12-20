@@ -139,17 +139,16 @@ export async function renderState(ctx, root) {
     <div class="state-bar"><div class="pills" id="state-tabs"></div><input class="search-input" id="state-search" type="search" placeholder="Filter by key" data-input="state-search"></div>
     <div class="chip-row" id="state-summary"></div>
     <div id="state-body">${emptyHtml('Loading…', true)}</div>`;
-  try {
-    const [summary, listing] = await Promise.all([api.get('/api/backend'), api.get('/api/backend/objects')]);
+  await api.swr(['/api/backend', '/api/backend/objects'], ([summary, listing]) => {
     if (!ctx.alive()) return;
-    st.summary = summary;
-    st.objects = listing.objects || [];
-    st.truncated = !!listing.truncated;
-  } catch (err) {
-    if (!ctx.alive()) return;
-    st.error = err;
-  }
-  paint();
+    st.error = summary.error || listing.error || null;
+    if (!st.error) {
+      st.summary = summary.data;
+      st.objects = listing.data.objects || [];
+      st.truncated = !!listing.data.truncated;
+    }
+    paint();
+  });
 }
 
 export const stateActions = {

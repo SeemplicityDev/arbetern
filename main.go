@@ -226,13 +226,23 @@ func integrationToolNames(id string) []string {
 	return commands.ToolsForIntegration(id)
 }
 
-// changelogCacheTTL is how long the commit list behind the Changelog page is
-// served from memory.
-const changelogCacheTTL = 5 * time.Minute
+const (
+	changelogRefresh = 5 * time.Minute
+	pullsRefresh     = time.Minute
+	ticketsRefresh   = time.Minute
+	activityMaxAge   = 15 * time.Minute
+	warmTimeout      = 30 * time.Second
+)
 
-const pullsCacheTTL = time.Minute
-
-const ticketsCacheTTL = time.Minute
+func warm(what string, fetch func(ctx context.Context) error) {
+	safego.Go("warm: "+what, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), warmTimeout)
+		defer cancel()
+		if err := fetch(ctx); err != nil {
+			log.Printf("warn: %s warm-up failed: %v", what, err)
+		}
+	})
+}
 
 // errGitOpsDisabled is returned by the gitops sync HTTP handler when no
 // syncer is configured for that kind (e.g. WORKFLOWS_GITOPS_REPO unset).
@@ -1815,16 +1825,12 @@ func main() {
 
 	// The shell is public; what it shows comes from the API, which is where access is decided.
 	uiContent, _ := fs.Sub(uiFS, "ui")
-	uiStatic := http.StripPrefix("/ui/", newConsoleAssets(uiContent))
+	assets := newConsoleAssets(uiContent)
+	uiStatic := http.StripPrefix("/ui/", assets)
 	// One mux holds everything the console is made of, so the desktop app can be served the same files under /api/desktop.
 	consoleUI := http.NewServeMux()
-	if indexHTML, err := uiFS.ReadFile("ui/index.html"); err == nil {
-		serveShell := func(w http.ResponseWriter) {
-			consoleHeaders(w)
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			_, _ = w.Write(indexHTML)
-		}
+	if assets.shell != nil {
+		serveShell := assets.serveShell
 		// One handler for every two-segment page: the mux would refuse two wildcard patterns of the same shape as ambiguous.
 		consoleUI.HandleFunc("/ui/{first}/{second}", func(w http.ResponseWriter, r *http.Request) {
 			first, second := r.PathValue("first"), r.PathValue("second")
@@ -1884,8 +1890,9 @@ func main() {
 		log.Printf("UI IP whitelist enabled: %s", cfg.UIAllowedCIDRs)
 	}
 	consoleUI.Handle("/ui/", uiStatic)
-	http.Handle("/ui/", consoleUI)
-	http.Handle("/favicon.svg", consoleUI)
+	console := httpx.Compress(consoleUI)
+	http.Handle("/ui/", console)
+	http.Handle("/favicon.svg", console)
 	consoleUI.HandleFunc("/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
 		b, err := uiFS.ReadFile("ui/favicon.svg")
 		if err != nil {
@@ -1941,7 +1948,7 @@ func main() {
 		httpx.WriteJSON(w, http.StatusOK, describeIntegrations(data))
 	})
 
-	changelog := ttlcache.New(changelogCacheTTL, func(ctx context.Context) ([]github.CommitSummary, error) {
+	changelog := ttlcache.New(activityMaxAge, func(ctx context.Context) ([]github.CommitSummary, error) {
 		commits, err := ghClient.ListCommits(ctx, changelogOwner, changelogRepo, "", "", "", time.Time{}, time.Time{}, 20)
 		if err != nil {
 			return nil, err
@@ -1952,7 +1959,7 @@ func main() {
 			}
 		}
 		return commits, nil
-	})
+	}, ttlcache.RefreshAfter(changelogRefresh))
 	apiMux.HandleFunc("/api/changes", func(w http.ResponseWriter, r *http.Request) {
 		if ghClient == nil {
 			http.Error(w, "GitHub integration not configured", http.StatusServiceUnavailable)
@@ -1960,7 +1967,8 @@ func main() {
 		}
 		commits, err := changelog.Get(r.Context())
 		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to fetch commits: %v", err), http.StatusInternalServerError)
+			log.Printf("[api] changelog: %v", err)
+			http.Error(w, "failed to fetch commits", http.StatusInternalServerError)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, commits)
@@ -1990,7 +1998,7 @@ func main() {
 			return projRegistry.Name(pr.Origin.ID)
 		},
 	}
-	pulls := ttlcache.New(pullsCacheTTL, func(ctx context.Context) ([]github.AutomatedPR, error) {
+	pulls := ttlcache.New(activityMaxAge, func(ctx context.Context) ([]github.AutomatedPR, error) {
 		prs, err := ghClient.ListOpenAutomatedPullRequests(ctx)
 		if err != nil {
 			return nil, err
@@ -2005,7 +2013,7 @@ func main() {
 			}
 		}
 		return prs, nil
-	})
+	}, ttlcache.RefreshAfter(pullsRefresh))
 	apiMux.HandleFunc("/api/pulls", func(w http.ResponseWriter, r *http.Request) {
 		if ghClient == nil {
 			http.Error(w, "GitHub integration not configured", http.StatusServiceUnavailable)
@@ -2013,16 +2021,17 @@ func main() {
 		}
 		prs, err := pulls.Get(r.Context())
 		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to fetch pull requests: %v", err), http.StatusInternalServerError)
+			log.Printf("[api] pull requests: %v", err)
+			http.Error(w, "failed to fetch pull requests", http.StatusInternalServerError)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, prs)
 	})
 
 	// Unresolved Jira issues assigned to or reported by the integration's own account.
-	tickets := ttlcache.New(ticketsCacheTTL, func(context.Context) ([]atlassian.OwnIssue, error) {
+	tickets := ttlcache.New(activityMaxAge, func(context.Context) ([]atlassian.OwnIssue, error) {
 		return jiraClient.OwnIssues(200)
-	})
+	}, ttlcache.RefreshAfter(ticketsRefresh))
 	jiraReady := func() bool { return jiraClient != nil && jiraClient.Ready() }
 	apiMux.HandleFunc("/api/tickets", func(w http.ResponseWriter, r *http.Request) {
 		if !jiraReady() {
@@ -2040,37 +2049,20 @@ func main() {
 		httpx.WriteJSON(w, http.StatusOK, issues)
 	})
 	if jiraReady() {
-		safego.Go("warm: tickets", func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if _, err := tickets.Get(ctx); err != nil {
-				log.Printf("warn: tickets warm-up failed: %v", err)
-			}
-		})
+		warm("tickets", func(ctx context.Context) error { _, err := tickets.Get(ctx); return err })
 	}
 
 	backendUI.mount(apiMux)
 
 	if ghClient != nil {
-		safego.Go("warm: changelog", func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if _, err := changelog.Get(ctx); err != nil {
-				log.Printf("warn: changelog warm-up failed: %v", err)
-			}
-		})
-		safego.Go("warm: pull requests", func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if _, err := pulls.Get(ctx); err != nil {
-				log.Printf("warn: pull requests warm-up failed: %v", err)
-			}
-		})
+		warm("changelog", func(ctx context.Context) error { _, err := changelog.Get(ctx); return err })
+		warm("pull requests", func(ctx context.Context) error { _, err := pulls.Get(ctx); return err })
 	}
+	warm("slack groups", func(ctx context.Context) error { _, err := rt.directory.Groups(ctx); return err })
 	safego.Go("warm: usage summary", func() { _ = billingStore.Summarize(30) })
 	safego.Go("warm: performance summary", func() { _ = perfStore.Summarize(30) })
 
-	http.Handle("/api/", rt.consoleGate(httpx.Conditional(apiMux)))
+	http.Handle("/api/", httpx.Compress(rt.consoleGate(httpx.Conditional(apiMux))))
 
 	dashRegistry.RegisterRoutes(apiMux, rt.startGate(access.RoleDashboardAdmin, func(label, id string) (string, bool) {
 		d, ok := dashRegistry.Get(label, id)

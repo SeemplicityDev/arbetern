@@ -41,19 +41,19 @@ export function devicesHtml(all) {
 }
 
 /** Reads the caller's devices, or everyone's for an access admin, into the panel. */
-export async function loadDevices(ctx, all) {
+export function loadDevices(ctx, all) {
   view.ctx = ctx;
   view.all = !!all;
-  const r = await api.settle(api.get(urlOf(all), { revalidate: true }));
-  if (!ctx.alive()) return;
-  const el = byId('devices-body');
-  if (!el) return;
-  if (r.error) {
-    el.innerHTML = errorHtml(r.error, r.error.status === 403 ? 'The server refused: this list is for access admins.' : 'The devices could not be listed.');
-    return;
-  }
-  view.devices = r.data.devices || [];
-  paint();
+  return api.swr(urlOf(all), r => {
+    const el = ctx.alive() && byId('devices-body');
+    if (!el) return;
+    if (r.error) {
+      el.innerHTML = errorHtml(r.error, r.error.status === 403 ? 'The server refused: this list is for access admins.' : 'The devices could not be listed.');
+      return;
+    }
+    view.devices = r.data.devices || [];
+    paint();
+  }, { revalidate: true });
 }
 
 export const deviceActions = {

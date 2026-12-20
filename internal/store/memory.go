@@ -74,6 +74,16 @@ func (m *memory) delete(key, ifMatch string) error {
 	return nil
 }
 
+func (m *memory) stat(base, key string) (Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.objects[base+key]
+	if !ok {
+		return Object{}, ErrNotFound
+	}
+	return Object{Key: key, ETag: o.etag, Size: int64(len(o.body)), LastModified: o.modified}, nil
+}
+
 func (m *memory) list(base, prefix string) []Object {
 	m.mu.Lock()
 	defer m.mu.Unlock()

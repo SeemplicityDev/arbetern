@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	backendListingTTL     = 30 * time.Second
+	backendListingRefresh = 30 * time.Second
+	backendListingMaxAge  = 10 * time.Minute
 	backendMaxObjects     = 20000
 	backendMaxObjectBytes = 1 << 20
 	backendMaxKeyLength   = 1024
@@ -34,7 +35,12 @@ type backendView struct {
 	store   *store.Backend
 	index   atomic.Pointer[vectors.Index]
 	allow   func(*http.Request) bool
-	listing *ttlcache.Cache[[]store.Object]
+	listing *ttlcache.Cache[backendListing]
+}
+
+type backendListing struct {
+	objects   []store.Object
+	truncated bool
 }
 
 type backendObject struct {
@@ -74,9 +80,10 @@ type backendVectors struct {
 
 func newBackendView(b *store.Backend, allow func(*http.Request) bool) *backendView {
 	v := &backendView{store: b, allow: allow}
-	v.listing = ttlcache.New(backendListingTTL, func(ctx context.Context) ([]store.Object, error) {
-		return b.List(ctx, "")
-	})
+	v.listing = ttlcache.New(backendListingMaxAge, func(ctx context.Context) (backendListing, error) {
+		objs, truncated, err := b.ListUpTo(ctx, "", backendMaxObjects)
+		return backendListing{objects: objs, truncated: truncated}, err
+	}, ttlcache.RefreshAfter(backendListingRefresh))
 	return v
 }
 
@@ -114,14 +121,8 @@ func (v *backendView) writeJSON(w http.ResponseWriter, payload any) {
 }
 
 func (v *backendView) objects(ctx context.Context) ([]store.Object, bool, error) {
-	objs, err := v.listing.Get(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(objs) > backendMaxObjects {
-		return objs[:backendMaxObjects], true, nil
-	}
-	return objs, false, nil
+	l, err := v.listing.Get(ctx)
+	return l.objects, l.truncated, err
 }
 
 func (v *backendView) handleSummary(w http.ResponseWriter, r *http.Request) {
@@ -175,20 +176,13 @@ func (v *backendView) handleObject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid key", http.StatusBadRequest)
 		return
 	}
-	objs, _, err := v.objects(r.Context())
-	if err != nil {
-		http.Error(w, "failed to list state objects", http.StatusBadGateway)
-		return
-	}
-	var meta *store.Object
-	for i := range objs {
-		if objs[i].Key == key {
-			meta = &objs[i]
-			break
-		}
-	}
-	if meta == nil {
+	meta, err := v.store.Stat(r.Context(), key)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		http.Error(w, "object not found", http.StatusNotFound)
+		return
+	case err != nil:
+		http.Error(w, "failed to read object", http.StatusBadGateway)
 		return
 	}
 	out := backendFile{backendObject: backendObject{Key: meta.Key, Size: meta.Size, LastModified: meta.LastModified}}
@@ -256,7 +250,8 @@ func (v *backendView) handleVectors(w http.ResponseWriter, r *http.Request) {
 	}
 	sample, truncated, err := ix.Sample(r.Context(), backendVectorSample)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to list vectors: %v", err), http.StatusBadGateway)
+		log.Printf("[api] backend vectors: %v", err)
+		http.Error(w, "failed to list vectors", http.StatusBadGateway)
 		return
 	}
 	for i := range sample {

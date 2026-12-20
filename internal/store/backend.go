@@ -227,8 +227,22 @@ func (b *Backend) Delete(ctx context.Context, key, ifMatch string) error {
 
 // List returns every object under prefix, following pagination.
 func (b *Backend) List(ctx context.Context, prefix string) ([]Object, error) {
+	out, _, err := b.list(ctx, prefix, -1)
+	return out, err
+}
+
+// ListUpTo returns the first max objects under prefix in key order, and whether there are more.
+func (b *Backend) ListUpTo(ctx context.Context, prefix string, max int) ([]Object, bool, error) {
+	return b.list(ctx, prefix, max)
+}
+
+func (b *Backend) list(ctx context.Context, prefix string, max int) ([]Object, bool, error) {
 	if b.mem != nil {
-		return b.mem.list(b.prefix, prefix), nil
+		out := b.mem.list(b.prefix, prefix)
+		if max >= 0 && len(out) > max {
+			return out[:max], true, nil
+		}
+		return out, false, nil
 	}
 	ctx, cancel := withTimeout(ctx, listTimeout)
 	defer cancel()
@@ -238,9 +252,12 @@ func (b *Backend) List(ctx context.Context, prefix string) ([]Object, error) {
 	})
 	var out []Object
 	for pager.HasMorePages() {
+		if max >= 0 && len(out) >= max {
+			return out[:max], true, nil
+		}
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("list %s: %w", prefix, err)
+			return nil, false, fmt.Errorf("list %s: %w", prefix, err)
 		}
 		for _, o := range page.Contents {
 			obj := Object{Key: strings.TrimPrefix(awsv2.ToString(o.Key), b.prefix), ETag: etag(o.ETag)}
@@ -253,7 +270,34 @@ func (b *Backend) List(ctx context.Context, prefix string) ([]Object, error) {
 			out = append(out, obj)
 		}
 	}
-	return out, nil
+	if max >= 0 && len(out) > max {
+		return out[:max], true, nil
+	}
+	return out, false, nil
+}
+
+// Stat returns the size and modification time of the object at key, or ErrNotFound.
+func (b *Backend) Stat(ctx context.Context, key string) (Object, error) {
+	if b.mem != nil {
+		return b.mem.stat(b.prefix, key)
+	}
+	ctx, cancel := withTimeout(ctx, opTimeout)
+	defer cancel()
+	out, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)})
+	if err != nil {
+		if isNotFound(err) {
+			return Object{}, ErrNotFound
+		}
+		return Object{}, fmt.Errorf("stat %s: %w", key, err)
+	}
+	obj := Object{Key: key, ETag: etag(out.ETag)}
+	if out.ContentLength != nil {
+		obj.Size = *out.ContentLength
+	}
+	if out.LastModified != nil {
+		obj.LastModified = out.LastModified.UTC()
+	}
+	return obj, nil
 }
 
 // GetJSON decodes the object at key into a fresh *T.

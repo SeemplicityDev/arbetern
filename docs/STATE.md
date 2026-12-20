@@ -95,7 +95,9 @@ The console's **Admin** page has a read-only state view (API `/api/backend`):
 the objects laid out as folders, an object viewer that masks secret-looking
 values, and a sample of the vector index. It takes the `state_viewer` role
 (access admins hold it too); everyone else gets 403. Reads are capped at 1 MiB
-per object and served with `Cache-Control: no-store`.
+per object and served with `Cache-Control: no-store`. The listing covers the
+first 20,000 keys; it is fetched again in the background once it is 30 seconds
+old and is never shown older than ten minutes.
 
 A person's own memory needs no role. The **Profile** page (API
 `/api/me/context`) reads only the documents keyed to the identities the request

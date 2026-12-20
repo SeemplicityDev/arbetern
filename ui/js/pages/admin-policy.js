@@ -328,18 +328,13 @@ function skippedHtml(version, skipped) {
     <ul class="warn-list">${skipped.map(op => `<li>${opHtml(op)}</li>`).join('')}</ul>`;
 }
 
-async function load(ctx) {
-  const get = url => api.settle(api.get(url));
-  const [doc, catalog, cards, connectors, workflows, dashboards, projects] = await Promise.all([
-    get('/api/access/policy'),
-    get('/api/access/catalog'),
-    get('/api/integrations'),
-    get('/api/mcp'),
-    get('/api/workflows'),
-    get('/api/dashboards'),
-    state.settings.projects ? get('/api/projects') : { data: [] },
-  ]);
-  if (!ctx.alive()) return;
+function load(ctx) {
+  const urls = ['/api/access/policy', '/api/access/catalog', '/api/integrations', '/api/mcp', '/api/workflows', '/api/dashboards'];
+  if (state.settings.projects) urls.push('/api/projects');
+  return api.swr(urls, results => { if (ctx.alive()) show(results); });
+}
+
+function show([doc, catalog, cards, connectors, workflows, dashboards, projects = { data: [] }]) {
   if (doc.error) {
     byId('policy-editor').innerHTML = errorHtml(doc.error, doc.error.status === 403 ? 'The server refused: the access policy is for access admins.' : 'The access policy could not be read.');
     return;
