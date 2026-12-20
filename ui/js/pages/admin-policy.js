@@ -509,7 +509,7 @@ export const policyActions = {
   async 'policy-service-remove'(el) {
     const name = el.dataset.key;
     const used = usageText(name);
-    const message = used ? `${used} run as it; their runs fail once you save, until it is added again.` : 'Nothing runs as it.';
+    const message = used ? `${used} run as it; their runs fail once you save, until it is added again.` : 'Nothing runs as it. It leaves the policy once you save.';
     if (!(await uiConfirm(message, { title: `Remove the service ${name}?`, tone: 'danger', okLabel: 'Remove' }))) return;
     dropService(ed.facts, name);
     paint();
