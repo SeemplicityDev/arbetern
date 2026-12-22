@@ -144,14 +144,8 @@ func answersOwnThread(s *sessions.Session, call sessions.ToolCall) bool {
 	case commands.ToolReplyInThread:
 		return true
 	case commands.ToolPostSlackMessage:
-		var args struct {
-			Channel  string `json:"channel"`
-			ThreadTS string `json:"thread_ts"`
-		}
-		if json.Unmarshal(call.Args, &args) != nil {
-			return false
-		}
-		return args.Channel == s.Channel && args.ThreadTS == s.ThreadTS
+		channel, thread, ok := commands.SlackPostTarget(string(call.Args))
+		return ok && channel == s.Channel && thread == s.ThreadTS
 	}
 	return false
 }

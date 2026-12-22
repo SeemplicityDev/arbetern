@@ -315,6 +315,19 @@ type CallResources struct {
 	ItemSource, Item string
 }
 
+type slackPostArgs struct {
+	ChannelID string          `json:"channel_id"`
+	Text      string          `json:"text"`
+	ThreadTS  string          `json:"thread_ts"`
+	Blocks    json.RawMessage `json:"blocks"`
+}
+
+// SlackPostTarget reads the channel and thread a post_slack_message call names.
+func SlackPostTarget(args string) (channel, threadTS string, ok bool) {
+	a, errMsg := parseToolArgs[slackPostArgs](args)
+	return strings.TrimSpace(a.ChannelID), strings.TrimSpace(a.ThreadTS), errMsg == ""
+}
+
 // itemArgs names, per tool that changes one item of a workflow item source, that source and the argument naming the item.
 var itemArgs = map[string]struct{ source, arg string }{
 	ToolFreshdeskAddNote: {workflows.ItemsFreshdesk, "ticket_id"},

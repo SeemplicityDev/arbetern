@@ -28,10 +28,13 @@ const (
 	LevelHard
 )
 
-const effortMax = "max"
+const (
+	effortHigh = "high"
+	effortMax  = "max"
+)
 
 var (
-	efforts   = []string{"low", "medium", "high", "xhigh", effortMax}
+	efforts   = []string{"low", "medium", effortHigh, "xhigh", effortMax}
 	modelIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$`)
 )
 
@@ -63,7 +66,7 @@ type Lineup []Model
 func DefaultLineup(provider string) Lineup {
 	haikuEffort := effortMax
 	if provider == ProviderDatabricks {
-		haikuEffort = "high"
+		haikuEffort = effortHigh
 	}
 	lineup := Lineup{
 		{ID: modelIDs[ModelHaiku], Level: LevelQuick, Work: []string{WorkOther}, Effort: haikuEffort},
@@ -138,6 +141,8 @@ func (m Model) normalized(defaults Lineup) (Model, error) {
 		m.Effort = cmp.Or(known.Effort, effortMax)
 	case m.Effort != "" && !slices.Contains(efforts, m.Effort):
 		return m, fmt.Errorf("model %q: effort must be one of %s", m.ID, strings.Join(efforts, ", "))
+	case !claude && m.API == APIMessages && slices.Index(efforts, m.Effort) > slices.Index(efforts, effortHigh):
+		return m, fmt.Errorf("model %q: the %s API takes at most %s effort for a model that is not a Claude model", m.ID, APIMessages, effortHigh)
 	}
 	if m.Name == "" {
 		m.Name = cmp.Or(known.Name, claudeName(m.ID), m.ID)

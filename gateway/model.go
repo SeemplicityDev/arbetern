@@ -59,7 +59,7 @@ type modelAPI struct {
 	fields      map[string]bool
 	headers     []string
 	toolType    string
-	edits       func(effort string, streaming bool) map[string]edit
+	edits       func(model, effort string, streaming bool) map[string]edit
 	// usage reads one event of a stream or a whole plain answer; end marks the event that closes a stream.
 	usage func(data []byte) (u apiUsage, end bool)
 }
@@ -73,11 +73,16 @@ var (
 		},
 		headers:  []string{"Accept", "Content-Type", "User-Agent", "Anthropic-Version", "Anthropic-Beta"},
 		toolType: "custom",
-		edits: func(effort string, _ bool) map[string]edit {
-			if effort == "" {
+		edits: func(model, effort string, _ bool) map[string]edit {
+			switch {
+			case effort == "":
 				return nil
+			case llm.KnownModel(model):
+				return map[string]edit{"output_config": withKey("effort", effort)}
 			}
-			return map[string]edit{"output_config": withKey("effort", effort)}
+			// Another family's model takes this API through the provider's translation, which reads the effort from a thinking budget.
+			thinking := jsonValue(map[string]any{"type": "enabled", "budget_tokens": thinkingBudget(effort)})
+			return map[string]edit{"thinking": func(json.RawMessage) json.RawMessage { return thinking }}
 		},
 		usage: messagesUsage,
 	}
@@ -90,7 +95,7 @@ var (
 		},
 		headers:  []string{"Accept", "Content-Type", "User-Agent"},
 		toolType: "function",
-		edits: func(effort string, streaming bool) map[string]edit {
+		edits: func(_, effort string, streaming bool) map[string]edit {
 			edits := map[string]edit{}
 			if effort != "" {
 				edits["reasoning_effort"] = func(json.RawMessage) json.RawMessage { return jsonValue(effort) }
@@ -111,6 +116,16 @@ var (
 	// refusedBetas are the feature flags that reach beyond the conversation: other servers, other models, stored files, code that runs upstream.
 	refusedBetas = []string{"mcp-", "server-side-fallback", "code-execution", "files-api", "web-fetch", "web-search", "computer-use", "skills", "advisor", "fast-mode"}
 )
+
+func thinkingBudget(effort string) int {
+	switch effort {
+	case "low":
+		return 1024
+	case "medium":
+		return 2048
+	}
+	return 4096
+}
 
 func jsonValue(v any) json.RawMessage {
 	raw, _ := json.Marshal(v)
@@ -337,7 +352,7 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller, api
 	if c.s.Harness != nil {
 		effort = c.s.Harness.Effort
 	}
-	body = adapt(g.o.Provider, body, fields, api.edits(effort, streams(body, fields)))
+	body = adapt(g.o.Provider, body, fields, api.edits(model, effort, streams(body, fields)))
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
 	req.TransferEncoding = nil
@@ -603,7 +618,7 @@ func (g *gateway) recordUsage(c *caller, u apiUsage, took time.Duration) {
 	s, model := c.s, c.model
 	ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 	defer cancel()
-	cost, priced := billing.Cost(model, u.InputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.OutputTokens)
+	cost, priced := billing.Cost(g.o.Provider.PriceName(model), u.InputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.OutputTokens)
 	spent := sessions.Usage{
 		Requests: 1, Input: int64(u.InputTokens), Output: int64(u.OutputTokens),
 		CacheRead: int64(u.CacheReadInputTokens), CacheWrite: int64(u.CacheCreationInputTokens), ModelMS: took.Milliseconds(),

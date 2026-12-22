@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"sort"
@@ -32,7 +33,9 @@ const defaultPriceSourceURL = "https://raw.githubusercontent.com/BerriAI/litellm
 
 var (
 	pricesMu sync.RWMutex
-	prices   = mergePrices(nil)
+	// overrideKeys are looked up before the fetched names, so an override wins over a longer fetched name.
+	overrideKeys = sortedKeys(priceOverrides())
+	prices       = mergePrices(nil)
 	// priceKeys holds the keys of prices ordered longest first, so the
 	// longest-substring lookup in PriceFor is a single scan. Rebuilt with the
 	// table rather than on every call: the feed carries thousands of models and
@@ -78,15 +81,20 @@ func mergePrices(fetched map[string]Price) map[string]Price {
 	for k, v := range fetched {
 		merged[strings.ToLower(k)] = v
 	}
-	if raw := strings.TrimSpace(os.Getenv("LLM_PRICE_OVERRIDES")); raw != "" {
-		var ov map[string]Price
-		if err := json.Unmarshal([]byte(raw), &ov); err == nil {
-			for k, v := range ov {
-				merged[strings.ToLower(k)] = v
-			}
-		}
-	}
+	maps.Copy(merged, priceOverrides())
 	return merged
+}
+
+func priceOverrides() map[string]Price {
+	out := map[string]Price{}
+	var ov map[string]Price
+	if json.Unmarshal([]byte(os.Getenv("LLM_PRICE_OVERRIDES")), &ov) != nil {
+		return out
+	}
+	for k, v := range ov {
+		out[strings.ToLower(k)] = v
+	}
+	return out
 }
 
 // StartPriceSync refreshes the price table from the source of truth now and
@@ -184,9 +192,11 @@ func PriceFor(model string) (Price, bool) {
 	}
 	pricesMu.RLock()
 	defer pricesMu.RUnlock()
-	for _, k := range priceKeys {
-		if strings.Contains(m, k) {
-			return prices[k], true
+	for _, keys := range [][]string{overrideKeys, priceKeys} {
+		for _, k := range keys {
+			if strings.Contains(m, k) {
+				return prices[k], true
+			}
 		}
 	}
 	return Price{}, false

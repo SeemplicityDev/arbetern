@@ -116,8 +116,8 @@ Every request carries the token of one session. The gateway reads that session f
 | Path | What it serves |
 |---|---|
 | `/v1/session/checkin`, `/poll`, `/events`, `/ended` | The session's own mailbox: harness in, prompts in, events out. |
-| `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | A Claude model, in the Anthropic Messages API on both providers (`MODEL_PROVIDER`). arbetern adds the provider's credential (`ANTHROPIC_API_KEY`, or a Databricks token) and, on Databricks, the served model name; the pod never holds either credential. |
-| `/openai/v1/chat/completions` | Any other model of the lineup, in the OpenAI-compatible Chat Completions API of the Databricks provider, with the same credential handling. |
+| `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | A model on the `messages` API, which every Claude model is, in the Anthropic Messages API on both providers (`MODEL_PROVIDER`). arbetern adds the provider's credential (`ANTHROPIC_API_KEY`, or a Databricks token) and, on Databricks, the served model name; the pod never holds either credential. |
+| `/openai/v1/chat/completions` | A model of the lineup on the `chat` API, in the OpenAI-compatible Chat Completions API of the Databricks provider, with the same credential handling. |
 | `/mcp` | The integration tools, over MCP. |
 | `/git/<owner>/<repo>/...` | Git over smart HTTP to GitHub. arbetern adds its own GitHub credential. |
 | `CONNECT <host>:<port>`, `/v1/session/browser/login` | The browser of a code session: a TLS tunnel to a listed host, with the session token as the proxy password, and its sign-in. See [BROWSER.md](BROWSER.md). |

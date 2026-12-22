@@ -153,8 +153,16 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		RouteTimeout: cfg.PlannerRouteTimeout, PlanTimeout: cfg.PlannerPlanTimeout,
 		Observe: plannerCalls(d.calls),
 	})
+	provider, err := modelProvider(d.cfg, d.databricks)
+	if err != nil {
+		return nil, fmt.Errorf("model provider: %w", err)
+	}
+	if err := cfg.Models.Served(provider); err != nil {
+		return nil, fmt.Errorf("MODELS: %w", err)
+	}
+	log.Printf("Sessions call %d models through %s (%s)", len(cfg.Models), provider.Name(), provider.URL(llm.APIMessages).Host)
 	rt.models = cfg.Models
-	rt.compiler = harness.NewCompiler(rt.planner, cfg.Models, modelCost)
+	rt.compiler = harness.NewCompiler(rt.planner, cfg.Models, modelCost(provider))
 	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
 	if rt.planner.Enabled() {
 		warm := func() {
@@ -178,14 +186,6 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		StartDeadline: cfg.SessionsStartDeadline, StartGrace: cfg.SessionsStartGrace,
 		MaxOpen: cfg.SessionsMaxOpen, MaxPerPerson: cfg.SessionsMaxPerPerson, MaxSteps: cfg.SessionsMaxSteps,
 	})
-	provider, err := modelProvider(d.cfg, d.databricks)
-	if err != nil {
-		return nil, fmt.Errorf("model provider: %w", err)
-	}
-	if err := cfg.Models.Served(provider); err != nil {
-		return nil, fmt.Errorf("MODELS: %w", err)
-	}
-	log.Printf("Sessions call %d models through %s (%s)", len(cfg.Models), provider.Name(), provider.URL(llm.APIMessages).Host)
 	web, err := sessionBrowser(d.cfg, d.sensitive)
 	if err != nil {
 		return nil, fmt.Errorf("browser: %w", err)
@@ -246,8 +246,10 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 const plannerWarmEvery = 5 * time.Minute
 
 // modelCost prices a session's usual mix of tokens: five read for each one written.
-func modelCost(model string) (float64, bool) {
-	return billing.Cost(model, 1_000_000, 0, 0, 200_000)
+func modelCost(p llm.Provider) func(model string) (float64, bool) {
+	return func(model string) (float64, bool) {
+		return billing.Cost(p.PriceName(model), 1_000_000, 0, 0, 200_000)
+	}
 }
 
 func plannerCalls(record func(metrics.Call)) planner.Observer {

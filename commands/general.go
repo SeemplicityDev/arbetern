@@ -3904,12 +3904,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		return "Successfully posted reply in thread."
 
 	case ToolPostSlackMessage:
-		args, errMsg := parseToolArgs[struct {
-			ChannelID string          `json:"channel_id"`
-			Text      string          `json:"text"`
-			ThreadTS  string          `json:"thread_ts"`
-			Blocks    json.RawMessage `json:"blocks"`
-		}](argsJSON)
+		args, errMsg := parseToolArgs[slackPostArgs](argsJSON)
 		if errMsg != "" {
 			return errMsg
 		}

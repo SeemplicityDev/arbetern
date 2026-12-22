@@ -36,6 +36,8 @@ type Provider interface {
 	URL(api string) *url.URL
 	// Field returns a top-level request field as the provider takes it; ok is false when it goes unchanged.
 	Field(name string, value json.RawMessage) (adapted json.RawMessage, ok bool)
+	// PriceName is the name price tables list the provider's model under.
+	PriceName(model string) string
 	// Authorize sets the provider's credentials on an outgoing request.
 	Authorize(ctx context.Context, h http.Header) error
 	// AcceptsBetas reports whether anthropic-beta flags may reach the provider.
@@ -71,6 +73,7 @@ func (a anthropicAPI) URL(api string) *url.URL {
 }
 
 func (a anthropicAPI) Field(string, json.RawMessage) (json.RawMessage, bool) { return nil, false }
+func (a anthropicAPI) PriceName(model string) string                         { return model }
 
 func (a anthropicAPI) Authorize(_ context.Context, h http.Header) error {
 	h.Set("X-Api-Key", a.key)
@@ -103,14 +106,25 @@ func NewDatabricks(host, modelPrefix string, token func(ctx context.Context, hos
 func (d databricksAPI) Name() string            { return ProviderDatabricks }
 func (d databricksAPI) URL(api string) *url.URL { return d.bases[api] }
 
+func (d databricksAPI) named(id string) string {
+	if strings.HasPrefix(id, d.prefix) || strings.HasPrefix(id, databricksEndpointPrefix) {
+		return id
+	}
+	return d.prefix + id
+}
+
+func (d databricksAPI) PriceName(model string) string {
+	return ProviderDatabricks + "/" + d.named(model)
+}
+
 func (d databricksAPI) Field(name string, value json.RawMessage) (json.RawMessage, bool) {
 	switch name {
 	case "model":
 		var id string
-		if json.Unmarshal(value, &id) != nil || strings.HasPrefix(id, d.prefix) || strings.HasPrefix(id, databricksEndpointPrefix) {
+		if json.Unmarshal(value, &id) != nil || d.named(id) == id {
 			return nil, false
 		}
-		named, err := json.Marshal(d.prefix + id)
+		named, err := json.Marshal(d.named(id))
 		return named, err == nil
 	case "thinking":
 		// Databricks rejects every thinking key it does not document, such as the block_binding the session engine sends.

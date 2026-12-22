@@ -124,7 +124,7 @@ sessions too, see [Other models](#other-models).
 
 | | |
 |---|---|
-| Endpoint | `{DATABRICKS_HOST}/ai-gateway/anthropic/v1/messages` for Claude models, `{DATABRICKS_HOST}/ai-gateway/mlflow/v1/chat/completions` for the others |
+| Endpoint | `{DATABRICKS_HOST}/ai-gateway/anthropic/v1/messages` for models on the `messages` API, which every Claude model is, and `{DATABRICKS_HOST}/ai-gateway/mlflow/v1/chat/completions` for models on the `chat` API |
 | Identity | The service principal above. Both uses share one cached OAuth token per workspace; `ANTHROPIC_API_KEY` is not needed. |
 | Model names | Sessions keep naming Claude model IDs; `claude-sonnet-5-5` is sent as `system.ai.claude-sonnet-5-5`. `DATABRICKS_MODEL_PREFIX` changes the prefix: `databricks-` for serving endpoints, `<catalog>.<schema>.` for model services of your own (for example with rate limits, guardrails or fallbacks). An ID that already starts with the prefix or with `databricks-` is sent as it is, so the models of [`MODELS`](CONFIGURATION.md#models) and of workflows may also be written in these forms. |
 | Prompt caching | The `cache_control` blocks a session sends reach Databricks unchanged; cache reads and writes are counted from `usage` as on the Anthropic API. |
@@ -132,7 +132,7 @@ sessions too, see [Other models](#other-models).
 | Effort | A person's session runs at the strongest effort its model accepts, which the gateway sets on every call. On Databricks that is `high` for Claude Haiku and `max` for the other Claude models; `effort` in `MODELS` changes it per model. |
 | Context compaction | Done by the session engine before the context fills, the same on both providers. |
 | Beta flags | Not forwarded: Databricks documents the generally available Messages API only. |
-| Cost | The billing page prices calls at the model's public per-token rates; set `LLM_PRICE_OVERRIDES` to the rates Databricks bills you. |
+| Cost | The billing page prices a call at the rate the price table lists for the model on Databricks (`databricks/system.ai.<id>`), else at the model's public per-token rate; set `LLM_PRICE_OVERRIDES` to the rates Databricks bills you. |
 
 The workspace needs Unity Catalog and a region where its AI Gateway serves the
 Claude models. The service principal needs the **Workspace access** (or
@@ -166,17 +166,28 @@ models:
     - {id: haiku, level: 1, work: [other]}
     - {id: sonnet, level: 2}
     - {id: opus, level: 3}
-    - {id: example-model, name: "Example Model", level: 2, effort: high}
+    - {id: example-model, name: "Example Model", api: messages, effort: high}
+    - {id: other-model, name: "Other Model", level: 2, effort: xhigh}
 ```
+
+Such a model runs through one of two APIs, chosen by the entry's `api`:
+
+| | `api: messages` | `api: chat` (the default) |
+|---|---|---|
+| For | The families Databricks translates the Anthropic Messages API for. Its documentation lists GPT, Gemini, GLM, Kimi and DeepSeek models. | Every other model. |
+| Tools | Sent in the Anthropic form, as for a Claude model. | Function tools in the OpenAI form. Databricks documents limits for them: 32 tools at most and no parallel calls. A model that takes tools only through another API cannot run sessions on this one. |
+| Effort | Sent as a thinking budget, which Databricks reads as the effort: `low`, `medium` or `high`. An entry cannot ask for more. | Sent as `reasoning_effort`. |
+| What a session may send | What it may send for a Claude model. Databricks ignores `top_k` and stop sequences for these models, and uses prompt-caching markers only for GPT models. | The model, the messages, the tools and their choice, the output limit, sampling settings, stop sequences, the response format and streaming. Any other field is refused. |
+| Usage | Read from the `usage` of each answer, as for a Claude model. | Read from the `usage` of each answer; for a stream the gateway asks for it. |
+
+For both:
 
 | | |
 |---|---|
 | Name | `id` is the model's name without the prefix: `example-model` is sent as `system.ai.example-model`. Write a serving endpoint as it is named, `databricks-…`. |
-| API | OpenAI-compatible Chat Completions, with streaming and function tools. A model that takes tools only through another API cannot run sessions. |
-| What a session may send | The gateway lets through the model, the messages, the tools and their choice, the output limit, sampling settings, stop sequences, the response format and streaming. Any other field is refused, as on the Messages API. |
-| Effort | Sent as `reasoning_effort` when the entry sets `effort`; without it the model runs at its own default. |
-| Usage and cost | Read from the `usage` of each answer; for a stream the gateway asks for it. A model the price table does not know shows as unpriced on the billing page and is picked after every priced model: give it a price in `LLM_PRICE_OVERRIDES`. |
-| When it runs | Like every model of the list: when the [planner's route](PLANNER.md#the-route-model-and-pod-size) asks for its level and kind of work and it is the cheapest that takes them, or when a person or a descriptor names it. |
+| Effort | Set only when the entry sets `effort`; without it the model runs at its own default. |
+| Cost | A model the price table does not know shows as unpriced on the billing page and is picked after every priced model: give it a price in `LLM_PRICE_OVERRIDES`. |
+| When it runs | Like every model of the list: when the [planner's route](PLANNER.md#the-route-model-and-pod-size) asks for its level and kind of work and it is the cheapest that takes them, or when a person or a descriptor names it. An entry without a `level`, like the first one above, runs only when named. |
 
 ## Available Tool
 

@@ -220,7 +220,7 @@ models:
   # - {id: haiku, level: 1, work: [other]}
   # - {id: sonnet, level: 2}
   # - {id: opus, level: 3}
-  # - {id: gpt-example, name: "GPT Example", level: 2, effort: high}
+  # - {id: gpt-example, name: "GPT Example", api: messages, effort: high}
 
 # Who may do what is decided per person by the access policy, edited in the
 # console. These subjects are the only ones who may edit it:
