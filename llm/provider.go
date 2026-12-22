@@ -20,17 +20,20 @@ const (
 
 const (
 	anthropicURL = "https://api.anthropic.com"
-	// databricksPath is where a workspace's AI Gateway serves the Anthropic Messages API.
-	databricksPath = "/ai-gateway/anthropic"
-	// databricksModelPrefix names the Claude models Databricks registers in Unity Catalog: system.ai.<model ID>.
+	// A workspace's AI Gateway serves the Anthropic Messages API and an OpenAI-compatible API under these paths.
+	databricksMessagesPath = "/ai-gateway/anthropic"
+	databricksChatPath     = "/ai-gateway/mlflow"
+	// databricksModelPrefix names the models Databricks registers in Unity Catalog: system.ai.<model ID>.
 	databricksModelPrefix = "system.ai."
+	// databricksEndpointPrefix starts the name of a pay-per-token endpoint, which is called as it is.
+	databricksEndpointPrefix = "databricks-"
 )
 
-// Provider serves Claude models through the Anthropic Messages API.
+// Provider serves models through the Anthropic Messages API and, where it has one, an OpenAI-compatible API.
 type Provider interface {
 	Name() string
-	// URL is the base the Messages API paths (/v1/messages, …) go under.
-	URL() *url.URL
+	// URL is the base an API's paths (/v1/messages, …) go under; nil when the provider does not serve the API.
+	URL(api string) *url.URL
 	// Field returns a top-level request field as the provider takes it; ok is false when it goes unchanged.
 	Field(name string, value json.RawMessage) (adapted json.RawMessage, ok bool)
 	// Authorize sets the provider's credentials on an outgoing request.
@@ -58,8 +61,14 @@ func NewAnthropic(apiKey, baseURL string) (Provider, error) {
 }
 
 func (a anthropicAPI) Name() string       { return ProviderAnthropic }
-func (a anthropicAPI) URL() *url.URL      { return a.base }
 func (a anthropicAPI) AcceptsBetas() bool { return true }
+
+func (a anthropicAPI) URL(api string) *url.URL {
+	if api != APIMessages {
+		return nil
+	}
+	return a.base
+}
 
 func (a anthropicAPI) Field(string, json.RawMessage) (json.RawMessage, bool) { return nil, false }
 
@@ -69,32 +78,36 @@ func (a anthropicAPI) Authorize(_ context.Context, h http.Header) error {
 }
 
 type databricksAPI struct {
-	base   *url.URL
+	bases  map[string]*url.URL
 	host   string
 	prefix string
 	token  func(ctx context.Context, host string) (string, error)
 }
 
-// NewDatabricks calls the Claude models of the workspace at host through its AI Gateway, with a bearer token from token.
+// NewDatabricks calls the models of the workspace at host through its AI Gateway, with a bearer token from token.
 func NewDatabricks(host, modelPrefix string, token func(ctx context.Context, host string) (string, error)) (Provider, error) {
 	if token == nil {
 		return nil, errors.New("the Databricks provider needs the workspace's service principal")
 	}
-	base, err := providerURL(host + databricksPath)
-	if err != nil {
-		return nil, err
+	bases := map[string]*url.URL{}
+	for api, path := range map[string]string{APIMessages: databricksMessagesPath, APIChat: databricksChatPath} {
+		base, err := providerURL(host + path)
+		if err != nil {
+			return nil, err
+		}
+		bases[api] = base
 	}
-	return databricksAPI{base: base, host: host, prefix: cmp.Or(strings.TrimSpace(modelPrefix), databricksModelPrefix), token: token}, nil
+	return databricksAPI{bases: bases, host: host, prefix: cmp.Or(strings.TrimSpace(modelPrefix), databricksModelPrefix), token: token}, nil
 }
 
-func (d databricksAPI) Name() string  { return ProviderDatabricks }
-func (d databricksAPI) URL() *url.URL { return d.base }
+func (d databricksAPI) Name() string            { return ProviderDatabricks }
+func (d databricksAPI) URL(api string) *url.URL { return d.bases[api] }
 
 func (d databricksAPI) Field(name string, value json.RawMessage) (json.RawMessage, bool) {
 	switch name {
 	case "model":
 		var id string
-		if json.Unmarshal(value, &id) != nil || strings.HasPrefix(id, d.prefix) {
+		if json.Unmarshal(value, &id) != nil || strings.HasPrefix(id, d.prefix) || strings.HasPrefix(id, databricksEndpointPrefix) {
 			return nil, false
 		}
 		named, err := json.Marshal(d.prefix + id)

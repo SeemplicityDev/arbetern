@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -69,7 +70,7 @@ type Options struct {
 type gateway struct {
 	o       Options
 	c       *sessions.Controller
-	models  *httputil.ReverseProxy
+	models  map[string]*httputil.ReverseProxy
 	git     *httputil.ReverseProxy
 	gitUp   *url.URL
 	gitRefs *http.Client
@@ -123,7 +124,12 @@ func New(o Options) http.Handler {
 		g.fetch = g.newDownloadProxy(o.Downloads)
 	}
 	if o.Provider != nil {
-		g.models = g.newModelProxy(o.Provider)
+		g.models = map[string]*httputil.ReverseProxy{}
+		for _, api := range modelAPIs {
+			if proxy := g.newModelProxy(o.Provider, api); proxy != nil {
+				g.models[api.name] = proxy
+			}
+		}
 	}
 	if o.GitToken != nil {
 		if u := upstream(o.GitURL, defaultGitURL); u != nil {
@@ -140,10 +146,11 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST "+sessions.PathMCP, g.handleMCP)
 	mux.HandleFunc("GET "+sessions.PathMCP, mcpOnlyPost)
 	mux.HandleFunc("DELETE "+sessions.PathMCP, mcpOnlyPost)
-	mux.HandleFunc("POST "+sessions.PathModel+"/v1/messages", g.handleModel)
-	mux.HandleFunc("POST "+sessions.PathModel+"/v1/messages/count_tokens", g.handleModel)
-	mux.HandleFunc("GET "+sessions.PathModel+"/v1/models", g.handleModel)
-	mux.HandleFunc("GET "+sessions.PathModel+"/v1/models/{model}", g.handleModel)
+	mux.HandleFunc("POST "+sessions.PathModel+"/v1/messages", g.handleModel(messagesAPI))
+	mux.HandleFunc("POST "+sessions.PathModel+"/v1/messages/count_tokens", g.handleModel(messagesAPI))
+	mux.HandleFunc("GET "+sessions.PathModel+"/v1/models", g.handleModel(messagesAPI))
+	mux.HandleFunc("GET "+sessions.PathModel+"/v1/models/{model}", g.handleModel(messagesAPI))
+	mux.HandleFunc("POST "+sessions.PathChat+"/v1/chat/completions", g.handleModel(chatAPI))
 	mux.HandleFunc("GET "+sessions.PathGit+"/{owner}/{repo}/info/refs", g.handleGit)
 	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-upload-pack", g.handleGit)
 	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-receive-pack", g.handleGit)
@@ -214,7 +221,9 @@ func sessionToken(h http.Header) (string, bool) {
 }
 
 func proxied(path string) bool {
-	return strings.HasPrefix(path, sessions.PathModel+"/") || strings.HasPrefix(path, sessions.PathGit+"/") || strings.HasPrefix(path, sessions.PathDownload+"/")
+	return slices.ContainsFunc([]string{sessions.PathModel, sessions.PathChat, sessions.PathGit, sessions.PathDownload}, func(prefix string) bool {
+		return strings.HasPrefix(path, prefix+"/")
+	})
 }
 
 // deadline replaces the listener's short timeouts with the one the route needs; only short calls outlive a client that left.

@@ -59,15 +59,39 @@ function rememberedPrompts() {
   try { return JSON.parse(sessionStorage.getItem(PROMPTS_KEY) || '{}'); } catch (e) { return {}; }
 }
 
-function composerHtml(placeholder, button, hint) {
+function composerHtml(placeholder, button, hint, modelHtml = '') {
   return `<form class="composer panel" data-action="compose">
       <textarea class="form-textarea composer-input" id="composer-text" rows="3" maxlength="60000" placeholder="${escapeHtml(placeholder)}" data-enter="compose-key" data-input="compose-typing"></textarea>
       <div class="composer-foot">
         <span class="composer-hint" id="composer-note">${escapeHtml(hint)}</span>
-        <button class="btn-mini primary" type="submit" id="composer-send">${escapeHtml(button)}</button>
+        <span class="composer-send">${modelHtml}<button class="btn-mini primary" type="submit" id="composer-send">${escapeHtml(button)}</button></span>
       </div>
     </form>`;
 }
+
+const AUTO_MODEL = 'Auto';
+
+function modelOptionsHtml(models) {
+  return `<option value="">${AUTO_MODEL}</option>${models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name || m.id)}</option>`).join('')}`;
+}
+
+const modelPickerHtml = () => `<select class="form-input composer-model" id="composer-model" aria-label="Model" title="${AUTO_MODEL} lets the inference model pick the model for the request.">${modelOptionsHtml([])}</select>`;
+
+function loadModels(ctx) {
+  return api.swr('/api/models', r => {
+    const select = byId('composer-model');
+    if (!ctx.alive() || !select || r.error) return;
+    const picked = select.value;
+    select.innerHTML = modelOptionsHtml(r.data.models || []);
+    select.value = [...select.options].some(o => o.value === picked) ? picked : '';
+  });
+}
+
+const modelName = h => h.model_name || h.model || '';
+
+const sessionModel = s => (s.harness ? modelName(s.harness) : '');
+
+const sessionModelHtml = s => `<span class="composer-model-fixed" id="composer-model-fixed" title="A session keeps the model it started on.">${escapeHtml(sessionModel(s))}</span>`;
 
 async function submitComposer(url, ctx) {
   const input = byId('composer-text');
@@ -75,11 +99,12 @@ async function submitComposer(url, ctx) {
   const send = byId('composer-send');
   const text = input.value.trim();
   if (!text) { input.focus(); return null; }
+  const model = (byId('composer-model') || {}).value || '';
   send.disabled = true;
   note.classList.remove('error');
   note.textContent = 'Sending…';
   try {
-    const out = await api.post(url, { text });
+    const out = await api.post(url, model ? { text, model } : { text });
     if (out && out.prompt) rememberPrompt(out.prompt, text);
     if (ctx.alive()) { input.value = ''; note.textContent = ''; }
     return { out, text };
@@ -178,7 +203,7 @@ function renderList(ctx) {
         <p class="page-desc">Every request runs as a session in its own pod. ${everyone ? 'As a state viewer you see everyone\'s sessions.' : 'These are the sessions you opened and the ones shared with you.'}</p>
       </div>
     </div>
-    ${composerHtml('Ask the assistant something. It can only reach what you can.', 'Start session', 'Enter sends, Shift+Enter adds a line.')}
+    ${composerHtml('Ask the assistant something. It can only reach what you can.', 'Start session', 'Enter sends, Shift+Enter adds a line.', modelPickerHtml())}
     <section class="panel">
       <h2>Open now <small id="open-meta"></small></h2>
       <div id="open-sessions" class="scroll-x">${emptyHtml('Loading…')}</div>
@@ -200,6 +225,7 @@ function renderList(ctx) {
     </section>`;
   loadOpen(ctx);
   loadEnded(ctx);
+  loadModels(ctx);
   ctx.every(POLL_LIST_MS, () => loadOpen(ctx));
 }
 
@@ -298,7 +324,7 @@ function harnessSource(s, plan) {
     : mayInspect(s) ? ' What it read and answered is under each request in the transcript.'
       : ' Only the person who opened the session and state viewers see what it read and answered.';
   if (h.source === 'planner') {
-    return ['planner', 'inference model', `The inference model (the planner) read the opening request and chose the skills and model tier below.${seen}`];
+    return ['planner', 'inference model', `The inference model (the planner) read the opening request and chose the skills below.${seen}`];
   }
   if (h.source !== 'default') return ['', h.source || 'unknown', 'The record does not say how this harness was chosen.'];
   if (isOpen(s.state) && hasTime(s.harness_by)) {
@@ -306,12 +332,25 @@ function harnessSource(s, plan) {
   }
   const why = (h.notes || []).length ? ' The notes say why.'
     : plan && plan.outcome === 'used' && !plan.applied ? ' It answered after the session had already started.' : '';
-  return ['default', 'default', `The inference model (the planner) did not shape this harness, so the session got the default one: every tool the person may use, no skills and the general model.${why}${seen}`];
+  return ['default', 'default', `The inference model (the planner) did not shape this harness, so the session got the default one: every tool the person may use and no skills.${why}${seen}`];
+}
+
+const MODEL_SOURCES = {
+  routed: 'picked by the inference model for the opening request',
+  chosen: 'chosen by the person who opened the session',
+  pinned: 'named by what this run was set up with',
+  default: 'the default: nothing picked one',
+};
+
+function modelHtml(h) {
+  if (!h.model) return '—';
+  const why = MODEL_SOURCES[h.model_source] || '';
+  return `${h.model_name ? `<strong>${escapeHtml(h.model_name)}</strong> ` : ''}<code>${escapeHtml(h.model)}</code>${why ? `<small>${escapeHtml(why)}</small>` : ''}`;
 }
 
 const sectionTitles = text => [...String(text || '').matchAll(/^# (.+)$/gm)].map(m => m[1].trim());
 
-function harnessHtml(s, plan) {
+function harnessHtml(s, { route, plan }) {
   const h = s.harness;
   if (!h) {
     const why = isOpen(s.state)
@@ -325,11 +364,12 @@ function harnessHtml(s, plan) {
   const notes = h.notes || [];
   const titles = sectionTitles(h.instructions);
   return `<div class="harness-source">${tagHtml(srcLabel, srcClass)}<p>${escapeHtml(srcWhy)}</p></div>
-    ${plan ? `<div class="harness-plan"><span>Inference model</span>${inferenceLine(plan)}</div>` : ''}
+    ${route ? `<div class="harness-plan"><span>Inference model: model and pod size</span>${inferenceLine(route)}</div>` : ''}
+    ${plan ? `<div class="harness-plan"><span>Inference model: skills and prompt</span>${inferenceLine(plan)}</div>` : ''}
     ${notes.length ? `<ul class="harness-notes">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}
     <h3 class="harness-group">Chosen when the session opened</h3>
     <dl class="facts">
-      <dt>Model</dt><dd><code>${escapeHtml(h.model || '—')}</code></dd>
+      <dt>Model</dt><dd>${modelHtml(h)}</dd>
       <dt>Pod size</dt><dd>${escapeHtml(h.size || '—')}<small>${h.size === 'code' ? 'room for checkouts and builds' : h.size === 'light' ? 'no checkouts' : ''}</small></dd>
     </dl>
     ${h.context ? `<h3>Context given <small>about the asker and the place</small></h3><pre class="content brief">${escapeHtml(h.context)}</pre>` : ''}
@@ -477,9 +517,10 @@ function paintComposer() {
   const hint = composerHint(s);
   if (!byId('composer-text')) {
     painted.delete(el);
-    el.innerHTML = composerHtml('Send a request to this session.', 'Send request', hint);
+    el.innerHTML = composerHtml('Send a request to this session.', 'Send request', hint, sessionModelHtml(s));
     return;
   }
+  byId('composer-model-fixed').textContent = sessionModel(s);
   const note = byId('composer-note');
   if (!note.classList.contains('error') && !byId('composer-send').disabled) note.textContent = hint;
 }
@@ -487,7 +528,7 @@ function paintComposer() {
 function paintHarness() {
   const d = detail;
   const harness = byId('session-harness');
-  const html = harnessHtml(d.record, d.inference.plan);
+  const html = harnessHtml(d.record, d.inference);
   if (painted.get(harness) === html) return;
   const open = new Set([...harness.querySelectorAll('details[open]')].map(x => x.dataset.key));
   paint(harness, html);
@@ -564,7 +605,7 @@ async function syncInference() {
         if (!rec.prompt || d.inference.shown.has(rec.id)) continue;
         d.inference.shown.add(rec.id);
         d.transcript.attach(rec.prompt, inferenceNode(rec), rec.at);
-        if (rec.task === 'plan' && !d.inference.plan) d.inference.plan = rec;
+        if ((rec.task === 'plan' || rec.task === 'route') && !d.inference[rec.task]) d.inference[rec.task] = rec;
       }
       d.inference.count = want;
       paintHarness();
@@ -670,8 +711,9 @@ async function loadHarness(d) {
   try {
     const rec = await api.get('/api/sessions/' + encodeURIComponent(d.id));
     if (detail !== d || !d.ctx.alive() || !rec.harness) return;
-    d.record = { ...d.record, harness: rec.harness };
+    d.record = { ...d.record, harness: rec.harness, harness_by: rec.harness_by };
     paintHarness();
+    paintComposer();
   } catch (err) {
     /* the next session frame asks again */
   } finally {
@@ -682,11 +724,13 @@ async function loadHarness(d) {
 function onFrame(d, { event, data }) {
   switch (event) {
     case 'session': {
-      const { has_harness: hasHarness, ...rec } = data || {};
-      d.record = { ...rec, harness: d.record.harness };
+      const { has_harness: hasHarness, harness_by: harnessBy, ...rec } = data || {};
+      // The stream never carries the harness; harness_by moves whenever it is set or replaced, so the two stay as read together.
+      const stale = hasHarness && (!d.record.harness || harnessBy !== d.record.harness_by);
+      d.record = { ...rec, harness: d.record.harness, harness_by: d.record.harness_by };
       if (!isOpen(d.record.state)) d.final = true;
       paintRecord();
-      if (hasHarness && !d.record.harness) loadHarness(d);
+      if (stale) loadHarness(d);
       syncInference();
       break;
     }
@@ -808,7 +852,7 @@ async function renderDetail(ctx) {
   for (const [key, text] of Object.entries(rememberedPrompts())) transcript.setPrompt(key, text, state.me);
   const d = {
     id, ctx, record: rec, transcript, confirmations: [], polls: 0, failures: 0, timer: 0, done: false, final: false,
-    inference: { count: 0, busy: false, shown: new Set(), plan: null },
+    inference: { count: 0, busy: false, shown: new Set(), route: null, plan: null },
     stream: null, live: false, polling: false, cut: false, people: null, hasDevice: false, harnessBusy: false,
     presence: { state: 'here', at: 0, idle: 0 },
   };

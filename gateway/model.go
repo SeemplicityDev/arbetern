@@ -2,12 +2,14 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -35,10 +37,9 @@ const (
 	maxUsageBody      = 8 << 20
 	upstreamTimeout   = 10 * time.Minute
 	usageWriteTimeout = 15 * time.Second
-	messagesPath      = "/v1/messages"
 )
 
-var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$`)
+var betaRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`)
 
 func upstreamTransport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
@@ -47,13 +48,63 @@ func upstreamTransport() *http.Transport {
 	return t
 }
 
-// Requests are checked against an allow-list: the model API keeps growing ways to name another model, a price tier or a server to connect to.
+// edit returns the new value of a top-level field; old is nil when the request has none.
+type edit func(old json.RawMessage) json.RawMessage
+
+// Requests are checked against an allow-list: the model APIs keep growing ways to name another model, a price tier or a server to connect to.
+type modelAPI struct {
+	name        string
+	prefix      string
+	meteredPath string
+	fields      map[string]bool
+	headers     []string
+	toolType    string
+	edits       func(effort string, streaming bool) map[string]edit
+	// usage reads one event of a stream or a whole plain answer; end marks the event that closes a stream.
+	usage func(data []byte) (u apiUsage, end bool)
+}
+
 var (
-	modelBodyFields = map[string]bool{
-		"model": true, "messages": true, "system": true, "max_tokens": true, "stream": true, "tools": true, "tool_choice": true,
-		"thinking": true, "temperature": true, "top_p": true, "top_k": true, "stop_sequences": true, "metadata": true, "output_config": true,
+	messagesAPI = modelAPI{
+		name: llm.APIMessages, prefix: sessions.PathModel, meteredPath: "/v1/messages",
+		fields: map[string]bool{
+			"model": true, "messages": true, "system": true, "max_tokens": true, "stream": true, "tools": true, "tool_choice": true,
+			"thinking": true, "temperature": true, "top_p": true, "top_k": true, "stop_sequences": true, "metadata": true, "output_config": true,
+		},
+		headers:  []string{"Accept", "Content-Type", "User-Agent", "Anthropic-Version", "Anthropic-Beta"},
+		toolType: "custom",
+		edits: func(effort string, _ bool) map[string]edit {
+			if effort == "" {
+				return nil
+			}
+			return map[string]edit{"output_config": withKey("effort", effort)}
+		},
+		usage: messagesUsage,
 	}
-	modelRequestHeaders  = []string{"Accept", "Content-Type", "User-Agent", "Anthropic-Version", "Anthropic-Beta"}
+	chatAPI = modelAPI{
+		name: llm.APIChat, prefix: sessions.PathChat, meteredPath: "/v1/chat/completions",
+		fields: map[string]bool{
+			"model": true, "messages": true, "max_tokens": true, "max_completion_tokens": true, "stream": true, "stream_options": true,
+			"tools": true, "tool_choice": true, "parallel_tool_calls": true, "temperature": true, "top_p": true, "stop": true,
+			"reasoning_effort": true, "response_format": true,
+		},
+		headers:  []string{"Accept", "Content-Type", "User-Agent"},
+		toolType: "function",
+		edits: func(effort string, streaming bool) map[string]edit {
+			edits := map[string]edit{}
+			if effort != "" {
+				edits["reasoning_effort"] = func(json.RawMessage) json.RawMessage { return jsonValue(effort) }
+			}
+			// A stream reports what it cost only when asked to.
+			if streaming {
+				edits["stream_options"] = withKey("include_usage", true)
+			}
+			return edits
+		},
+		usage: chatUsage,
+	}
+	modelAPIs = []modelAPI{messagesAPI, chatAPI}
+
 	modelResponseHeaders = map[string]bool{
 		"Content-Type": true, "Content-Length": true, "Cache-Control": true, "Retry-After": true, "Request-Id": true, "Date": true,
 	}
@@ -61,12 +112,28 @@ var (
 	refusedBetas = []string{"mcp-", "server-side-fallback", "code-execution", "files-api", "web-fetch", "web-search", "computer-use", "skills", "advisor", "fast-mode"}
 )
 
+func jsonValue(v any) json.RawMessage {
+	raw, _ := json.Marshal(v)
+	return raw
+}
+
+func withKey(key string, value any) edit {
+	return func(old json.RawMessage) json.RawMessage {
+		obj := map[string]json.RawMessage{}
+		if json.Unmarshal(old, &obj) != nil || obj == nil {
+			obj = map[string]json.RawMessage{}
+		}
+		obj[key] = jsonValue(value)
+		return jsonValue(obj)
+	}
+}
+
 func allowedBetas(values []string) string {
 	var keep []string
 	for _, v := range values {
 		for flag := range strings.SplitSeq(v, ",") {
 			flag = strings.TrimSpace(flag)
-			if flag == "" || !modelRe.MatchString(flag) || slices.ContainsFunc(refusedBetas, func(p string) bool { return strings.HasPrefix(strings.ToLower(flag), p) }) {
+			if flag == "" || !betaRe.MatchString(flag) || slices.ContainsFunc(refusedBetas, func(p string) bool { return strings.HasPrefix(strings.ToLower(flag), p) }) {
 				continue
 			}
 			keep = append(keep, flag)
@@ -79,19 +146,22 @@ func modelError(w http.ResponseWriter, status int, kind, msg string) {
 	httpx.WriteJSON(w, status, map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": msg}})
 }
 
-func (g *gateway) newModelProxy(p llm.Provider) *httputil.ReverseProxy {
-	up := p.URL()
+func (g *gateway) newModelProxy(p llm.Provider, api modelAPI) *httputil.ReverseProxy {
+	up := p.URL(api.name)
+	if up == nil {
+		return nil
+	}
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			query := ""
-			if pr.In.URL.Query().Get("beta") == "true" {
+			if api.name == llm.APIMessages && pr.In.URL.Query().Get("beta") == "true" {
 				query = "beta=true"
 			}
-			pr.Out.URL = &url.URL{Scheme: up.Scheme, Host: up.Host, Path: up.Path + strings.TrimPrefix(pr.In.URL.Path, sessions.PathModel), RawQuery: query}
+			pr.Out.URL = &url.URL{Scheme: up.Scheme, Host: up.Host, Path: up.Path + strings.TrimPrefix(pr.In.URL.Path, api.prefix), RawQuery: query}
 			pr.Out.Host = up.Host
 			// Leaving Accept-Encoding out lets the transport negotiate compression itself and hand the answer tap a plain body.
 			out := http.Header{}
-			for _, name := range modelRequestHeaders {
+			for _, name := range api.headers {
 				if vals := pr.In.Header.Values(name); len(vals) > 0 && name != "Anthropic-Beta" {
 					out[name] = slices.Clone(vals)
 				}
@@ -117,13 +187,13 @@ func (g *gateway) newModelProxy(p llm.Provider) *httputil.ReverseProxy {
 				return errors.New("the model API tried to switch protocols")
 			}
 			c, sent := callerFrom(resp.Request), sentAt(resp.Request)
-			if c == nil || sent.IsZero() || resp.Request.URL.Path != up.Path+messagesPath {
+			if c == nil || sent.IsZero() || resp.Request.URL.Path != up.Path+api.meteredPath {
 				return nil
 			}
 			status, billed := resp.StatusCode, resp.StatusCode == http.StatusOK
 			resp.Body = &answerTap{
 				ReadCloser: resp.Body, sse: strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"),
-				billed: billed, sent: sent,
+				billed: billed, sent: sent, read: api.usage,
 				done: func(u apiUsage, took time.Duration, cut bool) {
 					g.recordCall(c.model, status, took, cut)
 					if billed && u != (apiUsage{}) {
@@ -137,7 +207,7 @@ func (g *gateway) newModelProxy(p llm.Provider) *httputil.ReverseProxy {
 			if !errors.Is(err, context.Canceled) {
 				log.Printf("[gateway] model proxy: %v", err)
 			}
-			if c, sent := callerFrom(req), sentAt(req); c != nil && !sent.IsZero() && req.URL.Path == up.Path+messagesPath {
+			if c, sent := callerFrom(req), sentAt(req); c != nil && !sent.IsZero() && req.URL.Path == up.Path+api.meteredPath {
 				g.recordCall(c.model, 0, time.Since(sent), true)
 			}
 			modelError(w, http.StatusBadGateway, "api_error", "the model API could not be reached")
@@ -177,39 +247,46 @@ func (g *gateway) recordCall(model string, status int, took time.Duration, cut b
 	})
 }
 
-func (g *gateway) modelAllowed(s *sessions.Session, model string) bool {
-	return (s.Harness != nil && s.Harness.Model != "" && model == s.Harness.Model) || slices.Contains(g.o.Models, model)
+// modelAllowed holds a session to the model of its harness, through the API that model is served by.
+func (g *gateway) modelAllowed(s *sessions.Session, api modelAPI, model string) bool {
+	if slices.Contains(g.o.Models, model) {
+		return true
+	}
+	return s.Harness != nil && s.Harness.Model != "" && model == s.Harness.Model && cmp.Or(s.Harness.API, llm.APIMessages) == api.name
 }
 
-func (g *gateway) handleModel(w http.ResponseWriter, req *http.Request) {
-	c := callerFrom(req)
-	if !c.s.Serving(time.Now()) {
-		modelError(w, http.StatusForbidden, "permission_error", "this session is not running")
-		return
-	}
-	if req.Method != http.MethodPost {
-		req.Body, req.ContentLength = http.NoBody, 0
-	}
-	if g.models == nil {
-		modelError(w, http.StatusServiceUnavailable, "api_error", "model access is not configured")
-		return
-	}
-	if m := req.PathValue("model"); m != "" && !modelRe.MatchString(m) {
-		modelError(w, http.StatusBadRequest, "invalid_request_error", "invalid model name")
-		return
-	}
-	if req.Method == http.MethodPost {
-		release, ok := g.admit(w, req, c)
-		if !ok {
+func (g *gateway) handleModel(api modelAPI) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		c := callerFrom(req)
+		if !c.s.Serving(time.Now()) {
+			modelError(w, http.StatusForbidden, "permission_error", "this session is not running")
 			return
 		}
-		defer release()
+		if req.Method != http.MethodPost {
+			req.Body, req.ContentLength = http.NoBody, 0
+		}
+		proxy := g.models[api.name]
+		if proxy == nil {
+			modelError(w, http.StatusServiceUnavailable, "api_error", "model access is not configured")
+			return
+		}
+		if m := req.PathValue("model"); m != "" && !llm.ValidModelID(m) {
+			modelError(w, http.StatusBadRequest, "invalid_request_error", "invalid model name")
+			return
+		}
+		if req.Method == http.MethodPost {
+			release, ok := g.admit(w, req, c, api)
+			if !ok {
+				return
+			}
+			defer release()
+		}
+		proxy.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), sentKey{}, time.Now())))
 	}
-	g.models.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), sentKey{}, time.Now())))
 }
 
 // admit buffers the whole request so it is checked before a byte goes upstream; release returns its memory to the reservoir.
-func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (release func(), ok bool) {
+func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller, api modelAPI) (release func(), ok bool) {
 	if g.o.MaxSessionTokens > 0 && c.s.Usage.Total() >= g.o.MaxSessionTokens {
 		modelError(w, http.StatusTooManyRequests, "rate_limit_error", "this session's token budget is spent; start a new session to continue")
 		return nil, false
@@ -241,7 +318,7 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (re
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "could not read the request body")
 		return nil, false
 	}
-	model, fields, refused, ok := requestModel(body)
+	model, fields, refused, ok := requestModel(api, body)
 	switch {
 	case !ok:
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "the request must be a JSON object that names its model exactly once")
@@ -250,13 +327,17 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller) (re
 		log.Printf("[gateway] %s sent a model request with %s, which sessions may not use", c.s.ID, refused)
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "this gateway does not forward "+refused)
 		return nil, false
-	case !g.modelAllowed(c.s, model):
+	case !g.modelAllowed(c.s, api, model):
 		log.Printf("[gateway] %s asked for a model outside its harness", c.s.ID)
 		modelError(w, http.StatusForbidden, "permission_error", "this session may not use that model")
 		return nil, false
 	}
 	c.model = model
-	body = adapt(g.o.Provider, body, fields)
+	effort := ""
+	if c.s.Harness != nil {
+		effort = c.s.Harness.Effort
+	}
+	body = adapt(g.o.Provider, body, fields, api.edits(effort, streams(body, fields)))
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
 	req.TransferEncoding = nil
@@ -271,7 +352,7 @@ type bodyField struct {
 }
 
 // The top-level names are walked by hand: a struct decoder would accept a second "model", or one in another case, that upstream reads differently.
-func requestModel(body []byte) (model string, fields []bodyField, refused string, ok bool) {
+func requestModel(api modelAPI, body []byte) (model string, fields []bodyField, refused string, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return "", nil, "", false
@@ -294,12 +375,12 @@ func requestModel(body []byte) (model string, fields []bodyField, refused string
 				return "", nil, "", false
 			}
 			name = "model"
-		case !modelBodyFields[name]:
+		case !api.fields[name]:
 			if refused == "" {
 				refused = "the field " + strconv.Quote(clean(name, maxEventField))
 			}
 		case name == "tools" && refused == "":
-			refused = refusedTool(v)
+			refused = refusedTool(v, api.toolType)
 		}
 		fields = append(fields, bodyField{name: name, start: end - len(v), end: end})
 	}
@@ -312,22 +393,52 @@ func requestModel(body []byte) (model string, fields []bodyField, refused string
 	return model, fields, refused, seen == 1 && model != ""
 }
 
-// adapt swaps only the values the provider changes, so the rest of the body goes upstream exactly as the pod sent it.
+func streams(body []byte, fields []bodyField) bool {
+	for _, f := range fields {
+		if f.name == "stream" {
+			return string(bytes.TrimSpace(body[f.start:f.end])) == "true"
+		}
+	}
+	return false
+}
+
+// adapt swaps only the values the gateway or the provider changes and adds the fields the gateway sets, so the rest of the body goes upstream exactly as the pod sent it.
 // Splicing from the last field back keeps the offsets of the earlier ones valid.
-func adapt(p llm.Provider, body []byte, fields []bodyField) []byte {
+func adapt(p llm.Provider, body []byte, fields []bodyField, edits map[string]edit) []byte {
 	out := body
+	set := map[string]bool{}
 	for _, f := range slices.Backward(fields) {
-		value, ok := p.Field(f.name, body[f.start:f.end])
-		if !ok {
+		value, changed := json.RawMessage(body[f.start:f.end]), false
+		if e := edits[f.name]; e != nil {
+			value, changed, set[f.name] = e(value), true, true
+		}
+		if v, ok := p.Field(f.name, value); ok {
+			value, changed = v, true
+		}
+		if changed {
+			out = slices.Concat(out[:f.start], value, out[f.end:])
+		}
+	}
+	var added []byte
+	for _, name := range slices.Sorted(maps.Keys(edits)) {
+		if set[name] {
 			continue
 		}
-		out = slices.Concat(out[:f.start], value, out[f.end:])
+		value := edits[name](nil)
+		if v, ok := p.Field(name, value); ok {
+			value = v
+		}
+		added = append(append(append(added, ','), jsonValue(name)...), ':')
+		added = append(added, value...)
+	}
+	if end := bytes.LastIndexByte(out, '}'); len(added) > 0 && end >= 0 {
+		out = slices.Concat(out[:end], added, out[end:])
 	}
 	return out
 }
 
 // refusedTool names the first tool that is not a plain client-side tool: one the API would run itself, or one that picks its own model.
-func refusedTool(raw json.RawMessage) string {
+func refusedTool(raw json.RawMessage, allowed string) string {
 	var tools []map[string]json.RawMessage
 	if json.Unmarshal(raw, &tools) != nil {
 		return "tools in a form that is not a list of objects"
@@ -340,7 +451,7 @@ func refusedTool(raw json.RawMessage) string {
 		}
 		var kind string
 		for key, v := range tool {
-			if strings.EqualFold(key, "type") && (json.Unmarshal(v, &kind) != nil || kind != "custom") {
+			if strings.EqualFold(key, "type") && (json.Unmarshal(v, &kind) != nil || kind != allowed) {
 				return "tools of type " + strconv.Quote(clean(kind, maxEventField))
 			}
 		}
@@ -366,11 +477,49 @@ func (u apiUsage) total() int {
 	return u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens + u.OutputTokens
 }
 
+func messagesUsage(data []byte) (apiUsage, bool) {
+	var ev struct {
+		Type    string `json:"type"`
+		Message struct {
+			Usage apiUsage `json:"usage"`
+		} `json:"message"`
+		Usage apiUsage `json:"usage"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return apiUsage{}, false
+	}
+	if ev.Type == "message_start" {
+		return ev.Message.Usage, false
+	}
+	return ev.Usage, ev.Type == "message_stop"
+}
+
+func chatUsage(data []byte) (apiUsage, bool) {
+	if string(data) == "[DONE]" {
+		return apiUsage{}, true
+	}
+	var ev struct {
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			Details          struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return apiUsage{}, false
+	}
+	cached := min(ev.Usage.Details.CachedTokens, ev.Usage.PromptTokens)
+	return apiUsage{InputTokens: ev.Usage.PromptTokens - cached, CacheReadInputTokens: cached, OutputTokens: ev.Usage.CompletionTokens}, false
+}
+
 type answerTap struct {
 	io.ReadCloser
 	sse     bool
 	billed  bool
 	sent    time.Time
+	read    func(data []byte) (apiUsage, bool)
 	buf     []byte
 	usage   apiUsage
 	stopped bool
@@ -420,36 +569,16 @@ func (t *answerTap) feed(p []byte) {
 }
 
 func (t *answerTap) event(data []byte) {
-	var ev struct {
-		Type    string `json:"type"`
-		Message struct {
-			Usage apiUsage `json:"usage"`
-		} `json:"message"`
-		Usage apiUsage `json:"usage"`
-	}
-	if json.Unmarshal(data, &ev) != nil {
-		return
-	}
-	switch ev.Type {
-	case "message_start":
-		t.usage.merge(ev.Message.Usage)
-	case "message_delta":
-		t.usage.merge(ev.Usage)
-	case "message_stop":
-		t.stopped = true
-	}
+	u, end := t.read(data)
+	t.usage.merge(u)
+	t.stopped = t.stopped || end
 }
 
 func (t *answerTap) finish() {
 	t.once.Do(func() {
 		took := time.Since(t.sent)
 		if !t.sse && t.billed {
-			var msg struct {
-				Usage apiUsage `json:"usage"`
-			}
-			if json.Unmarshal(t.buf, &msg) == nil {
-				t.usage = msg.Usage
-			}
+			t.usage, _ = t.read(t.buf)
 		}
 		t.buf = nil
 		cut := !t.eof

@@ -18,6 +18,7 @@ const (
 	PathEnded   = "/v1/session/ended"
 	PathMCP     = "/mcp"
 	PathModel   = "/anthropic"
+	PathChat    = "/openai"
 	PathGit     = "/git"
 	// PathBrowserLogin hands a session's browser its sign-in; the browser's own traffic reaches the gateway as CONNECT requests.
 	PathBrowserLogin = "/v1/session/browser/login"

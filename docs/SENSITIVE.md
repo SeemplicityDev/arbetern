@@ -64,8 +64,8 @@ fingerprint instead.
 
 **Per-person memory keeps the question only.** The turn is remembered with
 "(Not kept: this answer used data from a sensitive integration.)" in place of
-the answer, and that is what the vector index embeds. A follow-up's rewrite
-therefore does not see the withheld answer either.
+the answer, and that is what the vector index embeds. A later plan therefore
+does not see the withheld answer either.
 
 **Cached results stay in the replica's memory.** Anything a sensitive tool
 keeps for later calls of the same session, such as a Datadog aggregate, stays

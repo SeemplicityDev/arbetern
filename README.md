@@ -21,7 +21,7 @@ The usual way to build an assistant is a set of named agents: a persona with its
 
 arbetern has no agents. It has sessions. For each conversation it assembles an agent from the first request, runs it while the conversation is active, and throws it away when the conversation goes quiet:
 
-- **Built for one person and one request.** The skills and the model tier are picked for what was asked, and everything on offer is limited to what this person may use.
+- **Built for one person and one request.** The model, the pod and the skills are picked for what was asked, and everything on offer is limited to what this person may use.
 - **Run in isolation.** Each session is an [opencode](https://opencode.ai) process in its own Kubernetes pod. It lives while the conversation is active, until 30 minutes idle or 8 hours in all, and is deleted afterwards.
 - **Bounded by a person.** A session never does more than the person who opened it may do. Access belongs to people, and for unattended work to service principals the access policy declares, never to an agent.
 - **Continuity comes from context, not from a process.** What carries from one conversation to the next is explicit context: the thread, the person's profile, and their earlier requests for resolving what they refer to. No long-lived agent remembers on anyone's behalf.
@@ -60,9 +60,9 @@ Slack (Socket Mode)            console (behind an auth proxy)
 
 1. **Who is asking.** arbetern resolves the person from Slack, or from the console's auth proxy, and checks the access policy: may they use arbetern at all, and which integrations may they read and write.
 2. **The session.** A Slack thread, a direct-message conversation or a console conversation has one session at a time. A follow-up goes to the session that is already running, so the conversation stays in one process. Someone whose own access does not cover what that session has already used gets a session of their own in the same thread.
-3. **The pod and the plan.** arbetern starts the pod at once, with a workspace for code when the request is about repository work and a light one otherwise. While it starts, the planner turns the request into a plan: the request rewritten to stand on its own, the skills worth loading and a model tier.
+3. **The model, the pod and the plan.** The planner first reads what kind of request this is and how hard. That picks the model, the cheapest on offer that is up to it, and the pod: one with a workspace for repository work, a light one otherwise. While the pod starts, the planner turns the request into a plan: the request rewritten to stand on its own and the skills worth loading. The model runs at its strongest reasoning effort, and its name is shown with every answer.
 4. **The harness.** arbetern assembles the harness from the plan and the context described below, and hands it to the pod when it checks in.
-5. **The work.** opencode works through the gateway. Progress and the answer go back to the thread or the console as they happen. A follow-up is rewritten by the planner into one clear instruction and goes to the same session.
+5. **The work.** opencode works through the gateway. Progress and the answer go back to the thread or the console as they happen. A follow-up goes to the same session as it was written, since the session already holds the conversation.
 6. **The end.** After 30 minutes without activity, or 8 hours in all, the session ends and its pod is removed. In Slack it says so in the thread or direct message. The next mention in the thread, or the next direct message, starts a new session, which is handed the thread so far.
 
 ## Context: what a session knows
@@ -115,7 +115,7 @@ Workflows and dashboards can be defined in a git repository, where pull requests
 | Part | What it is |
 |---|---|
 | **Server** | The orchestrator: Slack over Socket Mode, the console and its API, the session gateway, schedules and the sync from git. Stateless; replicas share the work through leases in the state bucket. Chart [`helm/`](helm). |
-| **Planner** | Optional. A small open model (Qwen3.5 4B) served by llama.cpp, on CPU. It plans requests, rewrites follow-ups and writes profiles. Chart [`helm-planner/`](helm-planner), see [docs/PLANNER.md](docs/PLANNER.md). |
+| **Planner** | Optional. A small open model (Qwen3.5 4B) served by llama.cpp, on CPU. It picks the model and pod size for each new conversation, plans the request and writes profiles. Chart [`helm-planner/`](helm-planner), see [docs/PLANNER.md](docs/PLANNER.md). |
 | **Session pods** | opencode with a supervisor, one Kubernetes Job per session, light or with a workspace for code. Chart [`helm-sessions/`](helm-sessions) holds the Job templates and the fence, see [docs/SESSIONS.md](docs/SESSIONS.md). |
 | **State** | One S3 bucket for everything, plus an optional S3 Vectors index for recalling a person's earlier requests. See [docs/STATE.md](docs/STATE.md). |
 | **Console** | A web UI behind your auth proxy: sessions with their harness and transcript, followed live and shared with other people, profiles, integrations, skills, connectors, workflows, dashboards, projects, pull requests, tickets, usage and the access policy. |

@@ -1,4 +1,4 @@
-// Package planner is the client of the local model that rewrites prompts, picks from the catalogue and keeps per-person profiles.
+// Package planner is the client of the local model that routes requests, prepares their prompts and skills, and keeps per-person profiles.
 package planner
 
 import (
@@ -31,9 +31,10 @@ var (
 
 const (
 	defaultSlots          = 2
-	defaultPlanTimeout    = 20 * time.Second
-	defaultRewriteTimeout = 4 * time.Second
+	defaultRouteTimeout   = 15 * time.Second
+	defaultPlanTimeout    = 30 * time.Second
 	defaultProfileTimeout = 120 * time.Second
+	warmTimeout           = 60 * time.Second
 	dialTimeout           = 3 * time.Second
 	breakerThreshold      = 3
 	breakerCooldown       = 15 * time.Second
@@ -48,8 +49,8 @@ type Config struct {
 	URL            string
 	Model          string
 	Slots          int
+	RouteTimeout   time.Duration
 	PlanTimeout    time.Duration
-	RewriteTimeout time.Duration
 	ProfileTimeout time.Duration
 	Observe        Observer
 }
@@ -83,7 +84,7 @@ type Trace struct {
 // Observer is told about every call once it is over; err is the call's error.
 type Observer func(t Trace, err error)
 
-// Client calls the planner with a cap on calls in flight and a breaker for a server that is away; background calls give way to plans and rewrites.
+// Client calls the planner with a cap on calls in flight and a breaker for a server that is away; background calls give way to routes and plans.
 type Client struct {
 	cfg      Config
 	http     *http.Client
@@ -101,7 +102,7 @@ type Client struct {
 	blind     bool
 }
 
-var errYield = errors.New("planner: gave way to a plan or a rewrite")
+var errYield = errors.New("planner: gave way to a route or a plan")
 
 // New returns a client for cfg, with defaults for every unset bound.
 func New(cfg Config) *Client {
@@ -110,11 +111,11 @@ func New(cfg Config) *Client {
 	if cfg.Slots <= 0 {
 		cfg.Slots = defaultSlots
 	}
+	if cfg.RouteTimeout <= 0 {
+		cfg.RouteTimeout = defaultRouteTimeout
+	}
 	if cfg.PlanTimeout <= 0 {
 		cfg.PlanTimeout = defaultPlanTimeout
-	}
-	if cfg.RewriteTimeout <= 0 {
-		cfg.RewriteTimeout = defaultRewriteTimeout
 	}
 	if cfg.ProfileTimeout <= 0 {
 		cfg.ProfileTimeout = defaultProfileTimeout
@@ -140,20 +141,31 @@ func New(cfg Config) *Client {
 func (c *Client) Enabled() bool { return c != nil && c.cfg.URL != "" }
 
 type call struct {
-	kind       string
-	timeout    time.Duration
-	wait       bool
-	background bool
-	system     string
-	input      []Block
-	grammar    string
-	maxTokens  int
+	kind         string
+	timeout      time.Duration
+	background   bool
+	system       string
+	input        []Block
+	grammar      string
+	maxTokens    int
+	alternatives int
 }
 
 type exchanged struct {
 	Stats
 	answer string
+	tokens []writtenToken
 	sent   bool
+}
+
+type tokenChance struct {
+	Token   string  `json:"token"`
+	Logprob float64 `json:"logprob"`
+}
+
+type writtenToken struct {
+	tokenChance
+	Top []tokenChance `json:"top_logprobs"`
 }
 
 type chatMessage struct {
@@ -168,6 +180,8 @@ type chatRequest struct {
 	MaxTokens      int            `json:"max_tokens"`
 	TemplateKwargs templateKwargs `json:"chat_template_kwargs"`
 	Grammar        string         `json:"grammar"`
+	Logprobs       bool           `json:"logprobs,omitempty"`
+	TopLogprobs    int            `json:"top_logprobs,omitempty"`
 }
 
 type templateKwargs struct {
@@ -180,6 +194,9 @@ type chatResponse struct {
 			Content          string `json:"content"`
 			ReasoningContent string `json:"reasoning_content"`
 		} `json:"message"`
+		Logprobs struct {
+			Content []writtenToken `json:"content"`
+		} `json:"logprobs"`
 	} `json:"choices"`
 	Usage struct {
 		PromptTokens     int `json:"prompt_tokens"`
@@ -207,6 +224,13 @@ func (r *chatResponse) stats() Stats {
 	return st
 }
 
+func (r *chatResponse) tokens() []writtenToken {
+	if len(r.Choices) == 0 {
+		return nil
+	}
+	return r.Choices[0].Logprobs.Content
+}
+
 func (r *chatResponse) raw() string {
 	if len(r.Choices) == 0 {
 		return ""
@@ -230,6 +254,11 @@ func (r *chatResponse) content() (string, error) {
 }
 
 func (c *Client) run(ctx context.Context, k call, out any) (Trace, error) {
+	t, _, err := c.runTokens(ctx, k, out)
+	return t, err
+}
+
+func (c *Client) runTokens(ctx context.Context, k call, out any) (Trace, []writtenToken, error) {
 	started := time.Now()
 	var r exchanged
 	err := fmt.Errorf("%w: breaker open", ErrDown)
@@ -248,7 +277,7 @@ func (c *Client) run(ctx context.Context, k call, out any) (Trace, error) {
 	if c.cfg.Observe != nil {
 		c.cfg.Observe(t, err)
 	}
-	return t, err
+	return t, r.tokens, err
 }
 
 func (c *Client) timed(ctx context.Context, k call, out any) (exchanged, error) {
@@ -257,7 +286,7 @@ func (c *Client) timed(ctx context.Context, k call, out any) (exchanged, error) 
 	return c.exchange(ctx, k, out)
 }
 
-// enter counts a plan or rewrite as waiting or running until the returned func is called, and cuts short a background call in flight.
+// enter counts a route or plan as waiting or running until the returned func is called, and cuts short a background call in flight.
 func (c *Client) enter() func() {
 	c.mu.Lock()
 	c.active++
@@ -278,7 +307,7 @@ func (c *Client) enter() func() {
 	}
 }
 
-// background runs one call at a time and only while the planner is quiet; a call cut short by a plan or rewrite starts again once it is quiet.
+// background runs one call at a time and only while the planner is quiet; a call cut short by a route or plan starts again once it is quiet.
 func (c *Client) background(ctx context.Context, k call, out any) (exchanged, error) {
 	select {
 	case c.solo <- struct{}{}:
@@ -351,7 +380,7 @@ func (c *Client) watch(ctx context.Context, done <-chan struct{}, yield context.
 	}
 }
 
-// awaitQuiet returns once no plan or rewrite of this client is waiting or running and the server reports no slot at work.
+// awaitQuiet returns once no route or plan of this client is waiting or running and the server reports no slot at work.
 func (c *Client) awaitQuiet(ctx context.Context) error {
 	for {
 		c.mu.Lock()
@@ -418,7 +447,7 @@ func (c *Client) processing(ctx context.Context) int {
 
 func waitError(ctx context.Context) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%w: plans and rewrites kept the planner busy", ErrBusy)
+		return fmt.Errorf("%w: routes and plans kept the planner busy", ErrBusy)
 	}
 	return ctx.Err()
 }
@@ -426,7 +455,7 @@ func waitError(ctx context.Context) error {
 func (c *Client) exchange(ctx context.Context, k call, out any) (exchanged, error) {
 	// A background call takes no slot: it runs only while none is taken and is cut short by the next call that takes one.
 	if !k.background {
-		if err := c.acquire(ctx, k.wait); err != nil {
+		if err := c.acquire(ctx); err != nil {
 			return exchanged{}, err
 		}
 		defer func() { <-c.slots }()
@@ -437,7 +466,7 @@ func (c *Client) exchange(ctx context.Context, k call, out any) (exchanged, erro
 	if err != nil {
 		return r, err
 	}
-	r.Stats, r.answer = resp.stats(), resp.raw()
+	r.Stats, r.answer, r.tokens = resp.stats(), resp.raw(), resp.tokens()
 	content, err := resp.content()
 	if err != nil {
 		return r, err
@@ -445,15 +474,7 @@ func (c *Client) exchange(ctx context.Context, k call, out any) (exchanged, erro
 	return r, decodeStrict(content, out)
 }
 
-func (c *Client) acquire(ctx context.Context, wait bool) error {
-	select {
-	case c.slots <- struct{}{}:
-		return nil
-	default:
-	}
-	if !wait {
-		return ErrBusy
-	}
+func (c *Client) acquire(ctx context.Context) error {
 	select {
 	case c.slots <- struct{}{}:
 		return nil
@@ -469,8 +490,10 @@ func (c *Client) post(ctx context.Context, k call) (*chatResponse, error) {
 			{Role: "system", Content: k.system},
 			{Role: "user", Content: render(k.input)},
 		},
-		MaxTokens: k.maxTokens,
-		Grammar:   k.grammar,
+		MaxTokens:   k.maxTokens,
+		Grammar:     k.grammar,
+		Logprobs:    k.alternatives > 0,
+		TopLogprobs: k.alternatives,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: encode request: %v", ErrInvalid, err)
@@ -535,7 +558,7 @@ func decodeStrict(content string, out any) error {
 		return fmt.Errorf("%w: answer is not the expected JSON: %v", ErrInvalid, err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("%w: text after the JSON object", ErrInvalid)
+		return fmt.Errorf("%w: text after the JSON answer", ErrInvalid)
 	}
 	return nil
 }

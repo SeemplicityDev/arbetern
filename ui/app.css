@@ -1320,9 +1320,13 @@ html[data-gate] .content { max-width: none; }
 /* Sessions */
 .composer { margin-bottom: 16px; padding: 14px; }
 .composer-input { min-height: 74px; font-family: var(--font-body); font-size: 14px; }
-.composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 10px; }
 .composer-hint { font-size: 12px; color: var(--text-muted); }
 .composer-hint.error { color: var(--red); }
+.composer-send { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+.composer-model { width: auto; max-width: 220px; padding: 4px 8px; font-size: 12px; }
+.composer-model-fixed { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.composer-model-fixed:empty { display: none; }
 .content > .panel, .content > .composer, #admin-body > .panel, #policy-editor > .panel { margin-bottom: 16px; }
 .session-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
 .session-side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: calc(var(--topbar-h) + 16px); max-height: calc(100vh - var(--topbar-h) - 32px); overflow-y: auto; }

@@ -87,7 +87,7 @@ type Skill struct {
 	Body        string `json:"body"`
 }
 
-// Harness is what a session is given to work with; the gateway enforces Tools and Model whatever the pod does.
+// Harness is what a session is given to work with; the gateway enforces Tools, Model and Effort whatever the pod does.
 type Harness struct {
 	Instructions string   `json:"instructions"`
 	Context      string   `json:"context,omitempty"`
@@ -95,6 +95,10 @@ type Harness struct {
 	Skills       []Skill  `json:"skills,omitempty"`
 	Tools        []string `json:"tools"`
 	Model        string   `json:"model"`
+	ModelName    string   `json:"model_name,omitempty"`
+	ModelSource  string   `json:"model_source,omitempty"`
+	API          string   `json:"api,omitempty"` // empty in a record from before models had one: the Messages API
+	Effort       string   `json:"effort,omitempty"`
 	Size         Size     `json:"size"`
 	Source       string   `json:"source,omitempty"`
 	Notes        []string `json:"notes,omitempty"`
@@ -147,7 +151,6 @@ type Prompt struct {
 	Speaker   access.Principal `json:"speaker"`
 	MessageTS string           `json:"message_ts,omitempty"`
 	At        time.Time        `json:"at"`
-	NotBefore time.Time        `json:"not_before,omitzero"`
 	// ReadOnly refuses every tool that writes while this prompt is the turn in progress.
 	ReadOnly bool `json:"read_only,omitempty"`
 	// Result is the JSON Schema of the result this turn submits; see SubmitResultTool.

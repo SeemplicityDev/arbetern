@@ -2,6 +2,7 @@
 package entry
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 // Slack is what the entry needs from the Slack API.
 type Slack interface {
 	PostMessageInThread(channelID, threadTS, text string) (string, error)
+	PostMessageFooter(channelID, threadTS, text, footer string) (string, error)
 	PostMessageBlocks(channelID, threadTS, text string, blocks []json.RawMessage) (string, error)
 	UpdateMessage(channelID, ts, text string) error
 	DeleteMessage(channelID, ts string) error
@@ -41,8 +43,8 @@ type Access interface {
 
 // Compiler builds harnesses; *harness.Compiler is one.
 type Compiler interface {
-	Compile(ctx context.Context, r harness.Request) (harness.Harness, harness.Prompt, *harness.Inference)
-	FollowUp(ctx context.Context, r harness.Request, lastExchange string) (harness.Prompt, *harness.Inference)
+	Start(ctx context.Context, r harness.Request) (harness.Harness, *harness.Inference)
+	Compile(ctx context.Context, r harness.Request, started harness.Harness) (harness.Harness, harness.Prompt, *harness.Inference)
 	Static(r harness.Request) (harness.Harness, harness.Prompt)
 }
 
@@ -62,16 +64,16 @@ type Memory interface {
 
 // Options wires an Entry.
 type Options struct {
-	BotUserID   string
-	Slack       Slack
-	Sessions    *sessions.Controller
-	Access      Access
-	Compiler    Compiler
-	Catalog     Catalog
-	Memory      Memory
-	Person      func(ctx context.Context, slackID string) harness.Person
+	BotUserID string
+	Slack     Slack
+	Sessions  *sessions.Controller
+	Access    Access
+	Compiler  Compiler
+	Catalog   Catalog
+	Memory    Memory
+	Person    func(ctx context.Context, slackID string) harness.Person
+	// CompileWait is how long a started pod is held back for its plan.
 	CompileWait time.Duration
-	RewriteWait time.Duration
 }
 
 // Entry opens sessions for people and feeds their follow-ups to the session of the thread.
@@ -86,9 +88,6 @@ type Entry struct {
 func New(o Options) *Entry {
 	if o.CompileWait <= 0 {
 		o.CompileWait = 60 * time.Second
-	}
-	if o.RewriteWait <= 0 {
-		o.RewriteWait = 4 * time.Second
 	}
 	e := &Entry{o: o, progress: map[string]progressState{}}
 	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Git: e.gitScope})
@@ -111,6 +110,8 @@ type Ask struct {
 	ThreadTS  string
 	MessageTS string
 	Title     string
+	// Model is the model the person picked for a new session; empty leaves the choice to the planner.
+	Model string
 	// Existing keeps the request to the open session that holds Key: none is opened, and none is started beside it.
 	Existing bool
 }
@@ -145,7 +146,7 @@ func (e *Entry) Submit(ctx context.Context, a Ask) (Outcome, error) {
 		}
 	}
 	if s != nil {
-		out, err := e.followUp(ctx, s, a, grant)
+		out, err := e.followUp(ctx, s, a)
 		if !errors.Is(err, sessions.ErrClosed) {
 			return out, err
 		}
@@ -158,7 +159,7 @@ func (e *Entry) Submit(ctx context.Context, a Ask) (Outcome, error) {
 
 func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.Request {
 	r := harness.Request{
-		Dest: a.Source, Grant: grant, Subjects: subjects(a.Speaker), Text: a.Text, Now: time.Now(),
+		Dest: a.Source, Grant: grant, Subjects: subjects(a.Speaker), Text: a.Text, Model: a.Model, Now: time.Now(),
 		Person:       harness.Person{ID: a.Speaker.ID, Name: a.Speaker.Name, Email: a.Speaker.Email},
 		Instructions: e.o.Catalog.Instructions(a.Source), Tools: e.o.Catalog.Tools(), Skills: e.o.Catalog.Skills(),
 	}
@@ -195,7 +196,8 @@ func subjects(p access.Principal) []string {
 func SessionHarness(h harness.Harness) sessions.Harness {
 	out := sessions.Harness{
 		Instructions: h.Instructions, Context: h.Context, Brief: h.Brief, Tools: h.Tools,
-		Model: h.Model, Size: sessions.Size(h.Size), Source: h.Source, Notes: h.Notes,
+		Model: h.Model, ModelName: h.ModelName, ModelSource: h.ModelSource, API: h.API, Effort: h.Effort,
+		Size: sessions.Size(h.Size), Source: h.Source, Notes: h.Notes,
 	}
 	for _, s := range h.Skills {
 		out.Skills = append(out.Skills, sessions.Skill{ID: s.ID, Name: s.Name, Description: s.Description, Body: s.Body})
@@ -203,38 +205,60 @@ func SessionHarness(h harness.Harness) sessions.Harness {
 	return out
 }
 
+// recallWait bounds what is fetched about the person, so that it never eats into the time the plan has.
+const recallWait = 5 * time.Second
+
+// open stores the request before anything slow is done for it; the pod starts once the route has sized it.
 func (e *Entry) open(ctx context.Context, a Ask, grant access.Grant) (Outcome, error) {
-	req := e.request(ctx, a, grant)
-	h, _ := e.o.Compiler.Static(req)
-	first := SessionHarness(h)
 	prompt := sessions.Prompt{Key: a.PromptKey, Text: a.Text, Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS}
 	s, created, err := e.o.Sessions.Open(ctx, sessions.Spec{
 		Kind: a.Kind, Key: a.Key, Source: a.Source, Opener: a.Speaker, Ceiling: grant,
 		Channel: a.Channel, ThreadTS: a.ThreadTS, Title: a.Title,
-		Harness: &first, First: &prompt, HarnessWait: e.o.CompileWait,
+		First: &prompt, Reserve: true,
 	})
 	if err != nil {
 		return Outcome{}, err
 	}
 	if !created {
-		return e.followUp(ctx, s, a, grant)
+		return e.followUp(ctx, s, a)
 	}
-	safego.Go("entry: compile harness", func() { e.compile(context.WithoutCancel(ctx), s, a, req) })
+	safego.Go("entry: start session", func() { e.start(context.WithoutCancel(ctx), s, a, grant) })
 	return Outcome{Session: s, Opened: true, Queued: true}, nil
 }
 
-// compile runs beside the pod start; whatever happens it releases the pod before the wait runs out.
-func (e *Entry) compile(ctx context.Context, s *sessions.Session, a Ask, req harness.Request) {
-	ctx, cancel := context.WithTimeout(ctx, e.o.CompileWait)
-	defer cancel()
+func (e *Entry) start(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) {
+	req := e.request(ctx, a, grant)
 	quotesUs := false
 	if a.Channel != "" && a.ThreadTS != "" && a.ThreadTS != a.MessageTS {
 		req.Thread, quotesUs = e.threadSoFar(a.Channel, a.ThreadTS, a.MessageTS)
 	}
-	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
-		req.Profile, req.Recent = e.o.Memory.Recall(ctx, a.Speaker.ID, a.Text)
+	started, routed := e.o.Compiler.Start(ctx, req)
+	first := SessionHarness(started)
+	if _, err := e.o.Sessions.Launch(ctx, s.ID, first, e.o.CompileWait); err != nil {
+		if !errors.Is(err, sessions.ErrClosed) {
+			logf("session %s: start: %v", s.ID, err)
+		}
+		return
 	}
-	h, p, inf := e.o.Compiler.Compile(ctx, req)
+	// Our earlier answers in the thread may carry what a sensitive session read, so the record keeps none of their text.
+	e.keepInference(ctx, s.ID, a.PromptKey, routed, seatText(first), true, quotesUs)
+	e.compile(ctx, s, a, req, started, quotesUs)
+}
+
+func seatText(h sessions.Harness) string {
+	return fmt.Sprintf("%s on a %s pod", cmp.Or(h.ModelName, h.Model), h.Size)
+}
+
+// compile runs beside the pod start; whatever happens it releases the pod before the wait runs out.
+func (e *Entry) compile(ctx context.Context, s *sessions.Session, a Ask, req harness.Request, started harness.Harness, quotesUs bool) {
+	ctx, cancel := context.WithTimeout(ctx, e.o.CompileWait)
+	defer cancel()
+	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
+		recall, done := context.WithTimeout(ctx, recallWait)
+		req.Profile, req.Recent = e.o.Memory.Recall(recall, a.Speaker.ID, a.Text)
+		done()
+	}
+	h, p, inf := e.o.Compiler.Compile(ctx, req, started)
 	text := p.Text
 	if req.Thread != "" {
 		text += "\n\n" + threadHeading + "\n" + req.Thread
@@ -243,7 +267,6 @@ func (e *Entry) compile(ctx context.Context, s *sessions.Session, a Ask, req har
 	if err != nil {
 		logf("session %s: attach harness: %v", s.ID, err)
 	}
-	// Our earlier answers in the thread may carry what a sensitive session read, so the record keeps none of their text.
 	e.keepInference(context.WithoutCancel(ctx), s.ID, a.PromptKey, inf, text, applied, quotesUs)
 }
 
@@ -273,48 +296,16 @@ func sessionInference(in harness.Inference) sessions.Inference {
 	return out
 }
 
-func (e *Entry) followUp(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) (Outcome, error) {
-	missed := e.missedReplies(s, a)
+// A follow-up goes to its session as written: the session holds the conversation it refers to.
+func (e *Entry) followUp(ctx context.Context, s *sessions.Session, a Ask) (Outcome, error) {
 	prompt := sessions.Prompt{
-		Key: a.PromptKey, Text: withMissed(a.Text, missed), Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS,
-		NotBefore: time.Now().Add(e.o.RewriteWait),
+		Key: a.PromptKey, Text: withMissed(a.Text, e.missedReplies(s, a)), Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS,
 	}
 	queued, err := e.o.Sessions.Deliver(ctx, s.ID, prompt)
 	if err != nil || !queued {
 		return Outcome{Session: s}, err
 	}
-	busy := s.Turn != nil || len(s.Pending) > 0
-	safego.Go("entry: rewrite follow-up", func() { e.rewrite(context.WithoutCancel(ctx), s, a, grant, missed) })
-	return Outcome{Session: s, Queued: true, Busy: busy}, nil
-}
-
-func (e *Entry) rewrite(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant, missed string) {
-	ctx, cancel := context.WithTimeout(ctx, e.o.RewriteWait)
-	defer cancel()
-	req := e.request(ctx, a, grant)
-	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
-		req.Profile = e.o.Memory.Profile(ctx, a.Speaker.ID)
-	}
-	p, inf := e.o.Compiler.FollowUp(ctx, req, e.lastExchange(ctx, s))
-	text := withMissed(p.Text, missed)
-	applied, err := e.o.Sessions.Rewrite(context.WithoutCancel(ctx), s.ID, a.PromptKey, text)
-	if err != nil {
-		logf("session %s: release follow-up: %v", s.ID, err)
-	}
-	e.keepInference(context.WithoutCancel(ctx), s.ID, a.PromptKey, inf, text, applied, false)
-}
-
-func (e *Entry) lastExchange(ctx context.Context, s *sessions.Session) string {
-	events, err := e.o.Sessions.Events(ctx, s.ID, max(0, s.Events-200))
-	if err != nil {
-		return ""
-	}
-	for i := len(events) - 1; i >= 0; i-- {
-		if events[i].Type == sessions.EventTurnEnded && events[i].Text != "" {
-			return clip(events[i].Text, 1500)
-		}
-	}
-	return ""
+	return Outcome{Session: s, Queued: true, Busy: s.Turn != nil || len(s.Pending) > 0}, nil
 }
 
 func clip(s string, n int) string {

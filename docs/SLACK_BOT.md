@@ -129,7 +129,7 @@ A thread the bot answers in belongs to one session while that session is open. O
 
 When a request has been running for 20 seconds, the bot posts one progress line in the thread, "Still working, 40s so far (last step: ...)", with a **Stop** button. It updates that line at most every 20 seconds and removes it when the request ends.
 
-The answer is posted in the thread. A long answer is split into several messages.
+The answer is posted in the thread. A long answer is split into several messages. Under the answer, in small print, is the model that wrote it, for example "Model: Claude Sonnet 5.5". The planner picked it for the conversation's first request and it stays for the whole conversation; see [PLANNER.md](PLANNER.md#the-route-model-and-pod-size). A message the assistant posts through its Slack tools, or a notice that carries no text of the model, has no such line.
 
 ### Stopping
 

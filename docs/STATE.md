@@ -30,7 +30,7 @@ the access policy and the IAM role allow.
 | `api-keys/<id>.json` | One [API key](ACCESS.md#api-keys): its name, permission set, who created it and when, when it was last used, and the SHA-256 of its token. The token itself is stored nowhere |
 | `sessions/<id>.json` | One [session](SESSIONS.md)'s record: kind, opener, state, the harness it runs with, its grant, usage (model calls, tokens and their cost, tool calls) and the SHA-256 of its token. The gateway admits a pod only while the token it presents hashes to this record |
 | `sessions/<id>/events/<seq>.json` | The session's events in order (what was asked, model steps, tool calls, answers), in batches named by their first sequence number. The console's session page reads these |
-| `sessions/<id>/inference/<time>-<id>.json` | One call the [planner](PLANNER.md) made for a request of the session: what it read, what it answered, how long it took and the text the session was given. The console's session page reads these |
+| `sessions/<id>/inference/<time>-<id>.json` | One call the [planner](PLANNER.md) made for the opening request of the session, its route or its plan: what it read, what it answered, how long it took and the text the session was given. The console's session page reads these |
 | `sessions/<id>/state/<name>` | Small values the tool calls of one session share, and the lease that makes its writes to repositories run one at a time |
 | `sessions/<id>/confirm/<id>.json` | One confirmation asked of a person: the tool, the summary shown, a hash of the arguments and the answer |
 | `sessions/<id>/presence/<instance>.json` | Who follows a [shared session](SESSIONS.md#shared-sessions) through one replica right now. That replica rewrites it every 10 seconds while someone is connected and deletes it when nobody is; one left behind by a replica that died is ignored after 30 seconds and removed after 5 minutes |
@@ -66,10 +66,10 @@ want them to expire.
 - `sessions/<id>/events/` holds what people asked, the model's text and answers,
   and the error text of failed tool calls. Tool results themselves are not
   stored there.
-- `sessions/<id>/inference/` holds what the planner read for a request: the
-  request, the newest part of its thread or the start of the session's last
-  answer, up to three of the person's earlier requests from any conversation,
-  its answer and the text the session was given. Records written after the
+- `sessions/<id>/inference/` holds what the planner read for the opening
+  request, once for its route and once for its plan: the request, the newest
+  part of its thread, up to three of the person's earlier requests from any
+  conversation, its answer and the text the session was given. Records written after the
   session first reads a sensitive integration, and plans whose thread holds
   arbetern's own earlier messages, are kept without their text. The plan for a
   session's first request is usually made before any tool call, so it keeps
@@ -111,8 +111,8 @@ recalls three of their earlier requests to resolve the new one: the latest and,
 with an S3 Vectors index, the two closest to the question; without one, the
 latest three. The [planner](PLANNER.md) reads them, questions only and oldest
 first, to resolve what the new request refers to; the session is not handed
-them, and a follow-up in a running session is rewritten from the message and
-the last exchange alone. The written profile below goes to every session the
+them, and a follow-up in a running session needs none: it goes to the session
+as written. The written profile below goes to every session the
 person opens, with or without a planner. Without a planner the earlier requests
 are recorded and shown on the Profile page but not used. Memory belongs to one
 person and is never shown to another.

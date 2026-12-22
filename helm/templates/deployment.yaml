@@ -531,7 +531,7 @@ spec:
             {{- with .Values.planner.url }}
             - name: PLANNER_URL
               value: {{ . | quote }}
-            {{- range $name, $key := dict "PLANNER_MODEL" "model" "PLANNER_SLOTS" "slots" "PLANNER_PLAN_TIMEOUT" "planTimeout" "PLANNER_REWRITE_TIMEOUT" "rewriteTimeout" }}
+            {{- range $name, $key := dict "PLANNER_MODEL" "model" "PLANNER_SLOTS" "slots" "PLANNER_ROUTE_TIMEOUT" "routeTimeout" "PLANNER_PLAN_TIMEOUT" "planTimeout" }}
             {{- with get $.Values.planner $key }}
             - name: {{ $name }}
               value: {{ include "arbetern.envValue" . | quote }}
@@ -549,11 +549,9 @@ spec:
             {{- end }}
             - name: MODEL_PROVIDER
               value: {{ include "arbetern.modelProvider" . | quote }}
-            {{- range $name, $key := dict "MODEL_FAST" "fast" "MODEL_GENERAL" "general" "MODEL_CODE" "code" "MODEL_HEAVY" "heavy" }}
-            {{- with get $.Values.models $key }}
-            - name: {{ $name }}
-              value: {{ . | quote }}
-            {{- end }}
+            {{- with .Values.models.lineup }}
+            - name: MODELS
+              value: {{ toJson . | quote }}
             {{- end }}
             {{- if and .Values.dashboards.gitops .Values.dashboards.gitops.enabled }}
             {{- if .Values.dashboards.gitops.owner }}

@@ -82,6 +82,13 @@ type Call struct {
 	Attempts    int       `json:"attempts"`
 	RateLimited bool      `json:"rate_limited,omitempty"`
 	Failed      bool      `json:"failed,omitempty"`
+	// Outcome names how the call ended, for a backend that tells more than whether it failed.
+	Outcome string `json:"outcome,omitempty"`
+	// Unsent marks a call that never reached its backend.
+	Unsent bool `json:"unsent,omitempty"`
+	Read   int  `json:"read,omitempty"`
+	Cached int  `json:"cached,omitempty"`
+	Wrote  int  `json:"wrote,omitempty"`
 }
 
 // ToolRun is one tool invocation inside a turn.
@@ -114,10 +121,14 @@ func (t *TurnStat) add(e Turn) {
 	t.ModelMS += e.ModelMS
 	t.ToolMS += e.ToolMS
 	t.OutputTokens += int64(e.OutputTokens)
-	if t.Outcomes == nil {
-		t.Outcomes = map[string]int64{}
+	count(&t.Outcomes, e.Outcome, 1)
+}
+
+func count(into *map[string]int64, key string, n int64) {
+	if *into == nil {
+		*into = map[string]int64{}
 	}
-	t.Outcomes[e.Outcome]++
+	(*into)[key] += n
 }
 
 func (t *TurnStat) merge(o *TurnStat) {
@@ -131,23 +142,22 @@ func (t *TurnStat) merge(o *TurnStat) {
 	t.ModelMS += o.ModelMS
 	t.ToolMS += o.ToolMS
 	t.OutputTokens += o.OutputTokens
-	if len(o.Outcomes) == 0 {
-		return
-	}
-	if t.Outcomes == nil {
-		t.Outcomes = map[string]int64{}
-	}
 	for k, v := range o.Outcomes {
-		t.Outcomes[k] += v
+		count(&t.Outcomes, k, v)
 	}
 }
 
 // CallStat is the rollup of provider round-trips along one dimension.
 type CallStat struct {
-	Latency     Stat  `json:"latency"`
-	Attempts    int64 `json:"attempts"`
-	Retried     int64 `json:"retried"`
-	RateLimited int64 `json:"rate_limited"`
+	Latency     Stat             `json:"latency"`
+	Attempts    int64            `json:"attempts"`
+	Retried     int64            `json:"retried"`
+	RateLimited int64            `json:"rate_limited"`
+	Unsent      int64            `json:"unsent,omitempty"`
+	Read        int64            `json:"read,omitempty"`
+	Cached      int64            `json:"cached,omitempty"`
+	Wrote       int64            `json:"wrote,omitempty"`
+	Outcomes    map[string]int64 `json:"outcomes,omitempty"`
 }
 
 func (c *CallStat) add(e Call) {
@@ -163,6 +173,15 @@ func (c *CallStat) add(e Call) {
 	if e.RateLimited {
 		c.RateLimited++
 	}
+	if e.Unsent {
+		c.Unsent++
+	}
+	c.Read += int64(e.Read)
+	c.Cached += int64(e.Cached)
+	c.Wrote += int64(e.Wrote)
+	if e.Outcome != "" {
+		count(&c.Outcomes, e.Outcome, 1)
+	}
 }
 
 func (c *CallStat) merge(o *CallStat) {
@@ -173,6 +192,13 @@ func (c *CallStat) merge(o *CallStat) {
 	c.Attempts += o.Attempts
 	c.Retried += o.Retried
 	c.RateLimited += o.RateLimited
+	c.Unsent += o.Unsent
+	c.Read += o.Read
+	c.Cached += o.Cached
+	c.Wrote += o.Wrote
+	for k, v := range o.Outcomes {
+		count(&c.Outcomes, k, v)
+	}
 }
 
 // monthData is the persisted shape of one calendar month.

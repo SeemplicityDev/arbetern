@@ -26,6 +26,12 @@ type CallRow struct {
 	Retried     int64    `json:"retried"`
 	RetryPct    float64  `json:"retry_pct"`
 	RateLimited int64    `json:"rate_limited"`
+	// The fields below are set for a backend that reports them, such as the planner.
+	Unsent   int64            `json:"unsent,omitempty"`
+	Read     int64            `json:"read,omitempty"`
+	Cached   int64            `json:"cached,omitempty"`
+	Wrote    int64            `json:"wrote,omitempty"`
+	Outcomes map[string]int64 `json:"outcomes,omitempty"`
 }
 
 // ToolRow is one tool's latency rollup.
@@ -233,7 +239,10 @@ func outcomeRows(t *TurnStat) []CountRow {
 }
 
 func callRow(key string, c *CallStat) CallRow {
-	r := CallRow{Key: key, Latency: c.Latency.view(false), Attempts: c.Attempts, Retried: c.Retried, RateLimited: c.RateLimited}
+	r := CallRow{
+		Key: key, Latency: c.Latency.view(false), Attempts: c.Attempts, Retried: c.Retried, RateLimited: c.RateLimited,
+		Unsent: c.Unsent, Read: c.Read, Cached: c.Cached, Wrote: c.Wrote, Outcomes: c.Outcomes,
+	}
 	if c.Latency.Count > 0 {
 		r.RetryPct = round2(float64(c.Retried) / float64(c.Latency.Count) * 100)
 	}

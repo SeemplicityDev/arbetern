@@ -112,6 +112,7 @@ func (rt *runtime) registerAPI(mux httpx.Router) {
 	mux.HandleFunc("GET /api/me", rt.handleMe)
 	mux.HandleFunc("GET /api/sessions", rt.handleSessions)
 	mux.HandleFunc("POST /api/sessions", rt.handleCompose)
+	mux.HandleFunc("GET /api/models", rt.handleModels)
 	mux.HandleFunc("GET /api/sessions/{id}", rt.handleSession)
 	mux.HandleFunc("GET /api/sessions/{id}/events", rt.handleSessionEvents)
 	mux.HandleFunc("GET /api/sessions/{id}/inference", rt.handleSessionInference)
@@ -247,20 +248,33 @@ func consoleTitle(prompt string) string {
 	return strings.TrimRight(text.TruncatePlain(title, most-len(text.Ellipsis)), " ") + text.Ellipsis
 }
 
+func (rt *runtime) handleModels(w http.ResponseWriter, r *http.Request) {
+	if _, ok := rt.caller(w, r); !ok {
+		return
+	}
+	out := modelsAnswer{Models: make([]modelOption, len(rt.models))}
+	for i, m := range rt.models {
+		out.Models[i] = modelOption{ID: m.ID, Name: m.Name}
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
 func (rt *runtime) handleCompose(w http.ResponseWriter, r *http.Request) {
 	p, ok := rt.writer(w, r)
 	if !ok {
 		return
 	}
-	var in struct {
-		Text string `json:"text"`
-	}
+	var in composeRequest
 	if !readJSON(w, r, maxComposerBytes, &in) {
 		return
 	}
-	text := strings.TrimSpace(in.Text)
+	text, model := strings.TrimSpace(in.Text), strings.TrimSpace(in.Model)
 	if text == "" {
 		apiError(w, http.StatusBadRequest, "text is required")
+		return
+	}
+	if _, offered := rt.models.Find(model); model != "" && !offered {
+		apiError(w, http.StatusBadRequest, "no such model: pick one of /api/models, or leave it out")
 		return
 	}
 	turn, err := store.NewID()
@@ -287,11 +301,15 @@ func (rt *runtime) handleCompose(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusForbidden, "you can watch this session, but only its opener and collaborators send it requests")
 			return
 		}
+		if model != "" {
+			apiError(w, http.StatusBadRequest, "a session keeps the model it started on")
+			return
+		}
 		key, existing = s.Key, true
 	}
 	out, err := rt.entry.Submit(r.Context(), entry.Ask{
 		Kind: sessions.KindConsole, Source: origin.Chat, Key: key, PromptKey: "console:" + turn, Speaker: p, Text: text,
-		Title: consoleTitle(text), Existing: existing,
+		Title: consoleTitle(text), Model: model, Existing: existing,
 	})
 	switch {
 	case errors.Is(err, sessions.ErrClosed):

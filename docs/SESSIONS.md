@@ -14,18 +14,21 @@ Every request runs as a session: one record in the state bucket, one opencode pr
 
 A session carries a **harness**: the instructions, the context about the asker, the skills, the names of the tools it is offered, one model and a pod size. The pod size is `light` (answers through tools, no checkout) or `code` (a workspace volume for repository checkouts and a shell).
 
+The model and the pod size are fixed when the session starts and stay for its life. For a person's session the [planner's route](PLANNER.md#the-route-model-and-pod-size) reads the opening request and picks both, unless the person picked the model in the console's composer; the session then runs that model at the strongest reasoning effort it accepts. A workflow, dashboard or project run takes both from its descriptor. The models on offer are [`MODELS`](CONFIGURATION.md#models).
+
 A session id looks like `arb_` followed by 32 hex characters. Its Job is named `arbetern-session-<those 32 characters>`.
 
 ## Lifecycle
 
-1. **Start.** arbetern checks that the person may use the assistant, finds the open session of the thread or opens a new one, and checks the limits. For a new session it writes the record with state `starting`, creates a Job from the template of the session's size and a Secret that holds the session's token. The Secret is owned by the Job.
-2. **Plan.** While the pod starts, the planner shapes the harness. The pod is held at check-in until the harness is attached or the wait runs out; the wait is the plan timeout plus 15 seconds, and never longer than the start deadline. See [PLANNER.md](PLANNER.md).
-3. **Check-in.** The supervisor in the pod calls the gateway with its token and receives the harness. The session becomes `live`. It writes the opencode configuration, clones the repositories the session starts with, and starts opencode.
-4. **Turns.** The supervisor long-polls for the next prompt, runs it, and uploads events as they happen: turn started, text, tool called, tool done, turn ended. arbetern relays them to the thread or the console. A follow-up in the same thread, which must mention the bot outside a direct message, becomes the next prompt of the same session, with the replies posted since the previous request as context; if a request is still running it waits its turn. A prompt from anyone but the opener reaches the pod with a first line naming its writer, with their name, Slack id and email.
-5. **Idle.** A live session with no request running and none waiting ends after `SESSIONS_IDLE_TIMEOUT` (30 minutes), and says so in its thread or direct message, with how to continue. When several sessions share a thread, only the last one to go idle says so. The next mention in the thread (or the next direct message) opens a new session, which is given the thread so far as context; a direct message outside a thread starts without the earlier messages.
-6. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
-7. **Stop.** The stop word (in a mention, outside a direct message) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
-8. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job. The token stops working the moment the record says the session has ended.
+1. **Start.** arbetern checks that the person may use the assistant, finds the open session of the thread or opens a new one, and checks the limits. For a new session it writes the record with state `starting` and the request in it, so a follow-up sent a moment later already finds the session.
+2. **Route.** For a person's session the planner then names the kind of work and how hard the request is, which picks the model and the pod size; this takes about two seconds and at most `PLANNER_ROUTE_TIMEOUT`. arbetern creates a Job from the template of that size and a Secret that holds the session's token. The Secret is owned by the Job. The start deadline counts from here. An unattended run skips this step: its Job is created with the record.
+3. **Plan.** While the pod starts, the planner shapes the rest of the harness. The pod is held at check-in until the harness is attached or the wait runs out; the wait is the plan timeout plus 15 seconds, and never longer than the start deadline. See [PLANNER.md](PLANNER.md).
+4. **Check-in.** The supervisor in the pod calls the gateway with its token and receives the harness. The session becomes `live`. It writes the opencode configuration, clones the repositories the session starts with, and starts opencode.
+5. **Turns.** The supervisor long-polls for the next prompt, runs it, and uploads events as they happen: turn started, text, tool called, tool done, turn ended. arbetern relays them to the thread or the console. A follow-up in the same thread, which must mention the bot outside a direct message, becomes the next prompt of the same session as it was written, with the replies posted since the previous request as context; if a request is still running it waits its turn. A prompt from anyone but the opener reaches the pod with a first line naming its writer, with their name, Slack id and email.
+6. **Idle.** A live session with no request running and none waiting ends after `SESSIONS_IDLE_TIMEOUT` (30 minutes), and says so in its thread or direct message, with how to continue. When several sessions share a thread, only the last one to go idle says so. The next mention in the thread (or the next direct message) opens a new session, which is given the thread so far as context; a direct message outside a thread starts without the earlier messages.
+7. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
+8. **Stop.** The stop word (in a mention, outside a direct message) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
+9. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job. The token stops working the moment the record says the session has ended.
 
 How a session ended is in its record:
 
@@ -36,7 +39,7 @@ How a session ended is in its record:
 | `lifetime` | It reached the maximum lifetime. |
 | `stopped` | It was closed, for example because the thread's first message was deleted. |
 | `error` | The pod reported a failure. |
-| `interrupted:not_started` | The pod never checked in. |
+| `interrupted:not_started` | The pod never checked in, or the session was never given one. |
 | `interrupted:pod_lost` | A live pod stopped calling in for three minutes. |
 | `interrupted:terminated` | The pod was shut down from outside. |
 
@@ -113,7 +116,8 @@ Every request carries the token of one session. The gateway reads that session f
 | Path | What it serves |
 |---|---|
 | `/v1/session/checkin`, `/poll`, `/events`, `/ended` | The session's own mailbox: harness in, prompts in, events out. |
-| `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | The model, in the Anthropic Messages API on both providers (`MODEL_PROVIDER`). arbetern adds the provider's credential (`ANTHROPIC_API_KEY`, or a Databricks token) and, on Databricks, the served model name; the pod never holds either credential. |
+| `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | A Claude model, in the Anthropic Messages API on both providers (`MODEL_PROVIDER`). arbetern adds the provider's credential (`ANTHROPIC_API_KEY`, or a Databricks token) and, on Databricks, the served model name; the pod never holds either credential. |
+| `/openai/v1/chat/completions` | Any other model of the lineup, in the OpenAI-compatible Chat Completions API of the Databricks provider, with the same credential handling. |
 | `/mcp` | The integration tools, over MCP. |
 | `/git/<owner>/<repo>/...` | Git over smart HTTP to GitHub. arbetern adds its own GitHub credential. |
 | `CONNECT <host>:<port>`, `/v1/session/browser/login` | The browser of a code session: a TLS tunnel to a listed host, with the session token as the proxy password, and its sign-in. See [BROWSER.md](BROWSER.md). |
@@ -130,7 +134,8 @@ What a pod can do through it:
 What the gateway refuses:
 
 - **Anything outside a request in progress.** Tool calls and pushes are refused between requests, so a pod cannot act on its own.
-- **Another model.** A model request must name its model exactly once and it must be the harness's model.
+- **Another model.** A model request must name its model exactly once, it must be the harness's model, and it must come through the API that model is listed with.
+- **Another effort.** For a person's session the gateway sets the reasoning effort of every model call to the strongest the model accepts, whatever the request says.
 - **Model features that reach beyond the conversation.** Server-side tools, remote MCP servers, fallbacks to another model, a faster price tier, stored files, and any request field the gateway does not know. The refusal names what was refused.
 - **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests, 16 tool calls, 24 browser tunnels and 32 downloads. More gets a 429.
 - **A browser tunnel outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a read-only task, or a person without `browser` write access. A tunnel ends with its request.
@@ -300,8 +305,10 @@ A session's page shows:
 - **Opened by**, **Speaking now** or **Last spoke**, and where the session comes from (a thread, a workflow, a project).
 - **Turns** and the step limit, **Model use**: calls, tokens in, out and cached, and their cost, and **Tool calls**.
 - **May reach** (the ceiling) and **Has used** (the integrations it actually called).
-- **The harness**: whether the planner, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets.
-- **The transcript**: every turn with its text and tool calls, and any confirmation waiting for an answer. Under each request of a thread or console session, the console calls the planner the inference model: how its call went, how long it took, what it read, what it answered and the text the session was given. Only the opener and a `state_viewer` see this part, since it carries the opener's earlier requests from other conversations.
+- **The harness**: whether the planner, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets. The model is shown by name with how it was chosen: picked by the planner, chosen by the person, named by the run's descriptor, or the default.
+- **The transcript**: every turn with its text and tool calls, and any confirmation waiting for an answer. Under the opening request of a thread or console session, the console calls the planner the inference model and shows its two calls, the one that picked the model and the pod size and the one that prepared the request: how each went, how long it took, what it read, what it answered and the text the session was given. Only the opener and a `state_viewer` see this part, since it carries the opener's earlier requests from other conversations.
+
+The composer on the **Sessions** page has a model picker. **Auto**, the default, leaves the choice to the planner; any other entry starts the session on that model. Inside a session the composer names the model the session runs on, which cannot be changed. In Slack the model is named in small print under each answer.
 
 The opener, or the person a request runs for, can stop a running request from here. On a shared session the page also lists everyone it is shared with, those who have it open first with what they are doing, shows the requests waiting for their turn, names who must approve a call that waits for a confirmation, and offers the composer to the opener and collaborators.
 
@@ -362,5 +369,6 @@ Work from the outside in. The commands assume session pods run in `arbetern`, ne
 
    `ARBETERN_GATEWAY_URL is not set` or a connection error means the pod cannot reach the gateway: check `sessions.gateway.url`, the egress NetworkPolicy's `orchestrator.podSelector` and `gatewayPort`, and the server's NetworkPolicy. A `lookup ...` error that ends in `i/o timeout` means DNS is blocked: the egress NetworkPolicy's DNS rule must name the address in kubelet's `clusterDNS` (`egress.clusterDNS`, [Network policy enforcement](#network-policy-enforcement)). An `unauthorized` answer means the session had already ended when the pod arrived.
 9. **Does the pod wait at check-in?** It is held while the harness is compiled, at most the plan timeout plus 15 seconds. A planner that is down costs nothing here; a planner that is slow costs up to `PLANNER_PLAN_TIMEOUT`.
+10. **Is there a session without a Job?** A person's session gets its Job only once the planner's route answered, so for up to `PLANNER_ROUTE_TIMEOUT` (15 seconds) a `starting` session has no Runner. The `[planner] route ...` lines of the server say how long routes take.
 
 Finished Jobs are removed after `ttlSecondsAfterFinished` (300 seconds), so look soon after the failure or raise that value while you debug.

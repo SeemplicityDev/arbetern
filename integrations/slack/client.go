@@ -138,11 +138,21 @@ func (c *Client) PostMessage(channelID, text string) (string, error) {
 // and returns the new message's ts. When threadTS is empty, behaves like
 // PostMessage (posts as a top-level message).
 func (c *Client) PostMessageInThread(channelID, threadTS, text string) (string, error) {
-	opts := []slack.MsgOption{
+	return c.reply(channelID, threadTS, text)
+}
+
+// PostMessageFooter posts a threaded reply with footer as a line of secondary text under it.
+func (c *Client) PostMessageFooter(channelID, threadTS, text, footer string) (string, error) {
+	note := slack.NewContextBlock("", slack.NewTextBlockObject(slack.MarkdownType, footer, false, false))
+	return c.reply(channelID, threadTS, text, slack.MsgOptionAttachments(slack.Attachment{Blocks: slack.Blocks{BlockSet: []slack.Block{note}}}))
+}
+
+func (c *Client) reply(channelID, threadTS, text string, extra ...slack.MsgOption) (string, error) {
+	opts := append([]slack.MsgOption{
 		slack.MsgOptionText(text, false),
 		slack.MsgOptionDisableLinkUnfurl(),
 		slack.MsgOptionDisableMediaUnfurl(),
-	}
+	}, extra...)
 	if strings.TrimSpace(threadTS) != "" {
 		opts = append(opts, slack.MsgOptionTS(threadTS))
 	}

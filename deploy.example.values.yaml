@@ -81,14 +81,14 @@ planner:
   # slots: "2"
   # narrowTools: false
 
-# Model per tier: haiku, sonnet, opus, fable, or a Claude model ID.
 # provider: anthropic (anthropic-api-key) or databricks (the databricks-* keys).
+# lineup: the models sessions run on; leave it out for the built-in Claude lineup.
 # models:
 #   provider: "anthropic"
-#   fast: "haiku"
-#   general: "sonnet"
-#   code: "sonnet"
-#   heavy: "opus"
+#   lineup:
+#     - {id: haiku, level: 1, work: [other]}
+#     - {id: sonnet, level: 2}
+#     - {id: opus, level: 3}
 
 # The only people who may edit the access policy. Without an entry nobody can.
 access:

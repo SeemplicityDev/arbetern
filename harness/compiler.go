@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -14,29 +13,23 @@ import (
 )
 
 const (
-	tierFast    = "fast"
-	tierGeneral = "general"
-	tierCode    = "code"
-	tierHeavy   = "heavy"
-
 	maxSkills           = 4
 	groupDescriptionMax = 200
 )
 
 var alwaysOffered = []string{"arbetern", "slack"}
 
-var repoWork = regexp.MustCompile(`(?i)\b(pull requests?|prs?|git (clone|commit|push|rebase|checkout|diff|log)|repos?|repository|repositories|codebase|source code|refactor|failing (build|tests?)|unit tests?|helm)\b|github\.com/[\w.-]+/[\w.-]+/(pull|blob|tree|commit|compare)/`)
-
-// Compiler builds harnesses; the planner shapes them and the grant decides what they may hold.
+// Compiler builds harnesses; the planner routes and shapes them and the grant decides what they may hold.
 type Compiler struct {
 	planner *planner.Client
-	models  Models
+	models  llm.Lineup
+	cost    func(model string) (float64, bool)
 	narrow  bool
 }
 
-// NewCompiler returns a compiler; a nil or disabled planner means every harness is the default one.
-func NewCompiler(p *planner.Client, m Models) *Compiler {
-	return &Compiler{planner: p, models: m}
+// NewCompiler returns a compiler; without a planner every harness is the default one.
+func NewCompiler(p *planner.Client, models llm.Lineup, cost func(model string) (float64, bool)) *Compiler {
+	return &Compiler{planner: p, models: models, cost: cost}
 }
 
 // NarrowTools lets the planner's tool groups cut down the tools a session is offered; without it every allowed tool is offered.
@@ -45,17 +38,86 @@ func (c *Compiler) NarrowTools(on bool) { c.narrow = on }
 type choice struct {
 	skills []string
 	groups []string
-	tier   string
 }
 
-// Compile builds a new interactive session's harness and prompt, falling back to the default; the inference is nil when the planner was not asked.
-func (c *Compiler) Compile(ctx context.Context, r Request) (Harness, Prompt, *Inference) {
-	if strings.TrimSpace(r.Text) == "" {
-		h, p := c.Static(r)
-		return h, p, nil
+type seat struct {
+	model     llm.Model
+	source    string
+	size      Size
+	maxEffort bool
+	notes     []string
+}
+
+func work(size Size) string {
+	if size == Code {
+		return llm.WorkCode
+	}
+	return llm.WorkOther
+}
+
+func (c *Compiler) interactive(size Size, level int, source, named string) seat {
+	st := seat{model: c.models.Pick(work(size), level, c.cost), source: source, size: size, maxEffort: true}
+	if named == "" {
+		return st
+	}
+	if m, ok := c.models.Find(named); ok {
+		st.model, st.source = m, ModelChosen
+	} else {
+		st.notes = append(st.notes, fmt.Sprintf("The model %q is not on offer, so one was picked for the request.", oneLine(named, maxFieldRunes)))
+	}
+	return st
+}
+
+func (c *Compiler) pinned(pin *Pin) seat {
+	st := seat{source: ModelDefault, size: Light}
+	if pin != nil && pin.Size == Code {
+		st.size = Code
+	}
+	st.model = c.models.Pick(work(st.size), llm.LevelStandard, c.cost)
+	if pin == nil || strings.TrimSpace(pin.Model) == "" {
+		return st
+	}
+	if m, ok := c.models.Resolve(pin.Model); ok {
+		st.model, st.source = m, ModelPinned
+	} else {
+		st.notes = append(st.notes, fmt.Sprintf("Pinned model %q is not on offer, so the default model was used.", oneLine(pin.Model, maxFieldRunes)))
+	}
+	return st
+}
+
+// Start routes a new interactive session to its model and pod size; the inference is nil when the planner was not asked.
+func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
+	st := c.interactive(Code, llm.LevelStandard, ModelDefault, r.Model)
+	var inf *Inference
+	if strings.TrimSpace(r.Text) != "" {
+		route, trace, err := c.planner.Route(ctx, planner.RouteInput{Request: r.Text, Thread: r.Thread})
+		if err != nil {
+			_, note := fallback(err)
+			st.notes = append(st.notes, note+" The default model and a pod for any kind of work were used.")
+			inf = failed(trace, err)
+		} else {
+			size := Light
+			if route.Code {
+				size = Code
+			}
+			st = c.interactive(size, route.Level, ModelRouted, r.Model)
+			inf = &Inference{Trace: trace, Outcome: OutcomeUsed}
+		}
+	}
+	return c.assemble(r, allowedTools(r.Grant, r.Tools), eligibleSkills(r), choice{}, SourceDefault, st), inf
+}
+
+// Compile applies the planner's plan to a started session's harness and prompt; its model and pod size stay.
+func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Harness, Prompt, *Inference) {
+	st := seat{
+		model:  llm.Model{ID: started.Model, Name: started.ModelName, API: started.API, Effort: started.Effort},
+		source: started.ModelSource, size: started.Size, maxEffort: true, notes: started.Notes,
 	}
 	tools := allowedTools(r.Grant, r.Tools)
 	skills := eligibleSkills(r)
+	if strings.TrimSpace(r.Text) == "" {
+		return c.assemble(r, tools, skills, choice{}, SourceDefault, st), verbatim(r.Text), nil
+	}
 	plan, trace, err := c.planner.Plan(ctx, planner.PlanInput{
 		Request: r.Text,
 		Thread:  r.Thread,
@@ -63,40 +125,35 @@ func (c *Compiler) Compile(ctx context.Context, r Request) (Harness, Prompt, *In
 		Catalog: c.catalog(skills, tools),
 	})
 	if err != nil {
-		h := c.assemble(r, tools, skills, choice{}, SourceDefault)
-		h.Notes = append(h.Notes, fallbackNote(err))
-		return h, verbatim(r.Text), failed(trace, err)
+		_, note := fallback(err)
+		st.notes = append(slices.Clone(st.notes), note+" The default harness and the person's own words were used.")
+		return c.assemble(r, tools, skills, choice{}, SourceDefault, st), verbatim(r.Text), failed(trace, err)
 	}
-	picked := choice{skills: plan.Skills, groups: plan.ToolGroups, tier: plan.Model}
 	p := rewritten(plan.Prompt, r.Text)
-	return c.assemble(r, tools, skills, picked, SourcePlanner), p, used(trace, p)
-}
-
-// FollowUp rewrites a follow-up, or keeps the person's words when the planner fails; the inference is nil when the planner was not asked.
-func (c *Compiler) FollowUp(ctx context.Context, r Request, lastExchange string) (Prompt, *Inference) {
-	text, trace, err := c.planner.Rewrite(ctx, planner.RewriteInput{Request: r.Text, LastExchange: lastExchange})
-	if err != nil {
-		return verbatim(r.Text), failed(trace, err)
-	}
-	p := rewritten(text, r.Text)
-	return p, used(trace, p)
+	return c.assemble(r, tools, skills, choice{skills: plan.Skills, groups: plan.ToolGroups}, SourcePlanner, st), p, &Inference{Trace: trace, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
 }
 
 // Static builds a harness without the planner, from the request's pin, for workflows, dashboards and projects.
 func (c *Compiler) Static(r Request) (Harness, Prompt) {
-	h := c.assemble(r, allowedTools(r.Grant, r.Tools), eligibleSkills(r), choice{}, SourceDefault)
-	return h, verbatim(r.Text)
+	return c.assemble(r, allowedTools(r.Grant, r.Tools), eligibleSkills(r), choice{}, SourceDefault, c.pinned(r.Pin)), verbatim(r.Text)
 }
 
-func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, source string) Harness {
+func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, source string, st seat) Harness {
 	h := Harness{
 		Instructions: r.Instructions,
 		Context:      contextSection(r),
 		Brief:        clean(r.Profile, maxBriefRunes), // the session's supervisor puts its own heading above it
 		Tools:        toolNames(c.offered(tools, ch.groups)),
-		Model:        c.model(ch.tier),
-		Size:         defaultSize(r.Text), // the pod starts from Static before any plan exists, so a plan never sizes it
+		Model:        st.model.ID,
+		ModelName:    st.model.Name,
+		ModelSource:  st.source,
+		API:          st.model.API,
+		Size:         st.size,
 		Source:       source,
+		Notes:        slices.Clone(st.notes),
+	}
+	if st.maxEffort {
+		h.Effort = st.model.Effort
 	}
 	ids := ch.skills
 	if r.Pin != nil {
@@ -105,12 +162,6 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, 
 			if !hasSkill(skills, id) {
 				h.Notes = append(h.Notes, fmt.Sprintf("Pinned skill %q was left out: it does not exist or this run may not use it.", oneLine(id, maxFieldRunes)))
 			}
-		}
-		if r.Pin.Size == Code {
-			h.Size = Code
-		}
-		if m := c.pinnedModel(r.Pin.Model); m != "" {
-			h.Model = m
 		}
 	}
 	h.Skills = pickSkills(skills, ids)
@@ -122,25 +173,6 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, 
 		}
 	}
 	return h
-}
-
-func (c *Compiler) model(tier string) string {
-	id := map[string]string{tierFast: c.models.Fast, tierCode: c.models.Code, tierHeavy: c.models.Heavy}[tier]
-	if id == "" {
-		return c.models.General
-	}
-	return id
-}
-
-func (c *Compiler) pinnedModel(pin string) string {
-	pin = oneLine(pin, maxFieldRunes)
-	if slices.Contains([]string{tierFast, tierGeneral, tierCode, tierHeavy}, pin) {
-		return c.model(pin)
-	}
-	if llm.KnownModel(pin) {
-		return llm.AnthropicModel(pin)
-	}
-	return pin
 }
 
 func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
@@ -165,17 +197,6 @@ func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
 	}
 	for _, integration := range order {
 		cat.ToolGroups = append(cat.ToolGroups, planner.Option{ID: integration, Description: oneLine(strings.Join(names[integration], ", "), groupDescriptionMax)})
-	}
-	tiers := []struct{ id, model, desc string }{
-		{tierFast, c.models.Fast, "a greeting or one quick lookup"},
-		{tierGeneral, c.models.General, "a task with a few steps, such as a summary, a draft or a report from one source"},
-		{tierCode, c.models.Code, "reading, reviewing or changing source code, pull requests, builds or tests"},
-		{tierHeavy, c.models.Heavy, "an open-ended investigation that correlates several systems"},
-	}
-	for _, t := range tiers {
-		if t.model != "" {
-			cat.Models = append(cat.Models, planner.Option{ID: t.id, Description: t.desc})
-		}
 	}
 	return cat
 }
@@ -282,13 +303,6 @@ func pickSkills(eligible []Skill, ids []string) []Skill {
 	return out
 }
 
-func defaultSize(text string) Size {
-	if repoWork.MatchString(text) {
-		return Code
-	}
-	return Light
-}
-
 var fallbacks = []struct {
 	err     error
 	outcome string
@@ -311,13 +325,13 @@ func fallback(err error) (outcome, note string) {
 	return "", ""
 }
 
-func fallbackNote(err error) string {
-	_, note := fallback(err)
-	return note + " The default harness and the person's own words were used."
-}
-
-func used(t planner.Trace, p Prompt) *Inference {
-	return &Inference{Trace: t, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
+// OutcomeOf names how a planner call ended; "" when the planner is switched off.
+func OutcomeOf(err error) string {
+	if err == nil {
+		return OutcomeUsed
+	}
+	outcome, _ := fallback(err)
+	return outcome
 }
 
 func failed(t planner.Trace, err error) *Inference {

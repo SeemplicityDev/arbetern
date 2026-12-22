@@ -1,5 +1,6 @@
 import { escapeHtml, emptyHtml, fmtInt, plural, pct, fillDays } from '../dom.js';
 import { state, windowLabel } from '../state.js';
+import { outcomeLabel as plannerOutcomeLabel } from './inference.js';
 
 export const SOURCE_LABELS = { slack: 'Slack', chat: 'Console', workflow: 'Scheduled workflows', dashboard: 'Dashboard renders', profile: 'Profile summaries', project: 'Project sessions' };
 const OUTCOME_LABELS = {
@@ -141,6 +142,28 @@ export function perfCallTable(el, rows) {
     r => [escapeHtml(r.key), num(fmtInt(r.latency.count)), num(ms(r.latency.p50_ms)), num(ms(r.latency.p95_ms)),
       num(pct(r.retry_pct), alertIf(r.retry_pct, PERF_ALERT.retries)), num(fmtInt(r.rate_limited)),
       num(pct(r.latency.fail_pct), alertIf(r.latency.fail_pct, PERF_ALERT.callFail))]);
+}
+
+const PLANNER_FAILURES = ['slow', 'invalid', 'down', 'busy'];
+
+/** The inference model's calls: how each ended and what it read. */
+export function perfPlannerTable(el, rows) {
+  const share = (n, of) => (of ? n / of * 100 : 0);
+  statTable(el, 'No call to the inference model in this window',
+    [{ label: 'Call' }, { label: 'Calls', n: true }, { label: 'p50', n: true }, { label: 'p95', n: true }, { label: 'Slowest', n: true },
+      { label: 'Answered', n: true }, ...PLANNER_FAILURES.map(o => ({ label: plannerOutcomeLabel(o), n: true })), { label: 'Not sent', n: true },
+      { label: 'Read', n: true }, { label: 'From cache', n: true }, { label: 'Written', n: true }],
+    rows || [],
+    r => {
+      const n = r.latency.count;
+      const ended = r.outcomes || {};
+      const answered = share(ended.used || 0, n);
+      return [escapeHtml(r.key), num(fmtInt(n)), num(ms(r.latency.p50_ms)), num(ms(r.latency.p95_ms)), num(ms(r.latency.max_ms)),
+        num(pct(answered), alertIf(100 - answered, PERF_ALERT.callFail)),
+        ...PLANNER_FAILURES.map(o => num(fmtInt(ended[o] || 0))), num(fmtInt(r.unsent || 0)),
+        num(fmtInt(Math.round((r.read || 0) / n))), num(pct(share(r.cached || 0, (r.read || 0) + (r.cached || 0)))),
+        num(fmtInt(Math.round((r.wrote || 0) / n)))];
+    });
 }
 
 export function perfToolTable(el, rows) {

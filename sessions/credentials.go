@@ -16,12 +16,21 @@ var idRe = regexp.MustCompile(`^arb_[0-9a-f]{32}$`)
 
 // NewCredentials mints a session id and its token; the id is the token's public half.
 func NewCredentials() (id, token string, err error) {
-	b := make([]byte, 16+32)
+	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", "", err
 	}
-	id = idPrefix + hex.EncodeToString(b[:16])
-	return id, id + "." + base64.RawURLEncoding.EncodeToString(b[16:]), nil
+	id = idPrefix + hex.EncodeToString(b)
+	token, err = newToken(id)
+	return id, token, err
+}
+
+func newToken(id string) (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return id + "." + base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // ValidID reports whether id has the shape of a session id.

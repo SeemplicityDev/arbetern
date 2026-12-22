@@ -223,6 +223,7 @@ var keyRouteAreas = map[string]string{
 	"instructions": access.AreaConsole,
 	"changes":      access.AreaConsole,
 	"sessions":     access.AreaSessions,
+	"models":       access.AreaSessions,
 	"workflows":    access.AreaWorkflows,
 	"dashboards":   access.AreaDashboards,
 	"projects":     access.AreaProjects,

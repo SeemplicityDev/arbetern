@@ -142,6 +142,8 @@ type Spec struct {
 	Viewers []string
 	Harness *Harness
 	First   *Prompt
+	// Reserve stores the session without starting its pod; Launch starts it once its harness is known.
+	Reserve bool
 	// HarnessWait holds the pod back until SetHarness is called or the wait runs out, whichever is first.
 	HarnessWait time.Duration
 	IdleTimeout time.Duration
@@ -152,7 +154,7 @@ type Spec struct {
 
 // Open starts a session. While an open session already holds spec.Key that session is returned and created is false.
 func (c *Controller) Open(ctx context.Context, spec Spec) (s *Session, created bool, err error) {
-	if spec.Harness == nil {
+	if spec.Harness == nil && !spec.Reserve {
 		return nil, false, errors.New("sessions: a session needs a harness")
 	}
 	if spec.Key != "" {
@@ -203,19 +205,55 @@ func (c *Controller) Open(ctx context.Context, spec Spec) (s *Session, created b
 		}
 	}
 	c.indexOpen(ctx, s)
+	if spec.Reserve {
+		return s, true, nil
+	}
+	s, err = c.start(ctx, s, token)
+	return s, err == nil, err
+}
+
+// Launch starts the pod of a reserved session on the harness; its start deadline and its harness wait count from here.
+func (c *Controller) Launch(ctx context.Context, id string, h Harness, harnessWait time.Duration) (*Session, error) {
+	token, err := newToken(id)
+	if err != nil {
+		return nil, err
+	}
+	launched := false
+	s, err := c.update(ctx, id, func(s *Session) bool {
+		launched = s.State == Starting && s.Runner == "" && s.ClosingAt.IsZero()
+		if !launched {
+			return false
+		}
+		now := c.now().UTC()
+		s.Harness, s.TokenHash, s.StartBy, s.HarnessBy = &h, HashToken(token), now.Add(c.cfg.StartDeadline), time.Time{}
+		if harnessWait > 0 {
+			s.HarnessBy = now.Add(harnessWait)
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !launched {
+		return s, ErrClosed
+	}
+	return c.start(ctx, s, token)
+}
+
+func (c *Controller) start(ctx context.Context, s *Session, token string) (*Session, error) {
 	name, err := c.runner.Start(ctx, s, token)
 	if err != nil {
-		if _, ferr := c.finish(context.WithoutCancel(ctx), id, ReasonNotStarted, err.Error()); ferr != nil {
-			c.logf("end %s after its start failed: %v", id, ferr)
+		if _, ferr := c.finish(context.WithoutCancel(ctx), s.ID, ReasonNotStarted, err.Error()); ferr != nil {
+			c.logf("end %s after its start failed: %v", s.ID, ferr)
 		}
-		return nil, false, fmt.Errorf("sessions: start %s: %w", id, err)
+		return nil, fmt.Errorf("sessions: start %s: %w", s.ID, err)
 	}
 	if name != "" {
-		if cur, err := c.update(ctx, id, func(s *Session) bool { s.Runner = name; return true }); err == nil {
+		if cur, err := c.update(ctx, s.ID, func(s *Session) bool { s.Runner = name; return true }); err == nil {
 			s = cur
 		}
 	}
-	return s, true, nil
+	return s, nil
 }
 
 func (c *Controller) capacity(ctx context.Context, opener access.Principal) error {
@@ -355,36 +393,13 @@ func (c *Controller) SetHarness(ctx context.Context, id string, h Harness, key, 
 	return applied && err == nil, err
 }
 
-func (s *Session) rewrite(key, text string) bool {
+func (s *Session) rewrite(key, text string) {
 	for i := range s.Pending {
 		if s.Pending[i].Key == key && text != "" {
 			s.Pending[i].Text = text
-			s.Pending[i].NotBefore = time.Time{}
-			return true
+			return
 		}
 	}
-	return false
-}
-
-// Rewrite replaces and releases a prompt still waiting; applied is false when it was already taken.
-func (c *Controller) Rewrite(ctx context.Context, id, key, text string) (applied bool, err error) {
-	_, err = c.update(ctx, id, func(s *Session) bool {
-		applied = false
-		for i := range s.Pending {
-			if s.Pending[i].Key != key {
-				continue
-			}
-			if text != "" {
-				s.Pending[i].Text = text
-			}
-			s.Pending[i].NotBefore = time.Time{}
-			applied = true
-			return true
-		}
-		return false
-	})
-	c.wake(id)
-	return applied && err == nil, err
 }
 
 // Deliver queues a prompt; queued is false when the session already has a prompt with that key.
@@ -691,9 +706,9 @@ func (c *Controller) pollOnce(ctx context.Context, id, ack string, busy bool) (P
 			p := *s.Turn
 			res.Prompt = &p
 		default:
-			if i := slices.IndexFunc(s.Pending, func(p Prompt) bool { return !now.Before(p.NotBefore) }); i >= 0 {
-				p := s.Pending[i]
-				s.Pending = slices.Delete(s.Pending, i, i+1)
+			if len(s.Pending) > 0 {
+				p := s.Pending[0]
+				s.Pending = s.Pending[1:]
 				p.Tally = &Tally{Usage: s.Usage}
 				s.Turn = &p
 				s.ActiveAt = now

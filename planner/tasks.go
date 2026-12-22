@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -17,16 +18,28 @@ const (
 	maxProfileChars = 1200
 	maxSkills       = 4
 	requestViewMax  = 1200
+	routeHeadMax    = 400
+	routeTailMax    = 300
+	routeTaskMax    = 80
 	threadViewMax   = 500
-	followUpMax     = 1000
-	lastExchangeMax = 300
 	profileTurnsMax = 20
 	turnQuestionMax = 160
 
+	routeMaxTokens   = 60
 	planMaxTokens    = 300
-	rewriteMaxTokens = 160
 	profileMaxTokens = 600
+
+	routeAlternatives = 5
+	// routeLean is the probability at which the more demanding reading wins over the one the model wrote.
+	routeLean = 0.2
 )
+
+const (
+	workCode  = "code"
+	workOther = "other"
+)
+
+var routeEfforts = []string{"quick", "standard", "hard"}
 
 // MaxRecent is how many of a person's earlier requests a plan reads.
 const MaxRecent = 3
@@ -41,7 +54,20 @@ type Option struct {
 type Catalog struct {
 	Skills     []Option
 	ToolGroups []Option
-	Models     []Option
+}
+
+// RouteInput is one request and the thread it was sent in.
+type RouteInput struct {
+	Request string
+	Thread  string
+}
+
+// Route is how a request should be served: Code when it works on a source repository, Level from 1 (quick) to 3 (hard).
+type Route struct {
+	Code  bool
+	Level int
+	// Leaned is set when the model was torn and the more demanding reading was taken.
+	Leaned bool
 }
 
 // PlanInput is one request with the context that resolves it; Recent holds earlier requests, newest last.
@@ -57,13 +83,6 @@ type Plan struct {
 	Prompt     string
 	Skills     []string
 	ToolGroups []string
-	Model      string
-}
-
-// RewriteInput is a follow-up message with the exchange it follows.
-type RewriteInput struct {
-	Request      string
-	LastExchange string
 }
 
 // Turn is one earlier request of a person.
@@ -82,17 +101,110 @@ type planAnswer struct {
 	Prompt     string   `json:"prompt"`
 	Skills     []string `json:"skills"`
 	ToolGroups []string `json:"tool_groups"`
-	Model      string   `json:"model"`
 }
 
 // Tasks a call can serve.
 const (
+	TaskRoute   = "route"
 	TaskPlan    = "plan"
-	TaskRewrite = "rewrite"
 	TaskProfile = "profile"
+	TaskWarm    = "warm"
 )
 
-// Plan resolves a request's references and picks skills, tool groups and a model tier from the catalogue.
+// Route reads what kind of work a request is and how hard it is.
+func (c *Client) Route(ctx context.Context, in RouteInput) (Route, Trace, error) {
+	if !c.Enabled() {
+		return Route{}, Trace{}, ErrDisabled
+	}
+	request := clean(in.Request)
+	if request == "" {
+		return Route{}, c.refused(TaskRoute), fmt.Errorf("%w: empty request", ErrInvalid)
+	}
+	var answer []string
+	tr, tokens, err := c.runTokens(ctx, c.routeCall(request, in.Thread), &answer)
+	if err != nil {
+		return Route{}, tr, err
+	}
+	route, err := readRoute(answer, tokens, routeLean)
+	return route, tr, err
+}
+
+func (c *Client) routeCall(request, thread string) call {
+	return call{
+		kind:    TaskRoute,
+		timeout: c.cfg.RouteTimeout,
+		system:  routeSystem,
+		input: data(
+			Block{"thread", tailLines(clean(thread), threadViewMax)},
+			Block{"request", ends(request, routeHeadMax, routeTailMax)},
+		),
+		grammar:      routeGrammar,
+		maxTokens:    routeMaxTokens,
+		alternatives: routeAlternatives,
+	}
+}
+
+func readRoute(answer []string, tokens []writtenToken, lean float64) (Route, error) {
+	if len(answer) != 3 {
+		return Route{}, fmt.Errorf("%w: a route of %d parts", ErrInvalid, len(answer))
+	}
+	work, effort := answer[1], slices.Index(routeEfforts, answer[2])
+	if effort < 0 || (work != workCode && work != workOther) {
+		return Route{}, fmt.Errorf("%w: unknown work or effort", ErrInvalid)
+	}
+	route := Route{Code: work == workCode, Level: effort + 1}
+	if !route.Code && chance(tokens, workOther, workCode) >= lean {
+		route.Code, route.Leaned = true, true
+	}
+	if effort+1 < len(routeEfforts) && chance(tokens, routeEfforts[effort], routeEfforts[effort+1]) >= lean {
+		route.Level, route.Leaned = route.Level+1, true
+	}
+	return route, nil
+}
+
+// Warm has the server read the route's instructions, so that the next route finds them cached.
+func (c *Client) Warm(ctx context.Context) error {
+	if !c.Enabled() {
+		return ErrDisabled
+	}
+	var answer []string
+	_, err := c.run(ctx, call{
+		kind:       TaskWarm,
+		timeout:    warmTimeout,
+		background: true,
+		system:     routeSystem,
+		input:      data(Block{"request", "hello"}),
+		grammar:    routeGrammar,
+		maxTokens:  routeMaxTokens,
+	}, &answer)
+	return err
+}
+
+func chance(tokens []writtenToken, chosen, other string) float64 {
+	word := func(token string) string { return strings.Trim(token, ` "`) }
+	for i := len(tokens) - 1; i >= 0; i-- {
+		if word(tokens[i].Token) != chosen {
+			continue
+		}
+		for _, alt := range tokens[i].Top {
+			if word(alt.Token) == other {
+				return math.Exp(alt.Logprob)
+			}
+		}
+		break
+	}
+	return 0
+}
+
+// A long request states what it is about at its start and what it asks for at its end.
+func ends(s string, head, tail int) string {
+	if len(s) <= head+tail {
+		return s
+	}
+	return text.Truncate(s, head) + "\n" + text.TruncateStart(s, tail)
+}
+
+// Plan resolves a request's references and picks skills and tool groups from the catalogue.
 func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 	if !c.Enabled() {
 		return Plan{}, Trace{}, ErrDisabled
@@ -113,7 +225,6 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 	tr, err := c.run(ctx, call{
 		kind:    TaskPlan,
 		timeout: c.cfg.PlanTimeout,
-		wait:    true,
 		system:  planSystem(catalog),
 		input: data(
 			Block{"earlier requests", bullets(newest(in.Recent))},
@@ -130,7 +241,6 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 		Prompt:     capRunes(clean(answer.Prompt), maxPromptChars),
 		Skills:     known(answer.Skills, catalog.Skills),
 		ToolGroups: known(answer.ToolGroups, catalog.ToolGroups),
-		Model:      first(known([]string{answer.Model}, catalog.Models)),
 	}
 	// A rewrite of half a request would read as the whole of it.
 	if cut {
@@ -142,40 +252,7 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 	return plan, tr, nil
 }
 
-// Rewrite resolves what a follow-up refers to, or returns "" when it stands on its own; it fails at once with ErrBusy when no slot is free.
-func (c *Client) Rewrite(ctx context.Context, in RewriteInput) (string, Trace, error) {
-	if !c.Enabled() {
-		return "", Trace{}, ErrDisabled
-	}
-	request := clean(in.Request)
-	switch {
-	case request == "":
-		return "", c.refused(TaskRewrite), fmt.Errorf("%w: empty request", ErrInvalid)
-	case len(request) > followUpMax:
-		return "", c.refused(TaskRewrite), fmt.Errorf("%w: follow-up of %d bytes is above the cap of %d", ErrInvalid, len(request), followUpMax)
-	}
-
-	var answer struct {
-		Prompt string `json:"prompt"`
-	}
-	tr, err := c.run(ctx, call{
-		kind:    TaskRewrite,
-		timeout: c.cfg.RewriteTimeout,
-		system:  rewriteSystem,
-		input: data(
-			Block{"last exchange", text.Truncate(clean(in.LastExchange), lastExchangeMax)},
-			Block{"message", request},
-		),
-		grammar:   grammar([]field{{"prompt", stringRule(0, maxPromptChars)}}),
-		maxTokens: rewriteMaxTokens,
-	}, &answer)
-	if err != nil {
-		return "", tr, err
-	}
-	return capRunes(clean(answer.Prompt), maxPromptChars), tr, nil
-}
-
-// Profile folds a person's newest requests into their profile of at most 1200 characters; it runs only while no plan or rewrite needs the planner.
+// Profile folds a person's newest requests into their profile of at most 1200 characters; it runs only while no route or plan needs the planner.
 func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Trace, error) {
 	if !c.Enabled() {
 		return "", Trace{}, ErrDisabled
@@ -191,7 +268,6 @@ func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Trace, e
 	tr, err := c.run(ctx, call{
 		kind:       TaskProfile,
 		timeout:    c.cfg.ProfileTimeout,
-		wait:       true,
 		background: true,
 		system:     profileSystem,
 		input: data(
@@ -254,11 +330,4 @@ func known(picked []string, catalog []Option) []string {
 		}
 	}
 	return out
-}
-
-func first(items []string) string {
-	if len(items) == 0 {
-		return ""
-	}
-	return items[0]
 }

@@ -43,8 +43,8 @@ A project runs as sessions of a **service principal**, never as a person.
   asked to confirm a write.
 - The session's lifetime is the project's `session_timeout_minutes`, its step
   limit per prompt is `session.max_turns`, and it ends after 10 minutes idle.
-- The model is `session.model`, or the code tier (`MODEL_CODE`) when that is
-  empty.
+- The model is `session.model`, or the cheapest model for standard code work
+  in [`MODELS`](CONFIGURATION.md#models) when that is empty.
 
 A minimal service rule for a project that fixes errors found in Datadog and
 files Jira tickets:
@@ -155,7 +155,7 @@ deployment has projects enabled, and **New project** only to project admins.
 | `signal.group_pattern` | no | Log signals: RE2 regular expression, up to 500 characters, over each event's message. Every event it matches is grouped by the text of its capture groups (or of the whole match when it has none), whatever its service or site, instead of by the fingerprint. See [How errors are grouped](#how-errors-are-grouped) |
 | `signal.lookback` | no | Log signals: how far back the first scan reaches, `24h` by default, from `1h` to `168h` |
 | `signal.kept_query`, `window`, `threshold`, `share_threshold`, `fill`, `evidence` | metric signals | See [Metric signals](#metric-signals) |
-| `session.model` | no | A model label (`sonnet`, `opus`, `haiku`, `fable`) or a `claude-…` model ID for this project's sessions; empty uses the code tier (`MODEL_CODE`) |
+| `session.model` | no | A model label (`sonnet`, `opus`, `haiku`, `fable`), a `claude-…` model ID or the `id` of a model in `MODELS` for this project's sessions; empty uses the cheapest model for standard code work |
 | `session.max_turns` | no | Model steps one prompt of a session may take, 10–500, default 200 |
 | `review` | no | Follow-through, see [Following the pull request](#following-the-pull-request). Off by default |
 | `notify.slack_channel` | no | Slack channel id (`C…` or `G…`) for [notifications](#notifications). Empty sends nothing |

@@ -14,8 +14,6 @@ import (
 	"github.com/justmike1/arbetern/projects"
 )
 
-const projectModelTier = "code"
-
 var connectorIntegrationPrefix = commands.ConnectorPolicy("", false).Integration
 
 type projectLauncher struct{ rt *runtime }
@@ -29,14 +27,10 @@ func (l projectLauncher) Prepare(ctx context.Context, in projects.LaunchInput) (
 		return projects.LaunchPlan{}, fmt.Errorf("no service principal %q in the access policy: add it under services, or set run_as to one that exists", in.Service)
 	}
 	grant := rt.access.Grant(ctx, principal)
-	model := strings.TrimSpace(in.Model)
-	if model == "" {
-		model = projectModelTier
-	}
 	h, _ := rt.compiler.Static(harness.Request{
 		Dest: origin.Project, Grant: grant, Text: in.Prompt, Now: time.Now(),
 		Instructions: rt.catalog.Instructions(origin.Project), Tools: namedConnectorTools(rt.catalog.Tools(), in.Connectors), Skills: rt.catalog.Skills(),
-		Pin: &harness.Pin{Skills: in.Skills, Model: model, Size: harness.Code},
+		Pin: &harness.Pin{Skills: in.Skills, Model: in.Model, Size: harness.Code},
 	})
 	return projects.LaunchPlan{Principal: principal, Ceiling: grant, Harness: entry.SessionHarness(h)}, nil
 }

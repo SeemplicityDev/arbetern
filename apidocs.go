@@ -65,6 +65,17 @@ type sessionsAnswer struct {
 
 type composeRequest struct {
 	Text string `json:"text"`
+	// Model is the ID of the model a new session runs on, from /api/models; left out, the inference model picks one for the request.
+	Model string `json:"model,omitempty"`
+}
+
+type modelOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type modelsAnswer struct {
+	Models []modelOption `json:"models"`
 }
 
 type composeAnswer struct {
@@ -156,13 +167,14 @@ func apiOps() []apidoc.Op {
 			Query: []apidoc.Param{dayParam}, Answer: sessionsAnswer{}},
 		{Method: http.MethodPost, Path: "/api/sessions", Tag: sessionsTag, Summary: "Ask the assistant something in a new session",
 			Notes: "Answers 429 when no capacity is left.", Body: composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
+		{Method: http.MethodGet, Path: "/api/models", Tag: sessionsTag, Summary: "The models a new session can be asked to run on", Answer: modelsAnswer{}},
 		{Method: http.MethodGet, Path: session, Tag: sessionsTag, Summary: "Read a session: its state, harness and usage", Answer: sessionView{}},
 		{Method: http.MethodGet, Path: session + "/events", Tag: sessionsTag, Summary: "The session's events after a sequence number",
 			Query: []apidoc.Param{{Name: "after", Type: "integer", Doc: "The last sequence number already read; 0 reads from the start."}}, Answer: eventsAnswer{}},
 		{Method: http.MethodGet, Path: session + "/inference", Tag: sessionsTag, Summary: "How the inference model prepared each request: what it read, what it answered and what the session got",
 			Notes: "For the person who opened the session and state viewers. The newest 100 records, oldest first.", Answer: inferenceAnswer{}},
 		{Method: http.MethodPost, Path: session + "/prompts", Tag: sessionsTag, Summary: "Send a request to an open console session",
-			Notes: "For the person who opened it and its collaborators; the turn runs for whoever sends it. Answers 409 once the session has ended.",
+			Notes: "For the person who opened it and its collaborators; the turn runs for whoever sends it. A session keeps the model it started on, so naming one is refused. Answers 409 once the session has ended.",
 			Body:  composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
 		{Method: http.MethodDelete, Path: session + "/prompts/{key}", Tag: sessionsTag, Summary: "Withdraw a request that still waits for its turn",
 			Notes: "For whoever sent it, and for the session's opener.", Answer: withdrawAnswer{}},

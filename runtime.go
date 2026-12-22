@@ -54,6 +54,7 @@ type runtime struct {
 	directory *slack.Directory
 	planner   *planner.Client
 	compiler  *harness.Compiler
+	models    llm.Lineup
 	catalog   sessionCatalog
 	ctrl      *sessions.Controller
 	gateway   http.Handler
@@ -149,13 +150,22 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	rt.catalog = sessionCatalog{box: box, skills: d.skills}
 	rt.planner = planner.New(planner.Config{
 		URL: cfg.PlannerURL, Model: cfg.PlannerModel, Slots: cfg.PlannerSlots,
-		PlanTimeout: cfg.PlannerPlanTimeout, RewriteTimeout: cfg.PlannerRewriteTimeout,
+		RouteTimeout: cfg.PlannerRouteTimeout, PlanTimeout: cfg.PlannerPlanTimeout,
 		Observe: plannerCalls(d.calls),
 	})
-	rt.compiler = harness.NewCompiler(rt.planner, harness.Models{Fast: cfg.ModelFast, General: cfg.ModelGeneral, Code: cfg.ModelCode, Heavy: cfg.ModelHeavy})
+	rt.models = cfg.Models
+	rt.compiler = harness.NewCompiler(rt.planner, cfg.Models, modelCost)
 	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
-	if !rt.planner.Enabled() {
-		log.Printf("Planner: PLANNER_URL is not set, so requests go through unrewritten with the default harness")
+	if rt.planner.Enabled() {
+		warm := func() {
+			if err := rt.planner.Warm(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("Planner: warm-up: %v", err)
+			}
+		}
+		safego.Go("planner: warm", warm)
+		safego.Tick(ctx, "planner: warm", plannerWarmEvery, warm)
+	} else {
+		log.Printf("Planner: PLANNER_URL is not set, so every request runs on the default model, on a pod for any kind of work, with the default harness")
 	}
 
 	runner, local, err := newRunner(d.cfg)
@@ -172,7 +182,10 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model provider: %w", err)
 	}
-	log.Printf("Sessions call their models through %s (%s)", provider.Name(), provider.URL().Host)
+	if err := cfg.Models.Served(provider); err != nil {
+		return nil, fmt.Errorf("MODELS: %w", err)
+	}
+	log.Printf("Sessions call %d models through %s (%s)", len(cfg.Models), provider.Name(), provider.URL(llm.APIMessages).Host)
 	web, err := sessionBrowser(d.cfg, d.sensitive)
 	if err != nil {
 		return nil, fmt.Errorf("browser: %w", err)
@@ -200,7 +213,6 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	rt.entry = entry.New(entry.Options{
 		BotUserID: botID, Slack: d.slack, Sessions: rt.ctrl, Access: rt.access, Compiler: rt.compiler, Catalog: rt.catalog,
 		Memory: d.memory, Person: rt.person, CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
-		RewriteWait: cfg.PlannerRewriteTimeout + time.Second,
 	})
 	rt.inbox = inbox.New(d.backend)
 	rt.rooms = live.NewRooms(rt.ctrl, d.backend, live.Config{})
@@ -230,18 +242,25 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	return rt, nil
 }
 
+// A planner that restarted has lost the route's instructions from its cache.
+const plannerWarmEvery = 5 * time.Minute
+
+// modelCost prices a session's usual mix of tokens: five read for each one written.
+func modelCost(model string) (float64, bool) {
+	return billing.Cost(model, 1_000_000, 0, 0, 200_000)
+}
+
 func plannerCalls(record func(metrics.Call)) planner.Observer {
 	if record == nil {
 		return nil
 	}
 	return func(t planner.Trace, err error) {
-		key := cmp.Or(t.Model, plannerBackend) + " · " + t.Task
-		if !t.Sent {
-			key += " · not sent"
-		}
 		busy := errors.Is(err, planner.ErrBusy)
 		record(metrics.Call{
-			Model: key, Backend: plannerBackend, LatencyMS: t.Took.Milliseconds(), Attempts: 1, RateLimited: busy, Failed: err != nil && !busy,
+			Model: cmp.Or(t.Model, plannerBackend) + " · " + t.Task, Backend: plannerBackend,
+			LatencyMS: t.Took.Milliseconds(), Attempts: 1, RateLimited: busy, Failed: err != nil && !busy,
+			Outcome: harness.OutcomeOf(err), Unsent: !t.Sent,
+			Read: max(t.PromptTokens-t.CachedTokens, 0), Cached: t.CachedTokens, Wrote: t.OutputTokens,
 		})
 	}
 }

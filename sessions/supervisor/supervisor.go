@@ -252,7 +252,10 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	engineNotes, err := writeEngineFiles(cfg.ConfigDir, cfg.Gateway, in.Harness, in.Shell, s.browser, sections)
+	engineNotes, err := engineFiles{
+		dir: cfg.ConfigDir, gateway: cfg.Gateway, harness: in.Harness, shell: in.Shell, browser: s.browser,
+		sections: sections, readable: []string{toolOutputDir(cfg)},
+	}.write()
 	if err != nil {
 		return fmt.Errorf("write the engine config: %w", err)
 	}
@@ -289,7 +292,8 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 	if err := s.awaitStream(ctx); err != nil {
 		return err
 	}
-	if s.session, err = s.api.createSession(ctx, modelID(in.Harness)); err != nil {
+	provider, _ := engineProvider(cfg.Gateway, in.Harness)
+	if s.session, err = s.api.createSession(ctx, provider, modelID(in.Harness)); err != nil {
 		return fmt.Errorf("create the engine session: %w", err)
 	}
 	for _, n := range notes {

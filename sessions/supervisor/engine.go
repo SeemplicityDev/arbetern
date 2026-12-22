@@ -148,7 +148,7 @@ func engineEnv(cfg Config, token string, shell bool) ([]string, error) {
 	}
 	dirs := map[string]string{
 		"XDG_CONFIG_HOME": filepath.Join(cfg.Home, ".config"),
-		"XDG_DATA_HOME":   filepath.Join(cfg.Home, ".local", "share"),
+		"XDG_DATA_HOME":   dataHome(cfg),
 		"XDG_STATE_HOME":  filepath.Join(cfg.Home, ".local", "state"),
 		"XDG_CACHE_HOME":  filepath.Join(caches, ".cache"),
 		"TMPDIR":          filepath.Join(cfg.Home, "tmp"),
@@ -172,6 +172,11 @@ func engineEnv(cfg Config, token string, shell bool) ([]string, error) {
 	)
 	return append(env, gitEnv(cfg, token)...), nil
 }
+
+func dataHome(cfg Config) string { return filepath.Join(cfg.Home, ".local", "share") }
+
+// toolOutputDir is where the engine saves a tool result too large for the conversation, and tells the model to read it from.
+func toolOutputDir(cfg Config) string { return filepath.Join(dataHome(cfg), "opencode", "tool-output") }
 
 func baseEnv(home string) []string {
 	path := os.Getenv("PATH")
@@ -304,10 +309,10 @@ func (a *engineAPI) waitReady(ctx context.Context, proc process, limit time.Dura
 	}
 }
 
-func (a *engineAPI) createSession(ctx context.Context, model string) (string, error) {
+func (a *engineAPI) createSession(ctx context.Context, provider, model string) (string, error) {
 	in := map[string]any{"metadata": map[string]any{"origin": "arbetern"}}
 	if model != "" {
-		in["model"] = map[string]string{"id": model, "providerID": "anthropic"}
+		in["model"] = map[string]string{"id": model, "providerID": provider}
 	}
 	var out struct {
 		Data struct {

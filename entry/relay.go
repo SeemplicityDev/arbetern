@@ -150,29 +150,57 @@ func (e *Entry) clearProgress(s *sessions.Session, turn string) {
 func (e *Entry) finishTurn(ctx context.Context, s *sessions.Session, ev sessions.Event) {
 	e.clearProgress(s, ev.Turn)
 	text := strings.TrimSpace(ev.Text)
+	footer := ""
+	if text != "" {
+		footer = modelFooter(s)
+	}
 	switch ev.Outcome {
 	case sessions.OutcomeSucceeded:
 		if text == "" || s.Marks[MarkPosted] == ev.Turn {
 			break
 		}
-		e.answer(s, text)
+		e.answer(s, text, footer)
 	case sessions.OutcomeInterrupted:
-		e.answer(s, strings.TrimSpace("_Stopped._\n"+text))
+		e.answer(s, strings.TrimSpace("_Stopped._\n"+text), footer)
 	case sessions.OutcomeMaxSteps:
-		e.answer(s, strings.TrimSpace(text+"\n\n_I stopped here because this request reached its step limit. "+replyHint(s)+" to continue._"))
+		e.answer(s, strings.TrimSpace(text+"\n\n_I stopped here because this request reached its step limit. "+replyHint(s)+" to continue._"), footer)
 	default:
-		e.answer(s, strings.TrimSpace(":warning: I couldn't finish this request. "+replyHint(s)+" to try again.\n"+text))
+		e.answer(s, strings.TrimSpace(":warning: I couldn't finish this request. "+replyHint(s)+" to try again.\n"+text), footer)
 	}
 	e.rememberTurn(ctx, s, ev)
 }
 
-func (e *Entry) answer(s *sessions.Session, text string) {
-	for _, piece := range slack.SplitForSlack(slack.RenderPipeTables(text), slack.MaxMessageRunes) {
-		if _, err := e.o.Slack.PostMessageInThread(s.Channel, s.ThreadTS, piece); err != nil {
+func (e *Entry) answer(s *sessions.Session, text, footer string) {
+	pieces := slack.SplitForSlack(slack.RenderPipeTables(text), slack.MaxMessageRunes)
+	for i, piece := range pieces {
+		under := ""
+		if i == len(pieces)-1 {
+			under = footer
+		}
+		if err := e.post(s, piece, under); err != nil {
 			logf("session %s: post answer: %v", s.ID, err)
 			return
 		}
 	}
+}
+
+func (e *Entry) post(s *sessions.Session, piece, footer string) error {
+	if footer != "" {
+		_, err := e.o.Slack.PostMessageFooter(s.Channel, s.ThreadTS, piece, footer)
+		if err == nil {
+			return nil
+		}
+		logf("session %s: post answer with its model: %v", s.ID, err)
+	}
+	_, err := e.o.Slack.PostMessageInThread(s.Channel, s.ThreadTS, piece)
+	return err
+}
+
+func modelFooter(s *sessions.Session) string {
+	if s.Harness == nil || s.Harness.ModelName == "" {
+		return ""
+	}
+	return "Model: " + s.Harness.ModelName
 }
 
 func (e *Entry) relayEnded(ctx context.Context, s *sessions.Session) {

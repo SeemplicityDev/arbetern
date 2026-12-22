@@ -993,7 +993,10 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 
 	{
 		rc := cfg.Runtime
-		active := map[string]string{"Fast model": rc.ModelFast, "General model": rc.ModelGeneral, "Code model": rc.ModelCode, "Heavy model": rc.ModelHeavy}
+		active := map[string]string{}
+		for _, m := range rc.Models {
+			active[m.Name] = m.ID
+		}
 		if rc.PlannerURL != "" {
 			active["Planner (self-hosted)"] = rc.PlannerModel
 		}
@@ -1001,7 +1004,7 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 		if rc.ModelProvider == llm.ProviderDatabricks {
 			models.Name, models.Configured, models.AuthMode = "Claude on Databricks", cfg.DatabricksConfigured(), "OAuth M2M (service principal)"
 			models.Permissions = []permission{
-				{Scope: "model-services.query", Description: "Query the workspace's Claude model services through its AI Gateway (POST /ai-gateway/anthropic/v1/messages)", Required: true},
+				{Scope: "model-services.query", Description: "Query the workspace's model services through its AI Gateway (POST /ai-gateway/anthropic/v1/messages, and /ai-gateway/mlflow/v1/chat/completions for models other than Claude)", Required: true},
 			}
 			if clients.Databricks != nil {
 				active["Workspace"] = clients.Databricks.Host()

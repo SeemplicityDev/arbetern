@@ -38,8 +38,8 @@ A workflow is a prompt, or an ordered list of task prompts, with a trigger.
 | `inputs` | Values a run takes, each `{ "name", "description", "default" }`. See [Inputs](#inputs). |
 | `items` | Where a run finds its own input when it is given none. See [Items](#items). |
 | `trigger` | `{ "type": "schedule" }` (the default), `{ "type": "manual" }`, or `{ "type": "on_success", "ref": "<label>/<id>" }` / `on_failure` to run after another workflow. |
-| `model` | A label (`haiku`, `sonnet`, `opus`, `fable`) or a Claude model ID for this workflow's runs; an older ID runs on its family's current model. Empty uses the general tier (`MODEL_GENERAL`). |
-| `size` | The pod size of each run: `code` gives it a shell and a workspace, as a coding request gets, and is what a run needs to drive a browser ([BROWSER.md](BROWSER.md)); empty or `light` answers through tools only. |
+| `model` | The model of this workflow's runs: a label (`haiku`, `sonnet`, `opus`, `fable`), a Claude model ID (an older ID runs on its family's current model) or the `id` of a model in [`MODELS`](CONFIGURATION.md#models). Empty, or a name that is not on offer, uses the cheapest model for standard requests; the run's page then says so. |
+| `size` | The pod size of each run: `code` gives it a shell and a workspace, as a coding request gets, and is what a run needs to check out a repository or drive a browser ([BROWSER.md](BROWSER.md)); empty or `light` answers through tools only. Nothing is read from the prompt: a workflow that works in a checkout must say `code`. |
 | `run_as`, `skills` | As above. |
 | `enabled` | `false` pauses it: no schedule, no catch-up and no run started by another workflow. Run now still starts it, so a workflow can be tried before it is enabled. |
 

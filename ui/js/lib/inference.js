@@ -1,6 +1,8 @@
 import { elem, escapeHtml, fmtInt, statusPillHtml } from '../dom.js';
 
+// rewrite is a task sessions recorded before follow-ups went to their session as written.
 const FALLBACKS = {
+  route: 'the session got the default model on a pod for any kind of work',
   plan: 'the session got the default harness and the person\'s own words',
   rewrite: 'the person\'s words went through unchanged',
 };
@@ -14,10 +16,14 @@ const OUTCOMES = {
   cancelled: ['paused', 'cancelled', 'The call was cancelled, so'],
 };
 
+/** What a call's outcome is called on screen. */
+export const outcomeLabel = outcome => (OUTCOMES[outcome] || [])[1] || outcome;
+
 const seconds = ms => `${(Number(ms) / 1000).toFixed(1)} s`;
 
 function taskLabel(rec) {
   const used = rec.outcome === 'used';
+  if (rec.task === 'route') return used ? 'picked the model and the pod size' : 'tried to pick the model and the pod size';
   if (rec.task === 'plan') return used ? 'prepared this request' : 'tried to prepare this request';
   if (rec.task === 'rewrite') {
     if (!used) return 'tried to rewrite this follow-up';

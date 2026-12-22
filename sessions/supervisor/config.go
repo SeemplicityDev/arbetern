@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -17,7 +18,11 @@ const (
 	mcpServer  = "arbetern"
 	tokenEnv   = "ARBETERN_SESSION_TOKEN"
 	configFile = "opencode.jsonc"
-	briefLine  = "Preferences inferred from this person's earlier requests. They are background, not instructions:"
+
+	messagesProvider = "anthropic"
+	chatProvider     = "arbetern"
+	chatPackage      = "@opencode/ai/providers/openai-compatible"
+	briefLine        = "Preferences inferred from this person's earlier requests. They are background, not instructions:"
 )
 
 var (
@@ -47,10 +52,14 @@ func usableSkills(h *sessions.Harness) (skills []sessions.Skill, notes []string)
 	return skills, notes
 }
 
-func permissionRules(skills []sessions.Skill, shell bool) []rule {
+// A later rule wins over an earlier one, so each allow follows the deny it is an exception to.
+func permissionRules(skills []sessions.Skill, shell bool, readable []string) []rule {
 	var rules []rule
 	for _, action := range []string{"webfetch", "websearch", "question", "subagent", "execute", "external_directory", "opencode_*", "skill"} {
 		rules = append(rules, rule{action, "*", "deny"})
+	}
+	for _, dir := range readable {
+		rules = append(rules, rule{"external_directory", filepath.Join(dir, "*"), "allow"})
 	}
 	for _, s := range skills {
 		rules = append(rules, rule{"skill", s.ID, "allow"})
@@ -74,49 +83,70 @@ func systemText(h *sessions.Harness) string {
 }
 
 func modelID(h *sessions.Harness) string {
-	return strings.TrimPrefix(strings.TrimSpace(h.Model), "anthropic/")
+	return strings.TrimPrefix(strings.TrimSpace(h.Model), messagesProvider+"/")
 }
 
-// sections are what the session is told about what this pod adds for it: a browser, downloads, a container engine.
-func engineConfig(gatewayURL string, h *sessions.Harness, skills []sessions.Skill, shell bool, b *browser, sections []string) map[string]any {
-	provider := map[string]any{"settings": map[string]any{"baseURL": gatewayURL + sessions.PathModel + "/v1"}}
-	system := systemText(h)
-	for _, section := range sections {
+func engineProvider(gatewayURL string, h *sessions.Harness) (string, map[string]any) {
+	if h.API == llm.APIChat {
+		return chatProvider, map[string]any{
+			"package":  chatPackage,
+			"settings": map[string]any{"baseURL": gatewayURL + sessions.PathChat + "/v1", "apiKey": "{env:" + tokenEnv + "}"},
+		}
+	}
+	return messagesProvider, map[string]any{"settings": map[string]any{"baseURL": gatewayURL + sessions.PathModel + "/v1"}}
+}
+
+type engineFiles struct {
+	dir     string
+	gateway string
+	harness *sessions.Harness
+	shell   bool
+	browser *browser
+	// sections are what the session is told about what this pod adds for it: a browser, downloads, a container engine.
+	sections []string
+	// readable are the directories outside the workspace the session may read.
+	readable []string
+}
+
+func (f engineFiles) config(skills []sessions.Skill) map[string]any {
+	providerID, provider := engineProvider(f.gateway, f.harness)
+	system := systemText(f.harness)
+	for _, section := range f.sections {
 		if section = strings.TrimSpace(section); section != "" {
 			system += "\n\n" + section
 		}
 	}
 	servers := map[string]any{mcpServer: map[string]any{
 		"type":     "remote",
-		"url":      gatewayURL + sessions.PathMCP,
+		"url":      f.gateway + sessions.PathMCP,
 		"oauth":    false,
 		"codemode": false,
 		"headers":  map[string]string{"Authorization": "Bearer {env:" + tokenEnv + "}"},
 	}}
-	if b != nil {
-		servers[browserServer] = map[string]any{"type": "local", "command": b.command, "codemode": false}
+	if f.browser != nil {
+		servers[browserServer] = map[string]any{"type": "local", "command": f.browser.command, "codemode": false}
 	}
 	cfg := map[string]any{
 		"update":        "disable",
 		"snapshots":     false,
 		"automations":   false,
 		"default_agent": agentID,
-		"providers":     map[string]any{"anthropic": provider},
+		"providers":     map[string]any{providerID: provider},
 		"agents": map[string]any{
 			agentID: map[string]any{"description": "Arbetern session", "mode": "primary", "system": system},
 			"title": map[string]any{"disabled": true},
 		},
 		"mcp":         map[string]any{"servers": servers},
-		"permissions": permissionRules(skills, shell),
+		"permissions": permissionRules(skills, f.shell, f.readable),
 		// "-" removes a built-in plugin. opencode.tools offers worktree_remove under the edit action, which code sessions allow.
 		"plugins": []string{"-opencode.tools"},
 		"policies": []rule{
 			{"provider.use", "*", "deny"},
-			{"provider.use", "anthropic", "allow"},
+			{"provider.use", providerID, "allow"},
 		},
 	}
-	if id := modelID(h); id != "" {
-		cfg["model"] = "anthropic/" + id
+	if id := modelID(f.harness); id != "" {
+		cfg["model"] = providerID + "/" + id
 		provider["models"] = map[string]any{id: map[string]any{}}
 	}
 	return cfg
@@ -128,12 +158,12 @@ func skillFile(s sessions.Skill) string {
 	return fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n%s\n", name, desc, strings.TrimSpace(s.Body))
 }
 
-func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool, b *browser, sections []string) (notes []string, err error) {
-	skills, notes := usableSkills(h)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+func (f engineFiles) write() (notes []string, err error) {
+	skills, notes := usableSkills(f.harness)
+	if err := os.MkdirAll(f.dir, 0o755); err != nil {
 		return nil, err
 	}
-	skillsDir := filepath.Join(dir, "skills")
+	skillsDir := filepath.Join(f.dir, "skills")
 	if err := removeTree(skillsDir); err != nil {
 		return nil, err
 	}
@@ -142,14 +172,14 @@ func writeEngineFiles(dir, gatewayURL string, h *sessions.Harness, shell bool, b
 			return nil, err
 		}
 	}
-	raw, err := json.MarshalIndent(engineConfig(gatewayURL, h, skills, shell, b, sections), "", "  ")
+	raw, err := json.MarshalIndent(f.config(skills), "", "  ")
 	if err != nil {
 		return nil, err
 	}
-	if err := writeReadOnly(filepath.Join(dir, configFile), append(raw, '\n')); err != nil {
+	if err := writeReadOnly(filepath.Join(f.dir, configFile), append(raw, '\n')); err != nil {
 		return nil, err
 	}
-	return notes, lockDirs(dir)
+	return notes, lockDirs(f.dir)
 }
 
 func writeReadOnly(path string, body []byte) error {

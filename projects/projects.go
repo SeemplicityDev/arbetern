@@ -205,7 +205,6 @@ var (
 	tagKeyRe    = regexp.MustCompile(`^[a-z][a-z0-9_./-]{0,199}$`)
 	attributeRe = regexp.MustCompile(`^@?[A-Za-z_][A-Za-z0-9_.-]{0,199}$`)
 	channelIDRe = regexp.MustCompile(`^[CG][A-Z0-9]{8,12}$`)
-	modelRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$`)
 	ecosystemRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 )
 
@@ -769,7 +768,7 @@ func (e *Evidence) normalize() error {
 
 func (s *Session) normalize() error {
 	s.Model = strings.TrimSpace(s.Model)
-	if s.Model != "" && (!modelRe.MatchString(s.Model) || !llm.KnownModel(s.Model)) {
+	if s.Model != "" && !llm.ValidModelID(s.Model) {
 		return invalidf("session.model %q is not a model label such as sonnet or a model ID", s.Model)
 	}
 	switch {

@@ -23,6 +23,14 @@ const (
 	SourceDefault = "default"
 )
 
+// The values of Harness.ModelSource.
+const (
+	ModelRouted  = "routed"
+	ModelChosen  = "chosen"
+	ModelPinned  = "pinned"
+	ModelDefault = "default"
+)
+
 // Skill is on-demand knowledge; Integrations must all be readable and Audience, when set, must match the person.
 type Skill struct {
 	ID           string   `json:"id"`
@@ -50,28 +58,21 @@ type Person struct {
 	Timezone string
 }
 
-// Models holds the model id of each tier.
-type Models struct {
-	Fast    string
-	General string
-	Code    string
-	Heavy   string
-}
-
-// Pin fixes choices for unattended runs; Model is a tier name or a model id.
+// Pin fixes choices for unattended runs; Model is a label or a model ID.
 type Pin struct {
 	Skills []string
 	Model  string
 	Size   Size
 }
 
-// Request is everything the compiler may use for one run; Subjects are the access subjects the person matches.
+// Request is everything the compiler may use for one run; Subjects are the access subjects the person matches, Model the model they picked.
 type Request struct {
 	Dest         origin.Source
 	Person       Person
 	Grant        access.Grant
 	Subjects     []string
 	Text         string
+	Model        string
 	Thread       string
 	Profile      string
 	Recent       []string
@@ -90,6 +91,10 @@ type Harness struct {
 	Skills       []Skill  `json:"skills,omitempty"`
 	Tools        []string `json:"tools"`
 	Model        string   `json:"model"`
+	ModelName    string   `json:"model_name,omitempty"`
+	ModelSource  string   `json:"model_source,omitempty"`
+	API          string   `json:"api,omitempty"`
+	Effort       string   `json:"effort,omitempty"`
 	Size         Size     `json:"size"`
 	Source       string   `json:"source"`
 	Notes        []string `json:"notes,omitempty"`

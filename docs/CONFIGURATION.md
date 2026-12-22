@@ -90,21 +90,49 @@ See [PLANNER.md](PLANNER.md).
 
 | Variable | What it does | Default | Chart value |
 |---|---|---|---|
-| `PLANNER_URL` | Base URL of the planner. Empty: requests run unplanned. | empty | `planner.url` |
+| `PLANNER_URL` | Base URL of the planner. Empty: requests run unplanned, on the default model and a `code` pod. | empty | `planner.url` |
 | `PLANNER_MODEL` | Model name sent to the planner. | `planner` | `planner.model` |
 | `PLANNER_SLOTS` | Planner calls in flight at once; match the planner's `parallel`. | `2` | `planner.slots` |
-| `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `20s` | `planner.planTimeout` |
-| `PLANNER_REWRITE_TIMEOUT` | Longest wait for the rewrite of a follow-up. | `4s` | `planner.rewriteTimeout` |
+| `PLANNER_ROUTE_TIMEOUT` | Longest wait for the route of a new session, which picks its model and pod size. The pod is not started before it. | `15s` | `planner.routeTimeout` |
+| `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `30s` | `planner.planTimeout` |
 | `PLANNER_NARROW_TOOLS` | `true` lets the plan cut down the tools a session is offered. | `false` | `planner.narrowTools` |
 | `PLANNER_PROFILES_PER_HOUR` | Profiles the planner may write in one hourly pass; `0` writes none. | `6` | `planner.profilesPerHour` |
 | `MODEL_PROVIDER` | Where the session gateway sends model calls: `anthropic` (the Anthropic API with `ANTHROPIC_API_KEY`) or `databricks` (the AI Gateway of `DATABRICKS_HOST`, signed as the `DATABRICKS_CLIENT_ID` service principal; see [DATABRICKS.md](DATABRICKS.md#model-provider)). | `anthropic` | `models.provider` |
-| `DATABRICKS_MODEL_PREFIX` | With `MODEL_PROVIDER=databricks`, what goes before a Claude model ID: `system.ai.` for Databricks' own model services, `databricks-` for its serving endpoints, `<catalog>.<schema>.` for model services of your own. | `system.ai.` | `env.DATABRICKS_MODEL_PREFIX` |
-| `MODEL_FAST` | Model of the fast tier: a label (`haiku`, `sonnet`, `opus`, `fable`) or a Claude model ID. | `haiku` | `models.fast` |
-| `MODEL_GENERAL` | Model of the general tier. | `sonnet` | `models.general` |
-| `MODEL_CODE` | Model of the code tier. | `sonnet` | `models.code` |
-| `MODEL_HEAVY` | Model of the heavy tier. | `opus` | `models.heavy` |
+| `DATABRICKS_MODEL_PREFIX` | With `MODEL_PROVIDER=databricks`, what goes before a model ID: `system.ai.` for Databricks' own model services, `databricks-` for its serving endpoints, `<catalog>.<schema>.` for model services of your own. An ID that already starts with the prefix or with `databricks-` is sent as it is. | `system.ai.` | `env.DATABRICKS_MODEL_PREFIX` |
+| `MODELS` | The models sessions run on, as a JSON list; see [Models](#models). | the built-in Claude lineup | `models.lineup` |
 | `LLM_PRICE_OVERRIDES` | JSON object of model prices laid over the fetched price table. | empty | `env.LLM_PRICE_OVERRIDES` |
 | `PRICE_SOURCE_URL` | Where the model price table is fetched from. Set it empty to use only the built-in table and the overrides. | the LiteLLM price file on GitHub | `env.PRICE_SOURCE_URL` |
+
+### Models
+
+`MODELS` lists the models sessions may run on, in order of preference. In the chart it is `models.lineup`, written as YAML. Each entry:
+
+| Field | What it is | Default |
+|---|---|---|
+| `id` | A label (`haiku`, `sonnet`, `opus`, `fable`) or the model's ID as the provider names it. | required |
+| `name` | The name people see in the console and under Slack answers. | the Claude model's name, else the ID |
+| `api` | `messages` for the Anthropic Messages API, `chat` for an OpenAI-compatible Chat Completions API. Only the Databricks provider serves `chat`. | `messages` for a Claude model, `chat` for any other |
+| `level` | The hardest request the model is picked for: `1` quick, `2` standard, `3` hard. | none: the model runs only when a person or a descriptor names it |
+| `work` | The kinds of work it is picked for: `code`, `other`. | both |
+| `effort` | The strongest reasoning effort the model accepts: `low`, `medium`, `high`, `xhigh` or `max`. | the Claude model's ceiling; none for any other model, which then runs at its own default |
+
+```yaml
+models:
+  lineup:
+    - {id: haiku, level: 1, work: [other]}
+    - {id: sonnet, level: 2}
+    - {id: opus, level: 3}
+    - {id: fable}
+```
+
+That example is the built-in lineup, which applies when `MODELS` is empty. At least one model with a level must take `code` work and one `other` work, and with `MODEL_PROVIDER=anthropic` every model must use the `messages` API; arbetern refuses to start otherwise.
+
+How a session gets its model:
+
+- **A person's session** (a Slack thread or a console conversation): the [planner's route](PLANNER.md#the-route-model-and-pod-size) names the kind of work and the level, and the cheapest model that takes both runs it. Cheapest is by the price table (`PRICE_SOURCE_URL`, `LLM_PRICE_OVERRIDES`) for a session's usual mix of five tokens read for each one written; a model without a price ranks after every priced one, and equal prices fall to the lower level, then to the order of the list. When no model reaches the level, the strongest that takes the work runs it. In the console a person can pick any model of the list for a new session instead; `GET /api/models` lists them.
+- **A workflow, dashboard or project**: the model its descriptor names, as a label, a Claude model ID or an `id` of the list. Without one, or with a name that is not on offer, it runs on the cheapest model for standard requests.
+
+A person's session always runs at its model's `effort`. Workflows, dashboards and projects run at the model's own default.
 
 ## State and memory
 

@@ -190,29 +190,37 @@ sessions:
       # The Python builds uv installs
       - releases.astral.sh
 
-# The planner: a small self-hosted model (the helm-planner release) that turns
-# a request into a plan before a session starts. Optional; without a URL
-# requests go to a session unplanned.
+# The planner: a small self-hosted model (the helm-planner release) that reads
+# a request before its session starts: first what kind of work it is and how
+# hard, which picks the session's model and pod size, then which skills fit.
+# Optional; without a URL every request runs on the default model, on a code
+# pod, unplanned.
 planner:
   url: ""             # e.g. http://arbetern-planner.<namespace>.svc:9931, printed by helm-planner's NOTES
   model: ""           # planner   helm-planner's model.alias
   slots: ""           # 2         helm-planner's parallel
-  planTimeout: ""     # 20s
-  rewriteTimeout: ""  # 4s
+  routeTimeout: ""    # 15s       the session waits this long at most for its model and pod size
+  planTimeout: ""     # 30s
   narrowTools: false  # let the plan narrow the tools a session is offered
-  profilesPerHour: "" # 6         profiles the hourly pass writes, only while no plan needs the planner; 0 turns it off
+  profilesPerHour: "" # 6         profiles the hourly pass writes, only while nothing else needs the planner; 0 turns it off
 
-# Models per tier: a label (haiku, sonnet, opus, fable) or a Claude model ID
-# (claude-...). Empty keeps the default named on each line.
+# The models sessions run on. lineup lists them in order of preference; empty
+# keeps the built-in Claude lineup. An entry has an id (a label or the
+# provider's model ID) and may set name, api (messages | chat), level (1 quick,
+# 2 standard, 3 hard; left out, only a person or a pin picks the model), work
+# (code, other) and effort (the strongest the model accepts). The cheapest
+# model that takes a request's work at its level runs it; see
+# docs/CONFIGURATION.md#models.
 # provider is where the session gateway sends model calls: anthropic (with
 # secretValues.anthropic-api-key) or databricks (the workspace's AI Gateway,
 # signed as the databricks-* service principal; see docs/DATABRICKS.md).
 models:
   provider: ""  # anthropic
-  fast: ""      # haiku
-  general: ""   # sonnet
-  code: ""      # sonnet
-  heavy: ""     # opus
+  lineup: []
+  # - {id: haiku, level: 1, work: [other]}
+  # - {id: sonnet, level: 2}
+  # - {id: opus, level: 3}
+  # - {id: gpt-example, name: "GPT Example", level: 2, effort: high}
 
 # Who may do what is decided per person by the access policy, edited in the
 # console. These subjects are the only ones who may edit it:

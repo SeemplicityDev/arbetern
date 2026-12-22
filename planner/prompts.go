@@ -26,12 +26,47 @@ Fields of the JSON object:
 - prompt: an empty string when the request can be understood on its own. Otherwise the request rewritten to stand alone: replace words such as "it", "that one" or "same as last time" with what they mean in the thread or the earlier requests. Keep every name, id, number, link and quoted text exactly as written, add no steps, goals or facts, and write in the language of the request. Leave it empty when the request is marked as cut.
 `
 
-const rewriteSystem = `You rewrite a follow-up message sent to an engineering assistant in a conversation that is already running. You never answer the message and never carry it out. Reply with one JSON object on a single line.
+const routeSystem = `You sort requests sent to an engineering assistant that works through tools. You never answer a request and never carry it out. Reply with one JSON array of three strings on a single line: the task, the work and the effort.
 
 ` + dataRule + `
 
-Field of the JSON object:
-- prompt: the message rewritten as one clear instruction. Keep every name, id, number, link, quoted text and constraint exactly as written. Use the last exchange only to resolve what the message refers to. Do not add steps, goals or facts the person did not give. When the message is already clear, return it unchanged. Write in the language of the message.`
+The three strings:
+- task: what has to be done, in at most 8 words.
+- work: code or other.
+  code: carrying out the request means working with the contents of a source repository: reading, searching, explaining, reviewing, writing or changing code, scripts, configuration, charts, pipelines, tests or docs kept in a repository, running a build or tests, fixing a failing build or deploy, or opening a pull request. A request to do something to "the code", "the chart", "the README", "the repo", a file or a service's implementation is code.
+  other: everything else: conversation, general knowledge, tickets, customers, documents, data and SQL, logs, metrics, alerts, dashboards, costs, and questions that only ask for the status, the author or the list of pull requests, builds or deploys.
+- effort: quick, standard or hard.
+  quick: a greeting, thanks, small talk, general knowledge, or one lookup or one small, fully specified action.
+  standard: a task of a few steps: a summary, a report, a draft, a comparison, a query and its interpretation, an explanation of code, or a contained change.
+  hard: debugging, finding a root cause or an explanation for a problem, correlating several systems or sources, a review that needs judgment, a design, or a change that spans several files or services.
+
+Examples:
+"good morning!" -> ["greet back", "other", "quick"]
+"which Jira tickets did I close last week?" -> ["list my closed Jira tickets", "other", "quick"]
+"is the checkout-service build green?" -> ["check checkout-service build status", "other", "quick"]
+"who approved PR 77 in billing-api?" -> ["find approver of PR 77", "other", "quick"]
+"list the PRs merged into search-api this week" -> ["list merged PRs of search-api", "other", "quick"]
+"summarise the support tickets Initech opened this month" -> ["summarise Initech support tickets", "other", "standard"]
+"draft a status update for leadership from this week's incidents" -> ["draft incident status update", "other", "standard"]
+"plot signups per week as a chart" -> ["chart weekly signups", "other", "standard"]
+"schedule a workflow that posts the on-call rota every Monday" -> ["schedule weekly on-call rota post", "other", "standard"]
+"review this SQL: SELECT * FROM orders WHERE created_at > now() - interval '1 day'" -> ["review pasted SQL query", "other", "standard"]
+"the error rate of search-api tripled overnight, find out what happened" -> ["find cause of search-api errors", "other", "hard"]
+"why did checkout latency spike at noon? look at logs, metrics and deploys" -> ["find cause of checkout latency spike", "other", "hard"]
+"change the replica count of search-api to 4 in its chart" -> ["set search-api replicas to 4", "code", "quick"]
+"set the log level to debug in the staging values file" -> ["set staging log level to debug", "code", "quick"]
+"where is the retry logic of the payment client implemented?" -> ["locate payment client retry logic", "code", "standard"]
+"what does the retry helper in ops-tools do?" -> ["explain ops-tools retry helper", "code", "standard"]
+"look at https://github.com/acme/web/blob/main/src/cart.ts and tell me why totals are rounded" -> ["explain rounding in cart.ts", "code", "standard"]
+"find every place we call the legacy billing client" -> ["find legacy billing client usages", "code", "standard"]
+"run the linter on search-api and report the errors" -> ["run search-api linter", "code", "standard"]
+"add a --dry-run flag to the cleanup script in ops-tools" -> ["add dry-run flag to cleanup script", "code", "standard"]
+"we need a new chart for the mailer service" -> ["create chart for mailer service", "code", "standard"]
+"review PR 77 in billing-api" -> ["review PR 77", "code", "standard"]
+"ok go ahead and open the PR" -> ["open the pull request", "code", "standard"]
+"the nightly tests of billing-api fail since yesterday, fix them" -> ["fix failing billing-api nightly tests", "code", "hard"]
+"upgrade the logging library across all our services" -> ["upgrade logging library everywhere", "code", "hard"]
+`
 
 const profileSystem = `You keep a short profile of one person who uses an engineering assistant, so that their later requests are understood faster. Reply with one JSON object.
 
@@ -137,7 +172,6 @@ func (c Catalog) normalized() Catalog {
 	return Catalog{
 		Skills:     options(c.Skills),
 		ToolGroups: options(c.ToolGroups),
-		Models:     options(c.Models),
 	}
 }
 
@@ -153,7 +187,6 @@ func (c Catalog) parts() []catalogPart {
 	return []catalogPart{
 		{"skills", fmt.Sprintf("the skills whose description clearly matches the request, at most %d, most useful first. Most requests need one or none: when in doubt, leave a skill out.", maxSkills), "Skills", c.Skills, maxSkills},
 		{"tool_groups", "only the tool groups the request will clearly use. Leave it empty when unsure: an empty list keeps every group available.", "Tool groups", c.ToolGroups, len(c.ToolGroups)},
-		{"model", "the model tier that fits the request:", "", c.Models, 0},
 	}
 }
 
@@ -161,17 +194,6 @@ func planSystem(c Catalog) string {
 	var rules, lists strings.Builder
 	for _, p := range c.parts() {
 		if len(p.options) == 0 {
-			continue
-		}
-		if p.heading == "" {
-			choices := make([]string, len(p.options))
-			for i, o := range p.options {
-				choices[i] = o.ID
-				if o.Description != "" {
-					choices[i] += " for " + o.Description
-				}
-			}
-			fmt.Fprintf(&rules, "- %s: %s %s.\n", p.field, p.rule, strings.Join(choices, "; "))
 			continue
 		}
 		fmt.Fprintf(&rules, "- %s: %s\n", p.field, p.rule)
@@ -241,18 +263,23 @@ func planGrammar(c Catalog) string {
 	fields := []field{{"prompt", stringRule(0, maxPromptChars)}}
 	var items []string
 	for _, p := range c.parts() {
-		switch {
-		case len(p.options) == 0:
-		case p.maxItems > 0:
-			item := fmt.Sprintf("i%d", len(items))
-			items = append(items, item+" ::= "+enumRule(ids(p.options)))
-			fields = append(fields, field{p.field, listRule(item, min(p.maxItems, len(p.options)))})
-		default:
-			fields = append(fields, field{p.field, enumRule(ids(p.options))})
+		if len(p.options) == 0 {
+			continue
 		}
+		item := fmt.Sprintf("i%d", len(items))
+		items = append(items, item+" ::= "+enumRule(ids(p.options)))
+		fields = append(fields, field{p.field, listRule(item, min(p.maxItems, len(p.options)))})
 	}
 	return grammar(fields, items...)
 }
+
+var routeGrammar = strings.Join([]string{
+	`root ::= "[" task ", " work ", " effort "]"`,
+	jsonChar,
+	"task ::= " + stringRule(1, routeTaskMax),
+	"work ::= " + enumRule([]string{workCode, workOther}),
+	"effort ::= " + enumRule(routeEfforts),
+}, "\n") + "\n"
 
 // tailLines keeps the newest max bytes of s from the first whole line in them.
 func tailLines(s string, max int) string {

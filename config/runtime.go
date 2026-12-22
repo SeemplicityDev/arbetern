@@ -27,7 +27,7 @@ const defaultSessionTokens = 60_000_000
 
 var desktopVersionRe = regexp.MustCompile(`^\d{1,4}(?:\.\d{1,4}){1,2}$`)
 
-// Runtime holds what the session runtime needs: where sessions run, the planner, the model of each tier and who administers access.
+// Runtime holds what the session runtime needs: where sessions run, the planner, the models on offer and who administers access.
 type Runtime struct {
 	SessionsRunner        string
 	SessionsNamespace     string
@@ -46,19 +46,17 @@ type Runtime struct {
 	SessionsLocalRoot     string
 	SessionsOpencodeBin   string
 
-	PlannerURL            string
-	PlannerModel          string
-	PlannerSlots          int
-	PlannerPlanTimeout    time.Duration
-	PlannerRewriteTimeout time.Duration
-	PlannerNarrowTools    bool
+	PlannerURL          string
+	PlannerModel        string
+	PlannerSlots        int
+	PlannerRouteTimeout time.Duration
+	PlannerPlanTimeout  time.Duration
+	PlannerNarrowTools  bool
 	// PlannerProfilesPerHour caps the profiles the hourly pass asks the planner for; zero turns profile writing off.
 	PlannerProfilesPerHour int
 
-	ModelFast    string
-	ModelGeneral string
-	ModelCode    string
-	ModelHeavy   string
+	// Models are the models sessions run on, in order of preference.
+	Models llm.Lineup
 
 	// ModelProvider is where model calls go: llm.ProviderAnthropic or llm.ProviderDatabricks.
 	ModelProvider string
@@ -131,17 +129,6 @@ func envInt(name string, fallback int) (int, error) {
 	return n, nil
 }
 
-func envModel(name string, fallback llm.ModelLabel) (string, error) {
-	s := strings.TrimSpace(os.Getenv(name))
-	if s == "" {
-		s = string(fallback)
-	}
-	if !llm.KnownModel(s) {
-		return "", fmt.Errorf("invalid %s %q: use a label (haiku, sonnet, opus, fable) or a Claude model ID", name, s)
-	}
-	return llm.AnthropicModel(s), nil
-}
-
 func loadRuntime() (Runtime, error) {
 	r := Runtime{
 		SessionsRunner:        strings.ToLower(strings.TrimSpace(os.Getenv("SESSIONS_RUNNER"))),
@@ -190,8 +177,8 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_MAX_LIFETIME", &r.SessionsMaxLifetime, 8 * time.Hour},
 		{"SESSIONS_START_DEADLINE", &r.SessionsStartDeadline, 2 * time.Minute},
 		{"SESSIONS_START_GRACE", &r.SessionsStartGrace, 8 * time.Minute},
-		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, 20 * time.Second},
-		{"PLANNER_REWRITE_TIMEOUT", &r.PlannerRewriteTimeout, 4 * time.Second},
+		{"PLANNER_ROUTE_TIMEOUT", &r.PlannerRouteTimeout, 15 * time.Second},
+		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, 30 * time.Second},
 		{"DESKTOP_REFRESH_IDLE", &r.DesktopRefreshIdle, 30 * 24 * time.Hour},
 		{"DESKTOP_REFRESH_MAX", &r.DesktopRefreshMax, 90 * 24 * time.Hour},
 	}
@@ -234,20 +221,8 @@ func loadRuntime() (Runtime, error) {
 	case r.DesktopRefreshIdle < time.Hour || r.DesktopRefreshMax < r.DesktopRefreshIdle:
 		return r, fmt.Errorf("invalid DESKTOP_REFRESH_IDLE %s and DESKTOP_REFRESH_MAX %s: the first must be at least 1h and the second no shorter than the first", r.DesktopRefreshIdle, r.DesktopRefreshMax)
 	}
-	models := []struct {
-		name     string
-		into     *string
-		fallback llm.ModelLabel
-	}{
-		{"MODEL_FAST", &r.ModelFast, llm.ModelHaiku},
-		{"MODEL_GENERAL", &r.ModelGeneral, llm.ModelSonnet},
-		{"MODEL_CODE", &r.ModelCode, llm.ModelSonnet},
-		{"MODEL_HEAVY", &r.ModelHeavy, llm.ModelOpus},
-	}
-	for _, m := range models {
-		if *m.into, err = envModel(m.name, m.fallback); err != nil {
-			return r, err
-		}
+	if r.Models, err = llm.ParseLineup(os.Getenv("MODELS"), r.ModelProvider); err != nil {
+		return r, fmt.Errorf("invalid MODELS: %w", err)
 	}
 	return r, nil
 }

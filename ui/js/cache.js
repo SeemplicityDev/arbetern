@@ -75,7 +75,7 @@ const byDay = (today, past) => url => {
 // How long an answer is served from memory before the server is asked again; first match wins and a path not listed
 // is never kept. Each lifetime stays below the interval of every page that polls the path, so a poll always asks.
 const FRESH_FOR = [
-  [/^\/api\/(settings|instructions|openapi\.json)$/, 10 * M],
+  [/^\/api\/(settings|instructions|openapi\.json|models)$/, 10 * M],
   [/^\/api\/changes$/, 5 * M],
   [/^\/api\/(integrations|me\/context|access\/catalog|directory\/names)$/, M],
   [/^\/api\/(workflows|dashboards)\/_search$/, M],

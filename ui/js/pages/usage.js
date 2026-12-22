@@ -3,7 +3,7 @@ import { byId, escapeHtml, errorHtml, fmtInt, money, money4, tok, plural, pct, t
 import { state, WINDOWS, windowLabel } from '../state.js';
 import {
   sourceTagHtml, labelChip, userNamesFrom, eventSubject, fillDaily, fillDailyLatency, renderBars, statTable, num, ms,
-  renderHistogram, perfTurnTable, perfCallTable, perfToolTable, perfOutcomes, perfQueue, perfDeps, perfSlowest,
+  renderHistogram, perfTurnTable, perfCallTable, perfPlannerTable, perfToolTable, perfOutcomes, perfQueue, perfDeps, perfSlowest,
 } from '../lib/usage.js';
 import { personHtml } from '../lib/people.js';
 
@@ -70,6 +70,7 @@ const PERF_HTML = `<section class="ledger">
   </div>
   <div class="panel"><h2>Optional services <small>skipped while unhealthy</small></h2><div id="p-deps"></div></div>
   <div class="panel"><h2>Model backends <small>provider round-trips, each retry a call of its own</small></h2><div id="p-model"></div></div>
+  <div class="panel"><h2>Inference model <small>how its calls ended, and the tokens each read, took from its cache and wrote on average</small></h2><div class="scroll-x" id="p-planner"></div></div>
   <div class="panel"><h2>Tool calls <small id="p-tool-meta"></small></h2><div class="list-scroll" id="p-tool"></div></div>
   <div class="panel"><h2>Slowest recent turns <small id="p-slow-meta"></small></h2><div class="list-scroll" id="p-slow"></div></div>
   <div class="footer">Aggregated from recorded turns · refreshes every 30s · percentiles are interpolated from a latency histogram</div>`;
@@ -143,7 +144,9 @@ function paintPerf(sum) {
   perfOutcomes(byId('p-outcome'), sum.by_outcome);
   perfQueue(byId('p-queue'), sum.queue);
   perfDeps(byId('p-deps'), sum.deps);
-  perfCallTable(byId('p-model'), sum.by_call);
+  const reported = r => !!r.outcomes;
+  perfCallTable(byId('p-model'), (sum.by_call || []).filter(r => !reported(r)));
+  perfPlannerTable(byId('p-planner'), (sum.by_call || []).filter(reported));
   perfToolTable(byId('p-tool'), sum.by_tool);
   byId('p-tool-meta').textContent = (sum.by_tool || []).length ? plural(sum.by_tool.length, 'tool') : '';
   perfSlowest(byId('p-slow'), sum.slowest);
