@@ -42,6 +42,8 @@ type Provider interface {
 	Authorize(ctx context.Context, h http.Header) error
 	// AcceptsBetas reports whether anthropic-beta flags may reach the provider.
 	AcceptsBetas() bool
+	// Models lists the models the provider serves the account.
+	Models(ctx context.Context) ([]Listing, error)
 }
 
 type anthropicAPI struct {
@@ -81,10 +83,11 @@ func (a anthropicAPI) Authorize(_ context.Context, h http.Header) error {
 }
 
 type databricksAPI struct {
-	bases  map[string]*url.URL
-	host   string
-	prefix string
-	token  func(ctx context.Context, host string) (string, error)
+	workspace *url.URL
+	bases     map[string]*url.URL
+	host      string
+	prefix    string
+	token     func(ctx context.Context, host string) (string, error)
 }
 
 // NewDatabricks calls the models of the workspace at host through its AI Gateway, with a bearer token from token.
@@ -92,15 +95,12 @@ func NewDatabricks(host, modelPrefix string, token func(ctx context.Context, hos
 	if token == nil {
 		return nil, errors.New("the Databricks provider needs the workspace's service principal")
 	}
-	bases := map[string]*url.URL{}
-	for api, path := range map[string]string{APIMessages: databricksMessagesPath, APIChat: databricksChatPath} {
-		base, err := providerURL(host + path)
-		if err != nil {
-			return nil, err
-		}
-		bases[api] = base
+	workspace, err := providerURL(host)
+	if err != nil {
+		return nil, err
 	}
-	return databricksAPI{bases: bases, host: host, prefix: cmp.Or(strings.TrimSpace(modelPrefix), databricksModelPrefix), token: token}, nil
+	bases := map[string]*url.URL{APIMessages: under(workspace, databricksMessagesPath), APIChat: under(workspace, databricksChatPath)}
+	return databricksAPI{workspace: workspace, bases: bases, host: host, prefix: cmp.Or(strings.TrimSpace(modelPrefix), databricksModelPrefix), token: token}, nil
 }
 
 func (d databricksAPI) Name() string            { return ProviderDatabricks }
@@ -158,6 +158,13 @@ func (d databricksAPI) Authorize(ctx context.Context, h http.Header) error {
 	}
 	h.Set("Authorization", "Bearer "+tok)
 	return nil
+}
+
+// under returns the URL of a path below a base from providerURL, which ends without a slash.
+func under(base *url.URL, path string) *url.URL {
+	u := *base
+	u.Path += path
+	return &u
 }
 
 func providerURL(raw string) (*url.URL, error) {

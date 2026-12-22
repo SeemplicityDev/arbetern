@@ -19,16 +19,23 @@ const (
 
 var alwaysOffered = []string{"arbetern", "slack"}
 
+// Models are the models on offer, as a lineup or a roster gives them.
+type Models interface {
+	Pick(work string, level int, cost func(model string) (float64, bool)) llm.Model
+	Find(name string) (llm.Model, bool)
+	Resolve(name string) (llm.Model, bool)
+}
+
 // Compiler builds harnesses; the planner routes and shapes them and the grant decides what they may hold.
 type Compiler struct {
 	planner *planner.Client
-	models  llm.Lineup
+	models  Models
 	cost    func(model string) (float64, bool)
 	narrow  bool
 }
 
 // NewCompiler returns a compiler; without a planner every harness is the default one.
-func NewCompiler(p *planner.Client, models llm.Lineup, cost func(model string) (float64, bool)) *Compiler {
+func NewCompiler(p *planner.Client, models Models, cost func(model string) (float64, bool)) *Compiler {
 	return &Compiler{planner: p, models: models, cost: cost}
 }
 
@@ -110,7 +117,7 @@ func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
 // Compile applies the planner's plan to a started session's harness and prompt; its model and pod size stay.
 func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Harness, Prompt, *Inference) {
 	st := seat{
-		model:  llm.Model{ID: started.Model, Name: started.ModelName, API: started.API, Effort: started.Effort},
+		model:  llm.Model{ID: started.Model, Name: started.ModelName, API: started.API, Effort: started.Effort, Context: started.MaxContext, Output: started.MaxOutput},
 		source: started.ModelSource, size: started.Size, maxEffort: true, notes: started.Notes,
 	}
 	tools := allowedTools(r.Grant, r.Tools)
@@ -148,6 +155,8 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, 
 		ModelName:    st.model.Name,
 		ModelSource:  st.source,
 		API:          st.model.API,
+		MaxContext:   st.model.Context,
+		MaxOutput:    st.model.Output,
 		Size:         st.size,
 		Source:       source,
 		Notes:        slices.Clone(st.notes),

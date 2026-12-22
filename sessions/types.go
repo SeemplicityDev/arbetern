@@ -99,6 +99,8 @@ type Harness struct {
 	ModelSource  string   `json:"model_source,omitempty"`
 	API          string   `json:"api,omitempty"` // empty in a record from before models had one: the Messages API
 	Effort       string   `json:"effort,omitempty"`
+	MaxContext   int      `json:"max_context,omitempty"` // with MaxOutput, the model's token limits; zero leaves the session engine its own
+	MaxOutput    int      `json:"max_output,omitempty"`
 	Size         Size     `json:"size"`
 	Source       string   `json:"source,omitempty"`
 	Notes        []string `json:"notes,omitempty"`

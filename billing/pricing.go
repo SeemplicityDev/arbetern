@@ -26,6 +26,12 @@ type Price struct {
 	Out float64 `json:"out"` // USD per 1M completion tokens
 }
 
+// Limits are a model's token limits as the price source lists them: what it reads at most and what it writes at most.
+type Limits struct {
+	Context int
+	Output  int
+}
+
 // defaultPriceSourceURL is the single source of truth synced on boot and daily:
 // LiteLLM's community price file (USD per token, input/output). Override with
 // PRICE_SOURCE_URL, or set it empty to rely solely on LLM_PRICE_OVERRIDES.
@@ -41,6 +47,7 @@ var (
 	// table rather than on every call: the feed carries thousands of models and
 	// PriceFor runs once per recorded turn.
 	priceKeys   = sortedKeys(prices)
+	limits      map[string]Limits
 	priceSrcURL string
 	priceSrcAt  time.Time
 	priceSrcErr string
@@ -112,7 +119,7 @@ func StartPriceSync(stop <-chan struct{}) {
 	priceSrcURL = url
 	pricesMu.Unlock()
 	refresh := func() {
-		f, err := fetchPrices(url)
+		f, l, err := fetchPrices(url)
 		pricesMu.Lock()
 		defer pricesMu.Unlock()
 		if err != nil {
@@ -122,6 +129,7 @@ func StartPriceSync(stop <-chan struct{}) {
 		}
 		prices = mergePrices(f)
 		priceKeys = sortedKeys(prices)
+		limits = l
 		priceSrcAt = time.Now().UTC()
 		priceSrcErr = ""
 		log.Printf("billing: synced %d model prices from %s", len(f), url)
@@ -143,37 +151,55 @@ func StartPriceSync(stop <-chan struct{}) {
 }
 
 // fetchPrices pulls the source-of-truth file (per-token USD) and converts to
-// per-1M-token rates. Only models exposing both input and output costs are kept.
-func fetchPrices(url string) (map[string]Price, error) {
+// per-1M-token rates. Only models exposing both input and output costs are
+// priced; the token limits are kept for the models that list believable ones.
+func fetchPrices(url string) (map[string]Price, map[string]Limits, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errStatus(resp.StatusCode)
+		return nil, nil, errStatus(resp.StatusCode)
 	}
 	var raw map[string]struct {
 		In  *float64 `json:"input_cost_per_token"`
 		Out *float64 `json:"output_cost_per_token"`
+		// Untyped: the file's own sample entry describes the limits in words.
+		MaxIn  any `json:"max_input_tokens"`
+		MaxOut any `json:"max_output_tokens"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&raw); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make(map[string]Price, len(raw))
+	limits := map[string]Limits{}
 	for name, c := range raw {
-		if c.In == nil || c.Out == nil {
-			continue
+		name = strings.ToLower(name)
+		if c.In != nil && c.Out != nil {
+			out[name] = Price{In: *c.In * 1e6, Out: *c.Out * 1e6}
 		}
-		out[strings.ToLower(name)] = Price{In: *c.In * 1e6, Out: *c.Out * 1e6}
+		// An answer limit as large as the context window is a placeholder, not the model's.
+		maxIn, _ := c.MaxIn.(float64)
+		if maxOut, _ := c.MaxOut.(float64); maxOut >= 1 && maxOut < maxIn {
+			limits[name] = Limits{Context: int(maxIn), Output: int(maxOut)}
+		}
 	}
-	return out, nil
+	return out, limits, nil
+}
+
+// LimitsFor returns the token limits the price source lists under exactly this name.
+func LimitsFor(model string) (Limits, bool) {
+	pricesMu.RLock()
+	defer pricesMu.RUnlock()
+	l, ok := limits[strings.ToLower(strings.TrimSpace(model))]
+	return l, ok
 }
 
 type errStatus int

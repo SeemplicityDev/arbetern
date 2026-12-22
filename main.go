@@ -126,6 +126,9 @@ type integrationView struct {
 	Sensitive bool              `json:"sensitive,omitempty"`
 }
 
+// modelsCard is the id of the model provider's entry on the integrations page.
+const modelsCard = "anthropic"
+
 var (
 	integrationsMu    sync.RWMutex
 	integrationsCache []integration
@@ -994,17 +997,15 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 	{
 		rc := cfg.Runtime
 		active := map[string]string{}
-		for _, m := range rc.Models {
-			active[m.Name] = m.ID
-		}
 		if rc.PlannerURL != "" {
 			active["Planner (self-hosted)"] = rc.PlannerModel
 		}
-		models := integration{ID: "anthropic", ActiveModels: active}
+		models := integration{ID: modelsCard, ActiveModels: active}
 		if rc.ModelProvider == llm.ProviderDatabricks {
 			models.Name, models.Configured, models.AuthMode = "Claude on Databricks", cfg.DatabricksConfigured(), "OAuth M2M (service principal)"
 			models.Permissions = []permission{
 				{Scope: "model-services.query", Description: "Query the workspace's model services through its AI Gateway (POST /ai-gateway/anthropic/v1/messages, and /ai-gateway/mlflow/v1/chat/completions for models other than Claude)", Required: true},
+				{Scope: "model-services.list", Description: "List the models the workspace serves, so a model family runs on its newest release (GET /api/2.1/unity-catalog/model-services, or /api/2.0/serving-endpoints for endpoint names)", Required: false},
 			}
 			if clients.Databricks != nil {
 				active["Workspace"] = clients.Databricks.Host()
@@ -1014,6 +1015,7 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 			models.Name, models.Configured, models.AuthMode = "Anthropic", connected, "API key"
 			models.Permissions = []permission{
 				{Scope: "messages", Description: "Create messages with the configured Claude models (POST /v1/messages)", Required: true, Granted: new(connected)},
+				{Scope: "models", Description: "List the models the key can call, so a model family runs on its newest release (GET /v1/models)", Required: false, Granted: new(connected)},
 			}
 		}
 		result = append(result, models)
@@ -1374,6 +1376,23 @@ func refreshIntegrations(cfg *config.Config, slackClient *slack.Client, clients 
 	integrationsCache = result
 	integrationsMu.Unlock()
 	log.Println("Integration permissions refreshed")
+}
+
+// withModels adds the models sessions run on now to the model provider's card, which is built before they are known.
+func withModels(cards []integration, lineup llm.Lineup) []integration {
+	out := slices.Clone(cards)
+	for i := range out {
+		if out[i].ID != modelsCard {
+			continue
+		}
+		active := map[string]string{}
+		maps.Copy(active, out[i].ActiveModels)
+		for _, m := range lineup {
+			active[m.Name] = m.ID
+		}
+		out[i].ActiveModels = active
+	}
+	return out
 }
 
 // startIntegrationsRefresher runs refreshIntegrations once immediately and
@@ -1948,7 +1967,7 @@ func main() {
 		integrationsMu.RLock()
 		data := integrationsCache
 		integrationsMu.RUnlock()
-		httpx.WriteJSON(w, http.StatusOK, describeIntegrations(data))
+		httpx.WriteJSON(w, http.StatusOK, describeIntegrations(withModels(data, rt.models.Lineup())))
 	})
 
 	changelog := ttlcache.New(activityMaxAge, func(ctx context.Context) ([]github.CommitSummary, error) {

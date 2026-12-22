@@ -126,7 +126,8 @@ sessions too, see [Other models](#other-models).
 |---|---|
 | Endpoint | `{DATABRICKS_HOST}/ai-gateway/anthropic/v1/messages` for models on the `messages` API, which every Claude model is, and `{DATABRICKS_HOST}/ai-gateway/mlflow/v1/chat/completions` for models on the `chat` API |
 | Identity | The service principal above. Both uses share one cached OAuth token per workspace; `ANTHROPIC_API_KEY` is not needed. |
-| Model names | Sessions keep naming Claude model IDs; `claude-sonnet-5-5` is sent as `system.ai.claude-sonnet-5-5`. `DATABRICKS_MODEL_PREFIX` changes the prefix: `databricks-` for serving endpoints, `<catalog>.<schema>.` for model services of your own (for example with rate limits, guardrails or fallbacks). An ID that already starts with the prefix or with `databricks-` is sent as it is, so the models of [`MODELS`](CONFIGURATION.md#models) and of workflows may also be written in these forms. |
+| Model names | A model's ID gets the prefix on the way out: `example-model` is sent as `system.ai.example-model`. `DATABRICKS_MODEL_PREFIX` changes the prefix: `databricks-` for serving endpoints, `<catalog>.<schema>.` for model services of your own (for example with rate limits, guardrails or fallbacks). An ID that already starts with the prefix or with `databricks-` is sent as it is, so the models of [`MODELS`](CONFIGURATION.md#models) and of workflows may also be written in these forms. |
+| Model list | For the [model families](CONFIGURATION.md#model-families) of `MODELS`, arbetern lists the model services of the prefix's schema (`GET /api/2.1/unity-catalog/model-services?parent=schemas/system.ai`), or the workspace's serving endpoints when the prefix is `databricks-`, and runs each family on its newest release that answers. |
 | Prompt caching | The `cache_control` blocks a session sends reach Databricks unchanged; cache reads and writes are counted from `usage` as on the Anthropic API. |
 | Thinking, tools, images, streaming | Passed through unchanged. |
 | Effort | A person's session runs at the strongest effort its model accepts, which the gateway sets on every call. On Databricks that is `high` for Claude Haiku and `max` for the other Claude models; `effort` in `MODELS` changes it per model. |
@@ -137,8 +138,11 @@ sessions too, see [Other models](#other-models).
 The workspace needs Unity Catalog and a region where its AI Gateway serves the
 Claude models. The service principal needs the **Workspace access** (or
 **Consumer access**) entitlement and permission to query the model services it
-is sent to. If the workspace has IP access lists, they must admit the
-addresses arbetern's pods connect from.
+is sent to: `EXECUTE` on them, with `USE CATALOG` and `USE SCHEMA` on their
+catalog and schema. The same two privileges let it list them, which a model
+family needs, and the list holds only the model services it may use. If the
+workspace has IP access lists, they must admit the addresses arbetern's pods
+connect from.
 
 ```yaml
 models:
@@ -170,6 +174,10 @@ models:
     - {id: other-model, name: "Other Model", level: 2, effort: xhigh}
 ```
 
+An `id` without a version is a [model family](CONFIGURATION.md#model-families)
+here too: `gpt-astra` or `gemini-helium` runs on the newest release of that
+family the workspace lists, under that release's name.
+
 Such a model runs through one of two APIs, chosen by the entry's `api`:
 
 | | `api: messages` | `api: chat` (the default) |
@@ -184,9 +192,10 @@ For both:
 
 | | |
 |---|---|
-| Name | `id` is the model's name without the prefix: `example-model` is sent as `system.ai.example-model`. Write a serving endpoint as it is named, `databricks-…`. |
+| Name | `id` is the model's name without the prefix: `example-model` is sent as `system.ai.example-model`. Write a serving endpoint as it is named, `databricks-…`; a name in that form or with the prefix is always called as written. |
 | Effort | Set only when the entry sets `effort`; without it the model runs at its own default. |
-| Cost | A model the price table does not know shows as unpriced on the billing page and is picked after every priced model: give it a price in `LLM_PRICE_OVERRIDES`. |
+| Cost | A model the price table does not know shows as unpriced on the billing page and is picked after every priced model: give it a price in `LLM_PRICE_OVERRIDES`. A family's new release that the table does not list yet is ranked at the price of the release before it. |
+| Token limits | Taken from the price table's entry for the model on Databricks. Where it has none, or one that cannot be right, the session engine uses its own figures, which are small for a model it does not know: set `context` and `output` on the entry. |
 | When it runs | Like every model of the list: when the [planner's route](PLANNER.md#the-route-model-and-pod-size) asks for its level and kind of work and it is the cheapest that takes them, or when a person or a descriptor names it. An entry without a `level`, like the first one above, runs only when named. |
 
 ## Available Tool

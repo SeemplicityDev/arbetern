@@ -77,7 +77,7 @@ var (
 			switch {
 			case effort == "":
 				return nil
-			case llm.KnownModel(model):
+			case llm.IsClaude(model):
 				return map[string]edit{"output_config": withKey("effort", effort)}
 			}
 			// Another family's model takes this API through the provider's translation, which reads the effort from a thinking budget.

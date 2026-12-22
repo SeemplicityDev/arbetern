@@ -99,7 +99,7 @@ See [PLANNER.md](PLANNER.md).
 | `PLANNER_PROFILES_PER_HOUR` | Profiles the planner may write in one hourly pass; `0` writes none. | `6` | `planner.profilesPerHour` |
 | `MODEL_PROVIDER` | Where the session gateway sends model calls: `anthropic` (the Anthropic API with `ANTHROPIC_API_KEY`) or `databricks` (the AI Gateway of `DATABRICKS_HOST`, signed as the `DATABRICKS_CLIENT_ID` service principal; see [DATABRICKS.md](DATABRICKS.md#model-provider)). | `anthropic` | `models.provider` |
 | `DATABRICKS_MODEL_PREFIX` | With `MODEL_PROVIDER=databricks`, what goes before a model ID: `system.ai.` for Databricks' own model services, `databricks-` for its serving endpoints, `<catalog>.<schema>.` for model services of your own. An ID that already starts with the prefix or with `databricks-` is sent as it is. | `system.ai.` | `env.DATABRICKS_MODEL_PREFIX` |
-| `MODELS` | The models sessions run on, as a JSON list; see [Models](#models). | the built-in Claude lineup | `models.lineup` |
+| `MODELS` | The models sessions run on, as a JSON list; see [Models](#models). | the built-in Claude lineup, each family on its newest release | `models.lineup` |
 | `LLM_PRICE_OVERRIDES` | JSON object of model prices laid over the fetched price table: `{"<model ID>": {"in": 2, "out": 10}}`, in US dollars per million tokens. A model takes the price of the longest name its own name contains, an override before a fetched one. | empty | `env.LLM_PRICE_OVERRIDES` |
 | `PRICE_SOURCE_URL` | Where the model price table is fetched from. Set it empty to use only the built-in table and the overrides. | the LiteLLM price file on GitHub | `env.PRICE_SOURCE_URL` |
 
@@ -109,12 +109,13 @@ See [PLANNER.md](PLANNER.md).
 
 | Field | What it is | Default |
 |---|---|---|
-| `id` | A label (`haiku`, `sonnet`, `opus`, `fable`) or the model's ID as the provider names it. | required |
-| `name` | The name people see in the console and under Slack answers. | the Claude model's name, else the ID |
+| `id` | A model family or one model's ID. A family is a model's name without its version: `claude-sonnet`, `gpt-astra`, `gemini-helium`; `haiku`, `sonnet`, `opus` and `fable` are short for the Claude families. It runs on [the newest release the provider serves](#model-families). An ID with a version in it, or one written in the provider's own form, is called exactly as written. | required |
+| `name` | The name people see in the console and under Slack answers. | the release's name as the provider lists it, else read from its ID, as in `Claude Sonnet 5.6` |
 | `api` | `messages` for the Anthropic Messages API, `chat` for an OpenAI-compatible Chat Completions API. Only the Databricks provider serves `chat`, and only it serves `messages` for another family than Claude; [Other models](DATABRICKS.md#other-models) says which to choose. | `messages` for a Claude model, `chat` for any other |
 | `level` | The hardest request the model is picked for: `1` quick, `2` standard, `3` hard. | none: the model runs only when a person or a descriptor names it |
 | `work` | The kinds of work it is picked for: `code`, `other`. | both |
 | `effort` | The strongest reasoning effort the model accepts: `low`, `medium`, `high`, `xhigh` or `max`. Another family's model on the `messages` API takes `high` at most. | the Claude model's ceiling; none for any other model, which then runs at its own default |
+| `context`, `output` | The model's context window and its longest answer, in tokens, which the session engine is told. Set both or neither. | what the provider's list gives, else the price table's entry for exactly this model, else the session engine's own figures, which are small for a model it does not know |
 
 ```yaml
 models:
@@ -127,10 +128,34 @@ models:
 
 That example is the built-in lineup, which applies when `MODELS` is empty. At least one model with a level must take `code` work and one `other` work, and with `MODEL_PROVIDER=anthropic` every model must use the `messages` API; arbetern refuses to start otherwise.
 
+#### Model families
+
+An entry that names a family needs no change when the provider ships a new version. When arbetern starts, and every hour after, it:
+
+1. Lists the models the provider serves the account: `GET /v1/models` on the Anthropic API; on Databricks the model services of the schema `DATABRICKS_MODEL_PREFIX` names, or the workspace's serving endpoints when the prefix is `databricks-`.
+2. Orders each family's releases by the numbers in their names, read as a version: `claude-opus-5-6` is later than `claude-opus-5-5`, and `gpt-6-3-astra` later than `gpt-6-2-astra`. A dated snapshot of a version comes before the undated name of that version.
+3. Sends the newest release one short request and takes the first of the three newest that answers. A listed model can still be refused, because the region does not serve it or the account lacks what the model requires. A release whose check could not be finished, as with a rate limit or a provider error, runs only when no other answers.
+
+The server log says what was found:
+
+```
+[llm] claude-sonnet runs on claude-sonnet-5-6
+[llm] claude-opus-5-6 is listed but does not run: refused: HTTP 400: …
+[llm] claude-opus moved from claude-opus-5-5 to claude-opus-5-6
+[llm] claude-fable is left out: databricks serves no release of it that runs
+```
+
+- A family without a release that runs is left out of the lineup until one does.
+- arbetern refuses to start when the provider's list cannot be read while an entry names a family, or when the families left out leave `code` or `other` work without a model that has a level. An hourly pass that fails keeps the releases in use.
+- A release that answered is not asked again while the server runs. One that did not is asked again every hour and taken up once it answers.
+- A session keeps the model it started on; a new release reaches the sessions that start after it.
+- To hold a family at one version, write that model's ID. A model whose name has no version is held by writing it in the provider's form, as in `system.ai.example-model`. A lineup of model IDs alone asks the provider nothing.
+- A family and one release of it may both be listed. While that release is the family's newest they are one model: it takes the place of the first of the two, with a level if either entry has one.
+
 How a session gets its model:
 
-- **A person's session** (a Slack thread or a console conversation): the [planner's route](PLANNER.md#the-route-model-and-pod-size) names the kind of work and the level, and the cheapest model that takes both runs it. Cheapest is by the price table (`PRICE_SOURCE_URL`, `LLM_PRICE_OVERRIDES`) for a session's usual mix of five tokens read for each one written; a model without a price ranks after every priced one, and equal prices fall to the lower level, then to the order of the list. When no model reaches the level, the strongest that takes the work runs it. In the console a person can pick any model of the list for a new session instead; `GET /api/models` lists them.
-- **A workflow, dashboard or project**: the model its descriptor names, as a label, a Claude model ID or an `id` of the list. Without one, or with a name that is not on offer, it runs on the cheapest model for standard requests.
+- **A person's session** (a Slack thread or a console conversation): the [planner's route](PLANNER.md#the-route-model-and-pod-size) names the kind of work and the level, and the cheapest model that takes both runs it. Cheapest is by the price table (`PRICE_SOURCE_URL`, `LLM_PRICE_OVERRIDES`) for a session's usual mix of five tokens read for each one written. A release the table does not list yet ranks at the price of the release before it, and a model without any price ranks after every priced one. Prices within 1% of each other count as equal, and equal prices fall to the lower level, then to the order of the list. When no model reaches the level, the strongest that takes the work runs it. In the console a person can pick any model of the list for a new session instead; `GET /api/models` lists them.
+- **A workflow, dashboard or project**: the model its descriptor names, as a family, a model ID or an `id` of the list. A family, and any release of it that is not later than the lineup's, runs on the lineup's model of that family, so an old ID follows its family. A Claude release later than the lineup's runs as written, and so does one of a Claude family the lineup does not list; such a family named without a version runs on its newest listed release. Without a model, or with a name that is not on offer, it runs on the cheapest model for standard requests.
 
 A person's session always runs at its model's `effort`. Workflows, dashboards and projects run at the model's own default.
 

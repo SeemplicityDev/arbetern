@@ -54,7 +54,7 @@ type runtime struct {
 	directory *slack.Directory
 	planner   *planner.Client
 	compiler  *harness.Compiler
-	models    llm.Lineup
+	models    *llm.Roster
 	catalog   sessionCatalog
 	ctrl      *sessions.Controller
 	gateway   http.Handler
@@ -160,18 +160,18 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	if err := cfg.Models.Served(provider); err != nil {
 		return nil, fmt.Errorf("MODELS: %w", err)
 	}
-	log.Printf("Sessions call %d models through %s (%s)", len(cfg.Models), provider.Name(), provider.URL(llm.APIMessages).Host)
-	rt.models = cfg.Models
-	rt.compiler = harness.NewCompiler(rt.planner, cfg.Models, modelCost(provider))
+	// Past the deadline the releases still being checked are taken unchecked, so a slow provider delays a start by this much at most.
+	openCtx, cancelOpen := context.WithTimeout(ctx, modelsOpenTimeout)
+	rt.models, err = llm.OpenRoster(openCtx, provider, cfg.Models, modelLimits(provider))
+	cancelOpen()
+	if err != nil {
+		return nil, fmt.Errorf("MODELS: %w (an entry that names its version starts without the provider's list)", err)
+	}
+	log.Printf("Sessions call %d models through %s (%s)", len(rt.models.Lineup()), provider.Name(), provider.URL(llm.APIMessages).Host)
+	rt.compiler = harness.NewCompiler(rt.planner, rt.models, modelCost(provider))
 	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
 	if rt.planner.Enabled() {
-		warm := func() {
-			if err := rt.planner.Warm(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				log.Printf("Planner: warm-up: %v", err)
-			}
-		}
-		safego.Go("planner: warm", warm)
-		safego.Tick(ctx, "planner: warm", plannerWarmEvery, warm)
+		safego.Go("planner: warm", func() { rt.warmPlanner(ctx) })
 	} else {
 		log.Printf("Planner: PLANNER_URL is not set, so every request runs on the default model, on a pod for any kind of work, with the default harness")
 	}
@@ -242,13 +242,31 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	return rt, nil
 }
 
-// A planner that restarted has lost the route's instructions from its cache.
-const plannerWarmEvery = 5 * time.Minute
+const (
+	// A planner that restarted has lost the route's instructions from its cache.
+	plannerWarmEvery   = 5 * time.Minute
+	modelsOpenTimeout  = 45 * time.Second
+	modelsRefreshEvery = time.Hour
+)
+
+func (rt *runtime) warmPlanner(ctx context.Context) {
+	if err := rt.planner.Warm(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		log.Printf("Planner: warm-up: %v", err)
+	}
+}
 
 // modelCost prices a session's usual mix of tokens: five read for each one written.
 func modelCost(p llm.Provider) func(model string) (float64, bool) {
 	return func(model string) (float64, bool) {
 		return billing.Cost(p.PriceName(model), 1_000_000, 0, 0, 200_000)
+	}
+}
+
+// modelLimits reads a model's token limits from the price table, for a provider whose own list gives none.
+func modelLimits(p llm.Provider) func(model string) (context, output int) {
+	return func(model string) (int, int) {
+		l, _ := billing.LimitsFor(p.PriceName(model))
+		return l.Context, l.Output
 	}
 }
 
@@ -278,6 +296,14 @@ func (rt *runtime) person(ctx context.Context, slackID string) harness.Person {
 func (rt *runtime) start(ctx context.Context) {
 	rt.access.StartRefresh(ctx, policyRefresh)
 	rt.auditDone = rt.audit.Start(ctx, auditFlush)
+	if rt.planner.Enabled() {
+		safego.Tick(ctx, "planner: warm", plannerWarmEvery, func() { rt.warmPlanner(ctx) })
+	}
+	safego.Tick(ctx, "models: refresh", modelsRefreshEvery, func() {
+		if err := rt.models.Refresh(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("Models: keeping the releases in use: %v", err)
+		}
+	})
 }
 
 // drain ends what would hold a shutdown open: local sessions stop while the gateway can still record it, and waiting polls answer at once.

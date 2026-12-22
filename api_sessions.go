@@ -252,8 +252,9 @@ func (rt *runtime) handleModels(w http.ResponseWriter, r *http.Request) {
 	if _, ok := rt.caller(w, r); !ok {
 		return
 	}
-	out := modelsAnswer{Models: make([]modelOption, len(rt.models))}
-	for i, m := range rt.models {
+	lineup := rt.models.Lineup()
+	out := modelsAnswer{Models: make([]modelOption, len(lineup))}
+	for i, m := range lineup {
 		out.Models[i] = modelOption{ID: m.ID, Name: m.Name}
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)

@@ -146,8 +146,13 @@ func (f engineFiles) config(skills []sessions.Skill) map[string]any {
 		},
 	}
 	if id := modelID(f.harness); id != "" {
+		model := map[string]any{}
+		// The engine gives a model it does not know a small context window and a short answer.
+		if h := f.harness; h.MaxContext > 0 && h.MaxOutput > 0 {
+			model["limit"] = map[string]int{"context": h.MaxContext, "output": h.MaxOutput}
+		}
 		cfg["model"] = providerID + "/" + id
-		provider["models"] = map[string]any{id: map[string]any{}}
+		provider["models"] = map[string]any{id: model}
 	}
 	return cfg
 }

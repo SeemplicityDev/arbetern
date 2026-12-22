@@ -155,7 +155,7 @@ deployment has projects enabled, and **New project** only to project admins.
 | `signal.group_pattern` | no | Log signals: RE2 regular expression, up to 500 characters, over each event's message. Every event it matches is grouped by the text of its capture groups (or of the whole match when it has none), whatever its service or site, instead of by the fingerprint. See [How errors are grouped](#how-errors-are-grouped) |
 | `signal.lookback` | no | Log signals: how far back the first scan reaches, `24h` by default, from `1h` to `168h` |
 | `signal.kept_query`, `window`, `threshold`, `share_threshold`, `fill`, `evidence` | metric signals | See [Metric signals](#metric-signals) |
-| `session.model` | no | A model label (`sonnet`, `opus`, `haiku`, `fable`), a `claude-…` model ID or the `id` of a model in `MODELS` for this project's sessions; empty uses the cheapest model for standard code work |
+| `session.model` | no | A model family (`sonnet`, `opus`, `haiku`, `fable`, or another family of `MODELS`), which runs on that family's current release, a `claude-…` model ID or the `id` of a model in `MODELS` for this project's sessions; empty uses the cheapest model for standard code work |
 | `session.max_turns` | no | Model steps one prompt of a session may take, 10–500, default 200 |
 | `review` | no | Follow-through, see [Following the pull request](#following-the-pull-request). Off by default |
 | `notify.slack_channel` | no | Slack channel id (`C…` or `G…`) for [notifications](#notifications). Empty sends nothing |

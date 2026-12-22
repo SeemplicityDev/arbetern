@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,6 +34,10 @@ const (
 	effortMax  = "max"
 )
 
+// priceSlack is the share of the larger price by which two prices may differ and still be one price: list prices
+// converted from a provider's billing units differ in their last digits, which must not decide between two models.
+const priceSlack = 0.01
+
 var (
 	efforts   = []string{"low", "medium", effortHigh, "xhigh", effortMax}
 	modelIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$`)
@@ -53,10 +58,26 @@ type Model struct {
 	Work []string `json:"work,omitempty"`
 	// Effort is the strongest reasoning effort the model accepts.
 	Effort string `json:"effort,omitempty"`
+	// Context and Output are the model's token limits; zero leaves them to the provider's list, the price table or the session engine.
+	Context int `json:"context,omitempty"`
+	Output  int `json:"output,omitempty"`
 }
 
 func (m Model) takes(work string) bool {
 	return m.Level > 0 && (len(m.Work) == 0 || slices.Contains(m.Work, work))
+}
+
+// floats reports whether the entry names a family, which runs on the newest release the provider serves.
+func (m Model) floats() bool { return readName(m.ID).floats() }
+
+// on returns a family's entry running on one of its releases.
+func (m Model) on(l Listing) Model {
+	m.ID = l.ID
+	m.Name = cmp.Or(m.Name, l.Name, displayName(l.ID), l.ID)
+	if m.Context == 0 {
+		m.Context, m.Output = l.Context, l.Output
+	}
+	return m
 }
 
 // Lineup is the models a deployment offers, in order of preference.
@@ -68,16 +89,12 @@ func DefaultLineup(provider string) Lineup {
 	if provider == ProviderDatabricks {
 		haikuEffort = effortHigh
 	}
-	lineup := Lineup{
-		{ID: modelIDs[ModelHaiku], Level: LevelQuick, Work: []string{WorkOther}, Effort: haikuEffort},
-		{ID: modelIDs[ModelSonnet], Level: LevelStandard, Effort: effortMax},
-		{ID: modelIDs[ModelOpus], Level: LevelHard, Effort: effortMax},
-		{ID: modelIDs[ModelFable], Effort: effortMax},
+	return Lineup{
+		{ID: "claude-haiku", API: APIMessages, Level: LevelQuick, Work: []string{WorkOther}, Effort: haikuEffort},
+		{ID: "claude-sonnet", API: APIMessages, Level: LevelStandard, Effort: effortMax},
+		{ID: "claude-opus", API: APIMessages, Level: LevelHard, Effort: effortMax},
+		{ID: "claude-fable", API: APIMessages, Effort: effortMax},
 	}
-	for i := range lineup {
-		lineup[i].API, lineup[i].Name = APIMessages, claudeName(lineup[i].ID)
-	}
-	return lineup
 }
 
 // ParseLineup reads a lineup from its JSON form; empty input gives the provider's default.
@@ -97,28 +114,33 @@ func ParseLineup(raw, provider string) (Lineup, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, dup := lineup[:i].Find(m.ID); dup {
+		if slices.ContainsFunc(lineup[:i], func(o Model) bool { return sameModel(o.ID, m.ID) }) {
 			return nil, fmt.Errorf("model %q is listed twice", m.ID)
 		}
 		lineup[i] = m
 	}
+	return lineup, lineup.covers()
+}
+
+func (l Lineup) covers() error {
 	for _, work := range []string{WorkCode, WorkOther} {
-		if !slices.ContainsFunc(lineup, func(m Model) bool { return m.takes(work) }) {
-			return nil, fmt.Errorf("no model with a level takes %s work", work)
+		if !slices.ContainsFunc(l, func(m Model) bool { return m.takes(work) }) {
+			return fmt.Errorf("no model with a level takes %s work", work)
 		}
 	}
-	return lineup, nil
+	return nil
 }
 
 func (m Model) normalized(defaults Lineup) (Model, error) {
 	m.ID, m.Name, m.API, m.Effort = strings.TrimSpace(m.ID), strings.TrimSpace(m.Name), strings.TrimSpace(m.API), strings.TrimSpace(m.Effort)
-	claude := KnownModel(m.ID)
-	if claude {
-		m.ID = AnthropicModel(m.ID)
-	}
 	if !ValidModelID(m.ID) {
 		return m, fmt.Errorf("%q is not a model ID", m.ID)
 	}
+	name := readName(m.ID)
+	if name.floats() {
+		m.ID = name.family
+	}
+	claude := name.claude()
 	known, _ := defaults.Find(m.ID)
 	switch {
 	case m.API == "" && claude:
@@ -144,8 +166,11 @@ func (m Model) normalized(defaults Lineup) (Model, error) {
 	case !claude && m.API == APIMessages && slices.Index(efforts, m.Effort) > slices.Index(efforts, effortHigh):
 		return m, fmt.Errorf("model %q: the %s API takes at most %s effort for a model that is not a Claude model", m.ID, APIMessages, effortHigh)
 	}
-	if m.Name == "" {
-		m.Name = cmp.Or(known.Name, claudeName(m.ID), m.ID)
+	if (m.Context != 0 || m.Output != 0) && (m.Output <= 0 || m.Output >= m.Context) {
+		return m, fmt.Errorf("model %q: context and output go together, in tokens, with output the smaller", m.ID)
+	}
+	if m.Name == "" && !name.floats() {
+		m.Name = cmp.Or(displayName(m.ID), m.ID)
 	}
 	return m, nil
 }
@@ -160,33 +185,33 @@ func (l Lineup) Served(p Provider) error {
 	return nil
 }
 
-// Find returns the lineup's model with the ID.
-func (l Lineup) Find(id string) (Model, bool) {
-	i := slices.IndexFunc(l, func(m Model) bool { return m.ID == id })
+// Find returns the lineup's model a name selects: the model itself, else the first of the name's family.
+func (l Lineup) Find(name string) (Model, bool) {
+	if strings.TrimSpace(name) == "" {
+		return Model{}, false
+	}
+	i := slices.IndexFunc(l, func(m Model) bool { return sameModel(m.ID, name) })
+	if family := Family(name); i < 0 && family != "" {
+		i = slices.IndexFunc(l, func(m Model) bool { return Family(m.ID) == family })
+	}
 	if i < 0 {
 		return Model{}, false
 	}
 	return l[i], true
 }
 
-// Resolve returns the model a label or an ID names: one of the lineup, or any Claude model.
+// Resolve returns the model a descriptor names: the lineup's model of that family, or a Claude release the lineup does not have yet.
 func (l Lineup) Resolve(name string) (Model, bool) {
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return Model{}, false
-	}
-	claude := KnownModel(name)
-	id := name
-	if claude {
-		id = AnthropicModel(name)
-	}
-	if m, ok := l.Find(id); ok {
+	named := readName(name)
+	m, listed := l.Find(name)
+	switch {
+	case listed && (sameModel(m.ID, name) || named.compare(readName(m.ID)) <= 0):
 		return m, true
-	}
-	if !claude || !ValidModelID(id) {
+	case named.floats() || !named.claude() || !ValidModelID(name):
 		return Model{}, false
 	}
-	return Model{ID: id, Name: cmp.Or(claudeName(id), id), API: APIMessages}, true
+	return Model{ID: name, Name: cmp.Or(displayName(name), name), API: APIMessages}, true
 }
 
 // Pick returns the cheapest model that takes the work at the level, or the strongest when none reaches it; a nil cost prices none.
@@ -212,7 +237,7 @@ func (l Lineup) Pick(work string, level int, cost func(id string) (float64, bool
 		}
 		switch {
 		case best.ID == "":
-		case priced && bestPriced && c != bestCost:
+		case priced && bestPriced && !samePrice(c, bestCost):
 			if c > bestCost {
 				continue
 			}
@@ -228,14 +253,4 @@ func (l Lineup) Pick(work string, level int, cost func(id string) (float64, bool
 	return best
 }
 
-func claudeName(id string) string {
-	family, version, ok := familyVersion(id)
-	if !ok {
-		return ""
-	}
-	name := "Claude " + strings.ToUpper(string(family[:1])) + string(family[1:]) + " " + fmt.Sprint(version/100)
-	if minor := version % 100; minor > 0 {
-		name += "." + fmt.Sprint(minor)
-	}
-	return name
-}
+func samePrice(a, b float64) bool { return math.Abs(a-b) <= priceSlack*max(a, b) }

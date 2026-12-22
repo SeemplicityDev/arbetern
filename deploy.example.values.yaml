@@ -83,6 +83,7 @@ planner:
 
 # provider: anthropic (anthropic-api-key) or databricks (the databricks-* keys).
 # lineup: the models sessions run on; leave it out for the built-in Claude lineup.
+# An id without a version runs on the newest release the provider serves.
 # models:
 #   provider: "anthropic"
 #   lineup:
