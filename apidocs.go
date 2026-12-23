@@ -240,7 +240,7 @@ func apiOps() []apidoc.Op {
 		workflows.APIOps(access.RoleWorkflowAdmin), automationOps(catalog.KindWorkflow, "Workflows", access.RoleWorkflowAdmin),
 		dashboards.APIOps(access.RoleDashboardAdmin), automationOps(catalog.KindDashboard, "Dashboards", access.RoleDashboardAdmin),
 		projects.APIOps(access.RoleProjectAdmin), gitOpsOps("projects", "Projects", access.RoleProjectAdmin),
-		skills.APIOps(access.RoleSkillAdmin),
+		skills.APIOps(access.RoleSkillAdmin), gitOpsOps("skills", "Skills", access.RoleSkillAdmin),
 		mcp.APIOps(access.RoleConnectorAdmin),
 		billing.APIOps(), metrics.APIOps(),
 	)

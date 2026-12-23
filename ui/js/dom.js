@@ -166,6 +166,11 @@ export function metaItemHtml(label, value, html) {
   return `<div class="meta-item"><div class="label">${escapeHtml(label)}</div><div class="value">${html || escapeHtml(value)}</div></div>`;
 }
 
+/** Rows of a label and its value, which is HTML. */
+export function factListHtml(rows) {
+  return `<dl class="facts">${rows.map(([label, html]) => `<dt>${escapeHtml(label)}</dt><dd>${html}</dd>`).join('')}</dl>`;
+}
+
 export function pillsHtml(items, current, action) {
   return items.map(([value, label]) =>
     `<button type="button" class="pill${String(value) === String(current) ? ' active' : ''}" data-action="${action}" data-value="${escapeHtml(value)}">${escapeHtml(label)}</button>`).join('');

@@ -71,12 +71,12 @@ A session knows four kinds of context, assembled for the request at hand.
 
 | Context | What it holds | Where it comes from |
 |---|---|---|
-| **Organization** | The rules every session follows, the output rules of its destination, the skills, and the tools of the integrations the person may use. | Instruction blocks and built-in skills in this repository, skills written in the console, the integrations. |
+| **Organization** | The rules every session follows, the output rules of its destination, the skills, and the tools of the integrations the person may use. | Instruction blocks and built-in skills in this repository, skills written in the console or synced from git, the integrations. |
 | **Channel** | Where the request came from and where the answer goes, and the thread so far. | The Slack thread, the direct message or the console conversation. |
 | **Profile** | Who opened the session, their local time, and a short profile of their work and preferences. | Slack, and the profile the planner writes from the person's earlier requests. |
 | **Request** | The request, rewritten to stand on its own, with the person's own words beside it. | The message itself, the person's earlier requests, and the planner. |
 
-**Organization context.** The [instruction blocks](instructions/blocks) are the same for everyone who asks in the same place; the skills and tools on offer depend on the person. The blocks are the rules arbetern ships: security and scope, how to treat untrusted content, response style, planning a change before making it, incident analysis, updating a pull request that already shipped, and how to format an answer for the session's destination (Slack, the console, a workflow or a dashboard). Skills are knowledge a session loads when it needs it. arbetern ships built-in ones, such as Jira queries, CI failure triage and Datadog observability, and the organization adds its own in the console, such as conventions, runbooks or how a system is laid out, each offered to an audience of people, Slack user groups or domains. A skill is offered only to someone who may read every integration it names, and the planner picks at most four for a request (none without a planner). The session is offered the tools of every integration the person may use; `PLANNER_NARROW_TOOLS` lets the plan narrow them further.
+**Organization context.** The [instruction blocks](instructions/blocks) are the same for everyone who asks in the same place; the skills and tools on offer depend on the person. The blocks are the rules arbetern ships: security and scope, how to treat untrusted content, response style, planning a change before making it, incident analysis, updating a pull request that already shipped, and how to format an answer for the session's destination (Slack, the console, a workflow or a dashboard). Skills are knowledge a session loads when it needs it. arbetern ships built-in ones, such as Jira queries, CI failure triage and Datadog observability, and the organization adds its own, in the console or [from git](docs/GITOPS.md#skills), such as conventions, runbooks or how a system is laid out, each offered to an audience of people, Slack user groups or domains. A skill is offered only to someone who may read every integration it names, and the planner picks at most four for a request (none without a planner). The session is offered the tools of every integration the person may use; `PLANNER_NARROW_TOOLS` lets the plan narrow them further.
 
 **Channel context** is the conversation. The destination changes how the answer is written: Slack formatting in a thread, Markdown in the console, a self-contained result for a workflow where nobody is present to answer questions. A new session in an existing thread is handed the thread so far as context rather than as instructions: its first message and as many of its newest replies as fit in 16,000 characters, with a note where replies were left out. Within a session, the conversation is the context.
 
@@ -108,7 +108,7 @@ Workflows, prompt dashboards and projects run as sessions of a service principal
 - **Dashboards** are either written by a session from a prompt, optionally from a template with inputs, or are a set of read-only queries that arbetern runs itself, without a session. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md#dashboards).
 - **Projects** give arbetern a standing goal on a repository or an organization's repositories. A signal (error groups or metrics from Datadog, Dependabot alerts from GitHub, the issues a Jira query finds) becomes one session per problem, which fixes it on a branch. arbetern opens the pull request and, with follow-through on, runs follow-up sessions for failing checks and review comments. See [docs/PROJECTS.md](docs/PROJECTS.md).
 
-Workflows, dashboards and projects can be defined in a git repository, where pull requests review them, and arbetern syncs them ([docs/GITOPS.md](docs/GITOPS.md)). Labels group workflows and dashboards, for example by the owning team. Changing an item's label moves it with its history.
+Workflows, dashboards, projects and skills can be defined in a git repository, where pull requests review them, and arbetern syncs them ([docs/GITOPS.md](docs/GITOPS.md)). Labels group workflows and dashboards, for example by the owning team. Changing an item's label moves it with its history.
 
 ## The parts
 
@@ -137,7 +137,7 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | The desktop app: installing it, signing in, releasing it | [docs/DESKTOP.md](docs/DESKTOP.md) |
 | The planner model | [docs/PLANNER.md](docs/PLANNER.md) |
 | Workflows and dashboards | [docs/WORKFLOWS.md](docs/WORKFLOWS.md) |
-| Workflows, dashboards and projects from a git repository | [docs/GITOPS.md](docs/GITOPS.md) |
+| Workflows, dashboards, projects and skills from a git repository | [docs/GITOPS.md](docs/GITOPS.md) |
 | Projects | [docs/PROJECTS.md](docs/PROJECTS.md) |
 | MCP connectors | [docs/MCP.md](docs/MCP.md) |
 | What lives where in the state bucket | [docs/STATE.md](docs/STATE.md) |

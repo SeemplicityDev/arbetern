@@ -1,7 +1,7 @@
 import * as api from '../api.js';
 import {
   byId, escapeHtml, emptyHtml, errorHtml, statusPillHtml, timeCellHtml, tagHtml, chipsHtml, personLabel, hasTime,
-  fmtDateTime, timeAgo, fmtInt, tok, money, utcDay, safeId, sessionPath, dataTable,
+  fmtDateTime, timeAgo, fmtInt, tok, money, utcDay, safeId, sessionPath, dataTable, factListHtml,
 } from '../dom.js';
 import { state, hasRole } from '../state.js';
 import { uiAlert, uiConfirm } from '../lib/dialog.js';
@@ -308,7 +308,7 @@ function factsHtml(s) {
     ['Has used', `<div class="tool-chips">${grantHtml(s.used)}</div>`],
     (s.sensitive || []).length ? ['Read sensitive', `<div class="tool-chips">${s.sensitive.map(i => `<code class="tool-chip">${escapeHtml(i)}</code>`).join('')}</div><small>Its text from then on is not stored.</small>`] : null,
   ].filter(Boolean);
-  return `<dl class="facts">${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  return factListHtml(rows);
 }
 
 function mayInspect(s) {

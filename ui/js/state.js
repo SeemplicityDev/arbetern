@@ -45,7 +45,7 @@ export const ROLE_LABELS = {
   state_viewer: ['State viewer', 'Sees every session and every dashboard, and browses the stored state.'],
   workflow_admin: ['Workflow admin', 'Creates, edits, pauses, runs and deletes workflows, and starts their GitOps sync.'],
   dashboard_admin: ['Dashboard admin', 'Edits, renders, refreshes and deletes dashboards, and starts their GitOps sync.'],
-  skill_admin: ['Skill admin', 'Creates, edits and deletes stored skills.'],
+  skill_admin: ['Skill admin', 'Creates, edits and deletes stored skills, and starts their GitOps sync.'],
 };
 
 /** The API areas a key can be granted: the name shown, what read lets it call and what write adds. */
@@ -55,7 +55,7 @@ export const KEY_AREA_LABELS = {
   workflows: ['Workflows', 'workflows, their run history and their GitOps status', 'create, edit, pause, run and delete workflows, and start their GitOps sync'],
   dashboards: ['Dashboards', 'dashboards with their data, and their GitOps status', 'edit, render, refresh and delete dashboards, and start their GitOps sync'],
   projects: ['Projects', 'projects with their tasks and notes, and their GitOps status', 'create, edit, run and delete projects, and start their GitOps sync'],
-  skills: ['Skills', 'the built-in and the stored skills', 'create, edit and delete stored skills'],
+  skills: ['Skills', 'the built-in and the stored skills, and their GitOps status', 'create, edit and delete stored skills, and start their GitOps sync'],
   connectors: ['Connectors', 'connectors, with their secrets masked', 'add, edit, test and delete connectors'],
   activity: ['Activity', 'open pull requests and Jira tickets', ''],
   usage: ['Usage', 'estimated spend and response times', ''],

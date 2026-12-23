@@ -185,6 +185,7 @@ type Config struct {
 	WorkflowsGitOps  GitOps
 	DashboardsGitOps GitOps
 	ProjectsGitOps   GitOps
+	SkillsGitOps     GitOps
 
 	// ProjectsEnabled turns on projects: standing goals that sessions pursue unattended.
 	ProjectsEnabled bool
@@ -461,6 +462,7 @@ func Load() (*Config, error) {
 		{"WORKFLOWS_GITOPS_", &cfg.WorkflowsGitOps},
 		{"DASHBOARDS_GITOPS_", &cfg.DashboardsGitOps},
 		{"PROJECTS_GITOPS_", &cfg.ProjectsGitOps},
+		{"SKILLS_GITOPS_", &cfg.SkillsGitOps},
 	} {
 		var err error
 		if *kind.dst, err = loadGitOps(kind.prefix); err != nil {

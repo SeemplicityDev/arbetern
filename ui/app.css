@@ -916,6 +916,13 @@ html[data-sidebar="collapsed"] .nav-sep { margin: 6px 16px; }
 .cards .empty { grid-column: 1 / -1; }
 .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .card.off { opacity: 0.72; }
+.card.link { position: relative; transition: border-color 0.15s; }
+.card.link:hover { border-color: var(--border-accent); }
+.card.link .card-name a { color: inherit; text-decoration: none; }
+.card.link .card-name a::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-lg); }
+.card.link .card-name a:focus-visible { outline: none; }
+.card.link .card-name a:focus-visible::after { outline: 2px solid var(--accent); }
+.card.link .actions { position: relative; }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .card-head > div { min-width: 0; }
 .card-name { font-family: var(--font-display); font-size: 15px; font-weight: 700; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -927,7 +934,6 @@ html[data-sidebar="collapsed"] .nav-sep { margin: 6px 16px; }
 .card summary::-webkit-details-marker { display: none; }
 .card summary::before { content: '▸ '; }
 .card details[open] summary::before { content: '▾ '; }
-.card pre { margin-top: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; color: var(--text-muted); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; user-select: text; }
 .card-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-muted); }
 .card-foot .actions { margin-left: auto; }
 .card-note { font-size: 12px; color: var(--red); line-height: 1.45; word-break: break-word; }
@@ -1082,6 +1088,7 @@ pre.content { background: var(--bg); border: 1px solid var(--border); border-rad
 
 .rich { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 13px; line-height: 1.55; color: var(--text); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 640px; }
 .rich strong { color: var(--text-bright); font-weight: 600; }
+.rich .md-list { padding-left: 20px; }
 .rich code { font-family: var(--font-mono); font-size: 12px; background: var(--card-2); padding: 1px 5px; border-radius: 3px; color: var(--cyan); }
 details.cell { display: inline-block; max-width: 100%; }
 details.cell summary { cursor: pointer; color: var(--accent); font-size: 12px; list-style: none; }
@@ -1509,7 +1516,7 @@ button.integration-card { font: inherit; color: inherit; width: 100%; }
 .instr summary::before { content: '▸'; color: var(--text-muted); font-size: 11px; }
 .instr[open] summary::before { content: '▾'; }
 .instr summary code { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
-.instr .rich { margin-top: 10px; }
+.instr .report { margin: 10px 0 6px 18px; }
 .policy-bar { position: sticky; top: calc(var(--topbar-h) + 8px); z-index: 5; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 14px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .policy-state { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--text-muted); }
 .policy-changes summary { cursor: pointer; color: var(--amber); font-weight: 600; }

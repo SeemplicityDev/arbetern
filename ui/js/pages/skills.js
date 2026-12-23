@@ -1,13 +1,21 @@
 import * as api from '../api.js';
-import { byId, escapeHtml, emptyHtml, errorHtml, timeAgo, plural, chipsHtml } from '../dom.js';
+import { byId, escapeHtml, emptyHtml, errorHtml, fmtDateTime, timeAgo, plural, chipsHtml, factListHtml, safeId, keepOpen } from '../dom.js';
 import { mayManage } from '../state.js';
 import { openForm, formField, formValue, listValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
 import { personHtml, subjectChipsHtml } from '../lib/people.js';
+import { detailHeadHtml, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsBannerHtml, syncGitops } from '../lib/automation.js';
 
 const OUTPUTS = { slack: 'Slack answers', chat: 'Console answers', workflow: 'Workflow runs', dashboard: 'Dashboard renders', project: 'Project sessions' };
 
-const view = { skills: [], ctx: null };
+const MANAGED_TAG = '<span class="tag gitops" title="Managed from git; read-only here">gitops</span>';
+
+const view = { ctx: null, skills: [], gitops: null, item: null };
+
+const isBuiltin = s => s.kind === 'builtin';
+const isManaged = s => s.source === 'gitops';
+const skillApi = id => '/api/skills/' + encodeURIComponent(id);
+const skillPath = id => '/ui/skill/' + id;
 
 function firstLine(text, max) {
   const line = String(text || '').split('\n').map(l => l.trim().replace(/^[-•*#\s]+/, '')).find(Boolean) || '';
@@ -15,44 +23,52 @@ function firstLine(text, max) {
 }
 
 function audienceHtml(s) {
-  if (s.kind === 'builtin') return '<span class="tag">offered to everyone</span>';
-  const a = s.audience || [];
-  if (!a.length || a.includes('*')) return '<span class="tag">offered to everyone</span>';
-  return subjectChipsHtml(a);
+  const audience = s.audience || [];
+  return !audience.length || audience.includes('*') ? '<span class="tag">everyone</span>' : subjectChipsHtml(audience);
 }
 
-function skillCard(s) {
-  const custom = s.kind !== 'builtin';
-  const manage = custom && mayManage('skills');
-  const desc = s.description || (custom ? firstLine(s.instructions, 120) : '');
-  const when = s.updated_at || s.created_at;
-  const sub = custom ? (s.created_by ? 'by ' + personHtml(s.created_by) : 'stored skill') : escapeHtml(s.source || 'built in');
+function stateTagsHtml(s) {
+  if (isBuiltin(s)) return '<span class="tag">built-in</span>';
+  return (s.enabled ? '<span class="tag workflow">enabled</span>' : '<span class="tag">disabled</span>') + (isManaged(s) ? MANAGED_TAG : '');
+}
+
+function manageHtml(s) {
+  if (isBuiltin(s) || !mayManage('skills')) return '';
   const id = escapeHtml(s.id);
+  return `<button class="btn-mini" type="button" data-action="skill-toggle" data-id="${id}">${s.enabled ? 'Disable' : 'Enable'}</button>`
+    + (isManaged(s) ? '' : `<button class="btn-mini" type="button" data-action="skill-edit" data-id="${id}">Edit</button><button class="btn-mini danger" type="button" data-action="skill-delete" data-id="${id}">Delete</button>`);
+}
+
+/* List */
+
+function skillCard(s) {
+  if (!safeId(s.id)) return '';
+  const custom = !isBuiltin(s);
+  const desc = s.description || firstLine(s.instructions, 120);
+  const when = s.updated_at || s.created_at;
+  const sub = s.created_by ? 'by ' + personHtml(s.created_by) : escapeHtml(s.source_ref || (custom ? 'stored skill' : s.source));
   const ints = s.integrations || [];
-  return `<article class="card${!custom || s.enabled ? '' : ' off'}">
+  return `<article class="card link${s.enabled ? '' : ' off'}">
       <div class="card-head">
-        <div><div class="card-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</div><div class="card-sub">${sub}</div></div>
-        <div class="card-scope">${audienceHtml(s)}</div>
+        <div><div class="card-name" title="${escapeHtml(s.name)}"><a href="${skillPath(s.id)}">${escapeHtml(s.name)}</a></div><div class="card-sub">${sub}</div></div>
       </div>
-      ${desc ? `<div class="card-desc">${escapeHtml(desc)}</div>` : ''}
+      <div class="card-desc">${escapeHtml(desc)}</div>
+      <div class="card-scope start"><span class="scope-label">Offered to</span>${audienceHtml(s)}</div>
       ${ints.length ? `<div class="card-scope start"><span class="scope-label">Needs</span>${chipsHtml(ints)}</div>` : ''}
-      <details><summary>Instructions</summary><pre>${escapeHtml(s.instructions)}</pre></details>
       <div class="card-foot">
-        <span class="tag ${custom ? (s.enabled ? 'workflow' : '') : 'gitops'}">${custom ? (s.enabled ? 'enabled' : 'disabled') : 'built-in'}</span>
-        ${custom && when ? `<span>updated ${escapeHtml(timeAgo(when))}</span>` : ''}
-        ${manage ? `<div class="actions">
-          <button class="btn-mini" type="button" data-action="skill-toggle" data-id="${id}">${s.enabled ? 'Disable' : 'Enable'}</button>
-          <button class="btn-mini" type="button" data-action="skill-edit" data-id="${id}">Edit</button>
-          <button class="btn-mini danger" type="button" data-action="skill-delete" data-id="${id}">Delete</button>
-        </div>` : ''}
+        ${stateTagsHtml(s)}
+        ${when ? `<span>updated ${escapeHtml(timeAgo(when))}</span>` : ''}
+        <div class="actions"><a class="btn-mini" href="${skillPath(s.id)}">Open</a>${manageHtml(s)}</div>
       </div>
     </article>`;
 }
 
 function paintSkills() {
-  const builtin = view.skills.filter(s => s.kind === 'builtin');
-  const stored = view.skills.filter(s => s.kind !== 'builtin');
+  const builtin = view.skills.filter(isBuiltin);
+  const stored = view.skills.filter(s => !isBuiltin(s));
   const manage = mayManage('skills');
+  byId('skills-gitops').innerHTML = gitopsLineHtml('skills', view.gitops);
+  byId('skills-problems').innerHTML = gitopsProblemsHtml(view.gitops);
   byId('skills-stored-meta').textContent = stored.length ? plural(stored.length, 'skill') : '';
   byId('skills-builtin-meta').textContent = builtin.length ? plural(builtin.length, 'skill') : '';
   byId('skills-stored').innerHTML = stored.length ? stored.map(skillCard).join('')
@@ -61,10 +77,11 @@ function paintSkills() {
 }
 
 function loadSkills(ctx) {
-  return api.swr('/api/skills', r => {
+  return api.swr(['/api/skills', gitopsApi('skills')], ([r, gitops]) => {
     if (!ctx.alive()) return;
     if (r.error) { byId('skills-stored').innerHTML = errorHtml(r.error, 'The skills could not be listed.'); return; }
     view.skills = r.data || [];
+    view.gitops = gitops.data || null;
     paintSkills();
   });
 }
@@ -79,14 +96,95 @@ function paintInstructions(ctx, r) {
   if (r.error) { el.innerHTML = errorHtml(r.error, 'The instructions could not be read.'); return; }
   const blocks = r.data.blocks || [];
   const output = r.data.output || {};
-  const blockHtml = blocks.map(b => `<details class="instr" data-key="${escapeHtml(b.id)}"><summary><strong>${escapeHtml(b.title || b.id)}</strong><code>${escapeHtml(b.id)}</code></summary><div class="rich">${renderMarkdownDoc(b.body)}</div></details>`).join('');
-  const outHtml = Object.keys(output).filter(k => output[k]).map(k => `<details class="instr" data-key="out-${escapeHtml(k)}"><summary><strong>${escapeHtml(OUTPUTS[k] || k)}</strong><code>${escapeHtml(k)}</code></summary><div class="rich">${renderMarkdownDoc(output[k])}</div></details>`).join('');
+  const blockHtml = blocks.map(b => `<details class="instr" data-key="${escapeHtml(b.id)}"><summary><strong>${escapeHtml(b.title || b.id)}</strong><code>${escapeHtml(b.id)}</code></summary><div class="report proj-doc">${renderMarkdownDoc(b.body)}</div></details>`).join('');
+  const outHtml = Object.keys(output).filter(k => output[k]).map(k => `<details class="instr" data-key="out-${escapeHtml(k)}"><summary><strong>${escapeHtml(OUTPUTS[k] || k)}</strong><code>${escapeHtml(k)}</code></summary><div class="report proj-doc">${renderMarkdownDoc(output[k])}</div></details>`).join('');
   byId('instructions-meta').textContent = plural(blocks.length, 'block');
   el.innerHTML = (blockHtml || emptyHtml('No instruction block.')) + (outHtml ? `<h3 class="sub-title">Added for where the answer goes</h3>${outHtml}` : '');
 }
 
+function renderList(ctx) {
+  const manage = mayManage('skills');
+  ctx.root.innerHTML = `<div class="page-head">
+      <div>
+        <h1 class="page-title">Skills and instructions</h1>
+        <p class="page-desc">What every session is told, and the skills it can be offered on top. The planner picks the skills a request needs from those its asker is in the audience of.</p>
+      </div>
+      <div class="page-actions">${manage ? '<button class="btn-mini primary" type="button" data-action="skill-new">New skill</button>' : ''}</div>
+    </div>
+    ${manage ? '' : '<p class="page-note">Stored skills are managed by skill admins.</p>'}
+    <div class="gitops-line" id="skills-gitops"></div>
+    <div id="skills-problems"></div>
+    <h2 class="group-title">Stored skills <small id="skills-stored-meta"></small></h2>
+    <div class="cards" id="skills-stored"><div class="empty tall">Loading skills…</div></div>
+    <h2 class="group-title">Built-in skills <small id="skills-builtin-meta"></small></h2>
+    <div class="cards" id="skills-builtin"></div>
+    <h2 class="group-title">Global instructions <small id="instructions-meta"></small></h2>
+    <p class="page-note">Every session runs under these. They ship with arbetern and cannot be edited here.</p>
+    <section class="panel" id="instructions">${emptyHtml('Loading…')}</section>`;
+  ctx.every(30000, () => loadSkills(ctx));
+  return Promise.all([loadSkills(ctx), loadInstructions(ctx)]);
+}
+
+/* Detail */
+
+function paintDetail() {
+  const s = view.item;
+  const { root, title } = view.ctx;
+  const when = s.updated_at || s.created_at;
+  const ints = s.integrations || [];
+  title(s.name);
+  const head = detailHeadHtml({
+    parent: 'skills', parentTitle: 'Skills and instructions', name: s.name, description: s.description,
+    tags: stateTagsHtml(s) + `<span class="tag" title="skill id">${escapeHtml(s.id)}</span>`, actions: manageHtml(s),
+  });
+  const facts = [
+    ['Offered to', `<div class="tool-chips">${audienceHtml(s)}</div>`],
+    ['Needs', ints.length ? `<div class="tool-chips">${chipsHtml(ints)}</div>` : 'no integration'],
+    s.created_by ? ['Created by', personHtml(s.created_by)] : null,
+    when ? ['Updated', escapeHtml(fmtDateTime(when))] : null,
+    isBuiltin(s) ? ['Ships as', `<code>${escapeHtml(s.source)}</code>`] : null,
+  ].filter(Boolean);
+  keepOpen(root, () => {
+    root.innerHTML = head + (isManaged(s) ? gitopsBannerHtml('skills', view.gitops, s) : '') + `<div class="session-grid">
+        <div class="session-main">
+          <article class="report">${renderMarkdownDoc(s.instructions)}</article>
+          <details class="panel prompt-panel" data-key="source"><summary>Source text</summary><pre class="prompt">${escapeHtml(s.instructions)}</pre></details>
+        </div>
+        <aside class="session-side"><section class="panel"><h2>Skill</h2>${factListHtml(facts)}</section></aside>
+      </div>`;
+  });
+}
+
+async function loadDetail(ctx, polled) {
+  const [r, gitops] = await Promise.all([api.settle(api.get(skillApi(ctx.params.id))), loadGitops('skills')]);
+  if (!ctx.alive()) return;
+  // A repaint drops the text a reader has selected, so a poll that brings nothing new paints nothing.
+  if (polled && (r.error || (r.data === view.item && gitops === view.gitops))) return;
+  if (r.error) {
+    ctx.root.innerHTML = `<div class="page-head"><div><div class="crumbs"><a href="/ui/skills">Skills and instructions</a></div><h1 class="page-title">Skill</h1></div></div>`
+      + errorHtml(r.error, r.error.status === 404 ? 'There is no such skill.' : 'The skill could not be read.');
+    return;
+  }
+  view.item = r.data;
+  view.gitops = gitops;
+  paintDetail();
+}
+
+/* Changes */
+
+function show(saved) {
+  if (view.item) {
+    view.item = saved;
+    paintDetail();
+    return;
+  }
+  view.skills = view.skills.map(s => (s.id === saved.id ? saved : s));
+  paintSkills();
+}
+
 function skillForm(s) {
   const isNew = !s;
+  const ctx = view.ctx;
   openForm({
     title: isNew ? 'New skill' : 'Edit skill',
     subtitle: isNew ? 'Offered to the sessions of the people you name' : s.name,
@@ -108,51 +206,45 @@ function skillForm(s) {
         integrations: listValue('f-integrations'),
         enabled: byId('f-enabled').checked,
       };
-      if (isNew) await api.post('/api/skills', body);
-      else await api.patch('/api/skills/' + encodeURIComponent(s.id), body);
-      await loadSkills(view.ctx);
+      const saved = isNew ? await api.post('/api/skills', body) : await api.patch(skillApi(s.id), body);
+      if (!ctx.alive()) return;
+      if (isNew) ctx.go(skillPath(saved.id));
+      else show(saved);
     },
   });
 }
 
-const find = id => view.skills.find(s => s.id === id);
+const find = id => (view.item ? [view.item] : view.skills).find(s => s.id === id);
 
 export default {
   render(ctx) {
     view.ctx = ctx;
-    const manage = mayManage('skills');
-    ctx.root.innerHTML = `<div class="page-head">
-        <div>
-          <h1 class="page-title">Skills and instructions</h1>
-          <p class="page-desc">What every session is told, and the skills it can be offered on top. The planner picks the skills a request needs from those its asker is in the audience of.</p>
-        </div>
-        <div class="page-actions">${manage ? '<button class="btn-mini primary" type="button" data-action="skill-new">New skill</button>' : ''}</div>
-      </div>
-      ${manage ? '' : '<p class="page-note">Stored skills are managed by skill admins.</p>'}
-      <h2 class="group-title">Stored skills <small id="skills-stored-meta"></small></h2>
-      <div class="cards" id="skills-stored"><div class="empty tall">Loading skills…</div></div>
-      <h2 class="group-title">Built-in skills <small id="skills-builtin-meta"></small></h2>
-      <div class="cards" id="skills-builtin"></div>
-      <h2 class="group-title">Global instructions <small id="instructions-meta"></small></h2>
-      <p class="page-note">Every session runs under these. They ship with arbetern and cannot be edited here.</p>
-      <section class="panel" id="instructions">${emptyHtml('Loading…')}</section>`;
-    return Promise.all([loadSkills(ctx), loadInstructions(ctx)]);
+    view.item = null;
+    if (!ctx.params.id) return renderList(ctx);
+    ctx.every(30000, () => loadDetail(ctx, true));
+    return loadDetail(ctx);
   },
 
   actions: {
+    'gitops-sync': (el, e, ctx) => syncGitops('skills', el, ctx.alive, () => (view.item ? loadDetail(ctx) : loadSkills(ctx))),
     'skill-new': () => skillForm(null),
     'skill-edit': el => { const s = find(el.dataset.id); if (s) skillForm(s); },
-    async 'skill-toggle'(el) {
+    async 'skill-toggle'(el, e, ctx) {
       const s = find(el.dataset.id);
       if (!s) return;
-      try { await api.patch('/api/skills/' + encodeURIComponent(s.id), { enabled: !s.enabled }); } catch (err) { await uiError('The skill was not changed', err); }
-      await loadSkills(view.ctx);
+      el.disabled = true;
+      let saved = s;
+      try { saved = await api.patch(skillApi(s.id), { enabled: !s.enabled }); } catch (err) { await uiError('The skill was not changed', err); }
+      if (ctx.alive()) show(saved);
     },
-    async 'skill-delete'(el) {
+    async 'skill-delete'(el, e, ctx) {
       const s = find(el.dataset.id);
       if (!s || !(await uiConfirm('Sessions stop being offered it immediately.', { title: `Delete “${s.name}”?`, tone: 'danger', okLabel: 'Delete' }))) return;
-      try { await api.del('/api/skills/' + encodeURIComponent(s.id)); } catch (err) { await uiError('The skill was not deleted', err); }
-      await loadSkills(view.ctx);
+      try { await api.del(skillApi(s.id)); } catch (err) { await uiError('The skill was not deleted', err); return; }
+      if (!ctx.alive()) return;
+      if (view.item) { ctx.go('/ui/skills'); return; }
+      view.skills = view.skills.filter(x => x.id !== s.id);
+      paintSkills();
     },
   },
 };

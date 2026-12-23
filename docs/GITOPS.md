@@ -1,7 +1,7 @@
-# GitOps sync (workflows, dashboards and projects)
+# GitOps sync (workflows, dashboards, projects and skills)
 
-arbetern can keep its workflow, dashboard and project registries in sync with
-directories of JSON descriptors checked into a GitHub repository. Once
+arbetern can keep its workflow, dashboard, project and skill registries in sync
+with directories of JSON descriptors checked into a GitHub repository. Once
 enabled, the running pod polls the configured remote on a fixed interval
 and reconciles every JSON descriptor under `<basePath>` into
 the registry: creating new entries, applying edits to existing
@@ -9,20 +9,21 @@ ones, and (optionally) pruning entries that have been removed from git.
 
 For what a workflow or a dashboard is, what a label is and how `run_as` and
 `skills` work, see [WORKFLOWS.md](WORKFLOWS.md). For projects, see
-[PROJECTS.md](PROJECTS.md).
+[PROJECTS.md](PROJECTS.md), and for how a session uses skills, the
+[README](../README.md#context-what-a-session-knows).
 
-The three syncers are independent — you can enable any of them, against the
+The four syncers are independent — you can enable any of them, against the
 same or different repositories. GitOps-managed entries are flagged in the
 console: their pages show a banner linking back to the source file, and the
 API rejects edits and deletes on gitops-managed objects (toggling the
-`enabled` flag of a workflow or a project is the one allowed mutation). The
-label of a workflow or a dashboard is changed in git too: see
+`enabled` flag of a workflow, a project or a skill is the one allowed
+mutation). The label of a workflow or a dashboard is changed in git too: see
 [Changing a label](#changing-a-label).
 
 Entries made by hand live next to the synced ones and stay editable in the
 console. The syncer neither changes nor prunes them, unless a descriptor names
-the label and `id` of one (for a project, its `id`): the file then takes that
-entry over, with its history.
+the label and `id` of one (for a project or a skill, its `id`): the file then
+takes that entry over, with its history.
 
 This turns workflow management into a normal pull-request flow: someone
 opens a PR adding `arbetern/workflows/aws-daily-cost.json` with
@@ -47,20 +48,23 @@ arbetern/
 ├── dashboards/
 │   ├── account-summary.json
 │   └── infra-overview.json
-└── projects/
-    ├── nightly-errors.json
-    └── nightly-errors-goal.md
+├── projects/
+│   ├── nightly-errors.json
+│   └── nightly-errors-goal.md
+└── skills/
+    ├── incident-write-ups.json
+    └── incident-write-ups.md
 ```
 
-- Top-level paths default to `arbetern/workflows`, `arbetern/dashboards` and
-  `arbetern/projects` but can be relocated via `basePath` /
-  `*_GITOPS_BASE_PATH`. The syncers can target different base paths and even
-  different repos.
+- Top-level paths default to `arbetern/workflows`, `arbetern/dashboards`,
+  `arbetern/projects` and `arbetern/skills` but can be relocated via
+  `basePath` / `*_GITOPS_BASE_PATH`. The syncers can target different base
+  paths and even different repos.
 - Each `*.json` file under the base path, directly or in a folder, is one
-  workflow, dashboard or project. The file *name* is purely cosmetic — the
-  syncer keys off the item's label and its JSON `id` field, and off the `id`
-  alone for a project. Other files, such as prompt files or a README, are read
-  only when a descriptor references them.
+  workflow, dashboard, project or skill. The file *name* is purely cosmetic —
+  the syncer keys off the item's label and its JSON `id` field, and off the
+  `id` alone for a project or a skill. Other files, such as prompt files or a
+  README, are read only when a descriptor references them.
 - Each workflow and dashboard has a label (`platform`, `support`, …): a
   free-form group name, set in the descriptor's `label` field. It is also the
   service principal the item runs as, unless the descriptor sets `run_as`. See
@@ -96,7 +100,7 @@ and changes its `source_ref`.
 
 ### Labels
 
-Projects have no label, so this section and
+Projects and skills have no label, so this section and
 [Changing a label](#changing-a-label) are about workflows and dashboards.
 
 - A descriptor takes its `label` field. When `label` is absent, its `run_as`
@@ -112,7 +116,7 @@ Projects have no label, so this section and
 ### Moving files
 
 A stored item is identified by its label and its `id`, or by its `id` alone
-when it is a project, not by its path.
+when it is a project or a skill, not by its path.
 Renaming a descriptor keeps the stored item, its run history and its enabled
 state as long as its label and `id` stay the same: the next poll updates its
 `source_ref` and prunes nothing. A label that changes moves the item, as
@@ -368,13 +372,60 @@ curl -sS -H "Authorization: Bearer $ARBETERN_API_KEY" "https://ai.example.local/
          session, review, notify, conventions, limits, interval} | with_entries(select(.value != null))'
 ```
 
+### Skills
+
+A skill file has what the console's **New skill** form asks for, with the same
+checks. `instructions_path` loads the text from a companion file, so it can be
+written and reviewed as Markdown.
+
+```json
+{
+  "id": "incident-write-ups",
+  "name": "Incident write-ups",
+  "description": "Use when someone asks for a write-up of an incident.",
+  "instructions_path": "./incident-write-ups.md",
+  "audience": ["group:S0123456789"],
+  "integrations": ["datadog"],
+  "created_by": "U0123456789"
+}
+```
+
+| Field               | Required | Notes                                                                                  |
+|---------------------|----------|----------------------------------------------------------------------------------------|
+| `id`                | yes      | Stable identifier; same character set as workflows. The skill's page is `/ui/skill/<id>`, and `skills` of a workflow, dashboard or project names it. The id of a built-in skill is refused. |
+| `name`              | yes      | At most 80 characters.                                                                 |
+| `description`       | optional | When the skill applies, in at most 240 characters. The planner reads it to decide whether a request needs the skill. |
+| `instructions`      | yes\*    | What a session is told, as plain text or Markdown, up to 16 KiB. \* Or `instructions_path`. |
+| `instructions_path` | optional | Load `instructions` from a companion file, resolved as in [Prompt files](#prompt-files). Wins over `instructions` if both are set. |
+| `audience`          | optional | Who is offered the skill: [access-policy subjects](ACCESS.md) such as `group:S0123456789` or `domain:example.com`. Left out, everyone is, and the sessions of every project are given it too. |
+| `integrations`      | optional | Ids of the integrations the skill needs. Only a session that can reach them is offered it. |
+| `enabled`           | optional | Left out, a new skill starts enabled and the console decides from then on. `false` disables the skill on every poll. `true` enables a skill the file had disabled; one that was disabled in the console stays disabled until a person presses **Enable**. |
+| `created_by`        | optional | Slack user ID or email address, shown on the skill's page. Read when the skill is created. |
+
+- **A field that does not exist is refused**, so a misspelled `audience` cannot
+  quietly offer the skill to everyone. The runtime fields of a stored skill,
+  such as `created_at`, are ignored.
+- **A project refuses a skill id it does not know.** When both arrive in one
+  merge, the project can show as failed until the poll after the skill's.
+- **Bringing a skill from the console into git.** Give the descriptor the
+  skill's own `id`, which the address of its page ends with. The next poll takes
+  the skill over with everything the file says, its `audience` included: a file
+  without one offers the skill to everyone. Whether the skill is enabled stays
+  as it is, unless the file says `false`. This prints the descriptor of a stored
+  skill:
+
+```sh
+curl -sS -H "Authorization: Bearer $ARBETERN_API_KEY" "https://ai.example.local/api/skills/$SKILL_ID" \
+  | jq '{id, name, description, instructions, audience, integrations} | with_entries(select(.value != null))'
+```
+
 ## Reconcile semantics
 
 Every poll the syncer:
 
 1. Lists `<basePath>` and its folders: see [Folders](#folders).
 2. Reads every `*.json` it found, parses it, and keys the result by
-   `(label, id)`, or by `id` for projects.
+   `(label, id)`, or by `id` for projects and skills.
 3. Moves every item whose label changed in git to its new label. See
    [Changing a label](#changing-a-label).
 4. For each desired item, calls the registry's `Upsert` — either creating a
@@ -398,7 +449,8 @@ Every poll the syncer:
 Pruning a project does what **Delete** does in the console: its running
 sessions are closed and its tasks, statistics and notes are removed, while its
 pull requests stay on GitHub. A project in the middle of a tick is deleted by a
-later poll.
+later poll. A pruned skill is no longer offered to any session, and a workflow,
+dashboard or project that names it runs without it.
 
 If GitHub answers 404 for the base path, the poll creates, changes and
 deletes nothing, with `prune` on or off, and fails with
@@ -421,19 +473,20 @@ this so reviewers know which items are git-managed.
 > you set `enabled: true` in git you can still pause the workflow from
 > the UI. Re-enabling matters because re-enabling clears the
 > auto-disable banner. The recommended pattern is: edit the JSON in
-> git, open a PR, merge. What `enabled` does for a project is in
-> [Projects](#projects).
+> git, open a PR, merge. What `enabled` does for a project or a skill is in
+> [Projects](#projects) and [Skills](#skills).
 
 > **Protect the branch.** Whoever can change the descriptors decides what runs
-> unattended, and as which service principal, without holding a role in
-> arbetern. Require a review on the branch the syncers read.
+> unattended, as which service principal, and what other people's sessions are
+> told, without holding a role in arbetern. Require a review on the branch the
+> syncers read.
 
 ## Configuration
 
 Each syncer has its own block under `values.yaml`. They are independent
 — enable any of them. Env-var equivalents follow the same pattern:
-swap the `WORKFLOWS_` prefix for `DASHBOARDS_` or `PROJECTS_` to address the
-other syncers.
+swap the `WORKFLOWS_` prefix for `DASHBOARDS_`, `PROJECTS_` or `SKILLS_` to
+address the other syncers.
 
 | Helm key                                  | Env var                          | Default                 | Notes                                                                |
 |-------------------------------------------|----------------------------------|-------------------------|----------------------------------------------------------------------|
@@ -458,6 +511,13 @@ other syncers.
 | `projects.gitops.basePath`                | `PROJECTS_GITOPS_BASE_PATH`      | `arbetern/projects`     |                                                                      |
 | `projects.gitops.interval`                | `PROJECTS_GITOPS_INTERVAL`       | `5m`                    | Go duration. Minimum 30 s.                                           |
 | `projects.gitops.prune`                   | `PROJECTS_GITOPS_PRUNE`          | chart `true`, variable unset `false` | Delete synced projects, with their tasks and notes, that disappear from git. |
+| `skills.gitops.enabled`                   | (implicit)                       | `false`                 | Enables the skills syncer when `repo` is also set.                   |
+| `skills.gitops.owner`                     | `SKILLS_GITOPS_OWNER`            | bot's resolved owner    |                                                                      |
+| `skills.gitops.repo`                      | `SKILLS_GITOPS_REPO`             | (required)              |                                                                      |
+| `skills.gitops.branch`                    | `SKILLS_GITOPS_BRANCH`           | repo default branch     |                                                                      |
+| `skills.gitops.basePath`                  | `SKILLS_GITOPS_BASE_PATH`        | `arbetern/skills`       |                                                                      |
+| `skills.gitops.interval`                  | `SKILLS_GITOPS_INTERVAL`         | `5m`                    | Go duration. Minimum 30 s.                                           |
+| `skills.gitops.prune`                     | `SKILLS_GITOPS_PRUNE`            | chart `true`, variable unset `false` | Delete synced skills that disappear from git.           |
 
 An interval that is not a positive duration, or a prune value that is not a
 boolean, stops arbetern at startup.
@@ -493,6 +553,14 @@ projects:
     basePath: arbetern/projects
     interval: 5m
     prune: true
+
+skills:
+  gitops:
+    enabled: true
+    repo: <your-skills-repo>          # and this one
+    basePath: arbetern/skills
+    interval: 5m
+    prune: true
 ```
 
 ## ConfigMap example (raw kubernetes deploy)
@@ -519,6 +587,10 @@ data:
   PROJECTS_GITOPS_BASE_PATH: "arbetern/projects"
   PROJECTS_GITOPS_INTERVAL: "5m"
   PROJECTS_GITOPS_PRUNE: "true"
+  SKILLS_GITOPS_REPO: "<your-skills-repo>"
+  SKILLS_GITOPS_BASE_PATH: "arbetern/skills"
+  SKILLS_GITOPS_INTERVAL: "5m"
+  SKILLS_GITOPS_PRUNE: "true"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -540,7 +612,7 @@ spec:
 
 - Each syncer logs one summary line per reconcile under its own prefix:
   `[gitopssync]` for workflows, `[dashboards/gitopssync]` for dashboards,
-  `[projects/gitopssync]` for projects.
+  `[projects/gitopssync]` for projects, `[skills/gitopssync]` for skills.
   It counts what was created, updated, left unchanged, failed, pruned and
   moved.
 - A failed read of an individual file (bad JSON, a missing `id` or label, an
@@ -552,10 +624,10 @@ spec:
   [Folders](#folders).
 - Reconciles run on the replica that holds the scheduling lease. The first
   one runs as soon as that replica takes the lease.
-- Status: `GET /api/workflows/_gitops`, `GET /api/dashboards/_gitops` and
-  `GET /api/projects/_gitops` return the last reconcile's result, and the
-  console's Workflows, Dashboards and Projects pages show it.
-  `POST /api/workflows/_gitops/sync` (and the dashboards and projects
-  equivalents) starts a reconcile at once; it needs the `workflow_admin` role,
-  `dashboard_admin` for dashboards or `project_admin` for projects.
+- Status: `GET /api/workflows/_gitops` (and the same path under `dashboards`,
+  `projects` and `skills`) returns the last reconcile's result, and the
+  console's page of each kind shows it. `POST /api/workflows/_gitops/sync` (and
+  its equivalents) starts a reconcile at once; it needs the `workflow_admin`
+  role, or `dashboard_admin`, `project_admin` or `skill_admin` for the other
+  kinds.
 - Failures are also in the log: watch for `gitopssync] reconcile failed`.

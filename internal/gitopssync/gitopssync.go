@@ -4,12 +4,14 @@
 // implementation.
 //
 // One Syncer reconciles one Backend. Its callers (workflows/gitopssync,
-// dashboards/gitopssync and projects/gitopssync) are thin adapters that build
-// a Backend from their respective registries.
+// dashboards/gitopssync, projects/gitopssync and skills/gitopssync) are thin
+// adapters that build a Backend from their respective registries.
 package gitopssync
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -106,6 +108,25 @@ func ResolveLabel(label, runAs string) (string, error) {
 		return v, nil
 	}
 	return "", errors.New(`no label: a descriptor needs "label" or "run_as"`)
+}
+
+// DecodeStrict reads a descriptor into v, refusing unknown fields; the id is empty when it names none.
+func DecodeStrict(body []byte, v any) (id string, err error) {
+	var named struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &named); err != nil {
+		return "", fmt.Errorf("parse: %w", err)
+	}
+	if strings.TrimSpace(named.ID) == "" {
+		return "", nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return named.ID, fmt.Errorf("parse: %w", err)
+	}
+	return named.ID, nil
 }
 
 // Syncer is the long-lived reconcile loop.

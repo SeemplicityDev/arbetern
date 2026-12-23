@@ -133,7 +133,7 @@ state:
 #       denied_columns:
 #         settings: [secret, token, credential]
 
-# Optional: workflows, dashboards and projects from a git repository. See docs/GITOPS.md.
+# Optional: workflows, dashboards, skills and projects from a git repository. See docs/GITOPS.md.
 workflows:
   gitops:
     enabled: false
@@ -147,6 +147,14 @@ dashboards:
     enabled: false
     repo: "acme-automation"
     basePath: "arbetern/dashboards"
+    interval: "5m"
+    prune: true
+
+skills:
+  gitops:
+    enabled: false
+    repo: "acme-automation"
+    basePath: "arbetern/skills"
     interval: "5m"
     prune: true
 

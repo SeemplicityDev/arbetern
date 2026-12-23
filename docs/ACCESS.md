@@ -114,7 +114,7 @@ For `github`, a session may read a repository when the person has `github` read,
 | `state_viewer` | The state view under Admin, and reading every session and every dashboard, not only one's own or those whose `viewers` include them. |
 | `workflow_admin` | Creating, changing, pausing, deleting and running workflows, and starting their GitOps sync. A workflow from git is changed in git. |
 | `dashboard_admin` | Changing, deleting, rendering and refreshing dashboards, and starting their GitOps sync. Dashboards are created from git or by a session's `create_dashboard` tool. A dashboard that names its `viewers` is shown only to them, whatever the role. |
-| `skill_admin` | Creating, changing and deleting stored skills. |
+| `skill_admin` | Creating, changing and deleting stored skills, and starting their GitOps sync. A skill from git is changed in git. |
 
 A role does not stand in for `use`: the console answers a person `use` does not list with 403 on every call but `/api/me` and `/api/settings`, whatever roles they hold. Only access admins get in without `use`.
 
@@ -252,7 +252,7 @@ Unlike a person `use` lists, a key reads nothing it was not granted. The areas:
 | `workflows` | `/api/workflows` | Workflows, their run history and their GitOps status. | What `workflow_admin` allows. |
 | `dashboards` | `/api/dashboards` | Dashboards with their data, and their GitOps status. | What `dashboard_admin` allows. |
 | `projects` | `/api/projects` | Projects with their tasks and notes, and their GitOps status. | What `project_admin` allows. |
-| `skills` | `/api/skills` | The built-in and the stored skills. | What `skill_admin` allows. |
+| `skills` | `/api/skills` | The built-in and the stored skills, and their GitOps status. | What `skill_admin` allows. |
 | `connectors` | `/api/mcp` | Connectors, with their secrets masked. | What `connector_admin` allows. |
 | `activity` | `/api/pulls`, `/api/tickets` | Open pull requests and Jira tickets. | |
 | `usage` | `/api/billing`, `/api/metrics` | Estimated spend and response times. | |

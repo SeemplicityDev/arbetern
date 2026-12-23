@@ -1,7 +1,7 @@
 // Package skills manages the on-demand instruction blocks a session may load.
 // Built-in skills ship with the binary and are read-only; stored skills are
-// created from the console, kept under Prefix in the state bucket, and offered
-// to the audience they name.
+// created from the console or synced from git, kept under Prefix in the state
+// bucket, and offered to the audience they name.
 package skills
 
 import (
@@ -54,12 +54,16 @@ type Skill struct {
 	Audience     []string `json:"audience,omitempty"`
 	Integrations []string `json:"integrations,omitempty"`
 	Enabled      bool     `json:"enabled"`
+	Paused       bool     `json:"paused,omitempty"` // a person disabled it; a sync from git keeps it disabled
 	Kind         string   `json:"kind"`
-	Source       string   `json:"source,omitempty"`
+	Source       string   `json:"source,omitempty"`     // "ui", "gitops" when a descriptor in git declares the skill, or the file of a built-in one
+	SourceRef    string   `json:"source_ref,omitempty"` // the descriptor of a "gitops" skill, as owner/repo@branch:path
 	CreatedBy    string   `json:"created_by,omitempty"`
 	CreatedAt    string   `json:"created_at,omitempty"`
 	UpdatedAt    string   `json:"updated_at,omitempty"`
 }
+
+func (s *Skill) managed() bool { return s.Source == "gitops" }
 
 // Patch carries the fields a PATCH request may change; nil means unchanged.
 type Patch struct {
@@ -69,6 +73,10 @@ type Patch struct {
 	Audience     *[]string `json:"audience"`
 	Integrations *[]string `json:"integrations"`
 	Enabled      *bool     `json:"enabled"`
+}
+
+func (p Patch) onlyEnabled() bool {
+	return p.Enabled != nil && p == Patch{Enabled: p.Enabled}
 }
 
 // Entry is one skill as the harness planner and compiler see it.
@@ -86,6 +94,9 @@ var (
 	ErrNotFound  = errors.New("skill not found")
 	ErrReadOnly  = errors.New("built-in skills ship with the application and cannot be changed here")
 	ErrForbidden = errors.New("changing skills is restricted to the role that manages them")
+
+	errManagedEdit   = errors.New("skill is managed via GitOps and cannot be edited from the UI; edit the file in the source repo instead")
+	errManagedDelete = errors.New("skill is managed via GitOps and cannot be deleted from the UI; remove the file from the source repo instead")
 )
 
 // Registry serves the built-in skills and the stored ones from the state bucket.
@@ -190,21 +201,37 @@ func (r *Registry) Get(id string) (*Skill, bool) {
 	return s, true
 }
 
+func (r *Registry) find(ctx context.Context, id string) (*Skill, error) {
+	if s, ok := r.Get(id); ok {
+		return s, nil
+	}
+	// Another replica may have stored it since the cache was last refreshed.
+	s, err := r.docs.Reload(ctx, docKey(id))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, fmt.Errorf("read skill %s: %w", id, err)
+	}
+	s.Kind = KindCustom
+	return s, nil
+}
+
 // Create validates and stores a new skill; the ID, kind and timestamps of in are ignored.
 func (r *Registry) Create(ctx context.Context, in Skill) (*Skill, error) {
 	s := Skill{
-		Name:         strings.TrimSpace(in.Name),
-		Description:  strings.TrimSpace(in.Description),
-		Instructions: strings.TrimSpace(in.Instructions),
-		Audience:     normalizeSubjects(in.Audience),
-		Integrations: normalizeSet(in.Integrations),
+		Name:         in.Name,
+		Description:  in.Description,
+		Instructions: in.Instructions,
+		Audience:     in.Audience,
+		Integrations: in.Integrations,
 		Enabled:      in.Enabled,
 		Kind:         KindCustom,
 		Source:       "ui",
 		CreatedBy:    strings.TrimSpace(in.CreatedBy),
 		CreatedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := validate(&s); err != nil {
+	if err := s.normalize(); err != nil {
 		return nil, err
 	}
 	id, err := store.NewID()
@@ -219,32 +246,35 @@ func (r *Registry) Create(ctx context.Context, in Skill) (*Skill, error) {
 	return &cp, nil
 }
 
-// Update applies a partial change to a stored skill.
+// Update applies a partial change to a stored skill; one that comes from git takes only Enabled.
 func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Skill, error) {
 	if isBuiltin(id) {
 		return nil, ErrReadOnly
 	}
 	s, err := r.docs.Update(ctx, docKey(id), func(s *Skill) error {
+		if s.managed() && !p.onlyEnabled() {
+			return errManagedEdit
+		}
 		s.Kind = KindCustom
 		if p.Name != nil {
-			s.Name = strings.TrimSpace(*p.Name)
+			s.Name = *p.Name
 		}
 		if p.Description != nil {
-			s.Description = strings.TrimSpace(*p.Description)
+			s.Description = *p.Description
 		}
 		if p.Instructions != nil {
-			s.Instructions = strings.TrimSpace(*p.Instructions)
+			s.Instructions = *p.Instructions
 		}
 		if p.Audience != nil {
-			s.Audience = normalizeSubjects(*p.Audience)
+			s.Audience = *p.Audience
 		}
 		if p.Integrations != nil {
-			s.Integrations = normalizeSet(*p.Integrations)
+			s.Integrations = *p.Integrations
 		}
 		if p.Enabled != nil {
-			s.Enabled = *p.Enabled
+			s.Enabled, s.Paused = *p.Enabled, !*p.Enabled
 		}
-		if err := validate(s); err != nil {
+		if err := s.normalize(); err != nil {
 			return err
 		}
 		s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -268,6 +298,20 @@ func (r *Registry) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("delete skill: %w", err)
 	}
 	return nil
+}
+
+func (r *Registry) remove(ctx context.Context, id string) error {
+	if isBuiltin(id) {
+		return ErrReadOnly
+	}
+	s, err := r.find(ctx, id)
+	if err != nil {
+		return err
+	}
+	if s.managed() {
+		return errManagedDelete
+	}
+	return r.Delete(ctx, id)
 }
 
 func block(s *Skill) string {
@@ -295,7 +339,12 @@ func (r *Registry) ProjectInstructions(ids []string) []string {
 	return out
 }
 
-func validate(s *Skill) error {
+func (s *Skill) normalize() error {
+	s.Name = strings.TrimSpace(s.Name)
+	s.Description = strings.TrimSpace(s.Description)
+	s.Instructions = strings.TrimSpace(s.Instructions)
+	s.Audience = normalizeSubjects(s.Audience)
+	s.Integrations = normalizeSet(s.Integrations)
 	switch {
 	case s.Name == "":
 		return errors.New("name is required")
@@ -534,9 +583,9 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, userFor func(*http.Reques
 				httpx.WriteJSON(w, http.StatusOK, builtinSkills()[i])
 				return
 			}
-			s, ok := r.Get(id)
-			if !ok {
-				http.Error(w, ErrNotFound.Error(), http.StatusNotFound)
+			s, err := r.find(req.Context(), id)
+			if err != nil {
+				http.Error(w, err.Error(), statusFor(err, http.StatusInternalServerError))
 				return
 			}
 			httpx.WriteJSON(w, http.StatusOK, s)
@@ -548,13 +597,13 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, userFor func(*http.Reques
 			}
 			s, err := r.Update(req.Context(), id, p)
 			if err != nil {
-				http.Error(w, err.Error(), statusFor(err))
+				http.Error(w, err.Error(), statusFor(err, http.StatusBadRequest))
 				return
 			}
 			httpx.WriteJSON(w, http.StatusOK, s)
 		case http.MethodDelete:
-			if err := r.Delete(req.Context(), id); err != nil {
-				http.Error(w, err.Error(), statusFor(err))
+			if err := r.remove(req.Context(), id); err != nil {
+				http.Error(w, err.Error(), statusFor(err, http.StatusInternalServerError))
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -564,14 +613,14 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, userFor func(*http.Reques
 	})
 }
 
-func statusFor(err error) int {
+func statusFor(err error, otherwise int) int {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, ErrReadOnly):
+	case errors.Is(err, ErrReadOnly), errors.Is(err, errManagedEdit), errors.Is(err, errManagedDelete):
 		return http.StatusForbidden
 	default:
-		return http.StatusBadRequest
+		return otherwise
 	}
 }
 

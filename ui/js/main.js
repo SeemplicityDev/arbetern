@@ -36,6 +36,7 @@ const ROUTES = [
   [/^\/ui\/context\/?$/, 'profile'],
   [/^\/ui\/integrations\/?$/, 'integrations'],
   [/^\/ui\/skills\/?$/, 'skills'],
+  [new RegExp(`^/ui/skill/${ID}/?$`), 'skills', ['id']],
   [/^\/ui\/mcp\/?$/, 'connectors'],
   [/^\/ui\/workflows\/?$/, 'workflows'],
   [new RegExp(`^/ui/${ID}/workflow/${ID}/?$`), 'workflows', ['label', 'id']],

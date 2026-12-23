@@ -559,6 +559,9 @@ spec:
             {{- with include "arbetern.gitopsEnv" (dict "kind" "workflows" "gitops" .Values.workflows.gitops) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- with include "arbetern.gitopsEnv" (dict "kind" "skills" "gitops" .Values.skills.gitops) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- if .Values.projects.enabled }}
             - name: PROJECTS_ENABLED
               value: "true"

@@ -172,7 +172,7 @@ See [STATE.md](STATE.md).
 | `AWS_BEARER_TOKEN_BEDROCK` | Bedrock API key for the embedding calls, instead of SigV4 credentials. | empty | `secretValues.bedrock-api-key` |
 | `SENSITIVE_INTEGRATIONS` | Comma-separated access-policy ids of the integrations whose results are kept in memory only. See [SENSITIVE.md](SENSITIVE.md). | none | `state.sensitiveIntegrations` |
 
-## Workflows, dashboards and projects
+## Workflows, dashboards, projects and skills
 
 See [WORKFLOWS.md](WORKFLOWS.md), [GITOPS.md](GITOPS.md) and [PROJECTS.md](PROJECTS.md).
 
@@ -188,6 +188,7 @@ See [WORKFLOWS.md](WORKFLOWS.md), [GITOPS.md](GITOPS.md) and [PROJECTS.md](PROJE
 | `WORKFLOW_RUN_HISTORY` | Past runs each workflow keeps. | `20` | `env.WORKFLOW_RUN_HISTORY` |
 | `PROJECTS_ENABLED` | `true` turns projects on. Needs GitHub access. | `false` | `projects.enabled` |
 | `PROJECTS_GITOPS_REPO`, `_OWNER`, `_BRANCH`, `_BASE_PATH`, `_INTERVAL`, `_PRUNE` | The same as for workflows. Base path `arbetern/projects`. Needs `PROJECTS_ENABLED`. | as above | `projects.gitops.*` |
+| `SKILLS_GITOPS_REPO`, `_OWNER`, `_BRANCH`, `_BASE_PATH`, `_INTERVAL`, `_PRUNE` | The same as for workflows. Base path `arbetern/skills`. | as above | `skills.gitops.*` |
 
 ## Integration credentials
 

@@ -1,4 +1,4 @@
-import { elem, escapeHtml, fmtInt, statusPillHtml } from '../dom.js';
+import { elem, escapeHtml, factListHtml, fmtInt, statusPillHtml } from '../dom.js';
 
 // rewrite is a task sessions recorded before follow-ups went to their session as written.
 const FALLBACKS = {
@@ -83,7 +83,7 @@ export function inferenceNode(rec) {
     </summary>
     <div class="inf-body">
       ${notes.map(n => `<p class="inf-why">${escapeHtml(n)}</p>`).join('')}
-      <dl class="facts">${facts.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join('')}</dl>
+      ${factListHtml(facts)}
       ${rec.answer ? sectionHtml('What it answered', prettyAnswer(rec.answer)) : ''}
       ${rec.delivered ? sectionHtml('What the session was given', rec.delivered) : ''}
       ${readHtml(rec)}

@@ -145,5 +145,5 @@ Each guide says how to obtain and set the credential. An integration without its
 
 - Schedule work: [WORKFLOWS.md](WORKFLOWS.md), and keep the definitions in git with [GITOPS.md](GITOPS.md).
 - Give arbetern a standing goal on a repository: [PROJECTS.md](PROJECTS.md).
-- Add the organization's knowledge as skills in the console, offered to the people it is for. See the [README](../README.md#context-what-a-session-knows) for how a session uses them.
+- Add the organization's knowledge as skills, in the console or [from git](GITOPS.md#skills), offered to the people it is for. See the [README](../README.md#context-what-a-session-knows) for how a session uses them.
 - Connect any MCP server: [MCP.md](MCP.md).

@@ -67,6 +67,7 @@ import (
 	projgitops "github.com/justmike1/arbetern/projects/gitopssync"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
+	skillgitops "github.com/justmike1/arbetern/skills/gitopssync"
 	"github.com/justmike1/arbetern/workflows"
 	wfgitops "github.com/justmike1/arbetern/workflows/gitopssync"
 )
@@ -1869,6 +1870,7 @@ func main() {
 			first, second := r.PathValue("first"), r.PathValue("second")
 			switch {
 			case first == "project" && projRegistry != nil && store.IDRe.MatchString(second),
+				first == "skill" && store.IDRe.MatchString(second),
 				first == "session" && sessions.ValidID(second),
 				first == "desktop" && second == "link":
 				serveShell(w)
@@ -2152,6 +2154,9 @@ func main() {
 	} else if cfg.ProjectsGitOps.Repo != "" {
 		log.Printf("warn: PROJECTS_GITOPS_REPO is set but PROJECTS_ENABLED is not — gitops sync disabled")
 	}
+	addGitOps("skills", access.RoleSkillAdmin, cfg.SkillsGitOps, func(c gitopssync.Config) (*gitopssync.Syncer, error) {
+		return skillgitops.New(c, ghClient, skillRegistry)
+	})
 
 	// Exact paths, so they win over the crud prefix handlers.
 	for _, kind := range []string{catalog.KindWorkflow, catalog.KindDashboard} {

@@ -4,9 +4,7 @@
 package gitopssync
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -63,20 +61,10 @@ type fileSpec struct {
 }
 
 func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch core.FetchFunc) (string, string, core.UpsertFunc, error) {
-	var named struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(body, &named); err != nil {
-		return "", "", nil, fmt.Errorf("parse: %w", err)
-	}
-	if strings.TrimSpace(named.ID) == "" {
-		return "", "", nil, nil
-	}
 	var spec fileSpec
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&spec); err != nil {
-		return "", named.ID, nil, fmt.Errorf("parse: %w", err)
+	id, err := core.DecodeStrict(body, &spec)
+	if id == "" || err != nil {
+		return "", id, nil, err
 	}
 	for _, f := range []struct {
 		field, ref string

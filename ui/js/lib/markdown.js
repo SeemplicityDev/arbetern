@@ -104,73 +104,102 @@ function mdInlineDoc(s) {
   return restore(emphasize(s, MARKDOWN, true)).replace(/\n/g, '<br>');
 }
 
-// A safe subset of GitHub-flavoured Markdown: the input is escaped first, so only these transforms add tags.
-export function renderMarkdownDoc(md) {
-  let src = escapeHtml(String(md || ''));
-  src = src.replace(/&lt;(https?:\/\/[^|\s&<>]+)\|([^&<>]+)&gt;/g, '[$2]($1)');
-  src = src.replace(/&lt;(https?:\/\/[^|\s&<>]+)&gt;/g, '[$1]($1)');
-  const lines = src.split('\n');
-  const isTableSep = s => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(s);
-  const splitRow = s => s.replace(/^\s*\|/, '').replace(/\|\s*$/, '').replace(/\\\|/g, '\u0001').split('|').map(c => c.trim().replace(/\u0001/g, '|'));
+const FENCE = /^(\s*)`{3,}[^`]*$/;
+const HEADING = /^\s*(#{1,6})\s+(.*?)\s*#*$/;
+const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const QUOTE = /^\s*&gt;\s?/;
+const ITEM = /^\s*(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/;
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
+
+const isTable = (lines, i) => lines[i].includes('|') && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1]);
+const splitRow = s => s.replace(/^\s*\|/, '').replace(/\|\s*$/, '').replace(/\\\|/g, '\u0001').split('|').map(c => c.trim().replace(/\u0001/g, '|'));
+const indentOf = line => line.match(/^\s*/)[0].replace(/\t/g, '    ').length;
+const itemOf = line => (RULE.test(line) ? null : line.match(ITEM));
+
+function nonBlank(lines, i) {
+  while (i < lines.length && !lines[i].trim()) i++;
+  return i;
+}
+
+function textEnd(lines, i) {
+  while (i < lines.length && lines[i].trim() && !isTable(lines, i) && ![FENCE, HEADING, QUOTE, ITEM].some(re => re.test(lines[i]))) i++;
+  return i;
+}
+
+function tableHtml(head, rows) {
+  const cells = r => head.map((c, k) => (k === head.length - 1 && r.length > head.length ? r.slice(k).join(' | ') : r[k] || ''));
+  return '<table class="md-table"><thead><tr>' + head.map(c => '<th>' + mdInlineDoc(c) + '</th>').join('') + '</tr></thead><tbody>'
+    + rows.map(r => '<tr>' + cells(r).map(c => '<td>' + mdInlineDoc(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+}
+
+function listBlock(lines, i) {
+  const number = itemOf(lines[i])[1];
+  // A line indented this far belongs to the item above it, so a wrapped line, a nested list or a code block does not end the list.
+  const nested = indentOf(lines[i]) + 2;
+  let html = '';
+  while (i < lines.length && indentOf(lines[i]) < nested) {
+    const item = itemOf(lines[i]);
+    if (!item || !item[1] !== !number) break;
+    const body = [item[2]];
+    let fenced = FENCE.test(item[2]);
+    for (let from = i + 1; ; from = i + 1) {
+      i = fenced ? from : nonBlank(lines, from);
+      if (i >= lines.length || !(fenced || indentOf(lines[i]) >= nested)) break;
+      body.push(...lines.slice(from, i + 1));
+      if (FENCE.test(lines[i])) fenced = !fenced;
+    }
+    const text = FENCE.test(body[0]) ? 0 : textEnd(body, 1);
+    html += '<li>' + mdInlineDoc(body.slice(0, text).map(l => l.trim()).join('\n')) + blocksHtml(body.slice(text)) + '</li>';
+  }
+  const open = number ? `<ol class="md-list"${+number === 1 ? '' : ` start="${+number}"`}>` : '<ul class="md-list">';
+  return [open + html + (number ? '</ol>' : '</ul>'), i];
+}
+
+function blocksHtml(lines) {
   let html = '', i = 0;
-  while (i < lines.length) {
+  while ((i = nonBlank(lines, i)) < lines.length) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
+    const fence = line.match(FENCE), heading = line.match(HEADING);
+    if (fence) {
+      const indent = new RegExp(`^\\s{0,${fence[1].length}}`);
+      const from = ++i;
+      while (i < lines.length && !FENCE.test(lines[i])) i++;
+      html += '<pre class="md-pre"><code>' + lines.slice(from, i++).map(l => l.replace(indent, '')).join('\n') + '</code></pre>';
+    } else if (heading) {
+      const level = heading[1].length;
+      html += `<h${level} class="md-h">${mdInlineDoc(heading[2])}</h${level}>`;
       i++;
-      const buf = [];
-      while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i++; }
+    } else if (RULE.test(line)) {
+      html += '<hr>';
       i++;
-      html += '<pre class="md-pre"><code>' + buf.join('\n') + '</code></pre>';
-      continue;
+    } else if (isTable(lines, i)) {
+      const from = i + 2;
+      i = from;
+      while (i < lines.length && lines[i].includes('|')) i++;
+      html += tableHtml(splitRow(line), lines.slice(from, i).map(splitRow));
+    } else if (QUOTE.test(line)) {
+      const from = i;
+      while (i < lines.length && QUOTE.test(lines[i])) i++;
+      html += '<blockquote class="md-quote">' + mdInlineDoc(lines.slice(from, i).map(l => l.replace(QUOTE, '')).join('\n')) + '</blockquote>';
+    } else if (itemOf(line)) {
+      const [list, end] = listBlock(lines, i);
+      html += list;
+      i = end;
+    } else {
+      const from = i;
+      i = textEnd(lines, i + 1);
+      html += '<p>' + mdInlineDoc(lines.slice(from, i).join('\n')) + '</p>';
     }
-    const h = line.match(/^\s*(#{1,6})\s+(.*?)\s*#*$/);
-    if (h) { const lvl = h[1].length; html += `<h${lvl} class="md-h">${mdInlineDoc(h[2])}</h${lvl}>`; i++; continue; }
-    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { html += '<hr>'; i++; continue; }
-    if (line.indexOf('|') !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-      const head = splitRow(line);
-      i += 2;
-      const rows = [];
-      while (i < lines.length && lines[i].indexOf('|') !== -1 && lines[i].trim() !== '') { rows.push(splitRow(lines[i])); i++; }
-      let t = '<table class="md-table"><thead><tr>' + head.map(c => '<th>' + mdInlineDoc(c) + '</th>').join('') + '</tr></thead><tbody>';
-      rows.forEach(r => {
-        t += '<tr>';
-        for (let k = 0; k < head.length; k++) {
-          const val = (k === head.length - 1 && r.length > head.length) ? r.slice(k).join(' | ') : (r[k] || '');
-          t += '<td>' + mdInlineDoc(val) + '</td>';
-        }
-        t += '</tr>';
-      });
-      html += t + '</tbody></table>';
-      continue;
-    }
-    if (/^\s*&gt;\s?/.test(line)) {
-      const buf = [];
-      while (i < lines.length && /^\s*&gt;\s?/.test(lines[i])) { buf.push(lines[i].replace(/^\s*&gt;\s?/, '')); i++; }
-      html += '<blockquote class="md-quote">' + mdInlineDoc(buf.join('\n')) + '</blockquote>';
-      continue;
-    }
-    if (/^\s*(\d+)[.)]\s+/.test(line)) {
-      let t = '<ol class="md-list">';
-      while (i < lines.length && /^\s*(\d+)[.)]\s+/.test(lines[i])) { t += '<li>' + mdInlineDoc(lines[i].replace(/^\s*(\d+)[.)]\s+/, '')) + '</li>'; i++; }
-      html += t + '</ol>';
-      continue;
-    }
-    if (/^\s*[-*+]\s+/.test(line)) {
-      let t = '<ul class="md-list">';
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) { t += '<li>' + mdInlineDoc(lines[i].replace(/^\s*[-*+]\s+/, '')) + '</li>'; i++; }
-      html += t + '</ul>';
-      continue;
-    }
-    if (line.trim() === '') { i++; continue; }
-    const buf = [];
-    while (i < lines.length && lines[i].trim() !== '' &&
-           !/^\s*(#{1,6}\s|```|&gt;\s?|[-*+]\s|\d+[.)]\s)/.test(lines[i]) &&
-           !(lines[i].indexOf('|') !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1]))) {
-      buf.push(lines[i]); i++;
-    }
-    html += '<p>' + mdInlineDoc(buf.join('\n')) + '</p>';
   }
   return html;
+}
+
+// A safe subset of GitHub-flavoured Markdown: the input is escaped first, so only these transforms add tags.
+export function renderMarkdownDoc(md) {
+  const src = escapeHtml(String(md || ''))
+    .replace(/&lt;(https?:\/\/[^|\s&<>]+)\|([^&<>]+)&gt;/g, '[$2]($1)')
+    .replace(/&lt;(https?:\/\/[^|\s&<>]+)&gt;/g, '[$1]($1)');
+  return blocksHtml(src.split('\n'));
 }
 
 export function renderCellValue(v) {
