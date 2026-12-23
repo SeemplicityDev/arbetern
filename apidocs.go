@@ -131,15 +131,19 @@ type searchAnswer struct {
 
 var dayParam = apidoc.Param{Name: "day", Doc: "A UTC day as YYYY-MM-DD."}
 
-func automationOps(kind, tag, role string) []apidoc.Op {
-	base := "/api/" + kind + "s"
+func gitOpsOps(kindPlural, tag, role string) []apidoc.Op {
+	status := "/api/" + kindPlural + "/_gitops"
 	return []apidoc.Op{
-		{Method: http.MethodGet, Path: base + "/_gitops", Tag: tag, Summary: "The state of the sync from the GitOps repository", Answer: gitOpsAnswer{}},
-		{Method: http.MethodPost, Path: base + "/_gitops/sync", Tag: tag, Summary: "Start a sync from the GitOps repository now",
+		{Method: http.MethodGet, Path: status, Tag: tag, Summary: "The state of the sync from the GitOps repository", Answer: gitOpsAnswer{}},
+		{Method: http.MethodPost, Path: status + "/sync", Tag: tag, Summary: "Start a sync from the GitOps repository now",
 			Notes: "Answers at once; follow the sync through the status.", Role: role, Answer: gitOpsSyncAnswer{}, Status: http.StatusAccepted},
-		{Method: http.MethodGet, Path: base + "/_search", Tag: tag, Summary: "Search by meaning",
-			Query: []apidoc.Param{{Name: "q", Doc: "What to look for, in plain words.", Required: true}, {Name: "label", Doc: "Only under this label."}}, Answer: searchAnswer{}},
 	}
+}
+
+func automationOps(kind, tag, role string) []apidoc.Op {
+	return append(gitOpsOps(kind+"s", tag, role),
+		apidoc.Op{Method: http.MethodGet, Path: "/api/" + kind + "s/_search", Tag: tag, Summary: "Search by meaning",
+			Query: []apidoc.Param{{Name: "q", Doc: "What to look for, in plain words.", Required: true}, {Name: "label", Doc: "Only under this label."}}, Answer: searchAnswer{}})
 }
 
 func apiOps() []apidoc.Op {
@@ -235,7 +239,7 @@ func apiOps() []apidoc.Op {
 	ops = slices.Concat(ops,
 		workflows.APIOps(access.RoleWorkflowAdmin), automationOps(catalog.KindWorkflow, "Workflows", access.RoleWorkflowAdmin),
 		dashboards.APIOps(access.RoleDashboardAdmin), automationOps(catalog.KindDashboard, "Dashboards", access.RoleDashboardAdmin),
-		projects.APIOps(access.RoleProjectAdmin),
+		projects.APIOps(access.RoleProjectAdmin), gitOpsOps("projects", "Projects", access.RoleProjectAdmin),
 		skills.APIOps(access.RoleSkillAdmin),
 		mcp.APIOps(access.RoleConnectorAdmin),
 		billing.APIOps(), metrics.APIOps(),

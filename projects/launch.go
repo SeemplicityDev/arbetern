@@ -94,7 +94,8 @@ func (r *Registry) prepare(ctx context.Context, p *Project) (LaunchPlan, error) 
 	return plan, nil
 }
 
-func (r *Registry) checkRunAs(ctx context.Context, p *Project) error {
+// CheckRunAs reports why the sessions of p could not run as its service principal.
+func (r *Registry) CheckRunAs(ctx context.Context, p *Project) error {
 	if r.deps.Launcher == nil {
 		return nil
 	}

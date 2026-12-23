@@ -6,7 +6,7 @@ import {
 import { mayManage, mayStart } from '../state.js';
 import { openForm, formField, formValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
 import {
-  itemPath, itemApi, gitopsApi, loadGitops, gitopsLineHtml, gitopsWarningsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
+  itemPath, itemApi, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
   labelPillsHtml, groupedRowsHtml, searchRank, runSearch, searchNoteText, confirmDelete, detailHeadHtml, skillPickerHtml,
   pickedSkills, runAsText,
 } from '../lib/automation.js';
@@ -70,7 +70,7 @@ function paintList() {
   const el = byId('wf-list');
   if (!el) return;
   byId('wf-gitops').innerHTML = gitopsLineHtml('workflows', view.gitops);
-  byId('wf-warnings').innerHTML = gitopsWarningsHtml(view.gitops);
+  byId('wf-warnings').innerHTML = gitopsProblemsHtml(view.gitops);
   if (view.label && !view.list.some(w => w.label === view.label)) view.label = '';
   byId('wf-filter').innerHTML = labelPillsHtml(view.list, view.label);
   const rows = searchRank(view.search, view.list.filter(w => !view.label || w.label === view.label)

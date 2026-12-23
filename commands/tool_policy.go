@@ -87,6 +87,9 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolDeleteBranch:           writes(integrationGitHub).confirmed().within(chainedToolTimeout),
 	ToolOpenPullRequest:        writes(integrationGitHub).within(chainedToolTimeout),
 	ToolCommentOnPullRequest:   writes(integrationGitHub),
+	ToolReplyToReviewComment:   writes(integrationGitHub),
+	ToolResolveReviewThreads:   writes(integrationGitHub).within(chainedToolTimeout),
+	ToolUpdatePullRequest:      writes(integrationGitHub),
 
 	ToolFetchChannelContext:       reads(integrationSlack),
 	ToolReplyInThread:             writes(integrationSlack),

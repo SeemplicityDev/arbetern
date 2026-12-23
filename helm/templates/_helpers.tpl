@@ -174,14 +174,46 @@ Where the session gateway sends model calls: anthropic (the default) or databric
 {{- end }}
 
 {{/*
+The GitOps sync settings of one kind of descriptor, given its kind and its gitops values.
+*/}}
+{{- define "arbetern.gitopsEnv" -}}
+{{- $kind := .kind -}}
+{{- $prefix := printf "%s_GITOPS" (upper $kind) -}}
+{{- with .gitops -}}
+{{- if .enabled -}}
+{{- if .owner -}}
+- name: {{ $prefix }}_OWNER
+  value: "{{ .owner }}"
+{{ end -}}
+- name: {{ $prefix }}_REPO
+  value: "{{ required (printf "%s.gitops.repo is required when %s.gitops.enabled" $kind $kind) .repo }}"
+{{- if .branch }}
+- name: {{ $prefix }}_BRANCH
+  value: "{{ .branch }}"
+{{- end }}
+{{- if .basePath }}
+- name: {{ $prefix }}_BASE_PATH
+  value: "{{ .basePath }}"
+{{- end }}
+{{- if .interval }}
+- name: {{ $prefix }}_INTERVAL
+  value: "{{ .interval }}"
+{{- end }}
+- name: {{ $prefix }}_PRUNE
+  value: {{ ne (toString .prune) "false" | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 Fails the render on values arbetern would reject at startup and on a console exposed without a trustworthy identity.
 */}}
 {{- define "arbetern.validate" -}}
 {{- $env := .Values.env | default dict }}
 {{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "TRUSTED_PROXY_SECRET" "console.proxySecret" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_PROVIDER" "models.provider" "MODELS" "models.lineup" }}
 {{- range $name, $value := $env }}
-{{- if or (hasKey $owned $name) (regexMatch "^(SESSIONS_|BROWSER_|DOWNLOAD_|PLANNER_|DESKTOP_|WORKFLOWS_GITOPS_|DASHBOARDS_GITOPS_)" $name) }}
-{{- fail (printf "env.%s is set by the chart from %s; set it there, not under env" $name (get $owned $name | default "its own block (sessions, sessions.browser, sessions.downloads, planner, desktop, workflows.gitops or dashboards.gitops)")) }}
+{{- if or (hasKey $owned $name) (regexMatch "^(SESSIONS_|BROWSER_|DOWNLOAD_|PLANNER_|DESKTOP_|WORKFLOWS_GITOPS_|DASHBOARDS_GITOPS_|PROJECTS_GITOPS_)" $name) }}
+{{- fail (printf "env.%s is set by the chart from %s; set it there, not under env" $name (get $owned $name | default "its own block (sessions, sessions.browser, sessions.downloads, planner, desktop, workflows.gitops, dashboards.gitops or projects.gitops)")) }}
 {{- end }}
 {{- end }}
 {{- $browser := .Values.sessions.browser | default dict }}

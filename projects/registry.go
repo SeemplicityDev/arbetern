@@ -449,64 +449,77 @@ func (r *Registry) create(ctx context.Context, draft Project, enabled bool, crea
 	if err := draft.normalize(); err != nil {
 		return nil, err
 	}
-	if err := r.checkSites(draft.Signal); err != nil {
+	if err := r.CheckRunAs(ctx, &draft); err != nil {
 		return nil, err
 	}
-	if err := r.checkSkills(draft.Skills); err != nil {
-		return nil, err
-	}
-	if err := r.checkConnectors(draft.Connectors); err != nil {
-		return nil, err
-	}
-	if err := r.checkTickets(draft.Conventions); err != nil {
-		return nil, err
-	}
-	if err := r.checkRunAs(ctx, &draft); err != nil {
-		return nil, err
-	}
-	if err := r.checkJira(ctx, draft.Signal); err != nil {
-		return nil, err
-	}
-	if r.gh == nil {
-		return nil, invalidf("GitHub is not configured in this deployment; projects need it to open pull requests")
-	}
-	if err := r.resolveRepo(ctx, &draft.Repo); err != nil {
+	if err := r.vet(ctx, &draft); err != nil {
 		return nil, err
 	}
 	id, err := store.NewID()
 	if err != nil {
 		return nil, err
 	}
-	p := &Project{
-		ID:           id,
-		Name:         draft.Name,
-		Description:  draft.Description,
-		Goal:         draft.Goal,
-		Instructions: draft.Instructions,
-		Skills:       draft.Skills,
-		Connectors:   draft.Connectors,
-		RunAs:        draft.RunAs,
-		Conventions:  draft.Conventions,
-		Repo:         draft.Repo,
-		Signal:       draft.Signal,
-		Session:      draft.Session,
-		Review:       draft.Review,
-		Notify:       draft.Notify,
-		Limits:       draft.Limits,
-		Interval:     draft.Interval,
-		Enabled:      enabled,
-		CreatedBy:    createdBy,
-		CreatedAt:    stamp(time.Now()),
+	p, err := r.add(ctx, id, &draft, enabled, createdBy)
+	if err != nil {
+		return nil, err
 	}
-	if err := r.docs.Create(ctx, docKey(p.ID), p); err != nil {
+	log.Printf("[projects] created %s (%q, repo=%s)", p.ID, p.Name, p.Repo)
+	return p, nil
+}
+
+func (r *Registry) vet(ctx context.Context, draft *Project) error {
+	if err := r.checkSites(draft.Signal); err != nil {
+		return err
+	}
+	if err := r.checkSkills(draft.Skills); err != nil {
+		return err
+	}
+	if err := r.checkConnectors(draft.Connectors); err != nil {
+		return err
+	}
+	if err := r.checkTickets(draft.Conventions); err != nil {
+		return err
+	}
+	if err := r.checkJira(ctx, draft.Signal); err != nil {
+		return err
+	}
+	if r.gh == nil {
+		return invalidf("GitHub is not configured in this deployment; projects need it to open pull requests")
+	}
+	return r.resolveRepo(ctx, &draft.Repo)
+}
+
+func (r *Registry) add(ctx context.Context, id string, draft *Project, enabled bool, createdBy string) (*Project, error) {
+	p := &Project{ID: id, Enabled: enabled, CreatedBy: createdBy, CreatedAt: stamp(time.Now())}
+	p.declare(draft)
+	if err := r.docs.Create(ctx, docKey(id), p); err != nil {
 		return nil, err
 	}
 	if p.Enabled {
 		r.startRunner(p)
 	}
-	log.Printf("[projects] created %s (%q, repo=%s)", p.ID, p.Name, p.Repo)
 	cp := *p
 	return &cp, nil
+}
+
+func (p *Project) declare(from *Project) {
+	p.Name = from.Name
+	p.Description = from.Description
+	p.Goal = from.Goal
+	p.Instructions = from.Instructions
+	p.Skills = from.Skills
+	p.Connectors = from.Connectors
+	p.RunAs = from.RunAs
+	p.Repo = from.Repo
+	p.Signal = from.Signal
+	p.Session = from.Session
+	p.Review = from.Review
+	p.Notify = from.Notify
+	p.Conventions = from.Conventions
+	p.Limits = from.Limits
+	p.Interval = from.Interval
+	p.Source = from.Source
+	p.SourceRef = from.SourceRef
 }
 
 type projectPatch struct {
@@ -655,7 +668,7 @@ func (r *Registry) update(ctx context.Context, id string, pt projectPatch) (*Pro
 	}
 	// Pausing must stay possible when the principal the project runs as is gone.
 	if pt.Enabled == nil || *pt.Enabled {
-		if err := r.checkRunAs(ctx, &draft); err != nil {
+		if err := r.CheckRunAs(ctx, &draft); err != nil {
 			return nil, err
 		}
 	}
@@ -663,11 +676,8 @@ func (r *Registry) update(ctx context.Context, id string, pt projectPatch) (*Pro
 		if err := r.resolveRepo(ctx, &draft.Repo); err != nil {
 			return nil, err
 		}
-		// Unfinished tasks of the old repository keep it, so their rounds and pull requests do not follow the new one.
-		if old := cur.Repo; !old.org() && old.String() != draft.Repo.String() {
-			if _, _, err := r.mergeLedger(ctx, id, nil, func(l *Ledger) bool { return l.pinRepo(old) }); err != nil {
-				return nil, fmt.Errorf("recording the old repository on open tasks: %w", err)
-			}
+		if err := r.leaveRepo(ctx, cur, draft.Repo); err != nil {
+			return nil, err
 		}
 	}
 	norm := pt.normalized(&draft)
@@ -681,7 +691,7 @@ func (r *Registry) update(ctx context.Context, id string, pt projectPatch) (*Pro
 			}
 		}
 		if norm.Enabled != nil {
-			p.Enabled = *norm.Enabled
+			p.Enabled, p.Paused = *norm.Enabled, !*norm.Enabled
 			if p.Enabled {
 				p.DisabledReason = ""
 				p.ConsecutiveFailures = 0
@@ -699,6 +709,18 @@ func (r *Registry) update(ctx context.Context, id string, pt projectPatch) (*Pro
 	r.touch(id)
 	log.Printf("[projects] updated %s (%q, enabled=%t)", id, updated.Name, updated.Enabled)
 	return updated, nil
+}
+
+func (r *Registry) leaveRepo(ctx context.Context, cur *Project, next Repo) error {
+	old := cur.Repo
+	if old.org() || old.String() == next.String() {
+		return nil
+	}
+	// Unfinished tasks of the old repository keep it, so their rounds and pull requests do not follow the new one.
+	if _, _, err := r.mergeLedger(ctx, cur.ID, nil, func(l *Ledger) bool { return l.pinRepo(old) }); err != nil {
+		return fmt.Errorf("recording the old repository on open tasks: %w", err)
+	}
+	return nil
 }
 
 // updateDescriptor reconciles the runner with what was stored, which may include another replica's edit that Update folded in.
@@ -737,7 +759,8 @@ func (r *Registry) fetchProject(ctx context.Context, id string) (*Project, error
 	return p, nil
 }
 
-func (r *Registry) remove(id string) error {
+// Delete removes a project with its state and closes its sessions; it fails while a run is in progress.
+func (r *Registry) Delete(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	if _, err := r.project(ctx, id); err != nil {

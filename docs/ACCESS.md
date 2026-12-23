@@ -109,7 +109,7 @@ For `github`, a session may read a repository when the person has `github` read,
 | Role | Allows |
 |---|---|
 | `access_admin` | Reading and saving the policy, managing API keys, reading the audit log. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
-| `project_admin` | Creating and changing projects. |
+| `project_admin` | Creating, changing, running, pausing and deleting projects, and starting their GitOps sync. A project from git is changed in git. |
 | `connector_admin` | Creating and changing MCP connectors. |
 | `state_viewer` | The state view under Admin, and reading every session and every dashboard, not only one's own or those whose `viewers` include them. |
 | `workflow_admin` | Changing, pausing, deleting and running workflows, and starting their GitOps sync. Workflows are created from git. |
@@ -251,7 +251,7 @@ Unlike a person `use` lists, a key reads nothing it was not granted. The areas:
 | `sessions` | `/api/sessions` | The sessions it opened. | Opening sessions, sending them requests and stopping them. |
 | `workflows` | `/api/workflows` | Workflows, their run history and their GitOps status. | What `workflow_admin` allows. |
 | `dashboards` | `/api/dashboards` | Dashboards with their data, and their GitOps status. | What `dashboard_admin` allows. |
-| `projects` | `/api/projects` | Projects with their tasks and notes. | What `project_admin` allows. |
+| `projects` | `/api/projects` | Projects with their tasks and notes, and their GitOps status. | What `project_admin` allows. |
 | `skills` | `/api/skills` | The built-in and the stored skills. | What `skill_admin` allows. |
 | `connectors` | `/api/mcp` | Connectors, with their secrets masked. | What `connector_admin` allows. |
 | `activity` | `/api/pulls`, `/api/tickets` | Open pull requests and Jira tickets. | |

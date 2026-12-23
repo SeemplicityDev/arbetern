@@ -134,6 +134,11 @@ the console can read projects.
 Open **Projects** in the console rail. The page is shown only when the
 deployment has projects enabled, and **New project** only to project admins.
 
+A project can also come from a git repository, as a JSON file with the fields
+below that a pull request reviews: see [GITOPS.md](GITOPS.md#projects). Both
+kinds run side by side. A project from git is changed in git; one made in the
+console stays editable there.
+
 | Field | Required | Description |
 |---|---|---|
 | `name` | yes | Up to 80 characters |
@@ -145,7 +150,7 @@ deployment has projects enabled, and **New project** only to project admins.
 | `repo.owner` | yes | The GitHub user or organization, such as `acme` |
 | `repo.name` | one of the two | The repository, such as `repo` |
 | `repo.include` | one of the two | Without `repo.name`: up to 20 repository name patterns (`path.Match` globs such as `api-*`, matched case-insensitively against the owner's repositories that are not archived and that arbetern's token can push to). Each work order's session picks the matching repository the problem lives in. See [Organization-scoped projects](#organization-scoped-projects) |
-| `repo.base_branch` | no | With `repo.name`: where pull requests go. Empty means the repository's default branch, resolved when saved. Refused with `repo.include`: each task uses its repository's default branch |
+| `repo.base_branch` | no | With `repo.name`: where pull requests go. Empty means the repository's default branch, resolved when saved, or at every sync for a project from git. Refused with `repo.include`: each task uses its repository's default branch |
 | `signal.type` | no | `datadog` (log error groups, the default), `datadog_metrics` ([metric series](#metric-signals)), `dependabot` ([open Dependabot alerts](#dependabot-signals)) or `jira` ([issues a JQL query finds](#jira-signals)) |
 | `signal.sites` | Datadog signals | `us`, `eu` or both. The deployment needs Datadog keys for each. A log signal on one site may name it in `signal.site` instead, which is how it is stored |
 | `signal.query` | Datadog and Jira signals | Datadog log search query, up to 1000 characters, such as `service:example status:error`; for a metric signal, a grouped metric query; for a Jira signal, JQL |
@@ -185,7 +190,8 @@ that opens them), the backlog, and the project memory.
 Each task links to its sessions, the first run and every follow-up round, on
 the console's Sessions page.
 Admins also get **Run now**, **Pause** / **Resume**, **Edit**, **Delete**, and
-can add or delete memory notes. The page polls every 10 seconds while sessions are active
+can add or delete memory notes. A project from git has no **Edit** and no
+**Delete**: its page links to its file instead. The page polls every 10 seconds while sessions are active
 and every 30 seconds otherwise. Banners explain an automatic pause and the last
 tick's error.
 
@@ -206,11 +212,13 @@ are open to everyone who may use the console. Bodies are JSON of at most 64 KiB,
 | `GET /api/projects` | All projects, sorted by name, without the daily series |
 | `GET /api/projects/<id>` | The project, plus `tasks` (newest first), `backlog` (up to 20 groups that could be dispatched now) and `memory` (newest first), and `state_error` when they could not be read |
 | `POST /api/projects` | Create; the fields above. 201 with the project |
-| `PATCH /api/projects/<id>` | Change only the keys sent. `repo`, `signal`, `session`, `review`, `notify`, `conventions`, `skills` and `connectors` replace the whole value; `limits` changes only the limits it names; `null` values are refused with 400. Changing what the signal finds (for a log signal its sites, query, pattern or group pattern; for a Dependabot signal its severities, ecosystems, pattern or the project's repositories; for a Jira signal its query) drops the collected candidates at the next scan |
-| `DELETE /api/projects/<id>` | Delete, as above. 204 |
+| `PATCH /api/projects/<id>` | Change only the keys sent. `repo`, `signal`, `session`, `review`, `notify`, `conventions`, `skills` and `connectors` replace the whole value; `limits` changes only the limits it names; `null` values are refused with 400. Changing what the signal finds (for a log signal its sites, query, pattern or group pattern; for a Dependabot signal its severities, ecosystems, pattern or the project's repositories; for a Jira signal its query) drops the collected candidates at the next scan. A project from git takes only `enabled`, and answers 403 to anything else |
+| `DELETE /api/projects/<id>` | Delete, as above. 204, or 403 for a project from git |
 | `POST /api/projects/<id>/run` | Queue a tick. 202 `{"accepted":true}`, or 409 when the project is paused |
 | `POST /api/projects/<id>/memory` | Add an admin note, `{"text":"…"}` of 1–500 characters. 201 with the note |
 | `DELETE /api/projects/<id>/memory/<note-id>` | Delete a note. 204 |
+| `GET /api/projects/_gitops` | The state of the [sync from git](GITOPS.md): `enabled`, and `status` with the last sync, the files it could not apply and the warnings |
+| `POST /api/projects/_gitops/sync` | Start a sync now. 202 |
 
 Errors come back as `{"error":"…"}`.
 
@@ -986,7 +994,9 @@ request it makes. [SESSIONS.md](SESSIONS.md) describes that fence; this section
 covers what is specific to projects.
 
 - **Who can start work.** Only holders of the `project_admin` role can create,
-  change, run, pause or delete a project. Only a tick starts sessions.
+  change, run, pause or delete a project. With the [sync from git](GITOPS.md)
+  on, whoever can change the descriptors' branch can too, so require a review
+  on it. Only a tick starts sessions.
 - **Who chooses the work of a Jira signal.** Whoever can make an issue match the
   query decides what a session works on, and the issue's text describes the
   work. Build the query on a project, label or field that only trusted people

@@ -45,6 +45,9 @@ const (
 	ToolDeleteBranch           = "delete_branch"
 	ToolOpenPullRequest        = "open_pull_request"
 	ToolCommentOnPullRequest   = "comment_on_pull_request"
+	ToolReplyToReviewComment   = "reply_to_review_comment"
+	ToolResolveReviewThreads   = "resolve_review_threads"
+	ToolUpdatePullRequest      = "update_pull_request"
 
 	// Slack.
 	ToolFetchChannelContext       = "fetch_channel_context"
@@ -249,6 +252,9 @@ var toolIntegration = map[string]string{
 	ToolDeleteBranch:           integrationGitHub,
 	ToolOpenPullRequest:        integrationGitHub,
 	ToolCommentOnPullRequest:   integrationGitHub,
+	ToolReplyToReviewComment:   integrationGitHub,
+	ToolResolveReviewThreads:   integrationGitHub,
+	ToolUpdatePullRequest:      integrationGitHub,
 
 	// Slack.
 	ToolFetchChannelContext:       integrationSlack,

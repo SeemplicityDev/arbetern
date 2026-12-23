@@ -3,19 +3,23 @@ import {
   byId, escapeHtml, emptyHtml, errorHtml, statusPillHtml, timeCellHtml, pausedStatus, metaItemHtml, fmtDateTime, fmtInt, pct,
   plural, timeAgo, safeExternalUrl, safeId, sessionPath, fillDays,
 } from '../dom.js';
-import { state, hasRole } from '../state.js';
+import { state, mayManage } from '../state.js';
 import { openForm, formField, formValue, uiConfirm, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
-import { detailHeadHtml, PROJECT_RUN_AS } from '../lib/automation.js';
+import {
+  detailHeadHtml, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops, PROJECT_RUN_AS,
+} from '../lib/automation.js';
 import { personHtml } from '../lib/people.js';
 
 const DELETE_NOTE = 'This stops the project and removes its tasks, memory and statistics. Sessions still running can no longer report back; pull requests it opened stay on GitHub.';
 
-const view = { ctx: null, list: null, query: '', item: null, timer: 0 };
+const view = { ctx: null, list: null, gitops: null, query: '', item: null, timer: 0 };
 let skillsData = null;
 let mcpData = null;
 
-const canManage = () => hasRole('project_admin');
+const canManage = () => mayManage('projects');
+const isManaged = p => p.source === 'gitops';
+const MANAGED_TAG = '<span class="tag gitops" title="Managed from git; read-only here">gitops</span>';
 
 function projStatus(p) {
   const active = (p.stats && p.stats.active_sessions) || 0;
@@ -59,8 +63,9 @@ function rowHtml(p) {
   const url = '/ui/project/' + pid;
   const scope = r.owner ? (r.name ? `${r.owner}/${r.name}` : `${r.owner}/{${(r.include || []).join(', ')}}`) : '';
   const sub = [scope, p.description || ''].filter(Boolean).join(' · ');
+  const warning = gitopsWarningFor(view.gitops, 'projects', p.id);
   return `<tr>
-      <td><a href="${url}">${escapeHtml(p.name || p.id)}</a>
+      <td><a href="${url}">${escapeHtml(p.name || p.id)}</a>${isManaged(p) ? ' ' + MANAGED_TAG : ''}${warning ? ` <span class="tag warn" title="${escapeHtml(warning)}">sync warning</span>` : ''}
         <span class="sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span></td>
       <td>${statusPillHtml(projStatus(p))}</td>
       <td><code class="mono small">${escapeHtml(p.run_as || PROJECT_RUN_AS)}</code></td>
@@ -76,6 +81,8 @@ function rowHtml(p) {
 function paintList() {
   const el = byId('proj-list');
   if (!el || !view.list) return;
+  byId('proj-gitops').innerHTML = gitopsLineHtml('projects', view.gitops);
+  byId('proj-problems').innerHTML = gitopsProblemsHtml(view.gitops);
   byId('proj-summary').innerHTML = summaryHtml(view.list);
   const words = view.query.split(/\s+/).filter(Boolean);
   const rows = view.list.filter(p => {
@@ -98,7 +105,7 @@ function paintList() {
 }
 
 function loadList(ctx) {
-  return api.swr('/api/projects', r => {
+  return api.swr(['/api/projects', gitopsApi('projects')], ([r, gitops]) => {
     if (!ctx.alive() || !byId('proj-list')) return;
     if (r.error) {
       byId('proj-summary').innerHTML = '';
@@ -106,6 +113,7 @@ function loadList(ctx) {
       return;
     }
     view.list = r.data || [];
+    view.gitops = gitops.data || null;
     paintList();
   });
 }
@@ -123,6 +131,8 @@ function renderList(ctx) {
         ${canManage() && state.settings.projects ? '<button class="btn-mini primary" type="button" data-action="proj-new">New project</button>' : ''}
       </div>
     </div>
+    <div class="gitops-line" id="proj-gitops"></div>
+    <div id="proj-problems"></div>
     <div class="chip-row" id="proj-summary"></div>
     <p class="search-note" id="proj-note" hidden></p>
     <div class="list-panel list-scroll" id="proj-list"><div class="empty tall">Loading projects…</div></div>`;
@@ -626,12 +636,12 @@ function renderProjectDetail(root, p) {
   const tags = `${statusPillHtml(projStatus(p))}
     ${r.owner ? `<span class="tag" title="${r.name ? 'repository and base branch' : 'owner and the repositories sessions may change'}">${escapeHtml(pjdRepoLabel(r))}${r.name && r.base_branch ? '@' + escapeHtml(r.base_branch) : ''}</span>` : ''}
     ${p.interval ? `<span class="tag" title="tick interval">every ${escapeHtml(p.interval)}</span>` : ''}
+    ${isManaged(p) ? MANAGED_TAG : ''}
     <span class="tag" title="project id">${escapeHtml(p.id)}</span>`;
   const actions = (manage ? `
     <button class="btn-mini primary" type="button" data-action="pjd-run"${p.enabled ? '' : ' disabled'} title="${p.enabled ? 'Scan, sync pull requests and dispatch now, outside the interval.' : 'Resume the project before running it.'}">Run now</button>
-    <button class="btn-mini" type="button" data-action="pjd-toggle" title="${p.enabled ? 'Stop ticking; running sessions finish on their own.' : 'Start ticking again.'}">${p.enabled ? 'Pause' : 'Resume'}</button>
-    <button class="btn-mini" type="button" data-action="pjd-edit">Edit</button>
-    <button class="btn-mini danger" type="button" data-action="pjd-delete">Delete</button>` : '');
+    <button class="btn-mini" type="button" data-action="pjd-toggle" title="${p.enabled ? 'Stop ticking; running sessions finish on their own.' : 'Start ticking again.'}">${p.enabled ? 'Pause' : 'Resume'}</button>` : '')
+    + (manage && !isManaged(p) ? '<button class="btn-mini" type="button" data-action="pjd-edit">Edit</button><button class="btn-mini danger" type="button" data-action="pjd-delete">Delete</button>' : '');
 
   let banners = '';
   if (!p.enabled && p.disabled_reason) {
@@ -642,6 +652,8 @@ function renderProjectDetail(root, p) {
   if (p.last_error && !(p.disabled_reason && p.disabled_reason.includes(p.last_error))) {
     banners += `<div class="detail-banner danger"><strong>Last tick failed</strong>${p.last_tick ? ' (' + escapeHtml(fmtDateTime(p.last_tick)) + ')' : ''}: ${escapeHtml(p.last_error)}</div>`;
   }
+
+  if (isManaged(p)) banners += gitopsBannerHtml('projects', view.gitops, p);
 
   const kind = pjSignal((p.signal || {}).type);
   const finished = tasks.filter(pjdFinished);
@@ -1021,7 +1033,7 @@ function pjfChanges(p, body) {
 
 async function loadDetail(ctx, quiet) {
   clearTimeout(view.timer);
-  const r = await api.settle(api.get('/api/projects/' + encodeURIComponent(ctx.params.id)));
+  const [r, gitops] = await Promise.all([api.settle(api.get('/api/projects/' + encodeURIComponent(ctx.params.id))), loadGitops('projects')]);
   if (!ctx.alive()) return;
   if (r.error) {
     if (!(quiet && view.item)) {
@@ -1031,6 +1043,7 @@ async function loadDetail(ctx, quiet) {
     }
   } else {
     view.item = r.data;
+    view.gitops = gitops;
     renderProjectDetail(ctx.root, view.item);
   }
   view.timer = ctx.later(view.item.stats && view.item.stats.active_sessions > 0 ? 10000 : 30000, () => loadDetail(ctx, true));
@@ -1056,6 +1069,7 @@ export default {
   actions: {
     'proj-search': el => { view.query = el.value.trim().toLowerCase(); paintList(); },
     'proj-new': () => projectForm(null),
+    'gitops-sync': (el, e, ctx) => syncGitops('projects', el, ctx.alive, () => (view.item ? loadDetail(ctx, true) : loadList(ctx))),
     'pjd-row': el => pjdToggleRow(el),
     'pjd-finished': el => pjdToggleFinished(el),
     'pjd-add-note': () => pjdAddNote(),

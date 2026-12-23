@@ -48,6 +48,7 @@ import (
 	"github.com/justmike1/arbetern/internal/budget"
 	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/dbpolicy"
+	"github.com/justmike1/arbetern/internal/gitopssync"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/journal"
 	"github.com/justmike1/arbetern/internal/masking"
@@ -63,10 +64,11 @@ import (
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/planner"
 	"github.com/justmike1/arbetern/projects"
+	projgitops "github.com/justmike1/arbetern/projects/gitopssync"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
 	"github.com/justmike1/arbetern/workflows"
-	"github.com/justmike1/arbetern/workflows/gitopssync"
+	wfgitops "github.com/justmike1/arbetern/workflows/gitopssync"
 )
 
 //go:embed ui/*
@@ -316,6 +318,23 @@ func sharedGitOpsStatus(b *store.Backend, kind string, local func() any) func() 
 	}
 }
 
+func newGitOpsSyncer(b *store.Backend, gh *github.Client, kindPlural string, settings config.GitOps, build func(gitopssync.Config) (*gitopssync.Syncer, error)) *gitopssync.Syncer {
+	if settings.Repo == "" {
+		return nil
+	}
+	if gh == nil {
+		log.Printf("warn: %s_GITOPS_REPO is set but GitHub access is not — gitops sync disabled", strings.ToUpper(kindPlural))
+		return nil
+	}
+	s, err := build(gitopssync.Config(settings))
+	if err != nil {
+		log.Printf("warn: %s gitops sync init failed: %v", kindPlural, err)
+		return nil
+	}
+	s.OnStatus(persistGitOpsStatus(b, kindPlural))
+	return s
+}
+
 // registerGitOpsRoutes mounts the per-kind GitOps inspection endpoints on
 // apiMux:
 //
@@ -323,17 +342,13 @@ func sharedGitOpsStatus(b *store.Backend, kind string, local func() any) func() 
 //	POST /api/<kindPlural>/_gitops/sync   → trigger an out-of-band reconcile (202)
 //
 // Both paths are exact matches and therefore take precedence over the
-// crud package's `/api/<kindPlural>/` prefix handler.
+// `/api/<kindPlural>/` handlers of the kind itself.
 func registerGitOpsRoutes(apiMux httpx.Router, kindPlural string, authorize func(*http.Request) bool, statusFn func() any, syncFn func(context.Context) error) {
 	// One reconcile at a time per kind, so a double-click cannot stack
 	// goroutines waiting on the syncer's own lock.
 	var syncing atomic.Bool
 	status := ttlcache.New(gitOpsStatusTTL, func(context.Context) (any, error) { return statusFn(), nil })
-	apiMux.HandleFunc("/api/"+kindPlural+"/_gitops", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
+	apiMux.HandleFunc("GET /api/"+kindPlural+"/_gitops", func(w http.ResponseWriter, r *http.Request) {
 		st, _ := status.Get(r.Context())
 		if st == nil {
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": false})
@@ -341,11 +356,7 @@ func registerGitOpsRoutes(apiMux httpx.Router, kindPlural string, authorize func
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": true, "status": st})
 	})
-	apiMux.HandleFunc("/api/"+kindPlural+"/_gitops/sync", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
+	apiMux.HandleFunc("POST /api/"+kindPlural+"/_gitops/sync", func(w http.ResponseWriter, r *http.Request) {
 		if err := httpx.CheckSameOrigin(r); err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
@@ -2110,71 +2121,37 @@ func main() {
 		projects.RegisterDisabledRoutes(apiMux)
 	}
 
-	var wfSyncer *gitopssync.Syncer
-	if cfg.WorkflowsGitOpsRepo != "" {
-		if ghClient == nil {
-			log.Printf("warn: WORKFLOWS_GITOPS_REPO is set but GitHub access is not — gitops sync disabled")
-		} else {
-			s, err := gitopssync.New(gitopssync.Config{
-				Owner:    cfg.WorkflowsGitOpsOwner,
-				Repo:     cfg.WorkflowsGitOpsRepo,
-				Branch:   cfg.WorkflowsGitOpsBranch,
-				BasePath: cfg.WorkflowsGitOpsBasePath,
-				Interval: cfg.WorkflowsGitOpsInterval,
-				Prune:    cfg.WorkflowsGitOpsPrune,
-			}, ghClient, wfRegistry)
-			if err != nil {
-				log.Printf("warn: gitops sync init failed: %v", err)
-			} else {
-				s.OnStatus(persistGitOpsStatus(backend, "workflows"))
-				wfSyncer = s
+	var syncers []*gitopssync.Syncer
+	addGitOps := func(kindPlural, role string, settings config.GitOps, build func(gitopssync.Config) (*gitopssync.Syncer, error)) {
+		s := newGitOpsSyncer(backend, ghClient, kindPlural, settings, build)
+		if s != nil {
+			syncers = append(syncers, s)
+		}
+		registerGitOpsRoutes(apiMux, kindPlural, rt.requireRole(role), sharedGitOpsStatus(backend, kindPlural, func() any {
+			if s == nil {
+				return nil
 			}
-		}
-	}
-	registerGitOpsRoutes(apiMux, "workflows", rt.requireRole(access.RoleWorkflowAdmin), sharedGitOpsStatus(backend, "workflows", func() any {
-		if wfSyncer == nil {
-			return nil
-		}
-		return wfSyncer.Status()
-	}), func(ctx context.Context) error {
-		if wfSyncer == nil {
-			return errGitOpsDisabled
-		}
-		return wfSyncer.SyncNow(ctx)
-	})
-
-	var dashSyncer *dashgitops.Syncer
-	if cfg.DashboardsGitOpsRepo != "" {
-		if ghClient == nil {
-			log.Printf("warn: DASHBOARDS_GITOPS_REPO is set but GitHub access is not — gitops sync disabled")
-		} else {
-			s, err := dashgitops.New(dashgitops.Config{
-				Owner:    cfg.DashboardsGitOpsOwner,
-				Repo:     cfg.DashboardsGitOpsRepo,
-				Branch:   cfg.DashboardsGitOpsBranch,
-				BasePath: cfg.DashboardsGitOpsBasePath,
-				Interval: cfg.DashboardsGitOpsInterval,
-				Prune:    cfg.DashboardsGitOpsPrune,
-			}, ghClient, dashRegistry)
-			if err != nil {
-				log.Printf("warn: dashboards gitops sync init failed: %v", err)
-			} else {
-				s.OnStatus(persistGitOpsStatus(backend, "dashboards"))
-				dashSyncer = s
+			return s.Status()
+		}), func(ctx context.Context) error {
+			if s == nil {
+				return errGitOpsDisabled
 			}
-		}
+			return s.SyncNow(ctx)
+		})
 	}
-	registerGitOpsRoutes(apiMux, "dashboards", rt.requireRole(access.RoleDashboardAdmin), sharedGitOpsStatus(backend, "dashboards", func() any {
-		if dashSyncer == nil {
-			return nil
-		}
-		return dashSyncer.Status()
-	}), func(ctx context.Context) error {
-		if dashSyncer == nil {
-			return errGitOpsDisabled
-		}
-		return dashSyncer.SyncNow(ctx)
+	addGitOps("workflows", access.RoleWorkflowAdmin, cfg.WorkflowsGitOps, func(c gitopssync.Config) (*gitopssync.Syncer, error) {
+		return wfgitops.New(c, ghClient, wfRegistry)
 	})
+	addGitOps("dashboards", access.RoleDashboardAdmin, cfg.DashboardsGitOps, func(c gitopssync.Config) (*gitopssync.Syncer, error) {
+		return dashgitops.New(c, ghClient, dashRegistry)
+	})
+	if projRegistry != nil {
+		addGitOps("projects", access.RoleProjectAdmin, cfg.ProjectsGitOps, func(c gitopssync.Config) (*gitopssync.Syncer, error) {
+			return projgitops.New(c, ghClient, projRegistry)
+		})
+	} else if cfg.ProjectsGitOps.Repo != "" {
+		log.Printf("warn: PROJECTS_GITOPS_REPO is set but PROJECTS_ENABLED is not — gitops sync disabled")
+	}
 
 	// Exact paths, so they win over the crud prefix handlers.
 	for _, kind := range []string{catalog.KindWorkflow, catalog.KindDashboard} {
@@ -2241,11 +2218,8 @@ func main() {
 			if projRegistry != nil {
 				projRegistry.StartAll(held)
 			}
-			if wfSyncer != nil {
-				wfSyncer.Start(held)
-			}
-			if dashSyncer != nil {
-				dashSyncer.Start(held)
+			for _, s := range syncers {
+				s.Start(held)
 			}
 			inflight.StartRecovery(held, recoverySweepInterval)
 			userContextStore.StartGC(held, time.Hour)

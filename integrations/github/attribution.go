@@ -15,6 +15,7 @@ const (
 
 var (
 	prMarkerRe       = regexp.MustCompile(`<!-- arbetern((?: [a-z]+=[^\s>]+)*) -->`)
+	prFooterRe       = regexp.MustCompile(`(?m)(?:^---[ \t]*\r?\n)?^_Automated via .*_[ \t]*\r?$`)
 	requesterRe      = regexp.MustCompile(`(?:Automated|requested) via [A-Za-z][A-Za-z ]{0,40}? by (.+?)[._]*(?:\r?\n|$)`)
 	itemPhraseRe     = regexp.MustCompile(`via the "([^"\n]{1,200})" (?:workflow|dashboard)`)
 	slackMentionRe   = regexp.MustCompile(`\s*\(?<@([A-Z0-9]+)(?:\|[^>]*)?>\)?`)
@@ -69,6 +70,12 @@ func (a Attribution) Phrase() string {
 		return "a " + kind
 	}
 	return `the "` + name + `" ` + kind
+}
+
+// Attribute ends a description with the attribution line and the marker, in place of any it already carries.
+func (a Attribution) Attribute(description string) string {
+	description = prFooterRe.ReplaceAllString(prMarkerRe.ReplaceAllString(description, ""), "")
+	return strings.TrimSpace(description) + "\n\n---\n_Automated via " + a.Phrase() + "_\n" + a.Marker()
 }
 
 // GitHub does not render <@U…>, so the name leads and the mention stays as the key back to the Slack profile.

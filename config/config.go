@@ -181,27 +181,23 @@ type Config struct {
 	// may expand, on top of the always-available MCP_* namespace.
 	MCPAllowedEnv []string
 
-	// GitOps sync: when WorkflowsGitOpsRepo is set, arbetern reconciles
-	// workflow JSON descriptors from a remote GitHub repo into the local
-	// registry. See docs/WORKFLOWS_GITOPS.md.
-	WorkflowsGitOpsOwner    string
-	WorkflowsGitOpsRepo     string        // required to enable
-	WorkflowsGitOpsBranch   string        // empty == repo default branch
-	WorkflowsGitOpsBasePath string        // defaults to "arbetern/workflows"
-	WorkflowsGitOpsInterval time.Duration // defaults to 5m, minimum 30s
-	WorkflowsGitOpsPrune    bool
-
-	// GitOps sync: same model as workflows, but for dashboards. The base
-	// path defaults to "arbetern/dashboards".
-	DashboardsGitOpsOwner    string
-	DashboardsGitOpsRepo     string
-	DashboardsGitOpsBranch   string
-	DashboardsGitOpsBasePath string
-	DashboardsGitOpsInterval time.Duration
-	DashboardsGitOpsPrune    bool
+	// Each kind syncs its descriptors from the GitHub repository its settings name. See docs/GITOPS.md.
+	WorkflowsGitOps  GitOps
+	DashboardsGitOps GitOps
+	ProjectsGitOps   GitOps
 
 	// ProjectsEnabled turns on projects: standing goals that sessions pursue unattended.
 	ProjectsEnabled bool
+}
+
+// GitOps names where one kind of descriptor is synced from.
+type GitOps struct {
+	Owner    string        // empty == the owner of the bot's GitHub access
+	Repo     string        // required to enable
+	Branch   string        // empty == repo default branch
+	BasePath string        // defaults to "arbetern/<kind>", such as "arbetern/workflows"
+	Interval time.Duration // defaults to 5m, minimum 30s
+	Prune    bool
 }
 
 // GitHubAppConfigured returns true when arbetern authenticates to GitHub as a GitHub App.
@@ -456,32 +452,19 @@ func Load() (*Config, error) {
 		EmbeddingModel:                strings.TrimSpace(os.Getenv("EMBEDDING_MODEL")),
 		MCPAllowedEnv:                 splitList(os.Getenv("MCP_ALLOWED_ENV")),
 
-		WorkflowsGitOpsOwner:    os.Getenv("WORKFLOWS_GITOPS_OWNER"),
-		WorkflowsGitOpsRepo:     os.Getenv("WORKFLOWS_GITOPS_REPO"),
-		WorkflowsGitOpsBranch:   os.Getenv("WORKFLOWS_GITOPS_BRANCH"),
-		WorkflowsGitOpsBasePath: os.Getenv("WORKFLOWS_GITOPS_BASE_PATH"),
-		WorkflowsGitOpsPrune:    strings.EqualFold(strings.TrimSpace(os.Getenv("WORKFLOWS_GITOPS_PRUNE")), "true"),
-
-		DashboardsGitOpsOwner:    os.Getenv("DASHBOARDS_GITOPS_OWNER"),
-		DashboardsGitOpsRepo:     os.Getenv("DASHBOARDS_GITOPS_REPO"),
-		DashboardsGitOpsBranch:   os.Getenv("DASHBOARDS_GITOPS_BRANCH"),
-		DashboardsGitOpsBasePath: os.Getenv("DASHBOARDS_GITOPS_BASE_PATH"),
-		DashboardsGitOpsPrune:    strings.EqualFold(strings.TrimSpace(os.Getenv("DASHBOARDS_GITOPS_PRUNE")), "true"),
-
 		ProjectsEnabled: strings.EqualFold(strings.TrimSpace(os.Getenv("PROJECTS_ENABLED")), "true"),
 	}
-	if s := strings.TrimSpace(os.Getenv("WORKFLOWS_GITOPS_INTERVAL")); s != "" {
-		if d, err := time.ParseDuration(s); err == nil {
-			cfg.WorkflowsGitOpsInterval = d
-		} else {
-			return nil, fmt.Errorf("invalid WORKFLOWS_GITOPS_INTERVAL %q: %w", s, err)
-		}
-	}
-	if s := strings.TrimSpace(os.Getenv("DASHBOARDS_GITOPS_INTERVAL")); s != "" {
-		if d, err := time.ParseDuration(s); err == nil {
-			cfg.DashboardsGitOpsInterval = d
-		} else {
-			return nil, fmt.Errorf("invalid DASHBOARDS_GITOPS_INTERVAL %q: %w", s, err)
+	for _, kind := range []struct {
+		prefix string
+		dst    *GitOps
+	}{
+		{"WORKFLOWS_GITOPS_", &cfg.WorkflowsGitOps},
+		{"DASHBOARDS_GITOPS_", &cfg.DashboardsGitOps},
+		{"PROJECTS_GITOPS_", &cfg.ProjectsGitOps},
+	} {
+		var err error
+		if *kind.dst, err = loadGitOps(kind.prefix); err != nil {
+			return nil, err
 		}
 	}
 	// AWS credentials can arrive via several standard channels. We set
@@ -526,6 +509,25 @@ func Load() (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func loadGitOps(prefix string) (GitOps, error) {
+	interval, err := envDuration(prefix+"INTERVAL", 0)
+	if err != nil {
+		return GitOps{}, err
+	}
+	prune, err := envBool(prefix+"PRUNE", false)
+	if err != nil {
+		return GitOps{}, err
+	}
+	return GitOps{
+		Owner:    os.Getenv(prefix + "OWNER"),
+		Repo:     os.Getenv(prefix + "REPO"),
+		Branch:   os.Getenv(prefix + "BRANCH"),
+		BasePath: os.Getenv(prefix + "BASE_PATH"),
+		Interval: interval,
+		Prune:    prune,
+	}, nil
 }
 
 func (c *Config) validateGitHubApp() error {

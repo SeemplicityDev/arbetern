@@ -1,11 +1,11 @@
-// Package gitopssync is the shared core for the workflows and dashboards
-// GitOps reconcilers. On a fixed interval it reads the JSON descriptors
-// directly under `<basePath>` of a remote GitHub repository, and delegates
-// the kind-specific parsing and upsert to a Backend implementation.
+// Package gitopssync is the shared core of the GitOps reconcilers. On a fixed
+// interval it reads the JSON descriptors under `<basePath>` of a remote GitHub
+// repository, and delegates the kind-specific parsing and upsert to a Backend
+// implementation.
 //
-// One Syncer reconciles one Backend. The two existing callers
-// (workflows/gitopssync and dashboards/gitopssync) are thin adapters that
-// build a Backend from their respective registries.
+// One Syncer reconciles one Backend. Its callers (workflows/gitopssync,
+// dashboards/gitopssync and projects/gitopssync) are thin adapters that build
+// a Backend from their respective registries.
 package gitopssync
 
 import (
@@ -26,8 +26,8 @@ import (
 )
 
 // SourceMarker is the value written into the entity's Source field for
-// every item upserted by a Syncer. Both workflows and dashboards use the
-// same marker so prune logic and UI badges can identify them.
+// every item upserted by a Syncer. Every kind uses the same marker so prune
+// logic and UI badges can identify them.
 const SourceMarker = "gitops"
 
 // Config drives one Syncer.
@@ -126,6 +126,7 @@ type Syncer struct {
 	lastSync time.Time
 	managed  map[string]string // label/id -> repo path from last successful sync
 	warnings map[string]string // label/id -> problem with an item the last sync applied
+	failed   map[string]string // repo path -> why the last sync did not apply the descriptor
 	moved    map[string]string // old label/id -> new label/id, from the last sync that moved anything
 	movedAt  time.Time
 	owner    string // resolved repo owner (cached for SyncNow)
@@ -148,6 +149,8 @@ type Status struct {
 	Running   bool      `json:"running"`
 	// Warnings maps "<label>/<id>" to a problem with an item that was synced all the same.
 	Warnings map[string]string `json:"warnings,omitempty"`
+	// Failed maps the path of each descriptor the last sync did not apply to the reason; what it synced before stays stored.
+	Failed map[string]string `json:"failed,omitempty"`
 	// Moved maps the old "<label>/<id>" of each item the last sync that moved anything moved to its new one; MovedAt is when.
 	Moved   map[string]string `json:"moved,omitempty"`
 	MovedAt time.Time         `json:"moved_at,omitzero"`
@@ -246,6 +249,9 @@ func (s *Syncer) Status() Status {
 	}
 	if len(s.warnings) > 0 {
 		st.Warnings = maps.Clone(s.warnings)
+	}
+	if len(s.failed) > 0 {
+		st.Failed = maps.Clone(s.failed)
 	}
 	if len(s.moved) > 0 {
 		st.Moved, st.MovedAt = maps.Clone(s.moved), s.movedAt
@@ -362,6 +368,12 @@ type desired struct {
 }
 
 func (s *Syncer) reconcile(ctx context.Context, owner string) error {
+	missed := unread{paths: map[string]bool{}, ids: map[string]bool{}, why: map[string]string{}}
+	defer func() {
+		s.mu.Lock()
+		s.failed = missed.why
+		s.mu.Unlock()
+	}()
 	branch := s.cfg.Branch
 	if branch == "" {
 		b, err := s.gh.GetDefaultBranch(ctx, owner, s.cfg.Repo)
@@ -382,7 +394,6 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 	}
 
 	want := make(map[string]desired, 16)
-	missed := unread{paths: map[string]bool{}, ids: map[string]bool{}}
 	s.walk(ctx, owner, branch, entries, want, &missed)
 	slices.Sort(missed.subdirs)
 
@@ -399,6 +410,7 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 		changed, warning, err := d.upsert(ctx, sourceRefBase+":"+d.path)
 		if err != nil {
 			log.Printf("%s upsert %s (%s): %v", s.prefix, k, d.path, err)
+			missed.explain(d.path, "%v", err)
 			failed++
 			continue
 		}
@@ -476,6 +488,7 @@ func (s *Syncer) relabel(ctx context.Context, want map[string]desired, missed un
 		}
 		if slices.ContainsFunc(from, missed.covers) {
 			log.Printf("%s %s (%s) waits: a descriptor of the managed item it may move from could not be read or used on this reconcile", s.prefix, k, want[k].path)
+			missed.explain(want[k].path, "waits for the descriptor of the managed item it may move from, which could not be read or used")
 			delete(want, k)
 			continue
 		}
@@ -491,6 +504,7 @@ func (s *Syncer) relabel(ctx context.Context, want map[string]desired, missed un
 		old := from[0].Label + "/" + id
 		if err := s.backend.Move(ctx, from[0].Label, id, label); err != nil {
 			log.Printf("%s move %s to %s (%s): %v; it stays where it is until a later sync", s.prefix, old, k, want[k].path, err)
+			missed.explain(want[k].path, "%s was not moved to %s: %v", old, k, err)
 			delete(want, k)
 			missed.ids[id] = true
 			failed++
@@ -509,6 +523,8 @@ func (s *Syncer) warningOf(k string) string {
 	defer s.mu.Unlock()
 	return s.warnings[k]
 }
+
+const maxFailureText = 500
 
 // Folders below the base path only group descriptors for people: each descriptor still names its own label.
 const (
@@ -558,12 +574,14 @@ func (s *Syncer) collect(ctx context.Context, owner, branch, filePath string, wa
 	content, _, err := s.gh.GetFileContent(ctx, owner, s.cfg.Repo, filePath, branch)
 	if err != nil {
 		log.Printf("%s read %s: %v (skipping file)", s.prefix, filePath, err)
+		missed.explain(filePath, "%v", err)
 		missed.paths[filePath] = true
 		return
 	}
 	label, id, upsert, err := s.backend.Parse(ctx, filePath, []byte(content), s.makeFetcher(owner, branch, filePath))
 	if err != nil {
 		log.Printf("%s parse %s: %v (skipping file)", s.prefix, filePath, err)
+		missed.explain(filePath, "%v", err)
 		missed.paths[filePath] = true
 		if id != "" {
 			missed.ids[id] = true
@@ -572,12 +590,14 @@ func (s *Syncer) collect(ctx context.Context, owner, branch, filePath string, wa
 	}
 	if strings.TrimSpace(id) == "" {
 		log.Printf("%s %s: missing id — skipping", s.prefix, filePath)
+		missed.explain(filePath, "missing id")
 		missed.paths[filePath] = true
 		return
 	}
 	k := label + "/" + id
 	if existing, dup := want[k]; dup {
 		log.Printf("%s duplicate id %s in %s and %s — keeping first", s.prefix, k, existing.path, filePath)
+		missed.explain(filePath, "%s is already described in %s", k, existing.path)
 		return
 	}
 	want[k] = desired{upsert: upsert, path: filePath}
@@ -588,6 +608,11 @@ type unread struct {
 	paths   map[string]bool
 	ids     map[string]bool // named by a file that could not be used, which the item may have just moved into
 	subdirs []string        // never read, so any item git no longer names may be described in one
+	why     map[string]string
+}
+
+func (u unread) explain(path, format string, args ...any) {
+	u.why[path] = text.Truncate(fmt.Sprintf(format, args...), maxFailureText)
 }
 
 func (u unread) covers(m ManagedItem) bool {

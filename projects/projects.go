@@ -337,8 +337,11 @@ type Project struct {
 	Limits              Limits      `json:"limits"`
 	Interval            string      `json:"interval"` // Go duration 5m–24h, default "15m"
 	Enabled             bool        `json:"enabled"`
+	Paused              bool        `json:"paused,omitempty"` // a person paused it; a sync from git keeps it paused
 	DisabledReason      string      `json:"disabled_reason,omitempty"`
 	ConsecutiveFailures int         `json:"consecutive_failures,omitempty"`
+	Source              string      `json:"source,omitempty"`     // "gitops" when a descriptor in git declares the project; empty when it is managed in the console
+	SourceRef           string      `json:"source_ref,omitempty"` // <owner>/<repo>@<branch>:<path> of that descriptor
 	CreatedBy           string      `json:"created_by,omitempty"`
 	CreatedAt           string      `json:"created_at"`
 	UpdatedAt           string      `json:"updated_at,omitempty"`
@@ -346,6 +349,8 @@ type Project struct {
 	LastError           string      `json:"last_error,omitempty"`
 	Stats               Stats       `json:"stats"`
 }
+
+func (p *Project) managed() bool { return p.Source == "gitops" }
 
 func (p *Project) summary() *Project {
 	cp := *p

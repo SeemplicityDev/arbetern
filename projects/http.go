@@ -16,7 +16,12 @@ import (
 	"github.com/justmike1/arbetern/internal/store"
 )
 
-const apiTimeout = 30 * time.Second
+const (
+	apiTimeout = 30 * time.Second
+
+	managedEdit   = "project is managed via GitOps and cannot be edited from the UI; edit the file in the source repo instead"
+	managedDelete = "project is managed via GitOps and cannot be deleted from the UI; remove the file from the source repo instead"
+)
 
 type consoleAPI struct {
 	r         *Registry
@@ -109,16 +114,16 @@ func projectID(w http.ResponseWriter, req *http.Request) (string, bool) {
 	return id, true
 }
 
-func (a *consoleAPI) exists(ctx context.Context, w http.ResponseWriter, id, action string) bool {
-	_, err := a.r.project(ctx, id)
+func (a *consoleAPI) find(ctx context.Context, w http.ResponseWriter, id, action string) (*Project, bool) {
+	p, err := a.r.project(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		err = errNotFound
 	}
 	if err != nil {
 		a.fail(w, action, err)
-		return false
+		return nil, false
 	}
-	return true
+	return p, true
 }
 
 func (a *consoleAPI) fail(w http.ResponseWriter, action string, err error) {
@@ -300,6 +305,14 @@ func (a *consoleAPI) update(w http.ResponseWriter, req *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), apiTimeout)
 	defer cancel()
+	cur, ok := a.find(ctx, w, id, "update the project")
+	if !ok {
+		return
+	}
+	if cur.managed() && (pt.Enabled == nil || len(raw) > 1) {
+		writeError(w, http.StatusForbidden, managedEdit)
+		return
+	}
 	p, err := a.r.update(ctx, id, pt)
 	if err != nil {
 		a.fail(w, "update the project", err)
@@ -313,7 +326,17 @@ func (a *consoleAPI) remove(w http.ResponseWriter, req *http.Request) {
 	if !ok || !a.permit(w, req) {
 		return
 	}
-	if err := a.r.remove(id); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), viewTimeout)
+	defer cancel()
+	cur, ok := a.find(ctx, w, id, "delete the project")
+	if !ok {
+		return
+	}
+	if cur.managed() {
+		writeError(w, http.StatusForbidden, managedDelete)
+		return
+	}
+	if err := a.r.Delete(id); err != nil {
 		a.fail(w, "delete the project", err)
 		return
 	}
@@ -367,7 +390,7 @@ func (a *consoleAPI) addNote(w http.ResponseWriter, req *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), viewTimeout)
 	defer cancel()
-	if !a.exists(ctx, w, id, "add the note") {
+	if _, ok := a.find(ctx, w, id, "add the note"); !ok {
 		return
 	}
 	noteID, err := store.NewID()
@@ -395,7 +418,7 @@ func (a *consoleAPI) deleteNote(w http.ResponseWriter, req *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), viewTimeout)
 	defer cancel()
-	if !a.exists(ctx, w, id, "delete the note") {
+	if _, ok := a.find(ctx, w, id, "delete the note"); !ok {
 		return
 	}
 	removed, err := a.r.removeNote(ctx, id, noteID)

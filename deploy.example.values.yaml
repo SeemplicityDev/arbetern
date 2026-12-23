@@ -133,7 +133,7 @@ state:
 #       denied_columns:
 #         settings: [secret, token, credential]
 
-# Optional: workflows and dashboards from a git repository. See docs/GITOPS.md.
+# Optional: workflows, dashboards and projects from a git repository. See docs/GITOPS.md.
 workflows:
   gitops:
     enabled: false
@@ -153,6 +153,12 @@ dashboards:
 # Projects need GitHub access (the App or a token below).
 projects:
   enabled: false
+  gitops:
+    enabled: false
+    repo: "acme-automation"
+    basePath: "arbetern/projects"
+    interval: "5m"
+    prune: true
 
 # The Secret. With createSecret: false, create it yourself and list here, with
 # any non-empty value, every optional key it holds, so the chart wires it.

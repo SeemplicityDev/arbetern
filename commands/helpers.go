@@ -73,12 +73,11 @@ func (h *GeneralHandler) attribution(userID, userName string) github.Attribution
 
 func (h *GeneralHandler) buildPRBody(userID, userName, supplied, fallback string) string {
 	a := h.attribution(userID, userName)
-	// Every fallback already names a.Phrase(); only a supplied body needs the footer.
-	body := fallback
-	if supplied = strings.TrimSpace(supplied); supplied != "" {
-		body = supplied + "\n\n---\n_Automated via " + a.Phrase() + "_"
+	if strings.TrimSpace(supplied) != "" {
+		return a.Attribute(supplied)
 	}
-	return body + "\n" + a.Marker()
+	// Every fallback already names a.Phrase().
+	return fallback + "\n" + a.Marker()
 }
 
 // requireDescription rejects a write-tool call that arrived with a blank

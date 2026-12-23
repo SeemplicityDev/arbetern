@@ -366,9 +366,10 @@ databases:
   #   diagnose:
   #     companion_database_prefixes: [staging_] # databases a tenant's statements may read beside its own
 
-# GitOps sync for dashboards and workflows. Both registries always store their
-# state in the bucket; these blocks only add the poller that reconciles JSON
-# descriptors from a GitHub repo into them. See docs/GITOPS.md.
+# GitOps sync for dashboards, workflows and projects (projects.gitops below).
+# Every registry always stores its state in the bucket; these blocks only add
+# the poller that reconciles JSON descriptors from a GitHub repo into it. See
+# docs/GITOPS.md.
 dashboards:
   # Same model as workflows below, but for dashboards (basePath defaults to
   # "arbetern/dashboards").
@@ -402,6 +403,16 @@ workflows:
 # projects open pull requests. See docs/PROJECTS.md.
 projects:
   enabled: false
+  # Same model as workflows above. Projects made in the console stay editable
+  # there; those synced from git are edited in git.
+  gitops:
+    enabled: false
+    # owner: ""
+    repo: "<your-projects-repo>"
+    # branch: ""
+    basePath: "arbetern/projects"
+    interval: "5m"
+    prune: true                # delete synced projects, with their state, that disappear from git
 
 secretName: arbetern-secrets
 

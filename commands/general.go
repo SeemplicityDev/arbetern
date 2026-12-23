@@ -539,25 +539,8 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 						"number":{"type":"integer","description":"Pull request number (e.g., 123)"},
 						"url":{"type":"string","description":"Full GitHub PR URL (alternative to repo+number). If provided, repo and number are extracted from it."},
 						"include_diff":{"type":"boolean","description":"Default true. false leaves out the diff and the CI checks, and adds the merge time, each changed file's added and deleted line counts, and the totals."},
+						"full_description":{"type":"boolean","description":"Default false: a description longer than 1000 characters is cut there and marked with its full length. true shows all of it."},
 						"description_lines_containing":{"type":"string","description":"Shows the description lines that contain this text (case-insensitive, up to 3) instead of the description, e.g. 'risk' for a declared risk line."}
-					},
-					"required":[]
-				}`),
-			},
-		},
-		{
-			Type: "function",
-			Function: llm.ToolFunction{
-				Name:        ToolGetPullRequestComments,
-				Description: "Read the comments on a GitHub pull request: conversation comments, reviews and inline review comments, from people and from bots such as AI reviewers and CI. Returns each one's author, kind, date, URL and body, newest first. Pass author to read a single account's comments, such as a review bot's summary.",
-				Parameters: json.RawMessage(`{
-					"type":"object",
-					"properties":{
-						"repo":{"type":"string","description":"Repository name (without owner)"},
-						"number":{"type":"integer","description":"Pull request number"},
-						"url":{"type":"string","description":"Full GitHub PR URL (alternative to repo+number)."},
-						"author":{"type":"string","description":"Optional GitHub login whose comments and reviews to keep, e.g. 'github-actions[bot]'. A bot matches with or without its [bot] suffix."},
-						"max_chars":{"type":"integer","description":"Most characters shown of each body (default 3000). A longer body is cut and marked with its full length; ask again with a larger value to read more of it."}
 					},
 					"required":[]
 				}`),
@@ -2510,6 +2493,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 	})
 
 	tools = append(tools, pullRequestTools()...)
+	tools = append(tools, reviewFollowUpTools()...)
 	tools = append(tools, h.dashboardTools()...)
 	tools = append(tools, h.workflowTools()...)
 	tools = append(tools, h.figmaTools()...)
@@ -3243,6 +3227,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			Number          int    `json:"number"`
 			URL             string `json:"url"`
 			IncludeDiff     *bool  `json:"include_diff"`
+			FullDescription bool   `json:"full_description"`
 			LinesContaining string `json:"description_lines_containing"`
 		}](argsJSON)
 		if errMsg != "" {
@@ -3272,9 +3257,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		log.Printf("[user=%s channel=%s] fetched PR #%d in %s/%s", userID, channelID, args.Number, owner, args.Repo)
 		linesContaining := strings.TrimSpace(args.LinesContaining)
 		if args.IncludeDiff != nil && !*args.IncludeDiff {
-			return github.FormatPRBrief(pr, linesContaining)
+			return github.FormatPRBrief(pr, linesContaining, args.FullDescription)
 		}
-		out := github.FormatPRSummary(pr, linesContaining)
+		out := github.FormatPRSummary(pr, linesContaining, args.FullDescription)
 		if pr.HeadSHA != "" {
 			if checks, err := h.ghClient.ChecksForRef(ctx, owner, args.Repo, pr.HeadSHA); err != nil {
 				out += fmt.Sprintf("\nCI checks could not be read: %v\n", err)
@@ -3285,37 +3270,16 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		return out
 
 	case ToolGetPullRequestComments:
-		args, errMsg := parseToolArgs[struct {
-			Repo     string `json:"repo"`
-			Number   int    `json:"number"`
-			URL      string `json:"url"`
-			Author   string `json:"author"`
-			MaxChars int    `json:"max_chars"`
-		}](argsJSON)
-		if errMsg != "" {
-			return errMsg
-		}
-		owner, err := h.ghClient.ResolveOwner(ctx)
-		if err != nil {
-			return fmt.Sprintf("Error resolving owner: %v", err)
-		}
-		if args.URL != "" {
-			prOwner, prRepo, prNum, parseErr := github.ParsePRURL(args.URL)
-			if parseErr != nil {
-				return fmt.Sprintf("Error parsing PR URL: %v", parseErr)
-			}
-			owner, args.Repo, args.Number = prOwner, prRepo, prNum
-		}
-		if args.Repo == "" || args.Number <= 0 {
-			return "Error: pass repo and number, or url."
-		}
-		items, err := h.ghClient.PullRequestComments(ctx, owner, args.Repo, args.Number)
-		if err != nil {
-			return fmt.Sprintf("Error reading PR comments: %v", err)
-		}
-		log.Printf("[user=%s channel=%s] read %d comments and reviews on PR #%d in %s/%s", userID, channelID, len(items), args.Number, owner, args.Repo)
-		author := strings.TrimPrefix(strings.TrimSpace(args.Author), "@")
-		return github.FormatPRComments(fmt.Sprintf("%s/%s#%d", owner, args.Repo, args.Number), items, author, args.MaxChars)
+		return h.readPullRequestComments(ctx, channelID, userID, argsJSON)
+
+	case ToolReplyToReviewComment:
+		return h.replyToReviewComment(ctx, channelID, userID, argsJSON)
+
+	case ToolResolveReviewThreads:
+		return h.resolveReviewThreads(ctx, channelID, userID, argsJSON)
+
+	case ToolUpdatePullRequest:
+		return h.updatePullRequest(ctx, channelID, userID, argsJSON)
 
 	case ToolListPullRequests:
 		args, errMsg := parseToolArgs[struct {

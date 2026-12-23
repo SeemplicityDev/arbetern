@@ -108,7 +108,7 @@ Workflows, prompt dashboards and projects run as sessions of a service principal
 - **Dashboards** are either written by a session from a prompt, optionally from a template with inputs, or are a set of read-only queries that arbetern runs itself, without a session. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md#dashboards).
 - **Projects** give arbetern a standing goal on a repository or an organization's repositories. A signal (error groups or metrics from Datadog, Dependabot alerts from GitHub, the issues a Jira query finds) becomes one session per problem, which fixes it on a branch. arbetern opens the pull request and, with follow-through on, runs follow-up sessions for failing checks and review comments. See [docs/PROJECTS.md](docs/PROJECTS.md).
 
-Workflows and dashboards can be defined in a git repository, where pull requests review them, and arbetern syncs them ([docs/GITOPS.md](docs/GITOPS.md)). Labels group them, for example by the owning team. Changing an item's label moves it with its history.
+Workflows, dashboards and projects can be defined in a git repository, where pull requests review them, and arbetern syncs them ([docs/GITOPS.md](docs/GITOPS.md)). Labels group workflows and dashboards, for example by the owning team. Changing an item's label moves it with its history.
 
 ## The parts
 
@@ -137,7 +137,7 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | The desktop app: installing it, signing in, releasing it | [docs/DESKTOP.md](docs/DESKTOP.md) |
 | The planner model | [docs/PLANNER.md](docs/PLANNER.md) |
 | Workflows and dashboards | [docs/WORKFLOWS.md](docs/WORKFLOWS.md) |
-| Workflows and dashboards from a git repository | [docs/GITOPS.md](docs/GITOPS.md) |
+| Workflows, dashboards and projects from a git repository | [docs/GITOPS.md](docs/GITOPS.md) |
 | Projects | [docs/PROJECTS.md](docs/PROJECTS.md) |
 | MCP connectors | [docs/MCP.md](docs/MCP.md) |
 | What lives where in the state bucket | [docs/STATE.md](docs/STATE.md) |

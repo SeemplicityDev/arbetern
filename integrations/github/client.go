@@ -1136,9 +1136,9 @@ func PRStateLabel(s *PRSummary) string {
 }
 
 // FormatPRSummary turns a PRSummary into a readable string.
-func FormatPRSummary(s *PRSummary, linesContaining string) string {
+func FormatPRSummary(s *PRSummary, linesContaining string, fullDescription bool) string {
 	var sb strings.Builder
-	writePRHead(&sb, s, PRStateLabel(s), linesContaining)
+	writePRHead(&sb, s, PRStateLabel(s), linesContaining, fullDescription)
 	if len(s.Files) > 0 {
 		fmt.Fprintf(&sb, "\nChanged files (%d):\n", len(s.Files))
 		for _, f := range s.Files {
@@ -1156,13 +1156,13 @@ func FormatPRSummary(s *PRSummary, linesContaining string) string {
 }
 
 // FormatPRBrief renders a PRSummary without its diff, listing each changed file's line counts and the PR's totals.
-func FormatPRBrief(s *PRSummary, linesContaining string) string {
+func FormatPRBrief(s *PRSummary, linesContaining string, fullDescription bool) string {
 	state := PRStateLabel(s)
 	if !s.MergedAt.IsZero() {
 		state += " | Merged at: " + s.MergedAt.UTC().Format(time.RFC3339)
 	}
 	var sb strings.Builder
-	writePRHead(&sb, s, state, linesContaining)
+	writePRHead(&sb, s, state, linesContaining, fullDescription)
 	fmt.Fprintf(&sb, "\nChanged files (%d, +%d -%d):\n", s.ChangedFiles, s.Additions, s.Deletions)
 	for _, f := range s.Files {
 		fmt.Fprintf(&sb, "  • %s (%s, +%d -%d)\n", f.Name, f.Status, f.Additions, f.Deletions)
@@ -1173,7 +1173,9 @@ func FormatPRBrief(s *PRSummary, linesContaining string) string {
 	return sb.String()
 }
 
-func writePRHead(sb *strings.Builder, s *PRSummary, state, linesContaining string) {
+const defaultDescriptionChars = 1000
+
+func writePRHead(sb *strings.Builder, s *PRSummary, state, linesContaining string, fullDescription bool) {
 	fmt.Fprintf(sb, "PR #%d: %s\n", s.Number, s.Title)
 	fmt.Fprintf(sb, "Author: %s | State: %s\n", s.Author, state)
 	if s.HeadRef != "" {
@@ -1191,8 +1193,8 @@ func writePRHead(sb *strings.Builder, s *PRSummary, state, linesContaining strin
 		}
 	case s.Body != "":
 		body := s.Body
-		if len(body) > 1000 {
-			body = text.TruncatePlain(body, 1000) + "..."
+		if !fullDescription {
+			body = cutBody(body, defaultDescriptionChars)
 		}
 		fmt.Fprintf(sb, "\nDescription:\n%s\n", body)
 	}

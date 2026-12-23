@@ -187,6 +187,7 @@ See [WORKFLOWS.md](WORKFLOWS.md), [GITOPS.md](GITOPS.md) and [PROJECTS.md](PROJE
 | `DASHBOARDS_GITOPS_REPO`, `_OWNER`, `_BRANCH`, `_BASE_PATH`, `_INTERVAL`, `_PRUNE` | The same for dashboards. Base path `arbetern/dashboards`. | as above | `dashboards.gitops.*` |
 | `WORKFLOW_RUN_HISTORY` | Past runs each workflow keeps. | `20` | `env.WORKFLOW_RUN_HISTORY` |
 | `PROJECTS_ENABLED` | `true` turns projects on. Needs GitHub access. | `false` | `projects.enabled` |
+| `PROJECTS_GITOPS_REPO`, `_OWNER`, `_BRANCH`, `_BASE_PATH`, `_INTERVAL`, `_PRUNE` | The same as for workflows. Base path `arbetern/projects`. Needs `PROJECTS_ENABLED`. | as above | `projects.gitops.*` |
 
 ## Integration credentials
 

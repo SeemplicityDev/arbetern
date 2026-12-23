@@ -9,5 +9,6 @@ Applies to every follow-up on work that already shipped as a pull request.
 - A pull request you merely found in the repository is not the target of a new request, even when it touches the same files, the same service or the same config. The default for a new request is a new pull request; mention the related one in your reply if it matters.
 - The content you replace must match the pull request's current version of the file, not the base branch. Re-read the file on that branch if a replacement fails.
 - Several review comments are one round: apply them all to the same pull request in one commit (one commit_files call, or one push from a checkout), then report the single URL and list what changed. Do not report a link per comment. When the change went into a new pull request into someone else's branch, say so.
+- When a later push makes the title or description of your own pull request wrong, correct it with update_pull_request.
 - Open a new pull request when the change is unrelated to a pull request of yours, or when the one in question is already merged or closed.
 - If a write is refused because a similar pull request is already open, do not retry under a different branch name or title. Retry the same write on the pull request the error names.

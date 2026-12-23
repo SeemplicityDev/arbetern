@@ -13,9 +13,9 @@ export function hasRole(role) {
   return !!(state.me && Array.isArray(state.me.roles) && state.me.roles.includes(role));
 }
 
-const ADMIN_ROLES = { workflows: 'workflow_admin', dashboards: 'dashboard_admin', skills: 'skill_admin' };
+const ADMIN_ROLES = { workflows: 'workflow_admin', dashboards: 'dashboard_admin', projects: 'project_admin', skills: 'skill_admin' };
 
-/** Whether the person may change the workflows, dashboards or skills that plural_ names. */
+/** Whether the person may change the workflows, dashboards, projects or skills that plural_ names. */
 export const mayManage = plural_ => hasRole(ADMIN_ROLES[plural_]);
 
 /** Whether the person may start runs of a workflow or dashboard: its admins, and whoever its service lists under trigger. */
@@ -40,7 +40,7 @@ export const SENSITIVE_HINT = 'Sensitive: its results are kept in memory only an
 
 export const ROLE_LABELS = {
   access_admin: ['Access admin', 'Edits the access policy and reads the audit log.'],
-  project_admin: ['Project admin', 'Creates, edits and runs projects.'],
+  project_admin: ['Project admin', 'Creates, edits and runs projects, and starts their GitOps sync.'],
   connector_admin: ['Connector admin', 'Adds, edits and tests connectors.'],
   state_viewer: ['State viewer', 'Sees every session and every dashboard, and browses the stored state.'],
   workflow_admin: ['Workflow admin', 'Edits, pauses, runs and deletes workflows, and starts their GitOps sync.'],
@@ -54,7 +54,7 @@ export const KEY_AREA_LABELS = {
   sessions: ['Sessions', 'the sessions it opened', 'open sessions, send them requests and stop them'],
   workflows: ['Workflows', 'workflows, their run history and their GitOps status', 'edit, pause, run and delete workflows, and start their GitOps sync'],
   dashboards: ['Dashboards', 'dashboards with their data, and their GitOps status', 'edit, render, refresh and delete dashboards, and start their GitOps sync'],
-  projects: ['Projects', 'projects with their tasks and notes', 'create, edit, run and delete projects'],
+  projects: ['Projects', 'projects with their tasks and notes, and their GitOps status', 'create, edit, run and delete projects, and start their GitOps sync'],
   skills: ['Skills', 'the built-in and the stored skills', 'create, edit and delete stored skills'],
   connectors: ['Connectors', 'connectors, with their secrets masked', 'add, edit, test and delete connectors'],
   activity: ['Activity', 'open pull requests and Jira tickets', ''],

@@ -553,53 +553,18 @@ spec:
             - name: MODELS
               value: {{ toJson . | quote }}
             {{- end }}
-            {{- if and .Values.dashboards.gitops .Values.dashboards.gitops.enabled }}
-            {{- if .Values.dashboards.gitops.owner }}
-            - name: DASHBOARDS_GITOPS_OWNER
-              value: "{{ .Values.dashboards.gitops.owner }}"
+            {{- with include "arbetern.gitopsEnv" (dict "kind" "dashboards" "gitops" .Values.dashboards.gitops) }}
+            {{- . | nindent 12 }}
             {{- end }}
-            - name: DASHBOARDS_GITOPS_REPO
-              value: "{{ required "dashboards.gitops.repo is required when dashboards.gitops.enabled" .Values.dashboards.gitops.repo }}"
-            {{- if .Values.dashboards.gitops.branch }}
-            - name: DASHBOARDS_GITOPS_BRANCH
-              value: "{{ .Values.dashboards.gitops.branch }}"
-            {{- end }}
-            {{- if .Values.dashboards.gitops.basePath }}
-            - name: DASHBOARDS_GITOPS_BASE_PATH
-              value: "{{ .Values.dashboards.gitops.basePath }}"
-            {{- end }}
-            {{- if .Values.dashboards.gitops.interval }}
-            - name: DASHBOARDS_GITOPS_INTERVAL
-              value: "{{ .Values.dashboards.gitops.interval }}"
-            {{- end }}
-            - name: DASHBOARDS_GITOPS_PRUNE
-              value: {{ ne (toString .Values.dashboards.gitops.prune) "false" | quote }}
-            {{- end }}
-            {{- if and .Values.workflows.gitops .Values.workflows.gitops.enabled }}
-            {{- if .Values.workflows.gitops.owner }}
-            - name: WORKFLOWS_GITOPS_OWNER
-              value: "{{ .Values.workflows.gitops.owner }}"
-            {{- end }}
-            - name: WORKFLOWS_GITOPS_REPO
-              value: "{{ required "workflows.gitops.repo is required when workflows.gitops.enabled" .Values.workflows.gitops.repo }}"
-            {{- if .Values.workflows.gitops.branch }}
-            - name: WORKFLOWS_GITOPS_BRANCH
-              value: "{{ .Values.workflows.gitops.branch }}"
-            {{- end }}
-            {{- if .Values.workflows.gitops.basePath }}
-            - name: WORKFLOWS_GITOPS_BASE_PATH
-              value: "{{ .Values.workflows.gitops.basePath }}"
-            {{- end }}
-            {{- if .Values.workflows.gitops.interval }}
-            - name: WORKFLOWS_GITOPS_INTERVAL
-              value: "{{ .Values.workflows.gitops.interval }}"
-            {{- end }}
-            - name: WORKFLOWS_GITOPS_PRUNE
-              value: {{ ne (toString .Values.workflows.gitops.prune) "false" | quote }}
+            {{- with include "arbetern.gitopsEnv" (dict "kind" "workflows" "gitops" .Values.workflows.gitops) }}
+            {{- . | nindent 12 }}
             {{- end }}
             {{- if .Values.projects.enabled }}
             - name: PROJECTS_ENABLED
               value: "true"
+            {{- with include "arbetern.gitopsEnv" (dict "kind" "projects" "gitops" .Values.projects.gitops) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- end }}
             {{- if eq (toString .Values.desktop.enabled) "false" }}
             - name: DESKTOP_ENABLED

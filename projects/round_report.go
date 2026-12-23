@@ -284,7 +284,7 @@ func (r *Registry) retitle(ctx context.Context, s *workOrder, owner, repo string
 	case pr.Title != t.PR.Title:
 		return "", "The pull request title was left as is: someone renamed it on GitHub since arbetern set it."
 	}
-	if err := r.gh.EditPullRequestTitle(ctx, owner, repo, number, next); err != nil {
+	if err := r.gh.EditPullRequest(ctx, owner, repo, number, next, ""); err != nil {
 		log.Printf("[projects] %s task %s round %d: renaming the pull request: %v", s.project.ID, t.ID, s.roundN, err)
 		return "", "The pull request title could not be updated: GitHub refused the edit."
 	}
@@ -302,7 +302,7 @@ func (r *Registry) applyDescription(ctx context.Context, s *workOrder, owner, re
 	case plan.next == nil:
 		return nil, "", ""
 	}
-	if err := r.gh.EditPullRequestBody(ctx, owner, repo, number, plan.body); err != nil {
+	if err := r.gh.EditPullRequest(ctx, owner, repo, number, "", plan.body); err != nil {
 		// GitHub may have applied the edit and failed only to answer.
 		if pr, rerr := r.gh.PullRequestState(ctx, owner, repo, number); rerr != nil || bodySHA(pr.Body) != bodySHA(plan.body) {
 			log.Printf("[projects] %s task %s round %d: updating the pull request description: %v", s.project.ID, s.task.ID, s.roundN, err)

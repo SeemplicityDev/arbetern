@@ -1,7 +1,6 @@
 package projects
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -99,7 +98,7 @@ func sortFeedback(items []github.DiscussionItem, self string, rv *ReviewState) (
 		actionable := it.Trusted() && !it.Bot
 		switch it.Kind {
 		case github.DiscussionInline:
-			f.Thread = cmp.Or(it.InReplyTo, it.ID)
+			f.Thread = it.Thread()
 			actionable = it.Bot || it.Trusted()
 		case github.DiscussionReview:
 			actionable = actionable && (it.State == github.ReviewCommented || it.State == github.ReviewChangesRequested)

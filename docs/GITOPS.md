@@ -1,22 +1,28 @@
-# GitOps sync (workflows + dashboards)
+# GitOps sync (workflows, dashboards and projects)
 
-arbetern can keep both its workflow and dashboard registries in sync with a
-directory of JSON descriptors checked into a GitHub repository. Once
+arbetern can keep its workflow, dashboard and project registries in sync with
+directories of JSON descriptors checked into a GitHub repository. Once
 enabled, the running pod polls the configured remote on a fixed interval
 and reconciles every JSON descriptor under `<basePath>` into
 the registry: creating new entries, applying edits to existing
 ones, and (optionally) pruning entries that have been removed from git.
 
 For what a workflow or a dashboard is, what a label is and how `run_as` and
-`skills` work, see [WORKFLOWS.md](WORKFLOWS.md).
+`skills` work, see [WORKFLOWS.md](WORKFLOWS.md). For projects, see
+[PROJECTS.md](PROJECTS.md).
 
-The two syncers are independent — you can enable workflows-only,
-dashboards-only, or both, against the same or different repositories.
-GitOps-managed entries are flagged in the console: both views show a banner
-linking back to the source file, and the API rejects edits and deletes on
-gitops-managed objects (toggling a workflow's `enabled` flag is the one
-allowed mutation). Their label is changed in git too: see
+The three syncers are independent — you can enable any of them, against the
+same or different repositories. GitOps-managed entries are flagged in the
+console: their pages show a banner linking back to the source file, and the
+API rejects edits and deletes on gitops-managed objects (toggling the
+`enabled` flag of a workflow or a project is the one allowed mutation). The
+label of a workflow or a dashboard is changed in git too: see
 [Changing a label](#changing-a-label).
+
+Entries made by hand live next to the synced ones and stay editable in the
+console. The syncer neither changes nor prunes them, unless a descriptor names
+the label and `id` of one (for a project, its `id`): the file then takes that
+entry over, with its history.
 
 This turns workflow management into a normal pull-request flow: someone
 opens a PR adding `arbetern/workflows/aws-daily-cost.json` with
@@ -38,21 +44,27 @@ arbetern/
 │   └── support/
 │       ├── refund-review.json
 │       └── refund-review-prompt.md
-└── dashboards/
-    ├── account-summary.json
-    └── infra-overview.json
+├── dashboards/
+│   ├── account-summary.json
+│   └── infra-overview.json
+└── projects/
+    ├── nightly-errors.json
+    └── nightly-errors-goal.md
 ```
 
-- Top-level paths default to `arbetern/workflows` and `arbetern/dashboards`
-  but can be relocated via `basePath` / `*_GITOPS_BASE_PATH`. The two
-  syncers can target different base paths and even different repos.
+- Top-level paths default to `arbetern/workflows`, `arbetern/dashboards` and
+  `arbetern/projects` but can be relocated via `basePath` /
+  `*_GITOPS_BASE_PATH`. The syncers can target different base paths and even
+  different repos.
 - Each `*.json` file under the base path, directly or in a folder, is one
-  workflow or dashboard. The file *name* is purely cosmetic — the syncer keys
-  off the item's label and its JSON `id` field. Other files, such as prompt
-  files or a README, are read only when a descriptor references them.
-- Each item has a label (`platform`, `support`, …): a free-form group name,
-  set in the descriptor's `label` field. It is also the service principal the
-  item runs as, unless the descriptor sets `run_as`. See [Labels](#labels).
+  workflow, dashboard or project. The file *name* is purely cosmetic — the
+  syncer keys off the item's label and its JSON `id` field, and off the `id`
+  alone for a project. Other files, such as prompt files or a README, are read
+  only when a descriptor references them.
+- Each workflow and dashboard has a label (`platform`, `support`, …): a
+  free-form group name, set in the descriptor's `label` field. It is also the
+  service principal the item runs as, unless the descriptor sets `run_as`. See
+  [Labels](#labels).
 - Folders group descriptors for the people who read the repository. See
   [Folders](#folders).
 
@@ -61,8 +73,8 @@ arbetern/
 Descriptors may sit in folders below the base path, up to three levels deep,
 such as `arbetern/workflows/support/`. A folder means nothing to arbetern: its
 name is not a label, and each descriptor still names its own `label`. A
-relative `prompt_path` resolves against the descriptor's own folder, so keep a
-prompt file beside its descriptor.
+relative path in a descriptor, such as `prompt_path`, resolves against the
+descriptor's own folder, so keep a prompt file beside its descriptor.
 
 - When two files name the same label and `id`, the one nearer the base path
   wins.
@@ -84,6 +96,9 @@ and changes its `source_ref`.
 
 ### Labels
 
+Projects have no label, so this section and
+[Changing a label](#changing-a-label) are about workflows and dashboards.
+
 - A descriptor takes its `label` field. When `label` is absent, its `run_as`
   is the label.
 - A label is lowercase letters, digits and hyphens, at most 63 characters,
@@ -96,7 +111,8 @@ and changes its `source_ref`.
 
 ### Moving files
 
-A stored item is identified by its label and its `id`, not by its path.
+A stored item is identified by its label and its `id`, or by its `id` alone
+when it is a project, not by its path.
 Renaming a descriptor keeps the stored item, its run history and its enabled
 state as long as its label and `id` stay the same: the next poll updates its
 `source_ref` and prunes nothing. A label that changes moves the item, as
@@ -241,9 +257,9 @@ the usual `prompt` field — `prompt_path` is purely a source-of-truth
 indirection for git, never written back to the stored state. If both `prompt` and
 `prompt_path` appear in the same descriptor, `prompt_path` wins and a
 warning is logged. Resolution failures (missing file, 404, escapes repo
-root) skip the workflow on that reconcile, which keeps it as it was, and are
-logged as `[gitopssync] parse <path>: ...`; they do not show in the sync
-status.
+root) skip the workflow on that reconcile, which keeps it as it was. They are
+logged as `[gitopssync] parse <path>: ...`, and the sync status lists the
+descriptor with the reason.
 
 A task's `run_path` resolves the same way and becomes the task's `run`,
 over any `run` beside it, so a script can live next to the descriptor as
@@ -300,29 +316,89 @@ of the dashboard's service principal, and stores the Markdown output as a
 per-input **instance** under `/ui/<label>/dashboard/<id>-<slug>`. Instances (and
 placeholder-free prompt dashboards) **auto-refresh** on their `sync_interval`.
 
+### Projects
+
+A project file has the fields listed in
+[PROJECTS.md](PROJECTS.md#creating-a-project), with the defaults and the checks
+of the console. `goal_path` and `instructions_path` load the two long texts from
+companion files.
+
+```json
+{
+  "id": "nightly-errors",
+  "name": "Nightly errors",
+  "description": "Keeps the error log of the API empty.",
+  "goal_path": "./nightly-errors-goal.md",
+  "repo": { "owner": "acme", "name": "api" },
+  "signal": { "type": "datadog", "sites": ["us"], "query": "service:api status:error" },
+  "run_as": "projects",
+  "review": { "follow_up": true, "draft": true },
+  "limits": { "max_open_prs": 2 },
+  "interval": "1h",
+  "created_by": "U0123456789"
+}
+```
+
+These fields differ from the console, or exist only here:
+
+| Field               | Required | Notes                                                                                  |
+|---------------------|----------|----------------------------------------------------------------------------------------|
+| `id`                | yes      | Stable identifier; same character set as workflows.                                    |
+| `goal_path`         | optional | Load `goal` from a companion file, resolved as in [Prompt files](#prompt-files). Wins over `goal` if both are set. |
+| `instructions_path` | optional | The same for `instructions`.                                                           |
+| `repo.base_branch`  | optional | Left out, it follows the repository's default branch, which every poll looks up.       |
+| `enabled`           | optional | Left out, a new project starts enabled and the console decides from then on. `false` pauses the project on every poll. `true` resumes a project the file had paused; one that was paused in the console, or that paused itself after failed dispatches, stays paused until a person presses **Resume**. |
+| `created_by`        | optional | Slack user ID or email address, shown on the project's page. Read when the project is created. |
+
+- **A field that does not exist is refused**, so a misspelled limit cannot
+  quietly leave the default in place. The runtime fields of a stored project,
+  such as `stats` and `last_tick`, are ignored.
+- **What the console would refuse is refused here too**: an unknown skill, a
+  query Jira rejects, or a `run_as` the access policy does not declare, unless
+  `enabled` is `false`. The project keeps what it was last synced with, the sync
+  status names the file and the reason, and every poll tries again.
+- **Bringing a project from the console into git.** Give the descriptor the
+  project's own `id`, which its console address ends with. The next poll takes
+  the project over with its tasks, statistics and notes. This prints the
+  descriptor of a stored project:
+
+```sh
+curl -sS -H "Authorization: Bearer $ARBETERN_API_KEY" "https://ai.example.local/api/projects/$PROJECT_ID" \
+  | jq '{id, name, description, goal, instructions, skills, connectors, run_as, repo, signal,
+         session, review, notify, conventions, limits, interval} | with_entries(select(.value != null))'
+```
+
 ## Reconcile semantics
 
 Every poll the syncer:
 
 1. Lists `<basePath>` and its folders: see [Folders](#folders).
 2. Reads every `*.json` it found, parses it, and keys the result by
-   `(label, id)`.
+   `(label, id)`, or by `id` for projects.
 3. Moves every item whose label changed in git to its new label. See
    [Changing a label](#changing-a-label).
-4. For each desired workflow, calls `Registry.Upsert` — either creating a
-   new workflow or applying any field that differs (a content fingerprint
+4. For each desired item, calls the registry's `Upsert` — either creating a
+   new item or applying any field that differs (a content fingerprint
    skips no-op writes so the stored JSON and the schedule are not
-   bounced when nothing changed). An item whose service principal is not
-   declared in the access policy is still synced, with a warning in the sync
-   status and the log, and fails when it runs.
-5. If `prune` is enabled, finds every locally-stored workflow that was
+   bounced when nothing changed). A workflow or a dashboard whose service
+   principal is not declared in the access policy is still synced, with a
+   warning in the sync status and the log, and fails when it runs. A new or
+   changed project with such a principal is refused; one whose principal left
+   the policy later gets the warning.
+5. If `prune` is enabled, finds every locally-stored item that was
    previously synced from this source (`source = "gitops"`) but is no
-   longer present in git, and deletes it. A workflow whose file could not
+   longer present in git, and deletes it. An item whose file could not
    be read or parsed on this poll is not deleted, and neither is one whose
    `id` is named by a file that could not be used: it is kept as it is until
    a poll reads its file again or finds it gone. While a folder is unread,
    nothing is deleted. With `prune` disabled, missing-from-git
-   workflows are left in place and a warning is logged.
+   items are left in place, still read-only in the console, and a warning is
+   logged.
+
+Pruning a project does what **Delete** does in the console: its running
+sessions are closed and its tasks, statistics and notes are removed, while its
+pull requests stay on GitHub. A project in the middle of a tick is deleted by a
+later poll.
 
 If GitHub answers 404 for the base path, the poll creates, changes and
 deletes nothing, with `prune` on or off, and fails with
@@ -334,9 +410,9 @@ removed from it, so a 404 is never taken to mean that every item left git.
 To remove every item, keep the base path with no descriptor in it, for
 example with only a README: git does not keep an empty directory.
 
-Workflows created by the syncer are tagged `source = "gitops"` and
+Items created by the syncer are tagged `source = "gitops"` and
 `source_ref = "<owner>/<repo>@<branch>:<path-in-repo>"`. The UI surfaces
-this so reviewers know which workflows are git-managed.
+this so reviewers know which items are git-managed.
 
 > **Local edits will be overwritten.** If a gitops-managed workflow's
 > prompt or cron is changed any other way, the syncer reverts it on the
@@ -345,14 +421,19 @@ this so reviewers know which workflows are git-managed.
 > you set `enabled: true` in git you can still pause the workflow from
 > the UI. Re-enabling matters because re-enabling clears the
 > auto-disable banner. The recommended pattern is: edit the JSON in
-> git, open a PR, merge.
+> git, open a PR, merge. What `enabled` does for a project is in
+> [Projects](#projects).
+
+> **Protect the branch.** Whoever can change the descriptors decides what runs
+> unattended, and as which service principal, without holding a role in
+> arbetern. Require a review on the branch the syncers read.
 
 ## Configuration
 
-Each syncer has its own block under `values.yaml`. The two are independent
-— enable just one or both. Env-var equivalents follow the same pattern:
-swap the `WORKFLOWS_` prefix for `DASHBOARDS_` to address the dashboard
-syncer.
+Each syncer has its own block under `values.yaml`. They are independent
+— enable any of them. Env-var equivalents follow the same pattern:
+swap the `WORKFLOWS_` prefix for `DASHBOARDS_` or `PROJECTS_` to address the
+other syncers.
 
 | Helm key                                  | Env var                          | Default                 | Notes                                                                |
 |-------------------------------------------|----------------------------------|-------------------------|----------------------------------------------------------------------|
@@ -370,8 +451,18 @@ syncer.
 | `dashboards.gitops.basePath`              | `DASHBOARDS_GITOPS_BASE_PATH`    | `arbetern/dashboards`   |                                                                      |
 | `dashboards.gitops.interval`              | `DASHBOARDS_GITOPS_INTERVAL`     | `5m`                    | Go duration. Minimum 30 s.                                           |
 | `dashboards.gitops.prune`                 | `DASHBOARDS_GITOPS_PRUNE`        | chart `true`, variable unset `false` | Delete locally-managed dashboards that disappear from git. |
+| `projects.gitops.enabled`                 | (implicit)                       | `false`                 | Enables the projects syncer when `repo` is also set. Needs `projects.enabled`. |
+| `projects.gitops.owner`                   | `PROJECTS_GITOPS_OWNER`          | bot's resolved owner    |                                                                      |
+| `projects.gitops.repo`                    | `PROJECTS_GITOPS_REPO`           | (required)              |                                                                      |
+| `projects.gitops.branch`                  | `PROJECTS_GITOPS_BRANCH`         | repo default branch     |                                                                      |
+| `projects.gitops.basePath`                | `PROJECTS_GITOPS_BASE_PATH`      | `arbetern/projects`     |                                                                      |
+| `projects.gitops.interval`                | `PROJECTS_GITOPS_INTERVAL`       | `5m`                    | Go duration. Minimum 30 s.                                           |
+| `projects.gitops.prune`                   | `PROJECTS_GITOPS_PRUNE`          | chart `true`, variable unset `false` | Delete synced projects, with their tasks and notes, that disappear from git. |
 
-Both syncers reuse the rest of the app's GitHub access (its GitHub App or
+An interval that is not a positive duration, or a prune value that is not a
+boolean, stops arbetern at startup.
+
+The syncers reuse the rest of the app's GitHub access (its GitHub App or
 `GITHUB_TOKEN`), so it needs `contents:read` on the source repo(s). No extra
 credentials.
 
@@ -391,6 +482,15 @@ dashboards:
     enabled: true
     repo: <your-dashboards-repo>      # may be the same repo as workflows
     basePath: arbetern/dashboards
+    interval: 5m
+    prune: true
+
+projects:
+  enabled: true
+  gitops:
+    enabled: true
+    repo: <your-projects-repo>        # may be the same repo too
+    basePath: arbetern/projects
     interval: 5m
     prune: true
 ```
@@ -414,6 +514,11 @@ data:
   DASHBOARDS_GITOPS_BASE_PATH: "arbetern/dashboards"
   DASHBOARDS_GITOPS_INTERVAL: "5m"
   DASHBOARDS_GITOPS_PRUNE: "true"
+  PROJECTS_ENABLED: "true"
+  PROJECTS_GITOPS_REPO: "<your-projects-repo>"
+  PROJECTS_GITOPS_BASE_PATH: "arbetern/projects"
+  PROJECTS_GITOPS_INTERVAL: "5m"
+  PROJECTS_GITOPS_PRUNE: "true"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -434,20 +539,23 @@ spec:
 ## Operational notes
 
 - Each syncer logs one summary line per reconcile under its own prefix:
-  `[gitopssync]` for workflows, `[dashboards/gitopssync]` for dashboards.
+  `[gitopssync]` for workflows, `[dashboards/gitopssync]` for dashboards,
+  `[projects/gitopssync]` for projects.
   It counts what was created, updated, left unchanged, failed, pruned and
   moved.
 - A failed read of an individual file (bad JSON, a missing `id` or label, an
   error from GitHub, and so on) does not abort the rest of the tick: that
-  file is logged and skipped, and what it last synced stays stored.
+  file is logged and skipped, and what it last synced stays stored. The sync
+  status lists it under `failed` with the reason, and so does the console page.
 - A folder a poll did not read gets one `did not read <path>/...` line per
   reconcile, naming it and the items it keeps from being pruned. See
   [Folders](#folders).
 - Reconciles run on the replica that holds the scheduling lease. The first
   one runs as soon as that replica takes the lease.
-- Status: `GET /api/workflows/_gitops` and `GET /api/dashboards/_gitops`
-  return the last reconcile's result, and the console's Workflows and
-  Dashboards pages show it. `POST /api/workflows/_gitops/sync` (and the
-  dashboards equivalent) starts a reconcile at once; it needs the
-  `workflow_admin` role, or `dashboard_admin` for dashboards.
-- Failures are also in the log: watch for `[gitopssync] reconcile failed`.
+- Status: `GET /api/workflows/_gitops`, `GET /api/dashboards/_gitops` and
+  `GET /api/projects/_gitops` return the last reconcile's result, and the
+  console's Workflows, Dashboards and Projects pages show it.
+  `POST /api/workflows/_gitops/sync` (and the dashboards and projects
+  equivalents) starts a reconcile at once; it needs the `workflow_admin` role,
+  `dashboard_admin` for dashboards or `project_admin` for projects.
+- Failures are also in the log: watch for `gitopssync] reconcile failed`.

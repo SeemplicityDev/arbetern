@@ -161,7 +161,8 @@ const shellQuote = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
 function cookieArg() {
   const pasted = view.cookie.replace(/^cookie:\s*/i, '').trim();
   if (!pasted) return `-b "${view.cookieName}=$ARBETERN_COOKIE"`;
-  return '-b ' + shellQuote(pasted.includes('=') ? pasted : `${view.cookieName}=${pasted}`);
+  const named = new RegExp(`(^|;\\s*)${view.cookieName}(_\\d+)?=`).test(pasted);
+  return '-b ' + shellQuote(named ? pasted : `${view.cookieName}=${pasted}`);
 }
 
 function authArg() {

@@ -8,7 +8,7 @@ import { openForm, formField, formValue, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc, renderRichText, renderCellValue } from '../lib/markdown.js';
 import { renderMetricsPayload, copyMetricsQuery } from '../lib/metrics.js';
 import {
-  itemPath, itemApi, gitopsApi, loadGitops, gitopsLineHtml, gitopsWarningsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
+  itemPath, itemApi, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
   labelPillsHtml, groupedRowsHtml, searchRank, runSearch, searchNoteText, confirmDelete, detailHeadHtml, skillPickerHtml,
   pickedSkills, runAsText,
 } from '../lib/automation.js';
@@ -60,7 +60,7 @@ function paintList() {
   const el = byId('dash-list');
   if (!el) return;
   byId('dash-gitops').innerHTML = gitopsLineHtml('dashboards', view.gitops);
-  byId('dash-warnings').innerHTML = gitopsWarningsHtml(view.gitops);
+  byId('dash-warnings').innerHTML = gitopsProblemsHtml(view.gitops);
   if (view.label && !view.list.some(d => d.label === view.label)) view.label = '';
   byId('dash-filter').innerHTML = labelPillsHtml(view.list, view.label);
   const byKey = new Map(view.list.map(d => [d.label + '/' + d.id, d]));

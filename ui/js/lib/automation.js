@@ -46,17 +46,28 @@ export function gitopsLineHtml(plural_, g) {
     ${mayManage(plural_) ? `<button class="btn-mini" type="button" data-action="gitops-sync" data-kind="${plural_}"${s.running ? ' disabled' : ''}>Sync now</button>` : ''}`;
 }
 
-/** Warnings of the last sync, keyed "<label>/<id>", as a list under the status line. */
-export function gitopsWarningsHtml(g) {
-  const entries = Object.entries((g && g.status && g.status.warnings) || {}).sort(([a], [b]) => a.localeCompare(b));
-  if (!entries.length) return '';
-  return `<div class="detail-banner warn"><strong>The last sync left ${plural(entries.length, 'warning')}.</strong>
-    <ul class="warn-list">${entries.map(([key, msg]) => `<li><code>${escapeHtml(key)}</code> ${escapeHtml(msg)}</li>`).join('')}</ul></div>`;
+/** Why the last sync failed, or the files it could not apply, and the warnings it left, as banners under the status line. */
+export function gitopsProblemsHtml(g) {
+  const s = (g && g.status) || {};
+  const byKey = map => Object.entries(map || {}).sort(([a], [b]) => a.localeCompare(b));
+  const listHtml = entries => `<ul class="warn-list">${entries.map(([key, msg]) => `<li><code>${escapeHtml(key)}</code> ${escapeHtml(msg)}</li>`).join('')}</ul>`;
+  const failed = byKey(s.failed);
+  const warnings = byKey(s.warnings);
+  let out = '';
+  if (failed.length) out += `<div class="detail-banner danger"><strong>The last sync could not apply ${plural(failed.length, 'file')}.</strong> Anything synced from there before is unchanged.${listHtml(failed)}</div>`;
+  else if (s.last_error) out += `<div class="detail-banner danger"><strong>The last sync failed.</strong> ${escapeHtml(s.last_error)}</div>`;
+  if (warnings.length) out += `<div class="detail-banner warn"><strong>The last sync left ${plural(warnings.length, 'warning')}.</strong>${listHtml(warnings)}</div>`;
+  return out;
 }
 
 export function gitopsWarningFor(g, label, id) {
   const w = (g && g.status && g.status.warnings) || {};
   return w[label + '/' + id] || '';
+}
+
+function gitopsFailureFor(g, ref) {
+  const failed = (g && g.status && g.status.failed) || {};
+  return failed[String(ref || '').replace(/^[^:]*:/, '')] || '';
 }
 
 /**
@@ -91,8 +102,10 @@ export function gitopsBannerHtml(plural_, g, e) {
     ? `Edit it at <a href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(e.source_ref)}</a>.`
     : 'Edits here would be overwritten on the next sync.';
   const line = gitopsLineHtml(plural_, g);
-  const warning = gitopsWarningFor(g, e.label, e.id);
+  const failure = gitopsFailureFor(g, e.source_ref);
+  const warning = gitopsWarningFor(g, e.label || plural_, e.id);
   return `<div class="detail-banner"><strong>Managed via GitOps.</strong> ${src}${line ? `<div class="gitops-line">${line}</div>` : ''}</div>`
+    + (failure ? `<div class="detail-banner danger"><strong>The last sync could not apply this file.</strong> This page shows what was synced before. ${escapeHtml(failure)}</div>` : '')
     + (warning ? `<div class="detail-banner warn"><strong>The last sync warned about this item.</strong> ${escapeHtml(warning)}</div>` : '');
 }
 
