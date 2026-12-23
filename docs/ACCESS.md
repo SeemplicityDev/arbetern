@@ -112,7 +112,7 @@ For `github`, a session may read a repository when the person has `github` read,
 | `project_admin` | Creating, changing, running, pausing and deleting projects, and starting their GitOps sync. A project from git is changed in git. |
 | `connector_admin` | Creating and changing MCP connectors. |
 | `state_viewer` | The state view under Admin, and reading every session and every dashboard, not only one's own or those whose `viewers` include them. |
-| `workflow_admin` | Changing, pausing, deleting and running workflows, and starting their GitOps sync. Workflows are created from git. |
+| `workflow_admin` | Creating, changing, pausing, deleting and running workflows, and starting their GitOps sync. A workflow from git is changed in git. |
 | `dashboard_admin` | Changing, deleting, rendering and refreshing dashboards, and starting their GitOps sync. Dashboards are created from git or by a session's `create_dashboard` tool. A dashboard that names its `viewers` is shown only to them, whatever the role. |
 | `skill_admin` | Creating, changing and deleting stored skills. |
 

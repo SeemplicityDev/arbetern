@@ -16,7 +16,7 @@ import (
 )
 
 // Spec parameterises Mount with entity-specific behaviour. All callbacks
-// are required except Custom.
+// are required except Create, Custom, Authorize and Visible.
 type Spec struct {
 	// Kind is the singular noun used in console URL paths and error
 	// messages (e.g. "workflow" → /<label>/workflow/<id>).
@@ -31,6 +31,8 @@ type Spec struct {
 	List func(req *http.Request, label string) any
 	// Delete removes the entity after the GitOps gate has passed.
 	Delete func(label, id string) error
+	// Create, when set, answers POST on the collection, which Authorize is asked about with an empty label and id.
+	Create func(w http.ResponseWriter, req *http.Request)
 
 	// Custom is invoked for sub-resources (e.g. /<id>/run) and for verbs
 	// other than GET/DELETE on the bare /<label>/<id> path. Return true
@@ -75,16 +77,22 @@ func (spec Spec) permit(w http.ResponseWriter, req *http.Request, label, id stri
 // Mount wires the API routes:
 //
 //	GET    /api/<plural>                   → List (optional ?label=)
+//	POST   /api/<plural>                   → Spec.Create
 //	GET    /api/<plural>/<label>/<id>      → Get
 //	DELETE /api/<plural>/<label>/<id>      → Delete (403 if src == "gitops")
 //	*      /api/<plural>/<label>/<id>/...  → Spec.Custom
 func Mount(apiMux httpx.Router, spec Spec) {
 	apiMux.HandleFunc("/api/"+spec.KindPlural, func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodGet {
+		switch {
+		case req.Method == http.MethodGet:
+			httpx.WriteJSON(w, http.StatusOK, spec.List(req, LabelParam(req.URL.Query())))
+		case req.Method == http.MethodPost && spec.Create != nil:
+			if spec.permit(w, req, "", "") {
+				spec.Create(w, req)
+			}
+		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, spec.List(req, LabelParam(req.URL.Query())))
 	})
 	apiMux.HandleFunc("/api/"+spec.KindPlural+"/", func(w http.ResponseWriter, req *http.Request) {
 		handleAPIItem(spec, w, req)

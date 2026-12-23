@@ -64,8 +64,8 @@ const (
 	// persistTimeout bounds the write of a finished run's outcome.
 	persistTimeout = 30 * time.Second
 
-	// DefaultCron is the cron expression used when a scheduled workflow is
-	// created without an explicit one (every 5 minutes from runner start).
+	// DefaultCron is the cron expression used when the descriptor of a scheduled
+	// workflow names none (every 5 minutes from runner start).
 	DefaultCron = "@every 5m"
 
 	// defaultMaxRunHistory is the fallback used when WORKFLOW_RUN_HISTORY
@@ -663,12 +663,6 @@ func (r *Registry) applyChanges(changes []store.Change[Workflow]) {
 	r.mu.RLock()
 	active := r.active
 	r.mu.RUnlock()
-	gone := map[string]bool{}
-	for _, c := range changes {
-		if c.New == nil && c.Old != nil {
-			gone[c.Old.ID+"@"+c.Old.CreatedAt] = true
-		}
-	}
 	for _, c := range changes {
 		switch {
 		case c.New == nil:
@@ -678,26 +672,12 @@ func (r *Registry) applyChanges(changes []store.Change[Workflow]) {
 		case !active:
 		case c.Old == nil:
 			if c.New.Enabled {
-				r.startRunner(c.New, r.arrival(c.New, gone))
+				r.startRunner(c.New, startCatchUp)
 			}
 		default:
 			r.reconcileRunner(c.Old, c.New)
 		}
 	}
-}
-
-func (r *Registry) arrival(w *Workflow, gone map[string]bool) startMode {
-	moved := gone[w.ID+"@"+w.CreatedAt]
-	r.docs.Range(func(_ string, o *Workflow) {
-		moved = moved || (o.ID == w.ID && o.Label != w.Label && o.CreatedAt == w.CreatedAt)
-	})
-	switch {
-	case moved:
-		return startCatchUp
-	case w.Source == "gitops":
-		return startQuiet
-	}
-	return startNow
 }
 
 // reconcileRunner restarts or stops the runner of a workflow whose stored
@@ -843,8 +823,12 @@ type UpdateOpts struct {
 	Tasks       *[]Task  // nil = unchanged; non-nil (even empty) = replace
 	Trigger     *Trigger // nil = unchanged
 	Enabled     *bool
+	Model       *string
+	Size        *string
 	RunAs       *string
 	Skills      *[]string // nil = unchanged; non-nil (even empty) = replace
+	Inputs      *[]Input  // nil = unchanged; non-nil (even empty) = replace
+	Items       *Items    // nil = unchanged; the zero value removes them
 }
 
 // Update applies a partial edit to an existing workflow. The tick goroutine
@@ -903,35 +887,39 @@ func applyUpdate(updated *Workflow, opts UpdateOpts) error {
 	if opts.Prompt != nil {
 		updated.Prompt = *opts.Prompt
 	}
+	if opts.Model != nil {
+		updated.Model = strings.TrimSpace(*opts.Model)
+	}
+	if opts.Size != nil {
+		updated.Size = *opts.Size
+	}
+	if opts.Inputs != nil {
+		updated.Inputs = *opts.Inputs
+	}
+	if opts.Items != nil {
+		updated.Items = opts.Items
+		if *opts.Items == (Items{}) {
+			updated.Items = nil
+		}
+	}
 	if opts.Tasks != nil {
-		if err := validateTasks(*opts.Tasks); err != nil {
-			return err
-		}
-		if err := checkScriptSize(updated.Size, *opts.Tasks); err != nil {
-			return err
-		}
-		if err := validateWhen(updated.Inputs, *opts.Tasks); err != nil {
-			return err
-		}
 		updated.Tasks = *opts.Tasks
+	}
+	if opts.Size != nil || opts.Inputs != nil || opts.Items != nil || opts.Tasks != nil {
+		if err := validateRun(updated.Size, updated.Inputs, updated.Items, updated.Tasks); err != nil {
+			return err
+		}
 	}
 	if strings.TrimSpace(updated.Prompt) == "" && len(updated.Tasks) == 0 {
 		return fmt.Errorf("workflow requires either prompt or at least one task after update")
 	}
 	if opts.Trigger != nil {
-		trig := *opts.Trigger
-		switch trig.Type {
-		case "", TriggerSchedule:
-			trig.Type = TriggerSchedule
-			trig.Ref = ""
-		case TriggerOnSuccess, TriggerOnFailure:
-			if !strings.Contains(trig.Ref, "/") {
-				return fmt.Errorf("trigger ref must be '<label>/<id>' for %s trigger", trig.Type)
-			}
-		case TriggerManual:
-			trig.Ref = ""
-		default:
-			return fmt.Errorf("unknown trigger type %q", trig.Type)
+		trig, err := normalizeTrigger(*opts.Trigger)
+		if err != nil {
+			return err
+		}
+		if trig.Type == TriggerSchedule && updated.Cron == "" {
+			return errNoCron
 		}
 		updated.Trigger = trig
 	}
@@ -986,90 +974,137 @@ type UpsertSpec struct {
 	SourceRef   string
 }
 
+func normalizeTrigger(t Trigger) (Trigger, error) {
+	switch t.Type {
+	case "", TriggerSchedule:
+		return Trigger{Type: TriggerSchedule}, nil
+	case TriggerManual:
+		return Trigger{Type: TriggerManual}, nil
+	case TriggerOnSuccess, TriggerOnFailure:
+		if !strings.Contains(t.Ref, "/") {
+			return t, fmt.Errorf("trigger ref must be '<label>/<id>' for %s trigger", t.Type)
+		}
+		return t, nil
+	}
+	return t, fmt.Errorf("unknown trigger type %q", t.Type)
+}
+
+func (s *UpsertSpec) normalize() (err error) {
+	if !labelValidRe.MatchString(s.Label) {
+		return fmt.Errorf("invalid label %q", s.Label)
+	}
+	if s.RunAs, s.Skills, err = crud.NormalizeRun(s.RunAs, s.Skills); err != nil {
+		return err
+	}
+	if !idValidRe.MatchString(s.ID) {
+		return fmt.Errorf("invalid workflow id %q", s.ID)
+	}
+	if strings.TrimSpace(s.Name) == "" {
+		return fmt.Errorf("workflow name is required")
+	}
+	if strings.TrimSpace(s.Prompt) == "" && len(s.Tasks) == 0 {
+		return fmt.Errorf("workflow requires either prompt or at least one task")
+	}
+	if err := validateRun(s.Size, s.Inputs, s.Items, s.Tasks); err != nil {
+		return err
+	}
+	if s.Cron = strings.TrimSpace(s.Cron); s.Cron == "" {
+		s.Cron = DefaultCron
+	}
+	if _, err := cron.ParseStandard(s.Cron); err != nil {
+		return fmt.Errorf("invalid cron %q: %w", s.Cron, err)
+	}
+	if s.Trigger, err = normalizeTrigger(s.Trigger); err != nil {
+		return err
+	}
+	if s.ShortName == "" {
+		s.ShortName = slugify(s.Name)
+	}
+	return nil
+}
+
+func (s UpsertSpec) workflow() *Workflow {
+	return &Workflow{
+		ID:          s.ID,
+		Label:       s.Label,
+		Name:        s.Name,
+		ShortName:   s.ShortName,
+		Description: s.Description,
+		Cron:        s.Cron,
+		Prompt:      s.Prompt,
+		Tasks:       s.Tasks,
+		Model:       s.Model,
+		Size:        s.Size,
+		Trigger:     s.Trigger,
+		RunAs:       s.RunAs,
+		Skills:      s.Skills,
+		Inputs:      s.Inputs,
+		Items:       s.Items,
+		CreatedBy:   s.CreatedBy,
+		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+		Enabled:     s.Enabled,
+		Source:      s.Source,
+		SourceRef:   s.SourceRef,
+	}
+}
+
+func (r *Registry) insert(ctx context.Context, w *Workflow) error {
+	if err := r.docs.Create(ctx, store.Key(w.Label, w.ID), w); err != nil {
+		return err
+	}
+	if w.Enabled {
+		r.startRunner(w, startQuiet)
+	}
+	return nil
+}
+
+// Create stores a workflow made by hand, under an id of its own; it runs when its trigger next fires.
+func (r *Registry) Create(ctx context.Context, spec UpsertSpec) (*Workflow, error) {
+	if err := crud.CheckLabel(spec.Label); err != nil {
+		return nil, err
+	}
+	id, err := store.NewID()
+	if err != nil {
+		return nil, err
+	}
+	spec.ID = id
+	noCron := strings.TrimSpace(spec.Cron) == ""
+	if err := spec.normalize(); err != nil {
+		return nil, err
+	}
+	// A descriptor without a cron runs every 5 minutes; made by hand, a missing one is a forgotten field.
+	if noCron {
+		if spec.Trigger.Type == TriggerSchedule {
+			return nil, errNoCron
+		}
+		spec.Cron = ""
+	}
+	if spec.Enabled {
+		if err := r.CheckService(crud.EffectiveService(spec.RunAs, spec.Label)); err != nil {
+			return nil, err
+		}
+	}
+	w := spec.workflow()
+	w.Paused = !w.Enabled
+	if err := r.insert(ctx, w); err != nil {
+		return nil, err
+	}
+	log.Printf("[workflows] created %s/%s (%q, pattern=%s, cron=%s, enabled=%t)", w.Label, w.ID, w.Name, w.Pattern(), w.Cron, w.Enabled)
+	return w, nil
+}
+
 // Upsert creates a workflow at spec.ID or replaces the existing one in
 // place. Returns changed=false when the spec matches the stored copy.
 func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, changed bool, err error) {
-	if !labelValidRe.MatchString(spec.Label) {
-		return nil, false, fmt.Errorf("invalid label %q", spec.Label)
-	}
-	if spec.RunAs, spec.Skills, err = crud.NormalizeRun(spec.RunAs, spec.Skills); err != nil {
+	if err := spec.normalize(); err != nil {
 		return nil, false, err
-	}
-	if !idValidRe.MatchString(spec.ID) {
-		return nil, false, fmt.Errorf("invalid workflow id %q", spec.ID)
-	}
-	if strings.TrimSpace(spec.Name) == "" {
-		return nil, false, fmt.Errorf("workflow name is required")
-	}
-	hasPrompt := strings.TrimSpace(spec.Prompt) != ""
-	hasTasks := len(spec.Tasks) > 0
-	if !hasPrompt && !hasTasks {
-		return nil, false, fmt.Errorf("workflow requires either prompt or at least one task")
-	}
-	if err := validateRun(spec.Inputs, spec.Items, spec.Tasks); err != nil {
-		return nil, false, err
-	}
-	if spec.Size != "" && spec.Size != SizeLight && spec.Size != SizeCode {
-		return nil, false, fmt.Errorf("invalid size %q: use %q or %q", spec.Size, SizeLight, SizeCode)
-	}
-	if err := checkScriptSize(spec.Size, spec.Tasks); err != nil {
-		return nil, false, err
-	}
-	cronExpr := strings.TrimSpace(spec.Cron)
-	if cronExpr == "" {
-		cronExpr = DefaultCron
-	}
-	if _, err := cron.ParseStandard(cronExpr); err != nil {
-		return nil, false, fmt.Errorf("invalid cron %q: %w", cronExpr, err)
-	}
-	trig := spec.Trigger
-	switch trig.Type {
-	case "", TriggerSchedule:
-		trig.Type = TriggerSchedule
-		trig.Ref = ""
-	case TriggerOnSuccess, TriggerOnFailure:
-		if !strings.Contains(trig.Ref, "/") {
-			return nil, false, fmt.Errorf("trigger ref must be '<label>/<id>' for %s trigger", trig.Type)
-		}
-	case TriggerManual:
-		trig.Ref = ""
-	default:
-		return nil, false, fmt.Errorf("unknown trigger type %q", trig.Type)
-	}
-	shortName := spec.ShortName
-	if shortName == "" {
-		shortName = slugify(spec.Name)
 	}
 
 	k := store.Key(spec.Label, spec.ID)
 	if _, exists := r.docs.Get(k); !exists {
-		w := &Workflow{
-			ID:          spec.ID,
-			Label:       spec.Label,
-			Name:        spec.Name,
-			ShortName:   shortName,
-			Description: spec.Description,
-			Cron:        cronExpr,
-			Prompt:      spec.Prompt,
-			Tasks:       spec.Tasks,
-			Model:       spec.Model,
-			Size:        spec.Size,
-			Trigger:     trig,
-			RunAs:       spec.RunAs,
-			Skills:      spec.Skills,
-			Inputs:      spec.Inputs,
-			Items:       spec.Items,
-			CreatedBy:   spec.CreatedBy,
-			CreatedAt:   time.Now().UTC().Format(time.RFC3339),
-			Enabled:     spec.Enabled,
-			Source:      spec.Source,
-			SourceRef:   spec.SourceRef,
-		}
-		err := r.docs.Create(ctx, k, w)
+		w := spec.workflow()
+		err := r.insert(ctx, w)
 		if err == nil {
-			if w.Enabled {
-				r.startRunner(w, startQuiet)
-			}
 			log.Printf("[workflows] upsert created %s/%s (%q, source=%s)", spec.Label, spec.ID, spec.Name, spec.Source)
 			return w, true, nil
 		}
@@ -1083,18 +1118,18 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 		orig = *w
 		spec := spec
 		spec.Enabled = spec.Enabled && !w.Paused
-		if upsertFingerprint(specFromWorkflow(w), w.Cron, w.ShortName, w.Trigger) == upsertFingerprint(spec, cronExpr, shortName, trig) {
+		if upsertFingerprint(specFromWorkflow(w)) == upsertFingerprint(spec) {
 			return errUnchanged
 		}
 		w.Name = spec.Name
-		w.ShortName = shortName
+		w.ShortName = spec.ShortName
 		w.Description = spec.Description
-		w.Cron = cronExpr
+		w.Cron = spec.Cron
 		w.Prompt = spec.Prompt
 		w.Tasks = append([]Task(nil), spec.Tasks...)
 		w.Model = spec.Model
 		w.Size = spec.Size
-		w.Trigger = trig
+		w.Trigger = spec.Trigger
 		w.RunAs = spec.RunAs
 		w.Skills = spec.Skills
 		w.Inputs = spec.Inputs
@@ -1120,7 +1155,10 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 	return updated, true, nil
 }
 
-var errUnchanged = errors.New("unchanged")
+var (
+	errUnchanged = errors.New("unchanged")
+	errNoCron    = errors.New("a scheduled workflow needs a cron expression, such as 0 5 * * *")
+)
 
 // ListBySource returns copies of workflows whose Source equals src.
 func (r *Registry) ListBySource(src string) []*Workflow {
@@ -1139,7 +1177,7 @@ func (r *Registry) ListBySource(src string) []*Workflow {
 
 // upsertFingerprint hashes the fields that should trigger a write so
 // no-op reconciles do not bounce the runner or rewrite the descriptor.
-func upsertFingerprint(spec UpsertSpec, cron, shortName string, trig Trigger) string {
+func upsertFingerprint(spec UpsertSpec) string {
 	type fp struct {
 		Name, ShortName, Description, Cron, Prompt, Model, Size, Source, SourceRef string
 		TriggerType, TriggerRef                                                    string
@@ -1152,16 +1190,16 @@ func upsertFingerprint(spec UpsertSpec, cron, shortName string, trig Trigger) st
 	}
 	body, _ := json.Marshal(fp{
 		Name:        spec.Name,
-		ShortName:   shortName,
+		ShortName:   spec.ShortName,
 		Description: spec.Description,
-		Cron:        cron,
+		Cron:        spec.Cron,
 		Prompt:      spec.Prompt,
 		Model:       spec.Model,
 		Size:        spec.Size,
 		Source:      spec.Source,
 		SourceRef:   spec.SourceRef,
-		TriggerType: trig.Type,
-		TriggerRef:  trig.Ref,
+		TriggerType: spec.Trigger.Type,
+		TriggerRef:  spec.Trigger.Ref,
 		Tasks:       spec.Tasks,
 		Enabled:     spec.Enabled,
 		RunAs:       spec.RunAs,
@@ -1368,10 +1406,9 @@ type startMode int
 const (
 	// startQuiet waits for the next scheduled fire.
 	startQuiet startMode = iota
-	// startNow fires once immediately, for a freshly created workflow.
-	startNow
 	// startCatchUp fires once when a fire was missed while nothing was
-	// scheduling — a restart, a rollout, or a lease that moved.
+	// scheduling — a restart, a rollout, a lease that moved, or a workflow
+	// another replica stored.
 	startCatchUp
 )
 
@@ -1424,14 +1461,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 		defer close(run.done)
 		defer safego.Recover("workflows: runner " + label + "/" + id)
 
-		switch mode {
-		case startNow:
-			// Guarded separately from the runner: this call is inline, so a
-			// panic here would abandon the schedule loop below.
-			safego.Run("workflows: first run "+label+"/"+id, func() {
-				_, _ = r.runOnce(ctx, label, id, "schedule:first", nil)
-			})
-		case startCatchUp:
+		if mode == startCatchUp {
 			if reason := overdue(w, schedule, time.Now().UTC()); reason != "" {
 				log.Printf("[workflows] %s/%s cron catchup: %s", label, id, reason)
 				// Through the queue rather than inline: a restart makes every

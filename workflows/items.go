@@ -184,7 +184,7 @@ func validateTasks(tasks []Task) error {
 }
 
 // validateRun checks the parts of a workflow that shape what each run receives.
-func validateRun(inputs []Input, items *Items, tasks []Task) error {
+func validateRun(size string, inputs []Input, items *Items, tasks []Task) error {
 	if err := validateInputs(inputs); err != nil {
 		return err
 	}
@@ -192,6 +192,12 @@ func validateRun(inputs []Input, items *Items, tasks []Task) error {
 		return err
 	}
 	if err := validateTasks(tasks); err != nil {
+		return err
+	}
+	if size != "" && size != SizeLight && size != SizeCode {
+		return fmt.Errorf("invalid size %q: use %q or %q", size, SizeLight, SizeCode)
+	}
+	if err := checkScriptSize(size, tasks); err != nil {
 		return err
 	}
 	return validateWhen(inputs, tasks)

@@ -14,14 +14,16 @@ import (
 	"github.com/justmike1/arbetern/internal/httpx"
 )
 
-// RegisterRoutes mounts the workflows API; authorize gates every request that changes state or starts a run.
+// RegisterRoutes mounts the workflows API; authorize gates every request that changes state or starts a run, and
+// userFor, which may be nil, names whoever creates a workflow.
 //
 //	GET    /api/workflows                    → list (optional ?label=)
+//	POST   /api/workflows                    → create
 //	GET    /api/workflows/<label>/<id>       → get
 //	PATCH  /api/workflows/<label>/<id>       → partial update; a new "label" moves it
 //	DELETE /api/workflows/<label>/<id>       → delete
 //	POST   /api/workflows/<label>/<id>/run   → run now (returns 202)
-func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.Request, label, id string) bool) {
+func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.Request, label, id string) bool, userFor func(*http.Request) string) {
 	crud.Mount(apiMux, crud.Spec{
 		Kind:       "workflow",
 		KindPlural: "workflows",
@@ -37,6 +39,13 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.
 		},
 		Delete: func(label, id string) error {
 			return r.Delete(label, id)
+		},
+		Create: func(w http.ResponseWriter, req *http.Request) {
+			createdBy := ""
+			if userFor != nil {
+				createdBy = userFor(req)
+			}
+			r.handleAPICreate(w, req, createdBy)
 		},
 		Custom:    r.handleCustom,
 		Authorize: authorize,
@@ -95,10 +104,10 @@ func (r *Registry) handleCustom(w http.ResponseWriter, req *http.Request, label,
 	return false
 }
 
-// maxUpdateBytes bounds a workflow edit payload. A workflow carries a prompt
+// maxBodyBytes bounds a workflow sent by a person. A workflow carries a prompt
 // and a task list, so it is larger than a typical form post but nowhere near
 // unbounded.
-const maxUpdateBytes = 256 << 10
+const maxBodyBytes = 256 << 10
 
 const maxRunBytes = 16 << 10
 
@@ -106,11 +115,115 @@ type runRequest struct {
 	Inputs map[string]string `json:"inputs"`
 }
 
+type createRequest struct {
+	Label       string   `json:"label"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Cron        string   `json:"cron"`
+	Prompt      string   `json:"prompt"`
+	Tasks       []Task   `json:"tasks"`
+	Trigger     Trigger  `json:"trigger"`
+	Model       string   `json:"model"`
+	Size        string   `json:"size"`
+	RunAs       string   `json:"run_as"`
+	Skills      []string `json:"skills"`
+	Inputs      []Input  `json:"inputs"`
+	Items       *Items   `json:"items"`
+	Enabled     *bool    `json:"enabled"`
+}
+
+func (r *Registry) handleAPICreate(w http.ResponseWriter, req *http.Request, createdBy string) {
+	var body createRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	created, err := r.Create(ctx, UpsertSpec{
+		Label:       strings.TrimSpace(body.Label),
+		Name:        body.Name,
+		Description: body.Description,
+		Cron:        body.Cron,
+		Prompt:      body.Prompt,
+		Tasks:       body.Tasks,
+		Trigger:     body.Trigger,
+		Model:       strings.TrimSpace(body.Model),
+		Size:        body.Size,
+		RunAs:       body.RunAs,
+		Skills:      body.Skills,
+		Inputs:      body.Inputs,
+		Items:       body.Items,
+		CreatedBy:   createdBy,
+		Enabled:     body.Enabled == nil || *body.Enabled,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, created)
+}
+
+func sent[T any](raw map[string]json.RawMessage, key, want string) (*T, error) {
+	v, ok := raw[key]
+	if !ok {
+		return nil, nil
+	}
+	out := new(T)
+	if err := json.Unmarshal(v, out); err != nil {
+		return nil, fmt.Errorf("'%s' must be %s", key, want)
+	}
+	return out, nil
+}
+
+func updateOpts(raw map[string]json.RawMessage) (opts UpdateOpts, err error) {
+	if opts.Name, err = sent[string](raw, "name", "a string"); err != nil {
+		return opts, err
+	}
+	if opts.Description, err = sent[string](raw, "description", "a string"); err != nil {
+		return opts, err
+	}
+	if opts.Cron, err = sent[string](raw, "cron", "a string (5-field cron expression in UTC, or '@every 1h' / '@daily' descriptor)"); err != nil {
+		return opts, err
+	}
+	if opts.Prompt, err = sent[string](raw, "prompt", "a string"); err != nil {
+		return opts, err
+	}
+	if opts.Tasks, err = sent[[]Task](raw, "tasks", "an array of {name,prompt}"); err != nil {
+		return opts, err
+	}
+	if opts.Trigger, err = sent[Trigger](raw, "trigger", "an object"); err != nil {
+		return opts, err
+	}
+	if opts.Enabled, err = sent[bool](raw, "enabled", "a boolean"); err != nil {
+		return opts, err
+	}
+	if opts.Model, err = sent[string](raw, "model", "a string (a model family or model id, or empty for the default)"); err != nil {
+		return opts, err
+	}
+	if opts.Size, err = sent[string](raw, "size", "a string ('light' or 'code')"); err != nil {
+		return opts, err
+	}
+	if opts.RunAs, err = sent[string](raw, "run_as", "a string (a service name, or empty to run as the label)"); err != nil {
+		return opts, err
+	}
+	if opts.Skills, err = sent[[]string](raw, "skills", "an array of skill ids"); err != nil {
+		return opts, err
+	}
+	if opts.Inputs, err = sent[[]Input](raw, "inputs", "an array of {name,description,default}"); err != nil {
+		return opts, err
+	}
+	opts.Items, err = sent[Items](raw, "items", "an object, or null for none")
+	return opts, err
+}
+
 // handleAPIUpdate applies a partial edit to a workflow from the UI. Body is a
 // JSON object; only the keys actually present in the payload are treated as
 // intentional edits, so a missing field means "unchanged" rather than "clear".
 func (r *Registry) handleAPIUpdate(label, id string, w http.ResponseWriter, req *http.Request) {
-	req.Body = http.MaxBytesReader(w, req.Body, maxUpdateBytes)
+	req.Body = http.MaxBytesReader(w, req.Body, maxBodyBytes)
 	var raw map[string]json.RawMessage
 	if err := json.NewDecoder(req.Body).Decode(&raw); err != nil {
 		http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest)
@@ -142,78 +255,10 @@ func (r *Registry) handleAPIUpdate(label, id string, w http.ResponseWriter, req 
 			return
 		}
 	}
-	var opts UpdateOpts
-	if v, ok := raw["name"]; ok {
-		var s string
-		if err := json.Unmarshal(v, &s); err != nil {
-			http.Error(w, "'name' must be a string", http.StatusBadRequest)
-			return
-		}
-		opts.Name = &s
-	}
-	if v, ok := raw["description"]; ok {
-		var s string
-		if err := json.Unmarshal(v, &s); err != nil {
-			http.Error(w, "'description' must be a string", http.StatusBadRequest)
-			return
-		}
-		opts.Description = &s
-	}
-	if v, ok := raw["cron"]; ok {
-		var s string
-		if err := json.Unmarshal(v, &s); err != nil {
-			http.Error(w, "'cron' must be a string (5-field cron expression in UTC, or '@every 1h' / '@daily' descriptor)", http.StatusBadRequest)
-			return
-		}
-		opts.Cron = &s
-	}
-	if v, ok := raw["prompt"]; ok {
-		var s string
-		if err := json.Unmarshal(v, &s); err != nil {
-			http.Error(w, "'prompt' must be a string", http.StatusBadRequest)
-			return
-		}
-		opts.Prompt = &s
-	}
-	if v, ok := raw["tasks"]; ok {
-		var tasks []Task
-		if err := json.Unmarshal(v, &tasks); err != nil {
-			http.Error(w, "'tasks' must be an array of {name,prompt}", http.StatusBadRequest)
-			return
-		}
-		opts.Tasks = &tasks
-	}
-	if v, ok := raw["trigger"]; ok {
-		var trig Trigger
-		if err := json.Unmarshal(v, &trig); err != nil {
-			http.Error(w, "'trigger' must be an object", http.StatusBadRequest)
-			return
-		}
-		opts.Trigger = &trig
-	}
-	if v, ok := raw["enabled"]; ok {
-		var b bool
-		if err := json.Unmarshal(v, &b); err != nil {
-			http.Error(w, "'enabled' must be a boolean", http.StatusBadRequest)
-			return
-		}
-		opts.Enabled = &b
-	}
-	if v, ok := raw["run_as"]; ok {
-		var s string
-		if err := json.Unmarshal(v, &s); err != nil {
-			http.Error(w, "'run_as' must be a string (a service name, or empty to run as the label)", http.StatusBadRequest)
-			return
-		}
-		opts.RunAs = &s
-	}
-	if v, ok := raw["skills"]; ok {
-		skills := []string{}
-		if err := json.Unmarshal(v, &skills); err != nil {
-			http.Error(w, "'skills' must be an array of skill ids", http.StatusBadRequest)
-			return
-		}
-		opts.Skills = &skills
+	opts, err := updateOpts(raw)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -236,7 +281,6 @@ func (r *Registry) handleAPIUpdate(label, id string, w http.ResponseWriter, req 
 				return
 			}
 		}
-		var err error
 		if moved, err = r.Move(ctx, label, id, newLabel); err != nil {
 			http.Error(w, err.Error(), crud.MoveStatus(err))
 			return

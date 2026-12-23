@@ -2110,7 +2110,7 @@ func main() {
 			return "", false
 		}
 		return w.ServiceName(), true
-	}))
+	}), rt.actor)
 	billingStore.RegisterRoutes(apiMux)
 	perfStore.RegisterRoutes(apiMux)
 	skillRegistry.RegisterRoutes(apiMux, rt.actor)

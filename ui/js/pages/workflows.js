@@ -15,6 +15,7 @@ import { personHtml } from '../lib/people.js';
 const RUN_NOTE = 'It runs unattended as a session of its service principal and counts toward usage.';
 const DELETE_NOTE = 'This stops its schedule and removes its stored data.';
 const TRIGGERS = ['schedule', 'on_success', 'on_failure', 'manual'];
+const SIZES = { light: 'light: tools only', code: 'code: a shell and a workspace' };
 
 const view = { ctx: null, list: [], gitops: null, label: '', search: { q: '', order: null, semantic: false }, item: null, editTasks: [], timer: 0 };
 
@@ -79,7 +80,8 @@ function paintList() {
   note.hidden = !view.search.q;
   note.textContent = searchNoteText(view.search, rows.length);
   if (!rows.length) {
-    el.innerHTML = emptyHtml(view.search.q ? 'No workflow matches this search.' : view.list.length ? 'No workflows under this label.' : 'No workflows yet. Ask the assistant to create one, or add a descriptor to the GitOps repository.', true);
+    const none = mayManage('workflows') ? 'No workflows yet. Create one here, or add a descriptor to the GitOps repository.' : 'No workflows yet.';
+    el.innerHTML = emptyHtml(view.search.q ? 'No workflow matches this search.' : view.list.length ? 'No workflows under this label.' : none, true);
     return;
   }
   const head = '<table class="data-table"><thead><tr><th>Workflow</th><th>Runs as</th><th>Schedule</th><th>Status</th><th>Last run</th><th></th></tr></thead><tbody>';
@@ -107,6 +109,7 @@ function renderList(ctx) {
       <div class="page-actions">
         <div class="pills" id="wf-filter"></div>
         <input class="search-input" id="wf-search" type="search" placeholder="Search workflows by meaning…" autocomplete="off" aria-label="Search workflows" data-input="wf-search">
+        ${mayManage('workflows') ? '<button class="btn-mini primary" type="button" data-action="wf-new">New workflow</button>' : ''}
       </div>
     </div>
     <div class="gitops-line" id="wf-gitops"></div>
@@ -126,7 +129,7 @@ const search = debounce(async (q, ctx) => {
 
 function taskFlagsHtml(t) {
   return [
-    t.run ? `<span class="tag" title="The session runs this script itself, with no model; its exit status decides the task. Timeout: ${escapeHtml(t.timeout || '30m')}.">script</span>` : '',
+    'run' in t ? `<span class="tag" title="The session runs this script itself, with no model; its exit status decides the task. Timeout: ${escapeHtml(t.timeout || '30m')}.">script</span>` : '',
     !t.run && t.timeout ? `<span class="tag" title="It is stopped, and fails, when it runs longer than this.">timeout ${escapeHtml(t.timeout)}</span>` : '',
     t.when ? `<span class="tag" title="It runs only in a run given true for the input ${escapeHtml(t.when)}.">when ${escapeHtml(t.when)}</span>` : '',
     t.read_only ? '<span class="tag" title="Tools that change anything are refused while it runs.">read-only</span>' : '',
@@ -218,7 +221,7 @@ function paintDetail() {
     ['Runs as', runAsText(w) + (w.run_as ? '' : ' (its label)')],
     ['Pattern', pattern(w)],
     ['Model', w.model || 'chosen per run'],
-    ['Pod size', w.size === 'code' ? 'code: a shell and a workspace' : 'light'],
+    ['Pod size', SIZES[w.size || 'light']],
     ['Cron (UTC)', trigType === 'schedule' ? (w.cron || '—') : '—'],
     ['Trigger', trigType + (trig.ref ? ' · ' + trig.ref : '')],
     ['Enabled', w.enabled ? 'yes' : 'no'],
@@ -274,11 +277,14 @@ async function loadDetail(ctx, quiet) {
   view.timer = ctx.later(view.item.running ? 3000 : 30000, () => loadDetail(ctx, true));
 }
 
+// The field that holds a task's text: a script has run, also while it is still empty in the form.
+const textKey = t => ('run' in t ? 'run' : 'prompt');
+
 function tasksHtml() {
   if (!view.editTasks.length) return '<div class="empty">No tasks yet. Add one below.</div>';
   return view.editTasks.map((t, i) => `<div class="task-edit" data-idx="${i}">
-      <div class="task-head"><div class="num">${i + 1}</div><input class="form-input wfd-task-name" placeholder="Task name" value="${escapeHtml(t.name || '')}"><button type="button" class="btn-mini danger" data-action="wfd-remove-task" data-idx="${i}">Remove</button></div>
-      <textarea class="form-textarea wfd-task-prompt" placeholder="Task prompt">${escapeHtml(t.prompt || '')}</textarea>
+      <div class="task-head"><div class="num">${i + 1}</div><input class="form-input wfd-task-name" placeholder="Task name" value="${escapeHtml(t.name || '')}">${taskFlagsHtml(t)}<button type="button" class="btn-mini danger" data-action="wfd-remove-task" data-idx="${i}">Remove</button></div>
+      <textarea class="form-textarea wfd-task-text" placeholder="${textKey(t) === 'run' ? 'Script' : 'Task prompt'}">${escapeHtml(t[textKey(t)] || '')}</textarea>
     </div>`).join('');
 }
 
@@ -287,37 +293,43 @@ function syncTasks() {
     const t = view.editTasks[+row.dataset.idx];
     if (!t) return;
     t.name = row.querySelector('.wfd-task-name').value;
-    t.prompt = row.querySelector('.wfd-task-prompt').value;
+    t[textKey(t)] = row.querySelector('.wfd-task-text').value;
   });
 }
 
-async function editForm() {
-  const w = view.item;
+async function workflowForm(w) {
+  const isNew = !w;
   const ctx = view.ctx;
-  if (!w) return;
   const skills = await api.settle(api.get('/api/skills'));
   if (!ctx.alive()) return;
-  const trig = w.trigger || {};
-  view.editTasks = Array.isArray(w.tasks) ? w.tasks.map(t => ({ ...t, name: t.name || '', prompt: t.prompt || '' })) : [];
+  const e = w || { label: view.label, enabled: true };
+  const trig = e.trigger || {};
+  view.editTasks = Array.isArray(e.tasks) ? e.tasks.map(t => ({ ...t })) : [];
   const mode = view.editTasks.length ? 'tasks' : 'prompt';
   openForm({
-    title: 'Edit workflow',
-    subtitle: w.name || w.id,
-    saveLabel: 'Save changes',
-    html: formField('Name', `<input class="form-input" id="wfd-name" maxlength="120" value="${escapeHtml(w.name || '')}">`)
-      + formField('Label', `<input class="form-input" id="wfd-label" maxlength="63" value="${escapeHtml(w.label || '')}" autocapitalize="off" spellcheck="false">`, 'Lowercase letters, digits and hyphens. A new label moves the workflow to a new address with its run history and schedule; with Runs as empty, it then runs as the new label.')
-      + formField('Description', `<input class="form-input" id="wfd-desc" value="${escapeHtml(w.description || '')}">`)
+    title: isNew ? 'New workflow' : 'Edit workflow',
+    subtitle: isNew ? 'Runs unattended when its trigger fires; creating it starts no run' : e.name || e.id,
+    saveLabel: isNew ? 'Create workflow' : 'Save changes',
+    html: formField('Name', `<input class="form-input" id="wfd-name" maxlength="120" value="${escapeHtml(e.name || '')}">`)
+      + formField('Label', `<input class="form-input" id="wfd-label" maxlength="63" value="${escapeHtml(e.label || '')}" autocapitalize="off" spellcheck="false">`, isNew
+        ? 'The team that owns it, in lowercase letters, digits and hyphens.'
+        : 'Lowercase letters, digits and hyphens. A new label moves the workflow to a new address with its run history and schedule; with Runs as empty, it then runs as the new label.')
+      + formField('Description', `<input class="form-input" id="wfd-desc" value="${escapeHtml(e.description || '')}">`)
       + '<div class="form-grid2">'
       + formField('Trigger', `<select class="form-input" id="wfd-trigger">${TRIGGERS.map(t => `<option value="${t}"${(trig.type || 'schedule') === t ? ' selected' : ''}>${t}</option>`).join('')}</select>`)
       + formField('Trigger ref', `<input class="form-input" id="wfd-ref" value="${escapeHtml(trig.ref || '')}" placeholder="label/workflow-id">`, 'For on_success and on_failure: the upstream workflow.')
       + '</div>'
-      + formField('Cron (UTC)', `<input class="form-input" id="wfd-cron" value="${escapeHtml(w.cron || '')}" placeholder="0 5 * * *, */15 * * * *, @every 1h">`, 'Scheduled workflows only.')
-      + formField('Runs as', `<input class="form-input" id="wfd-run-as" value="${escapeHtml(w.run_as || '')}" placeholder="${escapeHtml(w.label || '')}" autocapitalize="off" spellcheck="false">`, 'The service principal its runs act as; it must exist under <code>services</code> in the access policy. Empty runs it as its label.')
-      + formField('Pinned skills', skillPickerHtml('wfd-skills', skills.data, w.skills || []), 'Given to every run on top of what the planner picks.')
-      + checkRow('wfd-enabled', w.enabled, 'Enabled')
+      + formField('Cron (UTC)', `<input class="form-input" id="wfd-cron" value="${escapeHtml(e.cron || '')}" placeholder="0 5 * * *, */15 * * * *, @every 1h">`, 'Scheduled workflows only.')
+      + formField('Runs as', `<input class="form-input" id="wfd-run-as" value="${escapeHtml(e.run_as || '')}" placeholder="${escapeHtml(e.label || '')}" autocapitalize="off" spellcheck="false">`, 'The service principal its runs act as; it must exist under <code>services</code> in the access policy. Empty runs it as its label.')
+      + '<div class="form-grid2">'
+      + formField('Model', `<input class="form-input" id="wfd-model" maxlength="100" value="${escapeHtml(e.model || '')}" placeholder="chosen per run" autocapitalize="off" spellcheck="false">`, 'A model family such as sonnet or opus, which runs on its newest release, or a model id.')
+      + formField('Pod size', `<select class="form-input" id="wfd-size">${Object.entries(SIZES).map(([v, text]) => `<option value="${v}"${(e.size || 'light') === v ? ' selected' : ''}>${text}</option>`).join('')}</select>`, 'Work in a repository checkout and script tasks need code.')
+      + '</div>'
+      + formField('Pinned skills', skillPickerHtml('wfd-skills', skills.data, e.skills || []), 'Given to every run on top of what the planner picks.')
+      + checkRow('wfd-enabled', e.enabled, 'Enabled')
       + formField('Body', `<div class="mode-switch"><button type="button" class="wfd-mode${mode === 'prompt' ? ' active' : ''}" data-action="wfd-mode" data-value="prompt">Monoflow prompt</button><button type="button" class="wfd-mode${mode === 'tasks' ? ' active' : ''}" data-action="wfd-mode" data-value="tasks">Subflow tasks</button></div>`)
-      + `<div id="wfd-prompt-row"${mode === 'tasks' ? ' hidden' : ''}>${formField('Prompt', `<textarea class="form-textarea" id="wfd-prompt">${escapeHtml(w.prompt || '')}</textarea>`)}</div>`
-      + `<div id="wfd-tasks-row"${mode === 'prompt' ? ' hidden' : ''}>${formField('Tasks', `<div class="tasks-editor" id="wfd-tasks">${tasksHtml()}</div><div><button type="button" class="btn-mini" data-action="wfd-add-task">Add task</button></div>`, 'Tasks run in order; each output is fed into the next prompt.')}</div>`,
+      + `<div id="wfd-prompt-row"${mode === 'tasks' ? ' hidden' : ''}>${formField('Prompt', `<textarea class="form-textarea" id="wfd-prompt">${escapeHtml(e.prompt || '')}</textarea>`)}</div>`
+      + `<div id="wfd-tasks-row"${mode === 'prompt' ? ' hidden' : ''}>${formField('Tasks', `<div class="tasks-editor" id="wfd-tasks">${tasksHtml()}</div><div><button type="button" class="btn-mini" data-action="wfd-add-task" data-value="prompt">Add task</button> <button type="button" class="btn-mini" data-action="wfd-add-task" data-value="run">Add script</button></div>`, 'Tasks run in order; each output is fed into the next prompt.')}</div>`,
     onSave: async () => {
       const body = {
         name: formValue('wfd-name'),
@@ -326,6 +338,8 @@ async function editForm() {
         enabled: byId('wfd-enabled').checked,
         trigger: { type: formValue('wfd-trigger'), ref: formValue('wfd-ref') },
         run_as: formValue('wfd-run-as'),
+        model: formValue('wfd-model'),
+        size: formValue('wfd-size'),
         skills: pickedSkills('wfd-skills'),
       };
       const cron = formValue('wfd-cron');
@@ -335,9 +349,9 @@ async function editForm() {
       const active = document.querySelector('.wfd-mode.active');
       if (active && active.dataset.value === 'tasks') {
         syncTasks();
-        const cleaned = view.editTasks.map(t => ({ ...t, name: t.name.trim(), prompt: t.prompt.trim() })).filter(t => t.name || t.prompt);
+        const cleaned = view.editTasks.map(t => ({ ...t, name: (t.name || '').trim(), [textKey(t)]: (t[textKey(t)] || '').trim() })).filter(t => t.name || t[textKey(t)]);
         if (!cleaned.length) throw new Error('At least one task is required in subflow mode.');
-        cleaned.forEach((t, i) => { if (!t.name || !t.prompt) throw new Error(`Task ${i + 1} needs both a name and a prompt.`); });
+        cleaned.forEach((t, i) => { if (!t.name || !t[textKey(t)]) throw new Error(`Task ${i + 1} needs both a name and a ${textKey(t) === 'run' ? 'script' : 'prompt'}.`); });
         body.tasks = cleaned;
         body.prompt = '';
       } else {
@@ -345,9 +359,9 @@ async function editForm() {
         body.tasks = [];
         if (!body.prompt.trim()) throw new Error('Prompt is required in monoflow mode.');
       }
-      const saved = await api.patch(itemApi('workflow', w.label, w.id), body);
+      const saved = isNew ? await api.post('/api/workflows', body) : await api.patch(itemApi('workflow', w.label, w.id), body);
       if (!ctx.alive()) return;
-      if (saved.label !== w.label) {
+      if (isNew || saved.label !== w.label) {
         ctx.go(itemPath('workflow', saved.label, saved.id) || '/ui/workflows');
         return;
       }
@@ -407,6 +421,7 @@ export default {
     'label-filter': el => { view.label = el.dataset.value; paintList(); },
     'wf-search': (el, e, ctx) => search(el.value, ctx),
     'gitops-sync': (el, e, ctx) => syncGitops('workflows', el, ctx.alive, () => (view.item ? loadDetail(ctx, true) : loadList(ctx))),
+    'wf-new': () => workflowForm(null),
     async 'wf-run'(el, e, ctx) {
       const w = view.list.find(x => x.label === el.dataset.label && x.id === el.dataset.id);
       if (w) await confirmRun(w, el, () => ctx.later(1500, () => loadList(ctx)));
@@ -429,7 +444,7 @@ export default {
       }
       if (ctx.alive()) paintDetail();
     },
-    'wfd-edit': () => editForm(),
+    'wfd-edit': () => view.item && workflowForm(view.item),
     async 'wfd-delete'(el, e, ctx) {
       const w = view.item;
       if (w && await confirmDelete('workflow', w.label, w.id, DELETE_NOTE)) ctx.go('/ui/workflows');
@@ -440,9 +455,9 @@ export default {
       byId('wfd-prompt-row').hidden = mode !== 'prompt';
       byId('wfd-tasks-row').hidden = mode !== 'tasks';
     },
-    'wfd-add-task': () => {
+    'wfd-add-task': el => {
       syncTasks();
-      view.editTasks.push({ name: '', prompt: '' });
+      view.editTasks.push({ name: '', [el.dataset.value]: '' });
       byId('wfd-tasks').innerHTML = tasksHtml();
     },
     'wfd-remove-task': el => {

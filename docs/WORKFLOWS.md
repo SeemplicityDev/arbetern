@@ -22,7 +22,7 @@ A run whose principal is not declared fails with `no service principal "<name>" 
 
 Each run is one session of kind `workflow` or `dashboard`, visible on the console's Sessions page with its harness, transcript and tool calls. It is idle after 10 minutes, lives at most 90 minutes, and does not use the planner. See [SESSIONS.md](SESSIONS.md).
 
-Who may change, pause or delete workflows in the console and over the API is the `workflow_admin` role, and for dashboards the `dashboard_admin` role. Starting a run (**Run now**, **Render**, **Refresh now**) is also open to the people the item's service principal lists under `trigger` in the access policy. Everyone who may use the console can read them, except a dashboard that names its [viewers](#viewers).
+The `workflow_admin` role creates, changes, pauses and deletes workflows in the console and over the API, and the `dashboard_admin` role changes and deletes dashboards. Starting a run (**Run now**, **Render**, **Refresh now**) is also open to the people the item's service principal lists under `trigger` in the access policy. Everyone who may use the console can read them, except a dashboard that names its [viewers](#viewers).
 
 ## Workflows
 
@@ -169,12 +169,15 @@ Routes:
 | Method and path | Behaviour |
 |---|---|
 | `GET /api/workflows` | List; `?label=` narrows it. |
+| `POST /api/workflows` | Create one from the fields above; `id` and `short_name` are generated. Answers 201 with the workflow. |
 | `GET /api/workflows/<label>/<id>` | One workflow with its run history. |
-| `PATCH /api/workflows/<label>/<id>` | Change fields; a new `label` moves it. |
+| `PATCH /api/workflows/<label>/<id>` | Change fields; a new `label` moves it, and `"items": null` removes `items`. |
 | `DELETE /api/workflows/<label>/<id>` | Delete. |
 | `POST /api/workflows/<label>/<id>/run` | Run now, optionally with `{"inputs": {...}}`. |
 
-New workflows come from a git repository: see [GITOPS.md](GITOPS.md). A session cannot create, change, start or delete a workflow. It can list and find them (`arbetern` read), and each one synced from git shows the file it came from, so a session asked for a new workflow writes its descriptor next to the others and opens a pull request. One workflow starts another through an `on_success` or `on_failure` trigger.
+A workflow is made by hand, with **New workflow** on the console's Workflows page or over the API, or comes from a git repository: see [GITOPS.md](GITOPS.md). Made by hand, it needs a `label`, a `name`, a `prompt` or `tasks` and, when it is scheduled, a `cron`. Creating it starts no run: the first one comes with its trigger, or with Run now. The console's form leaves out `inputs`, `items` and the rules of a task, such as `read_only`, `when` or `timeout`; set those over the API, and an edit in the form keeps them.
+
+A session cannot create, change, start or delete a workflow. It can list and find them (`arbetern` read), and each one synced from git shows the file it came from, so a session asked for a new workflow writes its descriptor next to the others and opens a pull request. One workflow starts another through an `on_success` or `on_failure` trigger.
 
 ## Dashboards
 

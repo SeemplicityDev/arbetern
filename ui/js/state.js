@@ -43,7 +43,7 @@ export const ROLE_LABELS = {
   project_admin: ['Project admin', 'Creates, edits and runs projects, and starts their GitOps sync.'],
   connector_admin: ['Connector admin', 'Adds, edits and tests connectors.'],
   state_viewer: ['State viewer', 'Sees every session and every dashboard, and browses the stored state.'],
-  workflow_admin: ['Workflow admin', 'Edits, pauses, runs and deletes workflows, and starts their GitOps sync.'],
+  workflow_admin: ['Workflow admin', 'Creates, edits, pauses, runs and deletes workflows, and starts their GitOps sync.'],
   dashboard_admin: ['Dashboard admin', 'Edits, renders, refreshes and deletes dashboards, and starts their GitOps sync.'],
   skill_admin: ['Skill admin', 'Creates, edits and deletes stored skills.'],
 };
@@ -52,7 +52,7 @@ export const ROLE_LABELS = {
 export const KEY_AREA_LABELS = {
   console: ['Console', 'the integration catalogue, the global instructions and the changelog', ''],
   sessions: ['Sessions', 'the sessions it opened', 'open sessions, send them requests and stop them'],
-  workflows: ['Workflows', 'workflows, their run history and their GitOps status', 'edit, pause, run and delete workflows, and start their GitOps sync'],
+  workflows: ['Workflows', 'workflows, their run history and their GitOps status', 'create, edit, pause, run and delete workflows, and start their GitOps sync'],
   dashboards: ['Dashboards', 'dashboards with their data, and their GitOps status', 'edit, render, refresh and delete dashboards, and start their GitOps sync'],
   projects: ['Projects', 'projects with their tasks and notes, and their GitOps status', 'create, edit, run and delete projects, and start their GitOps sync'],
   skills: ['Skills', 'the built-in and the stored skills', 'create, edit and delete stored skills'],
