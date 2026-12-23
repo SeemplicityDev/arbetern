@@ -613,8 +613,9 @@ html[data-sidebar="collapsed"] .sidebar-collapse svg { transform: rotate(180deg)
 .list-scroll { overflow: auto; max-height: calc(100vh - var(--topbar-h) - 200px); }
 .list-scroll .data-table thead th { position: sticky; top: 0; z-index: 1; background: var(--card); }
 .list-panel .list-scroll .data-table thead th { background: var(--card-2); }
-.panel-strip { padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; color: var(--text-muted); }
-.panel-strip .crumbs { margin: 0; }
+.panel-strip { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.panel-strip .crumbs { flex-wrap: wrap; margin: 0; }
+.list-more { padding: 12px 14px; border-top: 1px solid var(--border); text-align: center; }
 .backend-grid .list-scroll { max-height: calc(100vh - var(--topbar-h) - 275px); }
 
 .gitops-line {

@@ -99,3 +99,29 @@ func (m *memory) list(base, prefix string) []Object {
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
+
+func (m *memory) folder(base, prefix, after string, limit int) Folder {
+	var f Folder
+	last := after
+	for _, o := range m.list(base, prefix) {
+		entry := o.Key
+		name, _, nested := strings.Cut(strings.TrimPrefix(o.Key, prefix), "/")
+		if nested {
+			entry = prefix + name + "/"
+		}
+		if entry <= last || !nested && isFolderMarker(base+entry) {
+			continue
+		}
+		if len(f.Folders)+len(f.Objects) == limit {
+			f.Next = last
+			break
+		}
+		if nested {
+			f.Folders = append(f.Folders, entry)
+		} else {
+			f.Objects = append(f.Objects, o)
+		}
+		last = entry
+	}
+	return f
+}

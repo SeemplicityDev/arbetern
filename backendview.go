@@ -19,15 +19,16 @@ import (
 )
 
 const (
-	backendListingRefresh = 30 * time.Second
-	backendListingMaxAge  = 10 * time.Minute
-	backendMaxObjects     = 20000
+	backendPageEntries    = 500
+	backendPageTTL        = 30 * time.Second
+	backendPagesKept      = 32
 	backendMaxObjectBytes = 1 << 20
 	backendMaxKeyLength   = 1024
 	backendVectorSample   = 200
+	backendMask           = "[redacted]"
 )
 
-var sensitiveKeyRe = regexp.MustCompile(`(?i)(token|secret|passw|authorization|api[_-]?key|private[_-]?key|cookie|credential)`)
+var sensitiveKeyRe = regexp.MustCompile(`(?i)(token|secret|passw|authorization|api[_-]?key|private[_-]?key|cookie|credential|_hash(es)?$)`)
 
 // backendView exposes the state bucket and the vector index read-only to the
 // console, for the users its allow function admits.
@@ -35,13 +36,11 @@ type backendView struct {
 	store   *store.Backend
 	index   atomic.Pointer[vectors.Index]
 	allow   func(*http.Request) bool
-	listing *ttlcache.Cache[backendListing]
+	pages   *ttlcache.Keyed[backendPage, backendListing]
+	counter *folderCounter
 }
 
-type backendListing struct {
-	objects   []store.Object
-	truncated bool
-}
+type backendPage struct{ prefix, after string }
 
 type backendObject struct {
 	Key          string    `json:"key"`
@@ -51,19 +50,22 @@ type backendObject struct {
 
 type backendSummary struct {
 	State struct {
-		Bucket    string `json:"bucket"`
-		Prefix    string `json:"prefix"`
-		Region    string `json:"region"`
-		Objects   int    `json:"objects"`
-		Bytes     int64  `json:"bytes"`
-		Truncated bool   `json:"truncated"`
+		Bucket string `json:"bucket"`
+		Prefix string `json:"prefix"`
+		Region string `json:"region"`
 	} `json:"state"`
 	Vectors *vectors.Info `json:"vectors"`
 }
 
-type backendObjects struct {
-	Objects   []backendObject `json:"objects"`
-	Truncated bool            `json:"truncated"`
+type backendListing struct {
+	Folders []string        `json:"folders"`
+	Objects []backendObject `json:"objects"`
+	Next    string          `json:"next,omitempty"`
+}
+
+type backendTotals struct {
+	Folders  map[string]folderTotal `json:"folders"` // without those still being counted, or that could not be listed
+	Counting bool                   `json:"counting"`
 }
 
 type backendFile struct {
@@ -79,11 +81,8 @@ type backendVectors struct {
 }
 
 func newBackendView(b *store.Backend, allow func(*http.Request) bool) *backendView {
-	v := &backendView{store: b, allow: allow}
-	v.listing = ttlcache.New(backendListingMaxAge, func(ctx context.Context) (backendListing, error) {
-		objs, truncated, err := b.ListUpTo(ctx, "", backendMaxObjects)
-		return backendListing{objects: objs, truncated: truncated}, err
-	}, ttlcache.RefreshAfter(backendListingRefresh))
+	v := &backendView{store: b, allow: allow, counter: newFolderCounter(b)}
+	v.pages = ttlcache.NewKeyed(backendPageTTL, backendPagesKept, ttlcache.Detached(sharedFetchTimeout, v.list))
 	return v
 }
 
@@ -96,6 +95,7 @@ func (v *backendView) setIndex(ix *vectors.Index) {
 func (v *backendView) mount(mux httpx.Router) {
 	mux.HandleFunc("/api/backend", v.guard(v.handleSummary))
 	mux.HandleFunc("/api/backend/objects", v.guard(v.handleObjects))
+	mux.HandleFunc("/api/backend/totals", v.guard(v.handleTotals))
 	mux.HandleFunc("/api/backend/object", v.guard(v.handleObject))
 	mux.HandleFunc("/api/backend/vectors", v.guard(v.handleVectors))
 }
@@ -120,24 +120,9 @@ func (v *backendView) writeJSON(w http.ResponseWriter, payload any) {
 	httpx.WriteJSON(w, http.StatusOK, payload)
 }
 
-func (v *backendView) objects(ctx context.Context) ([]store.Object, bool, error) {
-	l, err := v.listing.Get(ctx)
-	return l.objects, l.truncated, err
-}
-
-func (v *backendView) handleSummary(w http.ResponseWriter, r *http.Request) {
-	objs, truncated, err := v.objects(r.Context())
-	if err != nil {
-		http.Error(w, "failed to list state objects", http.StatusBadGateway)
-		return
-	}
-	var bytes int64
-	for _, o := range objs {
-		bytes += o.Size
-	}
+func (v *backendView) handleSummary(w http.ResponseWriter, _ *http.Request) {
 	var out backendSummary
 	out.State.Bucket, out.State.Prefix, out.State.Region = v.store.Bucket(), v.store.Prefix(), v.store.Region()
-	out.State.Objects, out.State.Bytes, out.State.Truncated = len(objs), bytes, truncated
 	if ix := v.index.Load(); ix != nil {
 		info := ix.Describe()
 		out.Vectors = &info
@@ -145,17 +130,47 @@ func (v *backendView) handleSummary(w http.ResponseWriter, r *http.Request) {
 	v.writeJSON(w, out)
 }
 
-func (v *backendView) handleObjects(w http.ResponseWriter, r *http.Request) {
-	objs, truncated, err := v.objects(r.Context())
+func (v *backendView) list(ctx context.Context, p backendPage) (backendListing, error) {
+	f, err := v.store.ListFolder(ctx, p.prefix, p.after, backendPageEntries)
 	if err != nil {
+		return backendListing{}, err
+	}
+	out := backendListing{Folders: append([]string{}, f.Folders...), Objects: make([]backendObject, 0, len(f.Objects)), Next: f.Next}
+	for _, o := range f.Objects {
+		out.Objects = append(out.Objects, backendObject{Key: o.Key, Size: o.Size, LastModified: o.LastModified})
+	}
+	return out, nil
+}
+
+func (v *backendView) listing(w http.ResponseWriter, r *http.Request) (backendListing, bool) {
+	q := r.URL.Query()
+	p := backendPage{prefix: q.Get("prefix"), after: q.Get("after")}
+	for _, key := range []string{p.prefix, p.after} {
+		if key != "" && !validObjectKey(key) {
+			http.Error(w, "invalid prefix or after", http.StatusBadRequest)
+			return backendListing{}, false
+		}
+	}
+	l, err := v.pages.Get(r.Context(), p)
+	if err != nil {
+		log.Printf("[api] backend objects: %v", err)
 		http.Error(w, "failed to list state objects", http.StatusBadGateway)
-		return
+		return backendListing{}, false
 	}
-	list := make([]backendObject, 0, len(objs))
-	for _, o := range objs {
-		list = append(list, backendObject{Key: o.Key, Size: o.Size, LastModified: o.LastModified})
+	return l, true
+}
+
+func (v *backendView) handleObjects(w http.ResponseWriter, r *http.Request) {
+	if l, ok := v.listing(w, r); ok {
+		v.writeJSON(w, l)
 	}
-	v.writeJSON(w, backendObjects{list, truncated})
+}
+
+func (v *backendView) handleTotals(w http.ResponseWriter, r *http.Request) {
+	if l, ok := v.listing(w, r); ok {
+		totals, counting := v.counter.totals(r.Context(), l.Folders)
+		v.writeJSON(w, backendTotals{Folders: totals, Counting: counting})
+	}
 }
 
 func validObjectKey(key string) bool {
@@ -224,13 +239,18 @@ func redactSensitive(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		for k, val := range t {
-			if sensitiveKeyRe.MatchString(k) {
-				if _, isContainer := val.(map[string]any); !isContainer {
-					t[k] = "[redacted]"
-					continue
+			held, isMap := val.(map[string]any)
+			switch {
+			case isMap && strings.EqualFold(k, "headers"):
+				// Any header can carry a credential, whatever its name says.
+				for name := range held {
+					held[name] = backendMask
 				}
+			case !isMap && sensitiveKeyRe.MatchString(k):
+				t[k] = backendMask
+			default:
+				t[k] = redactSensitive(val)
 			}
-			t[k] = redactSensitive(val)
 		}
 		return t
 	case []any:

@@ -88,6 +88,7 @@ const FRESH_FOR = [
   [/^\/api\/backend\/object$/, 10 * S],
   [/^\/api\/(workflows|dashboards|projects|skills)\/_gitops$/, 2 * S],
   [/^\/api\/(projects|skills)\/[^/]+$/, 5 * S],
+  [/^\/api\/backend\/totals$/, S],
   [/^\/api\/(workflows|dashboards)\/[^/]+\/[^/]+$/, 2 * S],
   // A list of a UTC day that has ended no longer changes.
   [/^\/api\/sessions$/, byDay(5 * S, 10 * M)],

@@ -1,29 +1,25 @@
 import * as api from '../api.js';
-import { byId, escapeHtml, emptyHtml, errorHtml, fmtBytes, plural, timeCellHtml } from '../dom.js';
+import { byId, $, $$, escapeHtml, emptyHtml, errorHtml, fmtBytes, fmtInt, plural, timeCellHtml, debounce } from '../dom.js';
+
+const COUNT_POLL_MS = 1500;
 
 const FOLDER_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
 const FILE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/></svg>';
 
-const st = { tab: 'objects', path: '', query: '', summary: null, objects: null, truncated: false, file: null, vectors: null, error: null, ctx: null };
+// path is the open folder. prefix is what is listed: path, or path and the start of a name when the folder is long,
+// which is when it takes more than one page and only the server can search it.
+const blank = () => ({
+  ctx: null, tab: 'objects', path: '', prefix: '', query: '', long: false, seq: 0, paintedSeq: 0, asking: false,
+  pages: [], totals: new Map(), file: null, summary: null, vectors: null, error: null,
+});
 
-function children(objects, path) {
-  const dirs = new Map();
-  const files = [];
-  for (const o of objects) {
-    if (!o.key.startsWith(path)) continue;
-    const rest = o.key.slice(path.length);
-    const i = rest.indexOf('/');
-    if (i < 0) { if (rest) files.push({ ...o, name: rest }); continue; }
-    const name = rest.slice(0, i);
-    const d = dirs.get(name) || { name, count: 0, size: 0, modified: '' };
-    d.count++;
-    d.size += o.size;
-    if (o.last_modified > d.modified) d.modified = o.last_modified;
-    dirs.set(name, d);
-  }
-  const byName = (a, b) => a.name.localeCompare(b.name);
-  return { dirs: [...dirs.values()].sort(byName), files: files.sort(byName) };
-}
+let st = blank();
+
+const nameOf = key => key.slice(st.path.length);
+const matches = key => st.long || !st.query || nameOf(key).toLowerCase().includes(st.query.toLowerCase());
+const counting = () => st.pages.some(p => !p.counted);
+const hasMore = () => !!(st.pages.length && st.pages.at(-1).next);
+const pageUrl = (what, after) => `/api/backend/${what}?prefix=${encodeURIComponent(st.prefix)}&after=${encodeURIComponent(after)}`;
 
 function crumbsHtml(path) {
   const parts = path.split('/').filter(Boolean);
@@ -37,9 +33,21 @@ function crumbsHtml(path) {
   return `<div class="crumbs">${items.join(' ')}</div>`;
 }
 
-function fileRow(o, label) {
+const plus = (text, total) => text.replace(/^[\d,.]+/, n => (total.partial ? n + '+' : n));
+
+function totalCellsHtml(key) {
+  const t = st.totals.get(key);
+  if (!t) return `<td class="muted">${counting() ? 'counting…' : '—'}</td><td class="n"></td><td></td>`;
+  return `<td class="muted">${plus(plural(t.objects, 'object'), t)}</td><td class="n">${plus(fmtBytes(t.bytes), t)}</td>${timeCellHtml(t.last_modified)}`;
+}
+
+function folderRowHtml(key) {
+  return `<tr data-folder="${escapeHtml(key)}"><td><button type="button" class="tree-name" data-action="state-dir" data-path="${escapeHtml(key)}">${FOLDER_ICON}<span>${escapeHtml(nameOf(key))}</span></button></td>${totalCellsHtml(key)}</tr>`;
+}
+
+function fileRowHtml(o) {
   return `<tr>
-      <td><button type="button" class="tree-name" data-action="state-file" data-key="${escapeHtml(o.key)}">${FILE_ICON}<span>${escapeHtml(label)}</span></button></td>
+      <td><button type="button" class="tree-name" data-action="state-file" data-key="${escapeHtml(o.key)}">${FILE_ICON}<span>${escapeHtml(nameOf(o.key))}</span></button></td>
       <td class="muted">object</td>
       <td class="n">${fmtBytes(o.size)}</td>
       ${timeCellHtml(o.last_modified)}
@@ -50,24 +58,42 @@ function listPanel(strip, body) {
   return `<div class="list-panel">${strip ? `<div class="panel-strip">${strip}</div>` : ''}<div class="list-scroll">${body}</div></div>`;
 }
 
-function listingHtml() {
-  const { objects, path, query } = st;
-  const head = '<table class="data-table"><thead><tr><th>Name</th><th>Kind</th><th class="n">Size</th><th>Modified</th></tr></thead><tbody>';
-  if (query) {
-    const hits = objects.filter(o => o.key.toLowerCase().includes(query)).slice(0, 500);
-    const strip = `${plural(hits.length, 'match', 'matches')}${hits.length === 500 ? ' (first 500)' : ''} for “${escapeHtml(query)}”`;
-    if (!hits.length) return listPanel(strip, emptyHtml('No object key matches this filter.', true));
-    return listPanel(strip, head + hits.map(o => fileRow(o, o.key)).join('') + '</tbody></table>');
+function sumText() {
+  if (st.error || !st.pages.length) return '';
+  const names = st.pages.flatMap(p => [...p.folders, ...p.objects.map(o => o.key)]);
+  if (st.query) {
+    const found = names.filter(matches).length;
+    return st.long ? `${fmtInt(found)}${hasMore() ? '+' : ''} starting with “${st.query}”` : `${fmtInt(found)} of ${fmtInt(names.length)} match “${st.query}”`;
   }
-  const { dirs, files } = children(objects, path);
-  if (!dirs.length && !files.length) return listPanel(crumbsHtml(path), emptyHtml('This folder is empty.', true));
-  const dirRows = dirs.map(d => `<tr>
-      <td><button type="button" class="tree-name" data-action="state-dir" data-path="${escapeHtml(path + d.name + '/')}">${FOLDER_ICON}<span>${escapeHtml(d.name)}/</span></button></td>
-      <td class="muted">${plural(d.count, 'object')}</td>
-      <td class="n">${fmtBytes(d.size)}</td>
-      ${timeCellHtml(d.modified)}
-    </tr>`).join('');
-  return listPanel(crumbsHtml(path), head + dirRows + files.map(o => fileRow(o, o.name)).join('') + '</tbody></table>');
+  if (hasMore()) return `first ${fmtInt(names.length)} names`;
+  if (counting()) return 'counting…';
+  const sum = { objects: 0, bytes: 0, partial: false };
+  for (const p of st.pages) {
+    for (const key of p.folders) {
+      const t = st.totals.get(key);
+      if (!t) return '';
+      sum.objects += t.objects;
+      sum.bytes += t.bytes;
+      sum.partial ||= !!t.partial;
+    }
+    for (const o of p.objects) {
+      sum.objects++;
+      sum.bytes += o.size;
+    }
+  }
+  return `${plus(plural(sum.objects, 'object'), sum)} · ${plus(fmtBytes(sum.bytes), sum)}`;
+}
+
+function listingHtml() {
+  const strip = `${crumbsHtml(st.path)}<span id="state-sum">${escapeHtml(sumText())}</span>`;
+  if (st.error) return listPanel(strip, errorHtml(st.error, st.error.status === 403 ? 'The server refused: this view takes the state_viewer role.' : 'This folder could not be listed.'));
+  if (!st.pages.length) return listPanel(strip, emptyHtml('Loading…', true));
+  const rows = st.pages.flatMap(p => [...p.folders.filter(matches).map(folderRowHtml), ...p.objects.filter(o => matches(o.key)).map(fileRowHtml)]);
+  if (!rows.length) {
+    return listPanel(strip, emptyHtml(st.query ? `No name in this folder ${st.long ? 'starts with' : 'contains'} “${st.query}”.` : 'This folder is empty.', true));
+  }
+  return listPanel(strip, `<table class="data-table"><thead><tr><th>Name</th><th>Kind</th><th class="n">Size</th><th>Modified</th></tr></thead><tbody>${rows.join('')}</tbody></table>${
+    hasMore() ? '<div class="list-more"><button type="button" class="btn-mini" data-action="state-more">Show more</button></div>' : ''}`);
 }
 
 function fileHtml() {
@@ -88,9 +114,10 @@ function vectorsHtml() {
   if (!v) return listPanel('', '<div class="empty tall">Loading vectors…</div>');
   if (v.error) return listPanel('', errorHtml(v.error, v.error.status === 503 ? 'No vector index is configured.' : 'Vectors are unavailable right now.'));
   const all = v.vectors || [];
-  const rows = all.filter(x => !st.query || x.key.toLowerCase().includes(st.query) || JSON.stringify(x.metadata || {}).toLowerCase().includes(st.query));
-  const strip = st.query ? `${plural(rows.length, 'match', 'matches')} for “${escapeHtml(st.query)}”` : v.truncated ? `Showing the first ${all.length} vectors.` : plural(all.length, 'vector');
-  if (!rows.length) return listPanel(strip, emptyHtml(st.query ? 'No vector matches this filter.' : 'The index is empty.', true));
+  const query = st.query.toLowerCase();
+  const rows = all.filter(x => !query || x.key.toLowerCase().includes(query) || JSON.stringify(x.metadata || {}).toLowerCase().includes(query));
+  const strip = query ? `${plural(rows.length, 'match', 'matches')} for “${escapeHtml(st.query)}”` : v.truncated ? `Showing the first ${all.length} vectors.` : plural(all.length, 'vector');
+  if (!rows.length) return listPanel(strip, emptyHtml(query ? 'No vector matches this filter.' : 'The index is empty.', true));
   return listPanel(strip, '<table class="data-table"><thead><tr><th>Key</th><th>Metadata</th></tr></thead><tbody>' +
     rows.map(x => {
       const meta = JSON.stringify(x.metadata || {});
@@ -98,34 +125,96 @@ function vectorsHtml() {
     }).join('') + '</tbody></table>');
 }
 
-function paint() {
-  const body = byId('state-body');
-  if (!body) return;
-  const summaryEl = byId('state-summary');
-  if (st.error) {
-    summaryEl.innerHTML = '';
-    body.innerHTML = errorHtml(st.error, st.error.status === 403 ? 'The server refused: this view takes the state_viewer role.' : 'The state store is unavailable right now.');
-    return;
-  }
-  const s = st.summary;
-  if (!s || !st.objects) return;
-  byId('state-tabs').innerHTML = [['objects', 'Objects'], ['vectors', 'Vectors']].map(([id, label]) =>
-    `<button type="button" class="pill${st.tab === id ? ' active' : ''}" data-action="state-tab" data-value="${id}">${label}</button>`).join('');
-  const state = s.state || {};
-  summaryEl.innerHTML = [
+function paintSummary() {
+  const el = byId('state-summary');
+  if (!el || !st.summary) return;
+  const { state, vectors } = st.summary;
+  el.innerHTML = [
     `<span class="chip">bucket <b class="key">${escapeHtml(state.bucket)}</b></span>`,
     state.prefix ? `<span class="chip">prefix <b class="key">${escapeHtml(state.prefix)}</b></span>` : '',
     `<span class="chip">region <b class="key">${escapeHtml(state.region)}</b></span>`,
-    `<span class="chip">${plural(state.objects, 'object')}${state.truncated ? '+' : ''} · ${fmtBytes(state.bytes)}</span>`,
-    s.vectors ? `<span class="chip">vectors <b class="key">${escapeHtml(s.vectors.bucket || s.vectors.arn)}</b> / <b class="key">${escapeHtml(s.vectors.name || '')}</b> · ${escapeHtml(s.vectors.metric || '')}</span>` : '<span class="chip">vectors <b>not configured</b></span>',
+    vectors ? `<span class="chip">vectors <b class="key">${escapeHtml(vectors.bucket || vectors.arn)}</b> / <b class="key">${escapeHtml(vectors.name || '')}</b> · ${escapeHtml(vectors.metric || '')}</span>` : '<span class="chip">vectors <b>not configured</b></span>',
   ].filter(Boolean).join('');
+}
+
+function paint() {
+  const body = byId('state-body');
+  if (!body) return;
+  byId('state-tabs').innerHTML = [['objects', 'Objects'], ['vectors', 'Vectors']].map(([id, label]) =>
+    `<button type="button" class="pill${st.tab === id ? ' active' : ''}" data-action="state-tab" data-value="${id}">${label}</button>`).join('');
+  byId('state-search').placeholder = st.tab === 'vectors' ? 'Filter vectors' : st.long ? 'Name starts with…' : 'Filter this folder';
   if (st.tab === 'vectors') { body.innerHTML = vectorsHtml(); return; }
+  const scrolled = st.paintedSeq === st.seq ? ($('.list-scroll', body) || {}).scrollTop : 0;
   const file = fileHtml();
   body.innerHTML = `<div class="backend-grid${file ? ' with-file' : ''}">${listingHtml()}${file}</div>`;
+  $('.list-scroll', body).scrollTop = scrolled || 0;
+  st.paintedSeq = st.seq;
+}
+
+// Only the cells of the totals change, so that a count coming in leaves focus and scroll where they are.
+function paintTotals() {
+  const body = byId('state-body');
+  if (!body || st.tab !== 'objects' || !byId('state-sum')) return;
+  for (const row of $$('tr[data-folder]', body)) {
+    while (row.children.length > 1) row.lastElementChild.remove();
+    row.insertAdjacentHTML('beforeend', totalCellsHtml(row.dataset.folder));
+  }
+  byId('state-sum').textContent = sumText();
+}
+
+function takeTotals(data) {
+  for (const [key, total] of Object.entries(data.folders)) st.totals.set(key, total);
+}
+
+async function loadTotals() {
+  const { ctx, seq } = st;
+  const open = st.pages.filter(p => !p.counted);
+  if (st.asking || !open.length) return;
+  st.asking = true;
+  const answers = await Promise.all(open.map(p => api.settle(api.get(pageUrl('totals', p.after)))));
+  if (!ctx.alive() || seq !== st.seq) return;
+  st.asking = false;
+  answers.forEach((r, i) => {
+    open[i].counted = !!r.error || !r.data.counting;
+    if (r.data) takeTotals(r.data);
+  });
+  paintTotals();
+}
+
+function pageOf(after, listing) {
+  const kept = api.peek(pageUrl('totals', after));
+  if (kept) takeTotals(kept.data);
+  return { after, ...listing, counted: !listing.folders.length };
+}
+
+async function list(prefix) {
+  const { ctx } = st;
+  const seq = ++st.seq;
+  Object.assign(st, { prefix, pages: [], totals: new Map(), error: null, asking: false });
+  paint();
+  await api.swr(pageUrl('objects', ''), r => {
+    if (!ctx.alive() || seq !== st.seq) return;
+    st.error = r.error || null;
+    if (r.data) {
+      st.pages = [pageOf('', r.data)];
+      if (prefix === st.path) st.long = !!r.data.next;
+      if (prefix === st.path && st.long && st.query) search();
+    }
+    paint();
+    loadTotals();
+  });
+}
+
+const search = debounce(() => { if (st.ctx && st.ctx.alive()) list(st.path + st.query); }, 250);
+
+function openFolder(path) {
+  Object.assign(st, { path, query: '', long: false, file: null });
+  byId('state-search').value = '';
+  return list(path);
 }
 
 async function loadVectors() {
-  const ctx = st.ctx;
+  const { ctx } = st;
   const r = await api.settle(api.get('/api/backend/vectors'));
   if (!ctx.alive()) return;
   st.vectors = r.error ? { error: r.error } : r.data;
@@ -134,34 +223,55 @@ async function loadVectors() {
 
 /** The read-only browser of the state bucket and the vector index. */
 export async function renderState(ctx, root) {
-  Object.assign(st, { ctx, tab: 'objects', path: '', query: '', file: null, vectors: null, error: null, summary: null, objects: null });
+  st = { ...blank(), ctx };
   root.innerHTML = `<p class="page-note">Everything arbetern stores: sessions, transcripts, workflows, projects, the access policy. Read-only.</p>
-    <div class="state-bar"><div class="pills" id="state-tabs"></div><input class="search-input" id="state-search" type="search" placeholder="Filter by key" data-input="state-search"></div>
+    <div class="state-bar"><div class="pills" id="state-tabs"></div><input class="search-input" id="state-search" type="search" aria-label="Filter" autocomplete="off" autocapitalize="off" spellcheck="false" data-input="state-search"></div>
     <div class="chip-row" id="state-summary"></div>
-    <div id="state-body">${emptyHtml('Loading…', true)}</div>`;
-  await api.swr(['/api/backend', '/api/backend/objects'], ([summary, listing]) => {
-    if (!ctx.alive()) return;
-    st.error = summary.error || listing.error || null;
-    if (!st.error) {
-      st.summary = summary.data;
-      st.objects = listing.data.objects || [];
-      st.truncated = !!listing.data.truncated;
-    }
-    paint();
-  });
+    <div id="state-body"></div>`;
+  ctx.every(COUNT_POLL_MS, loadTotals);
+  await Promise.all([openFolder(''), api.swr('/api/backend', r => {
+    if (!ctx.alive() || !r.data) return;
+    st.summary = r.data;
+    paintSummary();
+  })]);
 }
+
+/** Lets go of what the section loaded, which can be a lot of listing. */
+export function leaveState() { st = blank(); }
 
 export const stateActions = {
   'state-tab': el => {
+    if (st.tab === el.dataset.value) return;
     st.tab = el.dataset.value;
-    paint();
+    st.query = '';
+    byId('state-search').value = '';
     if (st.tab === 'vectors' && !st.vectors) loadVectors();
+    if (st.tab === 'objects' && st.prefix !== st.path) list(st.path);
+    else paint();
   },
-  'state-dir': el => { st.path = el.dataset.path; st.file = null; paint(); },
+  'state-dir': el => openFolder(el.dataset.path),
   'state-close-file': () => { st.file = null; paint(); },
-  'state-search': el => { st.query = el.value.trim().toLowerCase(); paint(); },
+  'state-search': el => {
+    st.query = el.value.trim();
+    if (st.tab === 'objects' && st.long) search();
+    else paint();
+  },
+  async 'state-more'(el) {
+    const { ctx, seq } = st;
+    const after = st.pages.at(-1).next;
+    el.disabled = true;
+    try {
+      const listing = await api.get(pageUrl('objects', after));
+      if (!ctx.alive() || seq !== st.seq) return;
+      st.pages.push(pageOf(after, listing));
+      paint();
+      loadTotals();
+    } finally {
+      el.disabled = false;
+    }
+  },
   async 'state-file'(el) {
-    const ctx = st.ctx;
+    const { ctx } = st;
     const key = el.dataset.key;
     st.file = { key, loading: true };
     paint();

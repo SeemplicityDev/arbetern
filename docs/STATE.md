@@ -96,9 +96,18 @@ The console's **Admin** page has a read-only state view (API `/api/backend`):
 the objects laid out as folders, an object viewer that masks secret-looking
 values, and a sample of the vector index. It takes the `state_viewer` role
 (access admins hold it too); everyone else gets 403. Reads are capped at 1 MiB
-per object and served with `Cache-Control: no-store`. The listing covers the
-first 20,000 keys; it is fetched again in the background once it is 30 seconds
-old and is never shown older than ten minutes.
+per object and served with `Cache-Control: no-store`.
+
+It lists one folder at a time, 500 names to a page, so a large folder cannot
+hide the others. S3 keeps no totals: how much a folder holds is counted in the
+background by listing all of it, eight folders at once at most. Each replica
+keeps a listing for 30 seconds and a count for ten minutes, for all viewers. A
+count that fails partway or takes over five minutes is shown as a lower bound
+(`12,000+`).
+
+The object viewer masks fields whose name suggests a credential (token, secret,
+password, API key, private key, cookie) or a stored hash, and every connector
+header. The rest is shown as stored.
 
 A person's own memory needs no role. The **Profile** page (API
 `/api/me/context`) reads only the documents keyed to the identities the request

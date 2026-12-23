@@ -3,7 +3,7 @@ import { byId, escapeHtml, emptyHtml, errorHtml, fmtDateTime, fmtClock, fmtInt, 
 import { hasRole } from '../state.js';
 import { renderPolicy, policyActions } from './admin-policy.js';
 import { renderKeys, keysActions } from './admin-keys.js';
-import { renderState, stateActions } from './admin-state.js';
+import { renderState, leaveState, stateActions } from './admin-state.js';
 import { devicesHtml, loadDevices, deviceActions } from '../lib/devices.js';
 import { nameOf, personHtml } from '../lib/people.js';
 
@@ -116,6 +116,8 @@ export default {
     }
     return renderPolicy(ctx, body);
   },
+
+  leave: leaveState,
 
   actions: { ...policyActions, ...keysActions, ...deviceActions, ...auditActions, ...stateActions },
 };

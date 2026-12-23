@@ -132,6 +132,11 @@ type searchAnswer struct {
 
 var dayParam = apidoc.Param{Name: "day", Doc: "A UTC day as YYYY-MM-DD."}
 
+var statePage = []apidoc.Param{
+	{Name: "prefix", Doc: "A folder's key, or that followed by the start of a name in it; the top level when left out."},
+	{Name: "after", Doc: "The next of the page before; the first page when left out."},
+}
+
 func gitOpsOps(kindPlural, tag, role string) []apidoc.Op {
 	status := "/api/" + kindPlural + "/_gitops"
 	return []apidoc.Op{
@@ -230,8 +235,12 @@ func apiOps() []apidoc.Op {
 			Notes: "Send only the fields to change; permissions replaces the whole set.", Role: access.RoleAccessAdmin, Body: access.KeyPatch{}, Answer: access.APIKey{}},
 		{Method: http.MethodDelete, Path: key, Tag: accessTag, Summary: "Delete an API key", Notes: "Its token stops working.", Role: access.RoleAccessAdmin, Status: http.StatusNoContent},
 
-		{Method: http.MethodGet, Path: "/api/backend", Tag: stateTag, Summary: "Where state is kept and how much of it there is", Role: access.RoleStateViewer, Answer: backendSummary{}},
-		{Method: http.MethodGet, Path: "/api/backend/objects", Tag: stateTag, Summary: "Every stored object, up to 20,000", Role: access.RoleStateViewer, Answer: backendObjects{}},
+		{Method: http.MethodGet, Path: "/api/backend", Tag: stateTag, Summary: "Where state is kept", Role: access.RoleStateViewer, Answer: backendSummary{}},
+		{Method: http.MethodGet, Path: "/api/backend/objects", Tag: stateTag, Summary: "The folders and objects directly under a prefix",
+			Notes: "A page holds up to 500 of them, in key order.", Role: access.RoleStateViewer, Query: statePage, Answer: backendListing{}},
+		{Method: http.MethodGet, Path: "/api/backend/totals", Tag: stateTag, Summary: "How much the folders on such a page hold",
+			Notes: "Folders are counted in the background: ask again while counting is true. What was counted is kept for ten minutes.",
+			Role:  access.RoleStateViewer, Query: statePage, Answer: backendTotals{}},
 		{Method: http.MethodGet, Path: "/api/backend/object", Tag: stateTag, Summary: "One stored object, secrets masked",
 			Notes: "Objects over 1 MiB come back without content.", Role: access.RoleStateViewer,
 			Query: []apidoc.Param{{Name: "key", Doc: "The object's key, as listed.", Required: true}}, Answer: backendFile{}},

@@ -109,7 +109,7 @@ The console keeps what it reads in memory, per tab: [`ui/js/cache.js`](../ui/js/
 
 The console's own files are the exception. The shell maps every module to a URL carrying a hash of its content (an import map, admitted by its hash in the shell's `Content-Security-Policy`), and a file asked for by its current hash is served `immutable`, so a browser loads each one once per deploy. The shell itself is never cached. Answers to GET requests and the console's files are gzip-compressed for clients that accept it; the desktop app does not ask for it and gets them as before.
 
-On the server, lists that come from slower services (GitHub pull requests, Jira tickets, the changelog, Slack user groups, the state listing) are served from memory while a fresher copy is fetched in the background, and are never served older than a bound of their own. Identity and membership lookups behind every request are shared by requests that need the same one at the same time, and are renewed in the background shortly before they expire, so nothing is served past its lifetime.
+On the server, lists that come from slower services (GitHub pull requests, Jira tickets, the changelog, Slack user groups) are served from memory while a fresher copy is fetched in the background, and are never served older than a bound of their own. Identity and membership lookups behind every request are shared by requests that need the same one at the same time, and are renewed in the background shortly before they expire, so nothing is served past its lifetime.
 
 ## Integrations
 

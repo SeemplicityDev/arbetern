@@ -51,6 +51,13 @@ type Object struct {
 	LastModified time.Time
 }
 
+// Folder is one page of what lies directly under a prefix, in key order: subfolders, whose keys end in "/", and objects.
+type Folder struct {
+	Folders []string
+	Objects []Object
+	Next    string // the entry the next page starts after, empty on the last page
+}
+
 // Condition makes a write depend on the object's current state.
 type Condition struct {
 	IfMatch     string
@@ -241,22 +248,20 @@ func (b *Backend) Delete(ctx context.Context, key, ifMatch string) error {
 
 // List returns every object under prefix, following pagination.
 func (b *Backend) List(ctx context.Context, prefix string) ([]Object, error) {
-	out, _, err := b.list(ctx, prefix, -1)
-	return out, err
+	var out []Object
+	if err := b.Each(ctx, prefix, func(o Object) { out = append(out, o) }); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// ListUpTo returns the first max objects under prefix in key order, and whether there are more.
-func (b *Backend) ListUpTo(ctx context.Context, prefix string, max int) ([]Object, bool, error) {
-	return b.list(ctx, prefix, max)
-}
-
-func (b *Backend) list(ctx context.Context, prefix string, max int) ([]Object, bool, error) {
+// Each calls fn with every object under prefix in key order, holding one page of the listing at a time.
+func (b *Backend) Each(ctx context.Context, prefix string, fn func(Object)) error {
 	if b.mem != nil {
-		out := b.mem.list(b.prefix, prefix)
-		if max >= 0 && len(out) > max {
-			return out[:max], true, nil
+		for _, o := range b.mem.list(b.prefix, prefix) {
+			fn(o)
 		}
-		return out, false, nil
+		return nil
 	}
 	ctx, cancel := withTimeout(ctx, listTimeout)
 	defer cancel()
@@ -264,30 +269,78 @@ func (b *Backend) list(ctx context.Context, prefix string, max int) ([]Object, b
 		Bucket: awsv2.String(b.bucket),
 		Prefix: b.fullKey(prefix),
 	})
-	var out []Object
 	for pager.HasMorePages() {
-		if max >= 0 && len(out) >= max {
-			return out[:max], true, nil
-		}
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nil, false, fmt.Errorf("list %s: %w", prefix, err)
+			return fmt.Errorf("list %q: %w", prefix, err)
 		}
 		for _, o := range page.Contents {
-			obj := Object{Key: strings.TrimPrefix(awsv2.ToString(o.Key), b.prefix), ETag: etag(o.ETag)}
-			if o.Size != nil {
-				obj.Size = *o.Size
-			}
-			if o.LastModified != nil {
-				obj.LastModified = o.LastModified.UTC()
-			}
-			out = append(out, obj)
+			fn(b.object(o))
 		}
 	}
-	if max >= 0 && len(out) > max {
-		return out[:max], true, nil
+	return nil
+}
+
+// ListFolder returns the entries directly under prefix that follow the entry after, at most limit of them (S3 allows 1,000).
+func (b *Backend) ListFolder(ctx context.Context, prefix, after string, limit int32) (Folder, error) {
+	if b.mem != nil {
+		return b.mem.folder(b.prefix, prefix, after, int(limit)), nil
 	}
-	return out, false, nil
+	ctx, cancel := withTimeout(ctx, opTimeout)
+	defer cancel()
+	in := &s3.ListObjectsV2Input{
+		Bucket:    awsv2.String(b.bucket),
+		Prefix:    b.fullKey(prefix),
+		Delimiter: awsv2.String("/"),
+		MaxKeys:   awsv2.Int32(limit),
+	}
+	if after != "" {
+		in.StartAfter = b.fullKey(after)
+	}
+	var f Folder
+	pager := s3.NewListObjectsV2Paginator(b.client, in)
+	// S3 may answer with fewer entries than asked for, none included, and still have more.
+	for pager.HasMorePages() && len(f.Folders)+len(f.Objects) == 0 {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			return Folder{}, fmt.Errorf("list %q: %w", prefix, err)
+		}
+		for _, p := range page.CommonPrefixes {
+			f.Folders = append(f.Folders, strings.TrimPrefix(awsv2.ToString(p.Prefix), b.prefix))
+		}
+		for _, o := range page.Contents {
+			// The S3 console keeps an empty object under the folder's own name for a folder made by hand.
+			if !isFolderMarker(awsv2.ToString(o.Key)) {
+				f.Objects = append(f.Objects, b.object(o))
+			}
+		}
+	}
+	if pager.HasMorePages() {
+		f.Next = f.last()
+	}
+	return f, nil
+}
+
+func isFolderMarker(key string) bool { return strings.HasSuffix(key, "/") }
+
+func (f Folder) last() string {
+	var folder, object string
+	if n := len(f.Folders); n > 0 {
+		folder = f.Folders[n-1]
+	}
+	if n := len(f.Objects); n > 0 {
+		object = f.Objects[n-1].Key
+	}
+	return max(folder, object)
+}
+
+func (b *Backend) object(o types.Object) Object {
+	return Object{
+		Key:          strings.TrimPrefix(awsv2.ToString(o.Key), b.prefix),
+		ETag:         etag(o.ETag),
+		Size:         awsv2.ToInt64(o.Size),
+		LastModified: awsv2.ToTime(o.LastModified).UTC(),
+	}
 }
 
 // Stat returns the size and modification time of the object at key, or ErrNotFound.
