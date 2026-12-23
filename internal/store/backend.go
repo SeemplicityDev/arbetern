@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -19,9 +20,10 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("object not found")
-	ErrConflict = errors.New("object was modified concurrently")
-	ErrReadOnly = errors.New("state backend is read-only")
+	ErrNotFound    = errors.New("object not found")
+	ErrNotModified = errors.New("object has not changed")
+	ErrConflict    = errors.New("object was modified concurrently")
+	ErrReadOnly    = errors.New("state backend is read-only")
 )
 
 const (
@@ -144,15 +146,27 @@ func withTimeout(ctx context.Context, d time.Duration) (context.Context, context
 
 // Get returns the object body and ETag, or ErrNotFound.
 func (b *Backend) Get(ctx context.Context, key string) ([]byte, string, error) {
+	return b.GetChanged(ctx, key, "")
+}
+
+// GetChanged is Get for a caller that holds the version with the ETag have: ErrNotModified while it is the current one.
+func (b *Backend) GetChanged(ctx context.Context, key, have string) ([]byte, string, error) {
 	if b.mem != nil {
-		return b.mem.get(b.prefix + key)
+		return b.mem.get(b.prefix+key, have)
 	}
 	ctx, cancel := withTimeout(ctx, opTimeout)
 	defer cancel()
-	out, err := b.client.GetObject(ctx, &s3.GetObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)})
+	in := &s3.GetObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)}
+	if have != "" {
+		in.IfNoneMatch = awsv2.String(`"` + have + `"`)
+	}
+	out, err := b.client.GetObject(ctx, in)
 	if err != nil {
-		if isNotFound(err) {
+		switch {
+		case isNotFound(err):
 			return nil, "", ErrNotFound
+		case hasStatus(err, http.StatusNotModified):
+			return nil, "", ErrNotModified
 		}
 		return nil, "", fmt.Errorf("get %s: %w", key, err)
 	}
@@ -302,7 +316,12 @@ func (b *Backend) Stat(ctx context.Context, key string) (Object, error) {
 
 // GetJSON decodes the object at key into a fresh *T.
 func GetJSON[T any](ctx context.Context, b *Backend, key string) (*T, string, error) {
-	body, tag, err := b.Get(ctx, key)
+	return GetChangedJSON[T](ctx, b, key, "")
+}
+
+// GetChangedJSON is GetJSON over GetChanged.
+func GetChangedJSON[T any](ctx context.Context, b *Backend, key, have string) (*T, string, error) {
+	body, tag, err := b.GetChanged(ctx, key, have)
 	if err != nil {
 		return nil, "", err
 	}
@@ -327,11 +346,12 @@ func etag(p *string) string { return strings.Trim(awsv2.ToString(p), `"`) }
 func isNotFound(err error) bool {
 	var nsk *types.NoSuchKey
 	var nf *types.NotFound
-	if errors.As(err, &nsk) || errors.As(err, &nf) {
-		return true
-	}
+	return errors.As(err, &nsk) || errors.As(err, &nf) || hasStatus(err, http.StatusNotFound)
+}
+
+func hasStatus(err error, code int) bool {
 	var re *awshttp.ResponseError
-	return errors.As(err, &re) && re.HTTPStatusCode() == 404
+	return errors.As(err, &re) && re.HTTPStatusCode() == code
 }
 
 func isConflict(err error) bool {
@@ -342,10 +362,5 @@ func isConflict(err error) bool {
 			return true
 		}
 	}
-	var re *awshttp.ResponseError
-	if errors.As(err, &re) {
-		code := re.HTTPStatusCode()
-		return code == 412 || code == 409
-	}
-	return false
+	return hasStatus(err, http.StatusPreconditionFailed) || hasStatus(err, http.StatusConflict)
 }

@@ -254,7 +254,7 @@ Unlike a person `use` lists, a key reads nothing it was not granted. The areas:
 | `projects` | `/api/projects` | Projects with their tasks and notes, and their GitOps status. | What `project_admin` allows. |
 | `skills` | `/api/skills` | The built-in and the stored skills, and their GitOps status. | What `skill_admin` allows. |
 | `connectors` | `/api/mcp` | Connectors, with their secrets masked. | What `connector_admin` allows. |
-| `activity` | `/api/pulls`, `/api/tickets` | Open pull requests and Jira tickets. | |
+| `activity` | `/api/pulls`, `/api/tickets` | Open pull requests and Jira tickets, and the figures of every pull request arbetern opened. | |
 | `usage` | `/api/billing`, `/api/metrics` | Estimated spend and response times. | |
 | `state` | `/api/backend` | What `state_viewer` allows: the state view and, together with `sessions`, every session rather than only its own. | |
 

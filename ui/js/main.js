@@ -48,6 +48,7 @@ const ROUTES = [
   [/^\/ui\/tickets\/?$/, 'tickets'],
   [/^\/ui\/billing\/?$/, 'usage', [], { tab: 'cost' }],
   [/^\/ui\/performance\/?$/, 'usage', [], { tab: 'performance' }],
+  [/^\/ui\/git\/?$/, 'usage', [], { tab: 'git' }],
   [/^\/ui\/changelog\/?$/, 'changelog'],
   [/^\/ui\/access\/?$/, 'admin', [], { section: 'access' }],
   [/^\/ui\/backend\/?$/, 'admin', [], { section: 'state' }],

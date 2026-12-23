@@ -15,8 +15,8 @@ import (
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
-// AutomatedPR is an open pull request arbetern authored, as listed by the
-// console's Pull requests page.
+// AutomatedPR is a pull request arbetern authored, as the console's Pull
+// requests page lists the open ones.
 type AutomatedPR struct {
 	Repo   string `json:"repo"`
 	Number int    `json:"number"`
@@ -55,28 +55,12 @@ func (c *Client) ListOpenAutomatedPullRequests(ctx context.Context) ([]Automated
 			return nil, fmt.Errorf("failed to search open pull requests: %w", err)
 		}
 		for _, issue := range results.Issues {
-			body := issue.GetBody()
-			if !IsAutomatedPRBody(body) {
+			if !IsAutomatedPRBody(issue.GetBody()) {
 				continue
 			}
-			owner, repo, number, err := ParsePRURL(issue.GetHTMLURL())
-			if err != nil {
-				continue
+			if pr, ok := automatedPR(issue); ok {
+				out = append(out, pr)
 			}
-			attribution := ParseAttribution(body)
-			out = append(out, AutomatedPR{
-				Repo:      owner + "/" + repo,
-				Number:    number,
-				Title:     issue.GetTitle(),
-				URL:       issue.GetHTMLURL(),
-				Draft:     issue.GetDraft(),
-				Label:     attribution.Label,
-				Source:    attribution.Source,
-				Origin:    attribution.Origin(),
-				Comments:  issue.GetComments(),
-				CreatedAt: issue.GetCreatedAt().Time,
-				UpdatedAt: issue.GetUpdatedAt().Time,
-			})
 		}
 		if resp == nil || resp.NextPage == 0 {
 			break
@@ -85,6 +69,27 @@ func (c *Client) ListOpenAutomatedPullRequests(ctx context.Context) ([]Automated
 	}
 	sort.SliceStable(out, func(i, j int) bool { return !out[i].Draft && out[j].Draft })
 	return out, nil
+}
+
+func automatedPR(issue *gh.Issue) (AutomatedPR, bool) {
+	owner, repo, number, err := ParsePRURL(issue.GetHTMLURL())
+	if err != nil {
+		return AutomatedPR{}, false
+	}
+	attribution := ParseAttribution(issue.GetBody())
+	return AutomatedPR{
+		Repo:      owner + "/" + repo,
+		Number:    number,
+		Title:     issue.GetTitle(),
+		URL:       issue.GetHTMLURL(),
+		Draft:     issue.GetDraft(),
+		Label:     attribution.Label,
+		Source:    attribution.Source,
+		Origin:    attribution.Origin(),
+		Comments:  issue.GetComments(),
+		CreatedAt: issue.GetCreatedAt().Time,
+		UpdatedAt: issue.GetUpdatedAt().Time,
+	}, true
 }
 
 // OpenPullRequest is an open pull request with the review requests still pending on it.

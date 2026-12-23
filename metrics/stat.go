@@ -1,6 +1,9 @@
 package metrics
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
 
 // LatencyBuckets are the inclusive upper bounds, in milliseconds, of the
 // histogram every latency rollup carries. Keeping the distribution instead of
@@ -42,6 +45,41 @@ func (s *Stat) observe(ms int64, failed bool) {
 	if failed {
 		s.Failed++
 	}
+}
+
+func scale(n int64, f float64) int64 { return int64(math.Round(float64(n) * f)) }
+
+func scaleAll(m map[string]int64, f float64) map[string]int64 {
+	out := make(map[string]int64, len(m))
+	for k, n := range m {
+		out[k] = scale(n, f)
+	}
+	return out
+}
+
+func (s *Stat) scaled(f float64) *Stat {
+	if f == 1 || s == nil {
+		return s
+	}
+	out := &Stat{MinMS: s.MinMS, MaxMS: s.MaxMS, Buckets: make([]int64, len(s.Buckets))}
+	// What rounding takes from one bucket goes to the next, so that a thin distribution does not vanish.
+	carry := 0.0
+	for i, n := range s.Buckets {
+		carry += float64(n) * f
+		out.Buckets[i] = int64(math.Floor(carry + 0.5))
+		carry -= float64(out.Buckets[i])
+		out.Count += out.Buckets[i]
+	}
+	kept := out.partOf(s)
+	out.Failed, out.SumMS = scale(s.Failed, kept), scale(s.SumMS, kept)
+	return out
+}
+
+func (s *Stat) partOf(whole *Stat) float64 {
+	if whole.Count == 0 {
+		return 0
+	}
+	return float64(s.Count) / float64(whole.Count)
 }
 
 func (s *Stat) merge(o *Stat) {

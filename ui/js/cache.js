@@ -77,6 +77,7 @@ const byDay = (today, past) => url => {
 const FRESH_FOR = [
   [/^\/api\/(settings|instructions|openapi\.json|models)$/, 10 * M],
   [/^\/api\/changes$/, 5 * M],
+  [/^\/api\/pulls\/summary$/, 4 * M],
   [/^\/api\/(integrations|me\/context|access\/catalog|directory\/names)$/, M],
   [/^\/api\/(workflows|dashboards)\/_search$/, M],
   [/^\/api\/(backend|backend\/objects|backend\/vectors)$/, 30 * S],

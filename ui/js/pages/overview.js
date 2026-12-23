@@ -1,9 +1,8 @@
 import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, fmtInt, money, money4, tok, plural, timeAgo, timeCellHtml, safeExternalUrl, sessionPath, pillsHtml } from '../dom.js';
 import { state, WINDOWS, windowLabel, hasRole } from '../state.js';
-import {
-  SOURCE_LABELS, sourceClass, sourceTagHtml, labelChip, userNamesFrom, eventSubject, fillDaily, renderBars, perfGlanceHtml,
-} from '../lib/usage.js';
+import { sourceTagHtml, labelChip, userNamesFrom, eventSubject, sourceSplitHtml, perfGlanceHtml } from '../lib/usage.js';
+import { trendHtml, oneBar } from '../lib/chart.js';
 import { personHtml } from '../lib/people.js';
 
 const KIND_LABELS = { thread: 'Slack threads', console: 'Console', workflow: 'Workflow runs', dashboard: 'Dashboard renders', project: 'Project tasks' };
@@ -13,13 +12,13 @@ function paintRequests(sum) {
   byId('ov-req').textContent = fmtInt(t.requests);
   byId('ov-req-sub').textContent = t.requests ? `${tok(t.total_tokens)} tokens · ${money(t.cost_usd)} estimated` : 'No turns recorded in this window';
   byId('req-meta').textContent = windowLabel();
-  renderBars(byId('ov-bars'), fillDaily(sum.daily), d => d.counts.requests || 0, v => plural(v, 'request'), byId('ov-axis-from'), byId('ov-axis-to'));
+  byId('ov-trend').innerHTML = trendHtml(sum.daily, oneBar(d => d.counts.requests), d => plural(d.counts.requests, 'request'));
 }
 
 function paintTopUsers(sum) {
   const el = byId('ov-users');
   const rows = (sum.by_user || []).filter(r => r.counts.requests > 0).sort((a, b) => b.counts.requests - a.counts.requests);
-  byId('ov-users-meta').textContent = rows.length ? plural(rows.length, 'user') : '';
+  byId('ov-users-meta').textContent = rows.length ? plural(rows.length, 'user') + (sum.estimated_through ? ' · partly estimated' : '') : '';
   if (!rows.length) { el.innerHTML = emptyHtml('No user-attributed turns yet.'); return; }
   el.innerHTML = rows.slice(0, 8).map((r, i) => `<div class="ur-row">
       <span class="ur-rank">${i + 1}</span>
@@ -30,14 +29,8 @@ function paintTopUsers(sum) {
 }
 
 function paintSources(sum) {
-  const el = byId('ov-sources');
-  const rows = (sum.by_source || []).filter(r => r.counts.requests > 0).sort((a, b) => b.counts.requests - a.counts.requests);
-  const total = rows.reduce((s, r) => s + r.counts.requests, 0);
-  if (!total) { el.innerHTML = emptyHtml('No requests in this window.'); return; }
-  const seg = rows.map(r => `<i class="src-${sourceClass(r.key)}" data-css="width:${(r.counts.requests / total * 100).toFixed(2)}%" title="${escapeHtml(r.key)}: ${fmtInt(r.counts.requests)}"></i>`).join('');
-  const legend = rows.map(r => `<span><span class="dot src-${sourceClass(r.key)}"></span>${escapeHtml(SOURCE_LABELS[sourceClass(r.key)] || r.key)}</span>
-      <span class="n">${fmtInt(r.counts.requests)}</span><span class="pct">${Math.round(r.counts.requests / total * 100)}%</span>`).join('');
-  el.innerHTML = `<div class="seg">${seg}</div><div class="seg-legend">${legend}</div>`;
+  byId('ov-sources-meta').textContent = sum.estimated_through ? 'partly estimated' : '';
+  byId('ov-sources').innerHTML = sourceSplitHtml(sum.by_source, r => r.counts.requests) || emptyHtml('No requests in this window.');
 }
 
 function paintRecent(sum) {
@@ -206,8 +199,7 @@ export default {
           <h2>Requests <small id="req-meta"></small></h2>
           <div class="hero-num" id="ov-req">0</div>
           <div class="hero-sub" id="ov-req-sub">Loading…</div>
-          <div class="bars" id="ov-bars"></div>
-          <div class="axis"><span id="ov-axis-from">—</span><span id="ov-axis-to">—</span></div>
+          <div class="trend" id="ov-trend"></div>
         </section>
         <section class="panel span-4">
           <h2>Open sessions <small id="ov-sessions-meta"></small><a class="h2-link" href="/ui/sessions">Sessions</a></h2>
@@ -215,7 +207,7 @@ export default {
         </section>
         <div class="span-4 stack">
           <section class="panel">
-            <h2>Where requests come from</h2>
+            <h2>Where requests come from <small id="ov-sources-meta"></small></h2>
             <div id="ov-sources">${emptyHtml('Loading…')}</div>
           </section>
           <section class="panel">

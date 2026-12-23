@@ -15,6 +15,7 @@ import (
 
 	"github.com/justmike1/arbetern/integrations/datadog"
 	"github.com/justmike1/arbetern/internal/redact"
+	"github.com/justmike1/arbetern/internal/stats"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -152,9 +153,9 @@ func rankSeries(all []seriesSum, s Signal, now time.Time) ([]Group, error) {
 				Fingerprint: seriesFingerprint(m.site, m.tags),
 				Site:        m.site,
 				Tags:        m.tags,
-				Value:       round(m.value, 2),
-				Kept:        round(m.kept, 2),
-				Share:       round(m.share, 6),
+				Value:       stats.Round(m.value, 2),
+				Kept:        stats.Round(m.kept, 2),
+				Share:       stats.Round(m.share, 6),
 				Reason:      reason,
 				Count:       int(math.Round(m.value)),
 				FirstSeen:   at,

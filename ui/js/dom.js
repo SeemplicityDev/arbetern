@@ -51,6 +51,8 @@ export function tok(n) {
   return String(n);
 }
 export const pct = v => num(v).toFixed(num(v) && num(v) < 10 ? 1 : 0) + '%';
+/** A share from 0 to 1 as a percentage, or a dash when it is a share of nothing. */
+export const sharePct = (share, of) => (of ? pct(num(share) * 100) : '—');
 export const plural = (n, word, many) => `${fmtInt(n)} ${num(n) === 1 ? word : many || word + 's'}`;
 
 export function fmtBytes(n) {
@@ -94,6 +96,14 @@ export function fmtDuration(ms) {
   if (ms < 1000) return ms + ' ms';
   if (ms < 60000) return (ms / 1000).toFixed(1) + ' s';
   return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
+}
+
+export function fmtHours(h) {
+  h = num(h);
+  if (!h) return '—';
+  if (h < 1) return Math.max(1, Math.round(h * 60)) + 'm';
+  if (h < 48) return (h < 10 ? h.toFixed(1) : Math.round(h)) + 'h';
+  return (h / 24).toFixed(1) + 'd';
 }
 
 /** Today, or a day offset from it, as YYYY-MM-DD in UTC (the server's day boundary). */

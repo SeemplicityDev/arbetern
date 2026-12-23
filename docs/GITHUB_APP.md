@@ -165,7 +165,9 @@ The bot's login is `<slug>[bot]` in the REST API and in searches
    else's and no longer turns it off. It recognizes its earlier comments by
    their hidden marker, so follow-up rounds do not answer them.
 5. Remove `GITHUB_TOKEN` and revoke the token once nothing else uses it. The console's **Pull requests** page lists
-   pull requests by the current identity, so ones the token opened drop off it.
+   pull requests by the current identity, so ones the token opened drop off it. The Git tab of the **Usage** page keeps
+   those it has already counted but no longer learns how they ended: delete `pulls/` from the state bucket to have it
+   count the App's alone.
 
 ## Rotating the Private Key
 

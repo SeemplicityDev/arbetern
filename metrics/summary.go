@@ -1,8 +1,13 @@
 package metrics
 
 import (
+	"cmp"
+	"maps"
+	"slices"
 	"sort"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/window"
 )
 
 // TurnRow is one dimension's turn rollup, reduced for display.
@@ -47,9 +52,9 @@ type CountRow struct {
 	Pct   float64 `json:"pct"`
 }
 
-// DailyRow is one UTC day of turn latency.
-type DailyRow struct {
-	Key     string   `json:"key"`
+// TrendRow is the turn latency of one point of the response time chart.
+type TrendRow struct {
+	window.Point
 	Latency StatView `json:"latency"`
 }
 
@@ -58,9 +63,9 @@ type DailyRow struct {
 type Summary struct {
 	Days  int    `json:"days"`
 	Since string `json:"since"`
-	// Turns is the window total; the per-dimension rows below span every
-	// retained month with activity in the window, which is exact for the
-	// common full-window cases and generous for a sub-month one.
+	// EstimatedThrough is the last day whose part in the breakdowns is a share of its month's, having none of its own.
+	EstimatedThrough string `json:"estimated_through,omitempty"`
+
 	Turns     TurnRow    `json:"turns"`
 	ByLabel   []TurnRow  `json:"by_label"`
 	BySource  []TurnRow  `json:"by_source"`
@@ -69,7 +74,7 @@ type Summary struct {
 	Calls     CallRow    `json:"calls"`
 	ByCall    []CallRow  `json:"by_call"`
 	ByTool    []ToolRow  `json:"by_tool"`
-	Daily     []DailyRow `json:"daily"`
+	Daily     []TrendRow `json:"daily"`
 	Slowest   []Turn     `json:"slowest"`
 	Recent    []Turn     `json:"recent"`
 	Months    []string   `json:"months"`
@@ -105,81 +110,56 @@ func (s *Store) aggregate(days int, rt Runtime) Summary {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	var since time.Time
-	if days > 0 {
-		since = time.Now().UTC().AddDate(0, 0, -days+1).Truncate(24 * time.Hour)
+	now := time.Now()
+	w := window.Last(days, now)
+	first := ""
+	for _, m := range s.months {
+		first = window.Earliest(first, m.Days)
 	}
-	out := Summary{Days: days, Runtime: rt}
-	if !since.IsZero() {
-		out.Since = since.Format("2006-01-02")
-	}
-
+	points := w.Points(first, now, window.MaxBars)
+	trend := make([]Stat, len(points))
+	out := Summary{Days: days, Since: w.Since, Daily: []TrendRow{}, Runtime: rt}
 	total := &TurnStat{}
-	labels := map[string]*TurnStat{}
-	sources := map[string]*TurnStat{}
-	models := map[string]*TurnStat{}
-	calls := map[string]*CallStat{}
-	tools := map[string]*Stat{}
-	daily := map[string]*TurnStat{}
-
-	for mk, m := range s.months {
-		out.Months = append(out.Months, mk)
-		for d, t := range m.Days {
-			if !since.IsZero() && d < out.Since {
+	var by split
+	var slow []Turn
+	out.Months = slices.Sorted(maps.Keys(s.months))
+	for _, mk := range out.Months {
+		m := s.months[mk]
+		for _, day := range slices.Sorted(maps.Keys(m.Days)) {
+			if !w.Has(day) {
 				continue
 			}
-			total.merge(t)
-			turnBucket(daily, d).merge(t)
-		}
-		mergeTurns(labels, m.Labels)
-		mergeTurns(sources, m.Sources)
-		mergeTurns(models, m.Models)
-		for k, c := range m.Calls {
-			dst := calls[k]
-			if dst == nil {
-				dst = &CallStat{}
-				calls[k] = dst
+			total.merge(m.Days[day])
+			if i := window.PointOf(points, day); i >= 0 {
+				trend[i].merge(&m.Days[day].Latency)
 			}
-			dst.merge(c)
-		}
-		for k, st := range m.Tools {
-			dst := tools[k]
-			if dst == nil {
-				dst = &Stat{}
-				tools[k] = dst
+			if d := m.DaySplits[day]; d != nil {
+				slow = append(slow, d.Slowest...)
 			}
-			dst.merge(st)
 		}
+		out.EstimatedThrough = max(out.EstimatedThrough, m.mergeWindow(w, &by))
 	}
-	sort.Strings(out.Months)
+	for i, p := range points {
+		out.Daily = append(out.Daily, TrendRow{Point: p, Latency: trend[i].view(false)})
+	}
 
 	out.Turns = turnRow("all", total, true)
-	out.ByLabel = turnRows(labels)
-	out.BySource = turnRows(sources)
-	out.ByModel = turnRows(models)
+	out.ByLabel = turnRows(by.Labels)
+	out.BySource = turnRows(by.Sources)
+	out.ByModel = turnRows(by.Models)
 	out.ByOutcome = outcomeRows(total)
 
 	allCalls := &CallStat{}
-	for _, c := range calls {
+	for _, c := range by.Calls {
 		allCalls.merge(c)
 	}
 	out.Calls = callRow("all", allCalls)
-	out.ByCall = callRows(calls)
-	out.ByTool = toolRows(tools)
-	out.Daily = dailyRows(daily)
-	windowed := recentSince(s.recent, since)
-	out.Slowest = slowest(windowed)
-	if len(windowed) > maxSummaryRecent {
-		windowed = windowed[:maxSummaryRecent]
-	}
-	out.Recent = windowed
+	out.ByCall = callRows(by.Calls)
+	out.ByTool = toolRows(by.Tools)
+	recent := recentIn(s.recent, w)
+	out.Slowest = slowest(append(slow, recent...))
+	out.Recent = recent[:min(len(recent), maxSummaryRecent)]
 	return out
-}
-
-func mergeTurns(dst, src map[string]*TurnStat) {
-	for k, t := range src {
-		turnBucket(dst, k).merge(t)
-	}
 }
 
 func turnRow(key string, t *TurnStat, histogram bool) TurnRow {
@@ -234,7 +214,12 @@ func outcomeRows(t *TurnStat) []CountRow {
 		}
 		out = append(out, row)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Key < out[j].Key
+	})
 	return out
 }
 
@@ -257,7 +242,12 @@ func callRows(m map[string]*CallStat) []CallRow {
 		}
 		out = append(out, callRow(k, c))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Latency.Count > out[j].Latency.Count })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Latency.Count != out[j].Latency.Count {
+			return out[i].Latency.Count > out[j].Latency.Count
+		}
+		return out[i].Key < out[j].Key
+	})
 	return out
 }
 
@@ -278,33 +268,25 @@ func toolRows(m map[string]*Stat) []ToolRow {
 	return out
 }
 
-func dailyRows(m map[string]*TurnStat) []DailyRow {
-	out := make([]DailyRow, 0, len(m))
-	for k, t := range m {
-		out = append(out, DailyRow{Key: k, Latency: t.Latency.view(false)})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out
-}
-
-func recentSince(all []Turn, since time.Time) []Turn {
+func recentIn(all []Turn, w window.Window) []Turn {
 	out := make([]Turn, 0, len(all))
 	for i := len(all) - 1; i >= 0; i-- {
-		if !since.IsZero() && all[i].At.Before(since) {
-			continue
+		if w.Has(window.Day(all[i].At)) {
+			out = append(out, all[i])
 		}
-		out = append(out, all[i])
 	}
 	return out
 }
 
-func slowest(recent []Turn) []Turn {
-	out := append([]Turn(nil), recent...)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].DurationMS > out[j].DurationMS })
-	if len(out) > maxSlowestTurns {
-		out = out[:maxSlowestTurns]
-	}
-	return out
+func slowest(turns []Turn) []Turn {
+	slices.SortFunc(turns, func(a, b Turn) int {
+		return cmp.Or(cmp.Compare(b.DurationMS, a.DurationMS), b.At.Compare(a.At), cmp.Compare(a.Label, b.Label))
+	})
+	// The recent feed repeats turns the day splits hold.
+	turns = slices.CompactFunc(turns, func(a, b Turn) bool {
+		return a.DurationMS == b.DurationMS && a.Label == b.Label && a.At.Equal(b.At)
+	})
+	return turns[:min(len(turns), maxSlowestTurns)]
 }
 
 func round2(v float64) float64 { return float64(int64(v*100+0.5)) / 100 }

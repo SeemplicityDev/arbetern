@@ -32,12 +32,15 @@ func (b *Backend) ReadOnly() *Backend {
 	return &c
 }
 
-func (m *memory) get(key string) ([]byte, string, error) {
+func (m *memory) get(key, have string) ([]byte, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	o, ok := m.objects[key]
-	if !ok {
+	switch {
+	case !ok:
 		return nil, "", ErrNotFound
+	case have != "" && have == o.etag:
+		return nil, "", ErrNotModified
 	}
 	return append([]byte(nil), o.body...), o.etag, nil
 }

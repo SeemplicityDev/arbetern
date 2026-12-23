@@ -1,7 +1,9 @@
-import { escapeHtml } from '../dom.js';
+import { escapeHtml, emptyHtml } from '../dom.js';
 
 const W = 860, H = 280, LEFT = 58, RIGHT = 14, TOP = 12, BOTTOM = 30;
 const LEGEND_MAX = 12;
+const DENSE = 45;
+const PERIODS = { 7: 'Weekly', 28: 'Four-weekly' };
 
 function niceStep(span, ticks) {
   const raw = span / ticks;
@@ -65,4 +67,40 @@ export function lineChartSvg(series, { yLabel = '', format = String } = {}) {
       ${yLabel ? `<text class="ch-tick" x="4" y="${TOP + 2}" dominant-baseline="hanging">${escapeHtml(yLabel)}</text>` : ''}
       ${grid}${lines}
     </svg>${legend}`;
+}
+
+/** How long the points of a trend are, as the first word of its title. */
+export function periodOf(points) {
+  const last = points && points[points.length - 1];
+  const days = last && last.to ? Math.round((Date.parse(last.to) - Date.parse(last.key)) / 86400000) + 1 : 1;
+  return PERIODS[days] || 'Daily';
+}
+
+function dayText(p) {
+  if (!p.to) return p.key;
+  return `${p.key} – ${p.to.slice(0, 4) === p.key.slice(0, 4) ? p.to.slice(5) : p.to}`;
+}
+
+/** The stacks of a trend with a single series. */
+export const oneBar = (of, cls = 'fill') => [[{ cls, of }]];
+
+/** The bars of a trend: one per point {key, to} and stack, a stack being its series {cls, of} from the bottom up. */
+export function barsHtml(points, stacks, label, cls = '') {
+  const max = Math.max(...points.flatMap(p => stacks.map(stack => stack.reduce((n, s) => n + s.of(p), 0)))) || 1;
+  const segments = (p, stack) => stack.filter(s => s.of(p) > 0).reverse()
+    .map(s => `<i class="${s.cls}" data-css="height:${(s.of(p) / max * 100).toFixed(1)}%"></i>`).join('') || '<i class="none"></i>';
+  const classes = ['bars', stacks.length > 1 ? 'grouped' : '', points.length > DENSE ? 'dense' : '', cls].filter(Boolean).join(' ');
+  return `<div class="${classes}">${points.map(p => `<div class="bar">${stacks.map(stack => `<div>${segments(p, stack)}</div>`).join('')}<span>${escapeHtml(`${dayText(p)}: ${label(p)}`)}</span></div>`).join('')}</div>`;
+}
+
+/** The bars of a trend over its first and last day. */
+export function trendHtml(points, stacks, label, cls) {
+  if (!points || !points.length) return emptyHtml('Nothing recorded yet');
+  const last = points[points.length - 1];
+  return `${barsHtml(points, stacks, label, cls)}<div class="axis"><span>${escapeHtml(points[0].key)}</span><span>${escapeHtml(last.to || last.key)}</span></div>`;
+}
+
+/** The key to the series of a chart, each {cls, label}. */
+export function legendHtml(series) {
+  return `<span class="legend">${series.map(s => `<span><i class="${s.cls}"></i>${escapeHtml(s.label)}</span>`).join('')}</span>`;
 }

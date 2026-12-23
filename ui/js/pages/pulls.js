@@ -1,29 +1,10 @@
 import * as api from '../api.js';
-import { byId, escapeHtml, emptyHtml, errorHtml, timeCellHtml, plural, safeExternalUrl, safeId, fmtInt } from '../dom.js';
+import { byId, escapeHtml, emptyHtml, errorHtml, timeCellHtml, plural, safeExternalUrl } from '../dom.js';
 import { sourceTagHtml } from '../lib/usage.js';
-import { itemPath } from '../lib/automation.js';
-import { nameOf, personHtml } from '../lib/people.js';
+import { originHtml, pullTitleHtml } from '../lib/pulls.js';
+import { nameOf } from '../lib/people.js';
 
 const view = { list: null, query: '' };
-
-function originLink(o, title, unnamed, href) {
-  if (!o.name) return `<span class="muted">${unnamed}</span>`;
-  if (!href) return `<span title="${title}">${escapeHtml(o.name)}</span>`;
-  return `<a href="${href}" title="${title}">${escapeHtml(o.name)}</a>`;
-}
-
-const ORIGINS = {
-  user: o => (o.name || o.id ? `${personHtml(o.id, o.name)}<span class="sub">a person's session</span>` : ''),
-  workflow: (o, p) => originLink(o, 'Workflow', 'a workflow', itemPath('workflow', p.label, o.id)) + '<span class="sub">workflow</span>',
-  dashboard: (o, p) => originLink(o, 'Dashboard', 'a dashboard', itemPath('dashboard', p.label, o.id)) + '<span class="sub">dashboard</span>',
-  project: o => originLink(o, 'Project', 'a project', safeId(o.id) ? '/ui/project/' + o.id : '') + '<span class="sub">project</span>',
-};
-
-function originHtml(p) {
-  const o = p.origin;
-  const html = o && Object.hasOwn(ORIGINS, o.kind) ? ORIGINS[o.kind](o, p) : '';
-  return html || '<span class="muted">—</span>';
-}
 
 function paint() {
   const el = byId('pr-list');
@@ -47,8 +28,7 @@ function paint() {
     </tr></thead><tbody>${rows.map(p => {
       const url = escapeHtml(safeExternalUrl(p.url) || '#');
       return `<tr>
-        <td><a href="${url}" target="_blank" rel="noopener">${escapeHtml(p.title)}</a>
-          <span class="sub">${escapeHtml(p.repo)} #${fmtInt(p.number).replace(/,/g, '')}${p.comments ? ' · ' + plural(p.comments, 'comment') : ''}</span></td>
+        <td>${pullTitleHtml(p)}</td>
         <td>${originHtml(p)}</td>
         <td>${p.source ? sourceTagHtml(p.source) : '<span class="muted">—</span>'}</td>
         <td><span class="status-pill ${p.draft ? 'paused' : 'ok'}">${p.draft ? 'draft' : 'ready for review'}</span></td>
@@ -78,7 +58,7 @@ export default {
     ctx.root.innerHTML = `<div class="page-head">
         <div>
           <h1 class="page-title">Pull requests</h1>
-          <p class="page-desc">Open pull requests arbetern authored: from people's sessions, from workflow runs and from projects. Ready-for-review ones come first, drafts last; merged or closed ones drop off.</p>
+          <p class="page-desc">Open pull requests arbetern authored: from people's sessions, from workflow runs and from projects. Ready-for-review ones come first, drafts last; merged or closed ones drop off and stay counted under <a href="/ui/git">Usage</a>.</p>
         </div>
         <div class="page-actions">
           <input class="search-input" type="search" placeholder="Filter by title, repo or requester…" autocomplete="off" aria-label="Filter pull requests" data-input="pr-search">

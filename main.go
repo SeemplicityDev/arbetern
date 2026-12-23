@@ -65,6 +65,7 @@ import (
 	"github.com/justmike1/arbetern/planner"
 	"github.com/justmike1/arbetern/projects"
 	projgitops "github.com/justmike1/arbetern/projects/gitopssync"
+	"github.com/justmike1/arbetern/pullstats"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
 	skillgitops "github.com/justmike1/arbetern/skills/gitopssync"
@@ -90,6 +91,7 @@ var uiPages = map[string]bool{
 	"changelog":    true,
 	"billing":      true,
 	"performance":  true,
+	"git":          true,
 	"context":      true,
 	"access":       true,
 	"api":          true,
@@ -270,6 +272,8 @@ const (
 	// catalogSyncInterval is how often the leader re-embeds changed workflow
 	// and dashboard descriptors for search.
 	catalogSyncInterval = 5 * time.Minute
+	// pullSyncInterval is how often the leader brings the pull request ledger in step with GitHub.
+	pullSyncInterval = 2 * time.Hour
 	// gitOpsStatusStale is how long a stored "running" GitOps status is
 	// believed before it is assumed to come from a crashed reconcile.
 	gitOpsStatusStale = 10 * time.Minute
@@ -1762,6 +1766,16 @@ func main() {
 	perfStore.SetQueueStats(func() any { return tasks.Stats() })
 	perfStore.SetDependencies(func() any { return llm.Dependencies() })
 
+	var pullLister pullstats.Lister
+	if ghClient != nil {
+		pullLister = ghClient
+	}
+	pullLedger, err := pullstats.New(bootCtx, backend, pullLister, pullSyncInterval)
+	if err != nil {
+		log.Fatalf("failed to init pull request ledger: %v", err)
+	}
+	log.Printf("Pull request ledger: %s%s (%d pull request(s), synced every %s)", backend, pullstats.Prefix, pullLedger.Count(), pullSyncInterval)
+
 	skillRegistry, err := skills.New(bootCtx, backend)
 	if err != nil {
 		log.Fatalf("failed to load skills: %v", err)
@@ -2033,18 +2047,23 @@ func main() {
 			return projRegistry.Name(pr.Origin.ID)
 		},
 	}
+	originName := func(pr github.AutomatedPR) string {
+		if current := originNames[pr.Origin.Kind]; current != nil && pr.Origin.ID != "" {
+			if name, ok := current(pr); ok {
+				return name
+			}
+		}
+		return pr.Origin.Name
+	}
+	pullLedger.SetNameResolver(originName)
 	pulls := ttlcache.New(activityMaxAge, func(ctx context.Context) ([]github.AutomatedPR, error) {
 		prs, err := ghClient.ListOpenAutomatedPullRequests(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for i := range prs {
-			o := prs[i].Origin
-			if o == nil || o.ID == "" {
-				continue
-			}
-			if name, ok := originNames[o.Kind](prs[i]); ok {
-				o.Name = name
+			if o := prs[i].Origin; o != nil {
+				o.Name = originName(prs[i])
 			}
 		}
 		return prs, nil
@@ -2115,6 +2134,7 @@ func main() {
 	}), rt.actor)
 	billingStore.RegisterRoutes(apiMux)
 	perfStore.RegisterRoutes(apiMux)
+	pullLedger.RegisterRoutes(apiMux)
 	skillRegistry.RegisterRoutes(apiMux, rt.actor)
 	mcpRegistry.RegisterRoutes(apiMux, rt.actor)
 	if projRegistry != nil {
@@ -2201,7 +2221,7 @@ func main() {
 	refreshers := []func(context.Context, time.Duration){
 		wfRegistry.StartRefresh, dashRegistry.StartRefresh,
 		skillRegistry.StartRefresh, mcpRegistry.StartRefresh,
-		billingStore.StartRefresh, perfStore.StartRefresh,
+		billingStore.StartRefresh, perfStore.StartRefresh, pullLedger.StartRefresh,
 	}
 	if projRegistry != nil {
 		refreshers = append(refreshers, projRegistry.StartRefresh)
@@ -2230,6 +2250,7 @@ func main() {
 			userContextStore.StartGC(held, time.Hour)
 			rt.ctrl.StartReaper(held, sessionReapInterval)
 			catalogIndex.StartSync(held, catalogSyncInterval)
+			pullLedger.StartSync(held)
 			<-held.Done()
 			wfRegistry.StopAll()
 			dashRegistry.StopAll()

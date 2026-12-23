@@ -23,6 +23,7 @@ import (
 	"github.com/justmike1/arbetern/mcp"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/projects"
+	"github.com/justmike1/arbetern/pullstats"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
 	"github.com/justmike1/arbetern/workflows"
@@ -242,7 +243,7 @@ func apiOps() []apidoc.Op {
 		projects.APIOps(access.RoleProjectAdmin), gitOpsOps("projects", "Projects", access.RoleProjectAdmin),
 		skills.APIOps(access.RoleSkillAdmin), gitOpsOps("skills", "Skills", access.RoleSkillAdmin),
 		mcp.APIOps(access.RoleConnectorAdmin),
-		billing.APIOps(), metrics.APIOps(),
+		pullstats.APIOps(), billing.APIOps(), metrics.APIOps(),
 	)
 	for i := range ops {
 		ops[i].Key = keyNeed(keyRouteOf(ops[i].Method, ops[i].Path))

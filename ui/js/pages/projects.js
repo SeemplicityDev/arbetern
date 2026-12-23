@@ -1,7 +1,7 @@
 import * as api from '../api.js';
 import {
-  byId, escapeHtml, emptyHtml, errorHtml, statusPillHtml, timeCellHtml, pausedStatus, metaItemHtml, fmtDateTime, fmtInt, pct,
-  plural, timeAgo, safeExternalUrl, safeId, sessionPath, fillDays,
+  byId, escapeHtml, emptyHtml, errorHtml, statusPillHtml, timeCellHtml, pausedStatus, metaItemHtml, fmtDateTime, fmtHours, fmtInt, pct,
+  sharePct, plural, timeAgo, safeExternalUrl, safeId, sessionPath, fillDays,
 } from '../dom.js';
 import { state, mayManage } from '../state.js';
 import { openForm, formField, formValue, uiConfirm, uiError } from '../lib/dialog.js';
@@ -10,6 +10,8 @@ import {
   detailHeadHtml, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops, PROJECT_RUN_AS,
 } from '../lib/automation.js';
 import { personHtml } from '../lib/people.js';
+import { trendHtml, legendHtml } from '../lib/chart.js';
+import { OPENED, MERGED } from '../lib/pulls.js';
 
 const DELETE_NOTE = 'This stops the project and removes its tasks, memory and statistics. Sessions still running can no longer report back; pull requests it opened stay on GitHub.';
 
@@ -28,15 +30,6 @@ function projStatus(p) {
   if (p.last_error) return ['failed', 'failing', p.last_error];
   if (p.last_tick) return ['ok', 'active', ''];
   return ['paused', 'waiting', 'No tick has run yet'];
-}
-
-const projRate = (rate, decided) => (decided ? pct((rate || 0) * 100) : '—');
-
-function fmtHours(h) {
-  if (!h) return '—';
-  if (h < 1) return Math.max(1, Math.round(h * 60)) + 'm';
-  if (h < 48) return (h < 10 ? h.toFixed(1) : Math.round(h)) + 'h';
-  return (h / 24).toFixed(1) + 'd';
 }
 
 /* List */
@@ -71,7 +64,7 @@ function rowHtml(p) {
       <td><code class="mono small">${escapeHtml(p.run_as || PROJECT_RUN_AS)}</code></td>
       <td class="n">${fmtInt(s.prs_open)}</td>
       <td class="n">${fmtInt(s.prs_merged)}</td>
-      <td class="n">${projRate(s.merge_rate, (s.prs_merged || 0) + (s.prs_closed || 0))}</td>
+      <td class="n">${sharePct(s.merge_rate, (s.prs_merged || 0) + (s.prs_closed || 0))}</td>
       <td class="n">${fmtInt(s.resolved)}</td>
       ${timeCellHtml(p.last_tick)}
       <td><div class="actions"><a class="btn-mini" href="${url}">Open</a></div></td>
@@ -501,11 +494,11 @@ function pjdStatsHtml(s) {
     ['PRs opened', fmtInt(s.prs_opened), open],
     ['Merged', fmtInt(s.prs_merged), s.lines_changed ? `${fmtInt(s.lines_changed)} lines changed` : ''],
     ['Closed unmerged', fmtInt(s.prs_closed), ''],
-    ['Merge rate', projRate(s.merge_rate, decided), decided ? `of ${plural(decided, 'decided PR')}` : 'no PR decided yet'],
+    ['Merge rate', sharePct(s.merge_rate, decided), decided ? `of ${plural(decided, 'decided PR')}` : 'no PR decided yet'],
     ['Median time to merge', fmtHours(s.median_merge_hours), s.median_session_minutes ? `median session ${fmtHours(s.median_session_minutes / 60)}` : ''],
     ['Resolved', fmtInt(s.resolved), 'stayed quiet after the merge'],
     ['Recurred', fmtInt(s.recurred), 'came back after the merge'],
-    ['Resolution rate', projRate(s.resolution_rate, settled), settled ? `of ${fmtInt(settled)} settled` : 'no fix settled yet'],
+    ['Resolution rate', sharePct(s.resolution_rate, settled), settled ? `of ${fmtInt(settled)} settled` : 'no fix settled yet'],
     ['Backlog', fmtInt(s.backlog), s.error_groups ? `${fmtInt(s.error_groups)} tracked` : ''],
   ];
   return `<div class="stats proj-stats">${tiles.map(([k, v, note]) => `<div class="stat"><div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v)}</div>${note ? `<div class="proj-stat-note">${escapeHtml(note)}</div>` : ''}</div>`).join('')}</div>`;
@@ -513,18 +506,14 @@ function pjdStatsHtml(s) {
 
 function pjdChartHtml(s) {
   const days = fillDays((s.daily || []).map(d => ({ ...d, key: d.date })), 30, key => ({ key, opened: 0, merged: 0 }));
-  const max = Math.max(1, ...days.map(d => Math.max(d.opened || 0, d.merged || 0)));
-  const height = v => (v ? Math.max(4, v / max * 100).toFixed(1) : 0);
-  const total = k => days.reduce((n, d) => n + (d[k] || 0), 0);
-  if (!total('opened') && !total('merged')) {
+  const opened = days.reduce((n, d) => n + OPENED.of(d), 0);
+  const merged = days.reduce((n, d) => n + MERGED.of(d), 0);
+  if (!opened && !merged) {
     return `<section class="panel proj-chart-panel"><h2>Pull requests by day <small>last 30 days</small></h2>${emptyHtml('No pull request was opened or merged in the last 30 days.')}</section>`;
   }
-  const cols = days.map(d => `<div class="proj-day"><i class="proj-o" data-css="height:${height(d.opened)}%"></i><i class="proj-m" data-css="height:${height(d.merged)}%"></i><span>${escapeHtml(d.key)} · ${fmtInt(d.opened)} opened · ${fmtInt(d.merged)} merged</span></div>`).join('');
   return `<section class="panel proj-chart-panel">
-      <h2>Pull requests by day <small>last 30 days · ${fmtInt(total('opened'))} opened · ${fmtInt(total('merged'))} merged</small>
-        <span class="proj-legend"><span><i class="proj-o"></i>Opened</span><span><i class="proj-m"></i>Merged</span></span></h2>
-      <div class="proj-bars">${cols}</div>
-      <div class="axis"><span>${escapeHtml(days[0].key)}</span><span>${escapeHtml(days[days.length - 1].key)}</span></div>
+      <h2>Pull requests by day <small>last 30 days · ${fmtInt(opened)} opened · ${fmtInt(merged)} merged</small>${legendHtml([OPENED, MERGED])}</h2>
+      ${trendHtml(days, [[OPENED], [MERGED]], d => `${fmtInt(d.opened)} opened · ${fmtInt(d.merged)} merged`)}
     </section>`;
 }
 

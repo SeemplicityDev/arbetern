@@ -49,8 +49,9 @@ the access policy and the IAM role allow.
 | `mcp/<id>.json` | [MCP connectors](MCP.md), including literal header values |
 | `user-context/assistant/<user>.json` | Per-person memory: the turns a person had with the assistant (`{"entries":[{id,at,c,q,a}]}`, `c` = channel), keyed by Slack user id |
 | `user-profiles/<identity>.json` | The same person's turns merged across the identities they are recorded under, the counts taken from them and the profile the planner writes about the person. Safe to delete, rebuilt on the hour |
-| `billing/usage-YYYY-MM.json`, `billing/recent.json` | Usage ledger |
-| `metrics/perf-YYYY-MM.json`, `metrics/recent.json` | Performance series: latency histograms and outcome counts. Carries no identity |
+| `billing/usage-YYYY-MM.json`, `billing/recent.json` | Usage ledger: tokens and cost by label, source, person, model and workflow, for the month and for each of its days |
+| `metrics/perf-YYYY-MM.json`, `metrics/recent.json` | Performance series: latency histograms and outcome counts, for the month and for each of its days. Carries no identity |
+| `pulls/YYYY-MM.json`, `pulls/sync.json` | The pull requests arbetern opened, by the month they were opened in: title, repository, whom or what each was opened for, its size and when it was merged or closed. `sync.json` says how far they follow GitHub. Safe to delete as a whole, read from GitHub again within minutes |
 | `queue/<topic>/<task>.json` | Deferred work waiting to run (see below). A `user-context` task carries the turn it is about to write, so until it is processed the same conversation text lives here as well as under `user-context/` |
 | `journal/<kind>/<target>.json` | Work that is running right now, one object per in-flight item, removed when it ends (see below) |
 | `gitops/<kind>.json` | Status of the last GitOps reconcile, shared with every replica |
@@ -179,6 +180,12 @@ memory, and ETags replace explicit invalidation.
   conditional write — every 15 seconds for usage, every 20 for performance.
   Several replicas recording at once fold their samples into the same object
   without losing each other's.
+- **The pull request ledger** follows GitHub every two hours. The leader reads
+  the pull requests that changed since the last sync began, and those of the
+  day before it again, since GitHub's search can show a change late. The other
+  replicas read the months it wrote within 30 seconds, and the console's Git
+  tab is always answered from memory. A sync that fails is tried again after
+  five minutes, and the tab says so.
 
 ## Replicas and leases
 
@@ -186,11 +193,11 @@ Scheduled work must run exactly once, so it is gated by a lease object held
 with conditional writes:
 
 - `locks/scheduler` — one replica at a time runs workflow schedules, dashboard
-  syncs, project ticks, GitOps reconciles, the session sweep (idle, lifetime
-  and start-deadline rules, every 30 seconds), the memory sweep and the
-  recovery sweep. The lease lasts 30 seconds and is renewed while the replica
-  lives; when it stops renewing, another replica takes over, and a graceful
-  shutdown releases the lease immediately.
+  syncs, project ticks, GitOps reconciles, the pull request sync, the session
+  sweep (idle, lifetime and start-deadline rules, every 30 seconds), the
+  memory sweep and the recovery sweep. The lease lasts 30 seconds and is
+  renewed while the replica lives; when it stops renewing, another replica
+  takes over, and a graceful shutdown releases the lease immediately.
 - `locks/workflows/<label>/<id>` and `locks/dashboards/<label>/<id>` — taken
   for the duration of one run or sync, so a manual "Run now" handled by one
   replica cannot overlap a scheduled run on the leader. They expire five

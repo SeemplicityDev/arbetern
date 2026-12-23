@@ -16,7 +16,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -24,6 +27,7 @@ import (
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/window"
 )
 
 // Prefix is the object prefix the ledger is stored under.
@@ -92,11 +96,7 @@ type wfCounts struct {
 	Counts        // embedded; flattened in JSON
 }
 
-// monthData is the persisted shape of one calendar month.
-type monthData struct {
-	Month     string               `json:"month"`
-	Totals    Counts               `json:"totals"`
-	Days      map[string]*Counts   `json:"days"`
+type split struct {
 	Labels    map[string]*Counts   `json:"labels"`
 	Models    map[string]*Counts   `json:"models"`
 	Sources   map[string]*Counts   `json:"sources"`
@@ -104,55 +104,111 @@ type monthData struct {
 	Workflows map[string]*wfCounts `json:"workflows"`
 }
 
-func newMonth(key string) *monthData {
-	m := &monthData{Month: key}
-	m.ensureMaps()
-	return m
-}
-
-func (m *monthData) ensureMaps() {
-	if m.Days == nil {
-		m.Days = map[string]*Counts{}
-	}
-	if m.Labels == nil {
-		m.Labels = map[string]*Counts{}
-	}
-	if m.Models == nil {
-		m.Models = map[string]*Counts{}
-	}
-	if m.Sources == nil {
-		m.Sources = map[string]*Counts{}
-	}
-	if m.Users == nil {
-		m.Users = map[string]*Counts{}
-	}
-	if m.Workflows == nil {
-		m.Workflows = map[string]*wfCounts{}
-	}
-}
-
-// add tallies one event into every dimension of the month.
-func (m *monthData) add(e Event) {
-	m.Totals.add(e)
-	bucket(m.Days, dayKey(e.At)).add(e)
-	bucket(m.Labels, e.Label).add(e)
-	bucket(m.Models, e.Model).add(e)
-	bucket(m.Sources, string(e.Source)).add(e)
+func (s *split) add(e Event) {
+	bucket(&s.Labels, e.Label).add(e)
+	bucket(&s.Models, e.Model).add(e)
+	bucket(&s.Sources, string(e.Source)).add(e)
 	if e.UserID != "" {
-		bucket(m.Users, e.UserID).add(e)
+		bucket(&s.Users, e.UserID).add(e)
 	}
 	if e.WorkflowID != "" {
-		key := e.Label + "/" + e.WorkflowID
-		wf := m.Workflows[key]
-		if wf == nil {
-			wf = &wfCounts{Label: e.Label, Name: e.WorkflowName}
-			m.Workflows[key] = wf
-		}
-		if e.WorkflowName != "" {
-			wf.Name = e.WorkflowName
-		}
-		wf.add(e)
+		s.workflow(e.Label+"/"+e.WorkflowID, e.Label, e.WorkflowName).add(e)
 	}
+}
+
+func (s *split) workflow(key, label, name string) *wfCounts {
+	wf := s.Workflows[key]
+	if wf == nil {
+		wf = &wfCounts{Label: label}
+		if s.Workflows == nil {
+			s.Workflows = map[string]*wfCounts{}
+		}
+		s.Workflows[key] = wf
+	}
+	if name != "" {
+		wf.Name = name
+	}
+	return wf
+}
+
+func (s *split) merge(o *split, of func(*Counts) *Counts) {
+	for _, d := range []struct {
+		dst *map[string]*Counts
+		src map[string]*Counts
+	}{{&s.Labels, o.Labels}, {&s.Models, o.Models}, {&s.Sources, o.Sources}, {&s.Users, o.Users}} {
+		for k, c := range d.src {
+			bucket(d.dst, k).addCounts(of(c))
+		}
+	}
+	for k, wf := range o.Workflows {
+		s.workflow(k, wf.Label, wf.Name).addCounts(of(&wf.Counts))
+	}
+}
+
+// monthData is the persisted shape of one calendar month.
+type monthData struct {
+	Month  string             `json:"month"`
+	Totals Counts             `json:"totals"`
+	Days   map[string]*Counts `json:"days"`
+	split
+	// DaySplits breaks down the days recorded since it exists.
+	DaySplits map[string]*split `json:"day_splits,omitempty"`
+}
+
+// add tallies one event into every dimension of the month and of its day.
+func (m *monthData) add(e Event) {
+	day := window.Day(e.At)
+	m.Totals.add(e)
+	bucket(&m.Days, day).add(e)
+	m.split.add(e)
+	if m.DaySplits == nil {
+		m.DaySplits = map[string]*split{}
+	}
+	if m.DaySplits[day] == nil {
+		m.DaySplits[day] = &split{}
+	}
+	m.DaySplits[day].add(e)
+}
+
+func (m *monthData) splitDay(day string) *split {
+	s := m.DaySplits[day]
+	if s == nil {
+		return nil
+	}
+	covered := 0
+	for _, c := range s.Labels {
+		covered += c.Requests
+	}
+	// Less when part of the day was recorded before splits existed.
+	if covered != m.Days[day].Requests {
+		return nil
+	}
+	return s
+}
+
+func (m *monthData) mergeWindow(w window.Window, out *split) (estimated string) {
+	whole := func(c *Counts) *Counts { return c }
+	if w.HasMonth(m.Month) {
+		out.merge(&m.split, whole)
+		return ""
+	}
+	var rest Counts
+	for _, day := range slices.Sorted(maps.Keys(m.Days)) {
+		if !w.Has(day) {
+			continue
+		}
+		if s := m.splitDay(day); s != nil {
+			out.merge(s, whole)
+			continue
+		}
+		rest.addCounts(m.Days[day])
+		estimated = day
+	}
+	if estimated != "" {
+		// Days without a split of their own get their share of the month's.
+		out.merge(&m.split, func(c *Counts) *Counts { return c.share(&rest, &m.Totals) })
+	}
+	return estimated
 }
 
 func monthObjectKey(month string) string { return Prefix + "usage-" + month + ".json" }
@@ -166,6 +222,8 @@ type Store struct {
 	months  map[string]*monthData
 	recent  []Event
 	pending map[string][]Event
+	// tags holds the ETag of each object as Refresh last read it.
+	tags map[string]string
 
 	resolveName func(userID string) string
 }
@@ -184,6 +242,7 @@ func New(ctx context.Context, b *store.Backend) (*Store, error) {
 		b:       b,
 		months:  map[string]*monthData{},
 		pending: map[string][]Event{},
+		tags:    map[string]string{},
 	}
 	if err := s.load(ctx); err != nil {
 		return nil, fmt.Errorf("load billing: %w", err)
@@ -201,19 +260,19 @@ func (s *Store) Months() int {
 	return len(s.months)
 }
 
-func monthKey(t time.Time) string { return t.UTC().Format("2006-01") }
-func dayKey(t time.Time) string   { return t.UTC().Format("2006-01-02") }
-
 // monthRe validates a month key read back from the bucket. Keys become the
 // variable part of the usage-<month>.json object name on the next flush, so a
 // hand-edited document must not be able to steer that write elsewhere.
 var monthRe = regexp.MustCompile(`^\d{4}-\d{2}$`)
 
-func bucket(m map[string]*Counts, k string) *Counts {
-	c := m[k]
+func bucket(m *map[string]*Counts, k string) *Counts {
+	c := (*m)[k]
 	if c == nil {
 		c = &Counts{}
-		m[k] = c
+		if *m == nil {
+			*m = map[string]*Counts{}
+		}
+		(*m)[k] = c
 	}
 	return c
 }
@@ -236,11 +295,11 @@ func (s *Store) Record(e Event) {
 		e.Unpriced = !ok
 	}
 
-	mk := monthKey(e.At)
+	mk := window.Month(e.At)
 	s.mu.Lock()
 	m := s.months[mk]
 	if m == nil {
-		m = newMonth(mk)
+		m = &monthData{Month: mk}
 		s.months[mk] = m
 	}
 	m.add(e)
@@ -289,7 +348,6 @@ func (s *Store) flush(ctx context.Context) {
 func (s *Store) mergeMonth(ctx context.Context, mk string, evs []Event) error {
 	merged, err := store.Merge(ctx, s.b, monthObjectKey(mk), maxMergeAttempts, func(m *monthData) {
 		m.Month = mk
-		m.ensureMaps()
 		for _, e := range evs {
 			m.add(e)
 		}
@@ -340,7 +398,7 @@ func capRecent(list []Event) []Event {
 func activeMonths(now time.Time) []string {
 	now = now.UTC()
 	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	return []string{monthKey(now), monthKey(first.AddDate(0, 0, -1))}
+	return []string{window.Month(now), window.Month(first.AddDate(0, 0, -1))}
 }
 
 // Refresh picks up what other replicas wrote, then re-applies whatever this one
@@ -351,23 +409,28 @@ func activeMonths(now time.Time) []string {
 // console never flushes, so it would report zero while its siblings reported
 // the truth — and which one answered the request decided what you saw.
 func (s *Store) Refresh(ctx context.Context) error {
+	s.mu.RLock()
+	have := maps.Clone(s.tags)
+	s.mu.RUnlock()
 	fresh := map[string]*monthData{}
 	for _, mk := range activeMonths(time.Now()) {
-		m, _, err := store.GetJSON[monthData](ctx, s.b, monthObjectKey(mk))
+		key := monthObjectKey(mk)
+		m, tag, err := store.GetChangedJSON[monthData](ctx, s.b, key, have[key])
 		switch {
-		case errors.Is(err, store.ErrNotFound):
+		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNotModified):
 			continue
 		case err != nil:
 			return err
 		}
+		have[key] = tag
 		if !monthRe.MatchString(m.Month) {
 			continue
 		}
-		m.ensureMaps()
 		fresh[m.Month] = m
 	}
-	recent, err := s.loadRecent(ctx)
-	if err != nil {
+	recent, tag, err := s.loadRecent(ctx, have[recentKey])
+	unchanged := errors.Is(err, store.ErrNotModified)
+	if err != nil && !unchanged {
 		return err
 	}
 
@@ -382,24 +445,28 @@ func (s *Store) Refresh(ctx context.Context) error {
 			m.add(e)
 		}
 	}
-	// The feed, by contrast, is replaced wholesale, so everything buffered here
-	// goes back on top of it.
-	for _, evs := range s.pending {
-		recent = append(recent, evs...)
+	if !unchanged {
+		// The feed, by contrast, is replaced wholesale, so everything buffered here
+		// goes back on top of it.
+		for _, evs := range s.pending {
+			recent = append(recent, evs...)
+		}
+		s.recent = capRecent(recent)
+		have[recentKey] = tag
 	}
-	s.recent = capRecent(recent)
+	s.tags = have
 	return nil
 }
 
-func (s *Store) loadRecent(ctx context.Context) ([]Event, error) {
-	rec, _, err := store.GetJSON[[]Event](ctx, s.b, recentKey)
+func (s *Store) loadRecent(ctx context.Context, have string) ([]Event, string, error) {
+	rec, tag, err := store.GetChangedJSON[[]Event](ctx, s.b, recentKey, have)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return nil, nil
+		return nil, "", nil
 	case err != nil:
-		return nil, err
+		return nil, "", err
 	}
-	return *rec, nil
+	return *rec, tag, nil
 }
 
 // load reads every stored month at boot, when the set of them is not yet known.
@@ -409,13 +476,12 @@ func (s *Store) load(ctx context.Context) error {
 			log.Printf("[billing] skipping %s: invalid month %q", key, m.Month)
 			return
 		}
-		m.ensureMaps()
 		s.months[m.Month] = m
 	})
 	if err != nil {
 		return err
 	}
-	recent, err := s.loadRecent(ctx)
+	recent, _, err := s.loadRecent(ctx, "")
 	if err != nil {
 		return err
 	}
@@ -440,17 +506,26 @@ type Row struct {
 	Counts Counts `json:"counts"`
 }
 
+// TrendRow is the tally of one point of the spend chart.
+type TrendRow struct {
+	window.Point
+	Counts Counts `json:"counts"`
+}
+
 // Summary is the aggregated view served to the UI for a trailing window.
 type Summary struct {
-	Days       int         `json:"days"`
-	Since      string      `json:"since"`
+	Days  int    `json:"days"`
+	Since string `json:"since"`
+	// EstimatedThrough is the last day whose part in the breakdowns is a share of its month's, having none of its own.
+	EstimatedThrough string `json:"estimated_through,omitempty"`
+
 	Totals     Counts      `json:"totals"`
 	ByLabel    []Row       `json:"by_label"`
 	ByModel    []Row       `json:"by_model"`
 	BySource   []Row       `json:"by_source"`
 	ByUser     []Row       `json:"by_user"`
 	ByWorkflow []Row       `json:"by_workflow"`
-	Daily      []Row       `json:"daily"`
+	Daily      []TrendRow  `json:"daily"`
 	Recent     []Event     `json:"recent"`
 	Months     []string    `json:"months"`
 	Pricing    PriceSource `json:"pricing"`
@@ -462,53 +537,40 @@ func (s *Store) Summarize(days int) Summary {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	var since time.Time
-	if days > 0 {
-		since = time.Now().UTC().AddDate(0, 0, -days+1).Truncate(24 * time.Hour)
+	now := time.Now()
+	w := window.Last(days, now)
+	out := Summary{Days: days, Since: w.Since, Daily: []TrendRow{}, Pricing: SourceInfo()}
+	first := ""
+	for _, m := range s.months {
+		first = window.Earliest(first, m.Days)
 	}
-	out := Summary{Days: days}
-	if !since.IsZero() {
-		out.Since = since.Format("2006-01-02")
+	points := w.Points(first, now, window.MaxBars)
+	for _, p := range points {
+		out.Daily = append(out.Daily, TrendRow{Point: p})
 	}
-	labels := map[string]*Counts{}
-	models := map[string]*Counts{}
-	sources := map[string]*Counts{}
-	users := map[string]*Counts{}
-	wfs := map[string]*wfCounts{}
-	daily := map[string]*Counts{}
-
-	for mk, m := range s.months {
-		out.Months = append(out.Months, mk)
-		for d, c := range m.Days {
-			if !since.IsZero() && d < out.Since {
+	var by split
+	// In order, so that an unchanged ledger gives the same bytes every time and the console's copy stays valid.
+	out.Months = slices.Sorted(maps.Keys(s.months))
+	for _, mk := range out.Months {
+		m := s.months[mk]
+		for _, day := range slices.Sorted(maps.Keys(m.Days)) {
+			if !w.Has(day) {
 				continue
 			}
-			out.Totals.addCounts(c)
-			bucket(daily, d).addCounts(c)
-		}
-		merge(labels, m.Labels)
-		merge(models, m.Models)
-		merge(sources, m.Sources)
-		merge(users, m.Users)
-		for k, wf := range m.Workflows {
-			dst := wfs[k]
-			if dst == nil {
-				dst = &wfCounts{Label: wf.Label, Name: wf.Name}
-				wfs[k] = dst
+			out.Totals.addCounts(m.Days[day])
+			if i := window.PointOf(points, day); i >= 0 {
+				out.Daily[i].Counts.addCounts(m.Days[day])
 			}
-			dst.addCounts(&wf.Counts)
 		}
+		out.EstimatedThrough = max(out.EstimatedThrough, m.mergeWindow(w, &by))
 	}
-	sort.Strings(out.Months)
-	out.ByLabel = rows(labels)
-	out.ByModel = rows(models)
-	out.BySource = rows(sources)
-	out.ByUser = rows(users)
-	out.ByWorkflow = wfRows(wfs)
+	out.ByLabel = rows(by.Labels)
+	out.ByModel = rows(by.Models)
+	out.BySource = rows(by.Sources)
+	out.ByUser = rows(by.Users)
+	out.ByWorkflow = wfRows(by.Workflows)
 	s.labelUsers(out.ByUser)
-	out.Daily = dailyRows(daily)
-	out.Recent = recentSince(s.recent, since)
-	out.Pricing = SourceInfo()
+	out.Recent = recentIn(s.recent, w)
 	return out
 }
 
@@ -523,19 +585,34 @@ func (c *Counts) addCounts(o *Counts) {
 	c.Unpriced += o.Unpriced
 }
 
-// merge sums per-month dimension buckets. Day-level filtering applies to
-// totals/daily; the label/model/source rollups span every retained month that
-// has activity in the window — accurate for the common "all" and full-month
-// windows, generous for sub-month ones.
-func merge(dst, src map[string]*Counts) {
-	for k, c := range src {
-		bucket(dst, k).addCounts(c)
+func (c *Counts) share(part, whole *Counts) *Counts {
+	of := func(n, part, whole int64) int64 {
+		if whole == 0 {
+			return 0
+		}
+		return int64(math.Round(float64(n) * float64(part) / float64(whole)))
 	}
+	out := &Counts{
+		Requests:           int(of(int64(c.Requests), int64(part.Requests), int64(whole.Requests))),
+		PromptTokens:       of(c.PromptTokens, part.PromptTokens, whole.PromptTokens),
+		CachedPromptTokens: of(c.CachedPromptTokens, part.CachedPromptTokens, whole.CachedPromptTokens),
+		CacheWriteTokens:   of(c.CacheWriteTokens, part.CacheWriteTokens, whole.CacheWriteTokens),
+		CompletionTokens:   of(c.CompletionTokens, part.CompletionTokens, whole.CompletionTokens),
+		TotalTokens:        of(c.TotalTokens, part.TotalTokens, whole.TotalTokens),
+		Unpriced:           int(of(int64(c.Unpriced), int64(part.Unpriced), int64(whole.Unpriced))),
+	}
+	if whole.CostUSD > 0 {
+		out.CostUSD = c.CostUSD * part.CostUSD / whole.CostUSD
+	}
+	return out
 }
 
 func rows(m map[string]*Counts) []Row {
 	out := make([]Row, 0, len(m))
 	for k, c := range m {
+		if *c == (Counts{}) {
+			continue
+		}
 		if k == "" {
 			k = "(unknown)"
 		}
@@ -561,34 +638,31 @@ func (s *Store) labelUsers(rows []Row) {
 func wfRows(m map[string]*wfCounts) []Row {
 	out := make([]Row, 0, len(m))
 	for k, c := range m {
-		out = append(out, Row{Key: k, Name: c.Name, Label: c.Label, Counts: c.Counts})
+		if c.Counts != (Counts{}) {
+			out = append(out, Row{Key: k, Name: c.Name, Label: c.Label, Counts: c.Counts})
+		}
 	}
 	sortRows(out)
 	return out
 }
 
-func dailyRows(m map[string]*Counts) []Row {
-	out := make([]Row, 0, len(m))
-	for k, c := range m {
-		out = append(out, Row{Key: k, Counts: *c})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out
-}
-
 func sortRows(out []Row) {
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Counts.CostUSD != out[j].Counts.CostUSD {
-			return out[i].Counts.CostUSD > out[j].Counts.CostUSD
+		a, b := out[i], out[j]
+		switch {
+		case a.Counts.CostUSD != b.Counts.CostUSD:
+			return a.Counts.CostUSD > b.Counts.CostUSD
+		case a.Counts.TotalTokens != b.Counts.TotalTokens:
+			return a.Counts.TotalTokens > b.Counts.TotalTokens
 		}
-		return out[i].Counts.TotalTokens > out[j].Counts.TotalTokens
+		return a.Key < b.Key
 	})
 }
 
-func recentSince(all []Event, since time.Time) []Event {
+func recentIn(all []Event, w window.Window) []Event {
 	out := make([]Event, 0, len(all))
 	for i := len(all) - 1; i >= 0; i-- {
-		if !since.IsZero() && all[i].At.Before(since) {
+		if !w.Has(window.Day(all[i].At)) {
 			continue
 		}
 		out = append(out, all[i])

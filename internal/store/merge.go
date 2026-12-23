@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -41,7 +42,12 @@ func Merge[T any](ctx context.Context, b *Backend, key string, attempts int, fn 
 			return nil, err
 		}
 		fn(doc)
-		if _, err := PutJSON(ctx, b, key, doc, cond); err != nil {
+		// Not PutJSON: indentation doubles the size of a nested document, and these are the ones rewritten most often.
+		body, err := json.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := b.Put(ctx, key, body, "application/json", cond); err != nil {
 			if errors.Is(err, ErrConflict) {
 				continue
 			}

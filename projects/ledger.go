@@ -4,10 +4,11 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/stats"
 )
 
 const (
@@ -320,13 +321,8 @@ func isTerminal(status Status) bool {
 
 func isActive(status Status) bool { return status == StatusDispatching || status == StatusRunning }
 
-func round(v float64, places int) float64 {
-	p := math.Pow(10, float64(places))
-	return math.Round(v*p) / p
-}
-
 func pushRing(ring []float64, v float64) []float64 {
-	ring = append(ring, round(v, 2))
+	ring = append(ring, stats.Round(v, 2))
 	if len(ring) > ringSize {
 		ring = slices.Clone(ring[len(ring)-ringSize:])
 	}

@@ -57,7 +57,7 @@ export const KEY_AREA_LABELS = {
   projects: ['Projects', 'projects with their tasks and notes, and their GitOps status', 'create, edit, run and delete projects, and start their GitOps sync'],
   skills: ['Skills', 'the built-in and the stored skills, and their GitOps status', 'create, edit and delete stored skills, and start their GitOps sync'],
   connectors: ['Connectors', 'connectors, with their secrets masked', 'add, edit, test and delete connectors'],
-  activity: ['Activity', 'open pull requests and Jira tickets', ''],
+  activity: ['Activity', 'open pull requests and Jira tickets, and the figures of every pull request arbetern opened', ''],
   usage: ['Usage', 'estimated spend and response times', ''],
   state: ['State', 'the stored state, and every session rather than only its own', ''],
 };

@@ -1,15 +1,16 @@
-import { escapeHtml, emptyHtml, fmtInt, plural, pct, fillDays } from '../dom.js';
-import { state, windowLabel } from '../state.js';
+import { escapeHtml, emptyHtml, fmtInt, plural, pct } from '../dom.js';
+import { windowLabel } from '../state.js';
+import { trendHtml, oneBar } from './chart.js';
 import { outcomeLabel as plannerOutcomeLabel } from './inference.js';
 
-export const SOURCE_LABELS = { slack: 'Slack', chat: 'Console', workflow: 'Scheduled workflows', dashboard: 'Dashboard renders', profile: 'Profile summaries', project: 'Project sessions' };
+const SOURCE_LABELS = { slack: 'Slack', chat: 'Console', workflow: 'Scheduled workflows', dashboard: 'Dashboard renders', profile: 'Profile summaries', project: 'Project sessions' };
 const OUTCOME_LABELS = {
   completed: 'Answered', succeeded: 'Answered', empty: 'Ran out of content', max_rounds: 'Hit the round limit', max_steps: 'Hit the step limit',
   truncated: 'Truncated tool calls', no_choices: 'Model returned nothing', blocked_ack: 'Blocked acknowledgement',
   interrupted: 'Interrupted', failed: 'Failed outright', error: 'Failed outright',
 };
 
-export const sourceClass = key => (Object.hasOwn(SOURCE_LABELS, key) ? key : 'other');
+const sourceClass = key => (Object.hasOwn(SOURCE_LABELS, key) ? key : 'other');
 export const sourceTagHtml = key => `<span class="tag ${sourceClass(key)}">${escapeHtml(key)}</span>`;
 export const labelChip = key => (key ? `<span class="label-chip">${escapeHtml(key)}</span>` : '<span class="muted">—</span>');
 const outcomeLabel = k => OUTCOME_LABELS[k] || k;
@@ -38,29 +39,20 @@ export function eventSubject(e) {
   return { name: e.workflow_name || '', id: e.workflow_id || '', label };
 }
 
-export const fillDaily = daily => fillDays(daily, state.days, key => ({ key, counts: { requests: 0, cost_usd: 0, total_tokens: 0 } }));
-export const fillDailyLatency = daily => fillDays(daily, state.days, key => ({ key, latency: { count: 0, p95_ms: 0 } }));
-
-function barsHtml(rows, valueOf, labelOf) {
-  const max = Math.max(...rows.map(valueOf), 0.0001);
-  return rows.map(d => {
-    const v = valueOf(d);
-    return `<div class="bar${v ? '' : ' empty-day'}" data-css="height:${Math.max(2, v / max * 100)}%"><span>${escapeHtml(d.key)}: ${escapeHtml(labelOf(v))}</span></div>`;
-  }).join('');
+/** How rows split a total over the entry paths, as one bar and its key; '' when there is nothing to split. */
+export function sourceSplitHtml(rows, countOf) {
+  const shown = (rows || []).filter(r => countOf(r) > 0).sort((a, b) => countOf(b) - countOf(a));
+  const total = shown.reduce((n, r) => n + countOf(r), 0);
+  if (!total) return '';
+  const seg = shown.map(r => `<i class="src-${sourceClass(r.key)}" data-css="width:${(countOf(r) / total * 100).toFixed(2)}%" title="${escapeHtml(r.key)}: ${fmtInt(countOf(r))}"></i>`).join('');
+  const legend = shown.map(r => `<span><span class="dot src-${sourceClass(r.key)}"></span>${escapeHtml(SOURCE_LABELS[sourceClass(r.key)] || r.key)}</span>
+      <span class="n">${fmtInt(countOf(r))}</span><span class="pct">${Math.round(countOf(r) / total * 100)}%</span>`).join('');
+  return `<div class="seg">${seg}</div><div class="seg-legend">${legend}</div>`;
 }
 
-/** Fills a bar chart and its two axis labels. */
-export function renderBars(el, rows, valueOf, labelOf, fromEl, toEl) {
-  if (!rows || !rows.length) {
-    el.innerHTML = '<div class="empty">No daily data</div>';
-    fromEl.textContent = '—';
-    toEl.textContent = '—';
-    return;
-  }
-  el.innerHTML = barsHtml(rows, valueOf, labelOf);
-  fromEl.textContent = rows[0].key;
-  toEl.textContent = rows[rows.length - 1].key;
-}
+/** The p95 response time over the window. */
+export const p95TrendHtml = (daily, cls) =>
+  trendHtml(daily, oneBar(d => d.latency.p95_ms), d => (d.latency.count ? ms(d.latency.p95_ms) + ' p95' : 'no turns'), cls);
 
 /** A table whose cells are trusted markup, or num() objects for right-aligned numbers. */
 export function statTable(el, emptyText, headers, rows, cellsOf) {
@@ -87,7 +79,6 @@ export function perfGlanceHtml(sum) {
   const l = t.latency || {};
   if (!l.count) return emptyHtml('No turns recorded in this window yet.');
   const answered = 100 - (l.fail_pct || 0);
-  const daily = fillDailyLatency(sum.daily).slice(-30);
   return `<div class="perf-glance">
       <div class="kpi-big">${ms(l.p50_ms)}<small>median response</small></div>
       <div class="perf-kpis">
@@ -97,29 +88,23 @@ export function perfGlanceHtml(sum) {
         <div class="kpi">${dec(t.avg_tool_calls)}<small>tool calls / turn</small></div>
         <div class="kpi">${pct(t.tool_pct)}<small>time in tools</small></div>
       </div>
-      <div class="perf-spark">${daily.length ? `<div class="bars mini">${barsHtml(daily, d => d.latency.p95_ms || 0, v => ms(v) + ' p95')}</div>
-        <div class="axis"><span>${escapeHtml(daily[0].key)}</span><span>${escapeHtml(daily[daily.length - 1].key)}</span></div>` : emptyHtml('No daily data')}</div>
+      <div class="perf-spark">${p95TrendHtml(sum.daily, 'mini')}</div>
     </div>
     <div class="kpi-note">${plural(l.count, 'turn')} · ${pct(t.model_pct)} of that time waiting on the model${queueNote(sum)} · ${escapeHtml(windowLabel())}</div>`;
 }
 
-function perfBucketLabel(bounds, i) {
-  if (i >= bounds.length) return '>' + ms(bounds[bounds.length - 1]);
-  return ms(bounds[i]);
-}
-
-export function renderHistogram(el, v) {
+/** A distribution {count, bounds, buckets}: a bar per bucket, named by its upper bound. */
+export function renderHistogram(el, v, boundText, noun) {
   const buckets = v.buckets || [];
   const bounds = v.bounds || [];
-  if (!v.count || !buckets.length) { el.innerHTML = emptyHtml('No turns in this window'); return; }
+  if (!v.count || !buckets.length) { el.innerHTML = emptyHtml(`No ${noun} in this window`); return; }
   const max = Math.max(...buckets, 1);
   el.innerHTML = `<div class="hist">${buckets.map((n, i) => {
-    const label = perfBucketLabel(bounds, i);
+    const label = i < bounds.length ? boundText(bounds[i]) : '>' + boundText(bounds[bounds.length - 1]);
     const share = n / v.count * 100;
-    return `<div class="hist-col"><div class="hist-track"><div class="hist-bar${n ? '' : ' empty-bucket'}" data-css="height:${Math.max(2, n / max * 100)}%"><span>${escapeHtml(label)}: ${plural(n, 'turn')} (${pct(share)})</span></div></div><i>${escapeHtml(label)}</i></div>`;
+    return `<div class="hist-col"><div class="hist-track"><div class="hist-bar${n ? '' : ' empty-bucket'}" data-css="height:${Math.max(2, n / max * 100)}%"><span>${escapeHtml(label)}: ${plural(n, noun)} (${pct(share)})</span></div></div><i>${escapeHtml(label)}</i></div>`;
   }).join('')}</div>`;
 }
-
 
 const PERF_ALERT = { unanswered: 10, retries: 10, callFail: 5, toolFail: 20 };
 const alertIf = (v, limit) => ((v || 0) > limit ? 'bad' : '');

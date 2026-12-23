@@ -1,8 +1,9 @@
 package projects
 
 import (
-	"slices"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/stats"
 )
 
 func computeStats(l *Ledger, p *Project, now time.Time) Stats {
@@ -14,14 +15,14 @@ func computeStats(l *Ledger, p *Project, now time.Time) Stats {
 		PRsOpened:            t.PRsOpened,
 		PRsMerged:            t.PRsMerged,
 		PRsClosed:            t.PRsClosed,
-		MergeRate:            ratio(t.PRsMerged, t.PRsMerged+t.PRsClosed),
-		MedianMergeHours:     median(t.MergeHours),
-		MedianSessionMinutes: median(t.SessionMinutes),
+		MergeRate:            stats.Ratio(t.PRsMerged, t.PRsMerged+t.PRsClosed),
+		MedianMergeHours:     stats.Median(t.MergeHours),
+		MedianSessionMinutes: stats.Median(t.SessionMinutes),
 		LinesChanged:         t.LinesChanged,
 		ErrorGroups:          len(l.Tracks),
 		Resolved:             t.Resolved,
 		Recurred:             t.Recurred,
-		ResolutionRate:       ratio(t.Resolved, t.Resolved+t.Recurred),
+		ResolutionRate:       stats.Ratio(t.Resolved, t.Resolved+t.Recurred),
 		Backlog:              len(l.backlog(p.signalKey(), p.Limits.effective(), now, 0)),
 		Rounds:               t.Rounds,
 		UpdatedAt:            stamp(now),
@@ -45,24 +46,4 @@ func computeStats(l *Ledger, p *Project, now time.Time) Stats {
 		s.Daily = append(s.Daily, d)
 	}
 	return s
-}
-
-func ratio(n, of int) float64 {
-	if of <= 0 {
-		return 0
-	}
-	return round(float64(n)/float64(of), 4)
-}
-
-func median(xs []float64) float64 {
-	if len(xs) == 0 {
-		return 0
-	}
-	s := slices.Clone(xs)
-	slices.Sort(s)
-	mid := len(s) / 2
-	if len(s)%2 == 1 {
-		return round(s[mid], 2)
-	}
-	return round((s[mid-1]+s[mid])/2, 2)
 }

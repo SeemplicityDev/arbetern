@@ -18,12 +18,15 @@
 package metrics
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -31,6 +34,7 @@ import (
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/window"
 )
 
 // Prefix is the object prefix the performance series is stored under.
@@ -131,6 +135,18 @@ func count(into *map[string]int64, key string, n int64) {
 	(*into)[key] += n
 }
 
+func (t *TurnStat) scaled(f float64) *TurnStat {
+	if f == 1 || t == nil {
+		return t
+	}
+	latency := t.Latency.scaled(f)
+	f = latency.partOf(&t.Latency)
+	return &TurnStat{
+		Latency: *latency, FirstResponse: *t.FirstResponse.scaled(f), Rounds: scale(t.Rounds, f), ToolCalls: scale(t.ToolCalls, f),
+		ModelMS: scale(t.ModelMS, f), ToolMS: scale(t.ToolMS, f), OutputTokens: scale(t.OutputTokens, f), Outcomes: scaleAll(t.Outcomes, f),
+	}
+}
+
 func (t *TurnStat) merge(o *TurnStat) {
 	if o == nil {
 		return
@@ -184,6 +200,18 @@ func (c *CallStat) add(e Call) {
 	}
 }
 
+func (c *CallStat) scaled(f float64) *CallStat {
+	if f == 1 || c == nil {
+		return c
+	}
+	latency := c.Latency.scaled(f)
+	f = latency.partOf(&c.Latency)
+	return &CallStat{
+		Latency: *latency, Attempts: scale(c.Attempts, f), Retried: scale(c.Retried, f), RateLimited: scale(c.RateLimited, f),
+		Unsent: scale(c.Unsent, f), Read: scale(c.Read, f), Cached: scale(c.Cached, f), Wrote: scale(c.Wrote, f), Outcomes: scaleAll(c.Outcomes, f),
+	}
+}
+
 func (c *CallStat) merge(o *CallStat) {
 	if o == nil {
 		return
@@ -201,11 +229,7 @@ func (c *CallStat) merge(o *CallStat) {
 	}
 }
 
-// monthData is the persisted shape of one calendar month.
-type monthData struct {
-	Month   string               `json:"month"`
-	Totals  TurnStat             `json:"totals"`
-	Days    map[string]*TurnStat `json:"days"`
+type split struct {
 	Labels  map[string]*TurnStat `json:"labels"`
 	Sources map[string]*TurnStat `json:"sources"`
 	Models  map[string]*TurnStat `json:"models"`
@@ -213,79 +237,130 @@ type monthData struct {
 	Tools   map[string]*Stat     `json:"tools"`
 }
 
-func newMonth(key string) *monthData {
-	m := &monthData{Month: key}
-	m.ensureMaps()
-	return m
+func (s *split) addTurn(e Turn) {
+	bucket(&s.Labels, e.Label).add(e)
+	bucket(&s.Sources, string(e.Source)).add(e)
+	bucket(&s.Models, e.Model).add(e)
 }
 
-func (m *monthData) ensureMaps() {
-	if m.Days == nil {
-		m.Days = map[string]*TurnStat{}
+func (s *split) addCall(e Call) { bucket(&s.Calls, cmp.Or(e.Model, e.Backend)).add(e) }
+
+func (s *split) addTool(e ToolRun) { bucket(&s.Tools, e.Name).observe(e.LatencyMS, e.Failed) }
+
+func (s *split) merge(o *split, f float64) {
+	mergeTurns := func(dst *map[string]*TurnStat, src map[string]*TurnStat) {
+		for k, t := range src {
+			bucket(dst, k).merge(t.scaled(f))
+		}
 	}
-	if m.Labels == nil {
-		m.Labels = map[string]*TurnStat{}
+	mergeTurns(&s.Labels, o.Labels)
+	mergeTurns(&s.Sources, o.Sources)
+	mergeTurns(&s.Models, o.Models)
+	for k, c := range o.Calls {
+		bucket(&s.Calls, k).merge(c.scaled(f))
 	}
-	if m.Sources == nil {
-		m.Sources = map[string]*TurnStat{}
+	for k, t := range o.Tools {
+		bucket(&s.Tools, k).merge(t.scaled(f))
 	}
-	if m.Models == nil {
-		m.Models = map[string]*TurnStat{}
-	}
-	if m.Calls == nil {
-		m.Calls = map[string]*CallStat{}
-	}
-	if m.Tools == nil {
-		m.Tools = map[string]*Stat{}
-	}
+}
+
+type daySplit struct {
+	split
+	Slowest []Turn `json:"slowest,omitempty"`
+}
+
+// monthData is the persisted shape of one calendar month.
+type monthData struct {
+	Month  string               `json:"month"`
+	Totals TurnStat             `json:"totals"`
+	Days   map[string]*TurnStat `json:"days"`
+	split
+	// DaySplits breaks down the days recorded since it exists.
+	DaySplits map[string]*daySplit `json:"day_splits,omitempty"`
+}
+
+func (m *monthData) day(at time.Time) (*TurnStat, *daySplit) {
+	key := window.Day(at)
+	return bucket(&m.Days, key), bucket(&m.DaySplits, key)
 }
 
 func (m *monthData) addTurn(e Turn) {
+	total, by := m.day(e.At)
 	m.Totals.add(e)
-	turnBucket(m.Days, dayKey(e.At)).add(e)
-	turnBucket(m.Labels, e.Label).add(e)
-	turnBucket(m.Sources, string(e.Source)).add(e)
-	turnBucket(m.Models, e.Model).add(e)
+	total.add(e)
+	m.split.addTurn(e)
+	by.addTurn(e)
+	by.Slowest = slowest(append(by.Slowest, e))
 }
 
 func (m *monthData) addCall(e Call) {
-	key := e.Model
-	if key == "" {
-		key = e.Backend
-	}
-	c := m.Calls[key]
-	if c == nil {
-		c = &CallStat{}
-		m.Calls[key] = c
-	}
-	c.add(e)
+	_, by := m.day(e.At)
+	m.split.addCall(e)
+	by.addCall(e)
 }
 
 func (m *monthData) addTool(e ToolRun) {
-	s := m.Tools[e.Name]
-	if s == nil {
-		s = &Stat{}
-		m.Tools[e.Name] = s
-	}
-	s.observe(e.LatencyMS, e.Failed)
+	_, by := m.day(e.At)
+	m.split.addTool(e)
+	by.addTool(e)
 }
 
-func turnBucket(m map[string]*TurnStat, k string) *TurnStat {
+func (m *monthData) splitDay(day string) *daySplit {
+	s := m.DaySplits[day]
+	if s == nil {
+		return nil
+	}
+	covered := int64(0)
+	for _, t := range s.Labels {
+		covered += t.Latency.Count
+	}
+	// Less when part of the day was recorded before splits existed.
+	if covered != m.Days[day].Latency.Count {
+		return nil
+	}
+	return s
+}
+
+func (m *monthData) mergeWindow(w window.Window, out *split) (estimated string) {
+	if w.HasMonth(m.Month) {
+		out.merge(&m.split, 1)
+		return ""
+	}
+	rest := int64(0)
+	for _, day := range slices.Sorted(maps.Keys(m.Days)) {
+		if !w.Has(day) {
+			continue
+		}
+		if s := m.splitDay(day); s != nil {
+			out.merge(&s.split, 1)
+			continue
+		}
+		rest += m.Days[day].Latency.Count
+		estimated = day
+	}
+	if rest > 0 {
+		// Days without a split of their own get their share of the month's, by their number of turns.
+		out.merge(&m.split, float64(rest)/float64(m.Totals.Latency.Count))
+	}
+	return estimated
+}
+
+func bucket[T any](m *map[string]*T, k string) *T {
 	if k == "" {
 		k = "(unknown)"
 	}
-	t := m[k]
+	t := (*m)[k]
 	if t == nil {
-		t = &TurnStat{}
-		m[k] = t
+		t = new(T)
+		if *m == nil {
+			*m = map[string]*T{}
+		}
+		(*m)[k] = t
 	}
 	return t
 }
 
 func monthObjectKey(month string) string { return Prefix + "perf-" + month + ".json" }
-
-func monthKey(t time.Time) string { return t.UTC().Format("2006-01") }
-func dayKey(t time.Time) string   { return t.UTC().Format("2006-01-02") }
 
 // monthRe validates a month key read back from the bucket, since the key
 // becomes the variable part of the object name on the next flush.
@@ -309,6 +384,8 @@ type Store struct {
 	months  map[string]*monthData
 	recent  []Turn
 	pending map[string]*pending
+	// tags holds the ETag of each object as Refresh last read it.
+	tags map[string]string
 
 	queueStats   func() any
 	dependencies func() any
@@ -321,6 +398,7 @@ func New(ctx context.Context, b *store.Backend) (*Store, error) {
 		startAt: time.Now().UTC(),
 		months:  map[string]*monthData{},
 		pending: map[string]*pending{},
+		tags:    map[string]string{},
 	}
 	if err := s.load(ctx); err != nil {
 		return nil, fmt.Errorf("load metrics: %w", err)
@@ -358,7 +436,7 @@ func (s *Store) SetDependencies(fn func() any) {
 func (s *Store) bufferFor(mk string) (*monthData, *pending) {
 	m := s.months[mk]
 	if m == nil {
-		m = newMonth(mk)
+		m = &monthData{Month: mk}
 		s.months[mk] = m
 	}
 	p := s.pending[mk]
@@ -382,7 +460,7 @@ func (s *Store) RecordTurn(e Turn) {
 		e.Outcome = OutcomeCompleted
 	}
 	s.mu.Lock()
-	m, p := s.bufferFor(monthKey(e.At))
+	m, p := s.bufferFor(window.Month(e.At))
 	m.addTurn(e)
 	p.turns = append(p.turns, e)
 	s.recent = capRecent(append(s.recent, e))
@@ -398,7 +476,7 @@ func (s *Store) RecordCall(e Call) {
 		e.At = time.Now().UTC()
 	}
 	s.mu.Lock()
-	m, p := s.bufferFor(monthKey(e.At))
+	m, p := s.bufferFor(window.Month(e.At))
 	m.addCall(e)
 	p.calls = append(p.calls, e)
 	s.mu.Unlock()
@@ -413,7 +491,7 @@ func (s *Store) RecordTool(e ToolRun) {
 		e.At = time.Now().UTC()
 	}
 	s.mu.Lock()
-	m, p := s.bufferFor(monthKey(e.At))
+	m, p := s.bufferFor(window.Month(e.At))
 	m.addTool(e)
 	p.tools = append(p.tools, e)
 	s.mu.Unlock()
@@ -459,7 +537,6 @@ func (s *Store) flush(ctx context.Context) {
 func (s *Store) mergeMonth(ctx context.Context, mk string, p *pending) error {
 	merged, err := store.Merge(ctx, s.b, monthObjectKey(mk), maxMergeAttempts, func(m *monthData) {
 		m.Month = mk
-		m.ensureMaps()
 		apply(m, p)
 	})
 	if err != nil {
@@ -519,7 +596,7 @@ func capRecent(list []Turn) []Turn {
 func activeMonths(now time.Time) []string {
 	now = now.UTC()
 	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	return []string{monthKey(now), monthKey(first.AddDate(0, 0, -1))}
+	return []string{window.Month(now), window.Month(first.AddDate(0, 0, -1))}
 }
 
 // Refresh picks up what other replicas wrote, then re-applies whatever this one
@@ -530,23 +607,28 @@ func activeMonths(now time.Time) []string {
 // console never flushes, so it would report zero while its siblings reported
 // the truth — and which one answered the request decided what you saw.
 func (s *Store) Refresh(ctx context.Context) error {
+	s.mu.RLock()
+	have := maps.Clone(s.tags)
+	s.mu.RUnlock()
 	fresh := map[string]*monthData{}
 	for _, mk := range activeMonths(time.Now()) {
-		m, _, err := store.GetJSON[monthData](ctx, s.b, monthObjectKey(mk))
+		key := monthObjectKey(mk)
+		m, tag, err := store.GetChangedJSON[monthData](ctx, s.b, key, have[key])
 		switch {
-		case errors.Is(err, store.ErrNotFound):
+		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNotModified):
 			continue
 		case err != nil:
 			return err
 		}
+		have[key] = tag
 		if !monthRe.MatchString(m.Month) {
 			continue
 		}
-		m.ensureMaps()
 		fresh[m.Month] = m
 	}
-	recent, err := s.loadRecent(ctx)
-	if err != nil {
+	recent, tag, err := s.loadRecent(ctx, have[recentKey])
+	unchanged := errors.Is(err, store.ErrNotModified)
+	if err != nil && !unchanged {
 		return err
 	}
 
@@ -561,24 +643,28 @@ func (s *Store) Refresh(ctx context.Context) error {
 			apply(m, p)
 		}
 	}
-	// The feed, by contrast, is replaced wholesale, so everything buffered here
-	// goes back on top of it.
-	for _, p := range s.pending {
-		recent = append(recent, p.turns...)
+	if !unchanged {
+		// The feed, by contrast, is replaced wholesale, so everything buffered here
+		// goes back on top of it.
+		for _, p := range s.pending {
+			recent = append(recent, p.turns...)
+		}
+		s.recent = capRecent(recent)
+		have[recentKey] = tag
 	}
-	s.recent = capRecent(recent)
+	s.tags = have
 	return nil
 }
 
-func (s *Store) loadRecent(ctx context.Context) ([]Turn, error) {
-	rec, _, err := store.GetJSON[[]Turn](ctx, s.b, recentKey)
+func (s *Store) loadRecent(ctx context.Context, have string) ([]Turn, string, error) {
+	rec, tag, err := store.GetChangedJSON[[]Turn](ctx, s.b, recentKey, have)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return nil, nil
+		return nil, "", nil
 	case err != nil:
-		return nil, err
+		return nil, "", err
 	}
-	return *rec, nil
+	return *rec, tag, nil
 }
 
 // load reads every stored month at boot, when the set of them is not yet known.
@@ -588,13 +674,12 @@ func (s *Store) load(ctx context.Context) error {
 			log.Printf("[metrics] skipping %s: invalid month %q", key, m.Month)
 			return
 		}
-		m.ensureMaps()
 		s.months[m.Month] = m
 	})
 	if err != nil {
 		return err
 	}
-	recent, err := s.loadRecent(ctx)
+	recent, _, err := s.loadRecent(ctx, "")
 	if err != nil {
 		return err
 	}
