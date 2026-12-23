@@ -922,7 +922,9 @@ html[data-sidebar="collapsed"] .nav-sep { margin: 6px 16px; }
 .card.link .card-name a::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-lg); }
 .card.link .card-name a:focus-visible { outline: none; }
 .card.link .card-name a:focus-visible::after { outline: 2px solid var(--accent); }
-.card.link .actions { position: relative; }
+.card.link .actions, .card.link .card-sub a { position: relative; }
+.card-sub a { color: var(--accent); text-decoration: none; }
+.card-sub a:hover { text-decoration: underline; }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .card-head > div { min-width: 0; }
 .card-name { font-family: var(--font-display); font-size: 15px; font-weight: 700; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

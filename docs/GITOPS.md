@@ -16,9 +16,9 @@ The four syncers are independent — you can enable any of them, against the
 same or different repositories. GitOps-managed entries are flagged in the
 console: their pages show a banner linking back to the source file, and the
 API rejects edits and deletes on gitops-managed objects (toggling the
-`enabled` flag of a workflow, a project or a skill is the one allowed
-mutation). The label of a workflow or a dashboard is changed in git too: see
-[Changing a label](#changing-a-label).
+`enabled` flag of a workflow or a project is the one allowed mutation; a skill
+from git has none). The label of a workflow or a dashboard is changed in git
+too: see [Changing a label](#changing-a-label).
 
 Entries made by hand live next to the synced ones and stay editable in the
 console. The syncer neither changes nor prunes them, unless a descriptor names
@@ -399,7 +399,7 @@ written and reviewed as Markdown.
 | `instructions_path` | optional | Load `instructions` from a companion file, resolved as in [Prompt files](#prompt-files). Wins over `instructions` if both are set. |
 | `audience`          | optional | Who is offered the skill: [access-policy subjects](ACCESS.md) such as `group:S0123456789` or `domain:example.com`. Left out, everyone is, and the sessions of every project are given it too. |
 | `integrations`      | optional | Ids of the integrations the skill needs. Only a session that can reach them is offered it. |
-| `enabled`           | optional | Left out, a new skill starts enabled and the console decides from then on. `false` disables the skill on every poll. `true` enables a skill the file had disabled; one that was disabled in the console stays disabled until a person presses **Enable**. |
+| `enabled`           | optional | `false` disables the skill. Left out, it is enabled. The console cannot switch a skill from git on or off. |
 | `created_by`        | optional | Slack user ID or email address, shown on the skill's page. Read when the skill is created. |
 
 - **A field that does not exist is refused**, so a misspelled `audience` cannot
@@ -409,14 +409,13 @@ written and reviewed as Markdown.
   merge, the project can show as failed until the poll after the skill's.
 - **Bringing a skill from the console into git.** Give the descriptor the
   skill's own `id`, which the address of its page ends with. The next poll takes
-  the skill over with everything the file says, its `audience` included: a file
-  without one offers the skill to everyone. Whether the skill is enabled stays
-  as it is, unless the file says `false`. This prints the descriptor of a stored
-  skill:
+  the skill over with everything the file says, `audience` and `enabled`
+  included: a file without them enables the skill and offers it to everyone.
+  This prints the descriptor of a stored skill:
 
 ```sh
 curl -sS -H "Authorization: Bearer $ARBETERN_API_KEY" "https://ai.example.local/api/skills/$SKILL_ID" \
-  | jq '{id, name, description, instructions, audience, integrations} | with_entries(select(.value != null))'
+  | jq '{id, name, description, instructions, audience, integrations, enabled} | with_entries(select(.value != null))'
 ```
 
 ## Reconcile semantics

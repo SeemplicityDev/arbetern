@@ -54,7 +54,6 @@ type Skill struct {
 	Audience     []string `json:"audience,omitempty"`
 	Integrations []string `json:"integrations,omitempty"`
 	Enabled      bool     `json:"enabled"`
-	Paused       bool     `json:"paused,omitempty"` // a person disabled it; a sync from git keeps it disabled
 	Kind         string   `json:"kind"`
 	Source       string   `json:"source,omitempty"`     // "ui", "gitops" when a descriptor in git declares the skill, or the file of a built-in one
 	SourceRef    string   `json:"source_ref,omitempty"` // the descriptor of a "gitops" skill, as owner/repo@branch:path
@@ -73,10 +72,6 @@ type Patch struct {
 	Audience     *[]string `json:"audience"`
 	Integrations *[]string `json:"integrations"`
 	Enabled      *bool     `json:"enabled"`
-}
-
-func (p Patch) onlyEnabled() bool {
-	return p.Enabled != nil && p == Patch{Enabled: p.Enabled}
 }
 
 // Entry is one skill as the harness planner and compiler see it.
@@ -246,13 +241,13 @@ func (r *Registry) Create(ctx context.Context, in Skill) (*Skill, error) {
 	return &cp, nil
 }
 
-// Update applies a partial change to a stored skill; one that comes from git takes only Enabled.
+// Update applies a partial change to a skill made in the console; one that comes from git is refused.
 func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Skill, error) {
 	if isBuiltin(id) {
 		return nil, ErrReadOnly
 	}
 	s, err := r.docs.Update(ctx, docKey(id), func(s *Skill) error {
-		if s.managed() && !p.onlyEnabled() {
+		if s.managed() {
 			return errManagedEdit
 		}
 		s.Kind = KindCustom
@@ -272,7 +267,7 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Skill, erro
 			s.Integrations = *p.Integrations
 		}
 		if p.Enabled != nil {
-			s.Enabled, s.Paused = *p.Enabled, !*p.Enabled
+			s.Enabled = *p.Enabled
 		}
 		if err := s.normalize(); err != nil {
 			return err

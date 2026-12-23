@@ -4,11 +4,11 @@ import { mayManage } from '../state.js';
 import { openForm, formField, formValue, listValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
 import { personHtml, subjectChipsHtml } from '../lib/people.js';
-import { detailHeadHtml, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsBannerHtml, syncGitops } from '../lib/automation.js';
+import { detailHeadHtml, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsBannerHtml, sourceFileHtml, syncGitops } from '../lib/automation.js';
 
 const OUTPUTS = { slack: 'Slack answers', chat: 'Console answers', workflow: 'Workflow runs', dashboard: 'Dashboard renders', project: 'Project sessions' };
 
-const MANAGED_TAG = '<span class="tag gitops" title="Managed from git; read-only here">gitops</span>';
+const MANAGED_TAG = '<span class="tag gitops" title="Changed, disabled and deleted only in its file in git">managed via GitOps</span>';
 
 const view = { ctx: null, skills: [], gitops: null, item: null };
 
@@ -33,24 +33,29 @@ function stateTagsHtml(s) {
 }
 
 function manageHtml(s) {
-  if (isBuiltin(s) || !mayManage('skills')) return '';
+  if (isBuiltin(s) || isManaged(s) || !mayManage('skills')) return '';
   const id = escapeHtml(s.id);
   return `<button class="btn-mini" type="button" data-action="skill-toggle" data-id="${id}">${s.enabled ? 'Disable' : 'Enable'}</button>`
-    + (isManaged(s) ? '' : `<button class="btn-mini" type="button" data-action="skill-edit" data-id="${id}">Edit</button><button class="btn-mini danger" type="button" data-action="skill-delete" data-id="${id}">Delete</button>`);
+    + `<button class="btn-mini" type="button" data-action="skill-edit" data-id="${id}">Edit</button>`
+    + `<button class="btn-mini danger" type="button" data-action="skill-delete" data-id="${id}">Delete</button>`;
+}
+
+function originHtml(s) {
+  if (isBuiltin(s)) return escapeHtml(s.source);
+  if (isManaged(s) && s.source_ref) return sourceFileHtml(s.source_ref, s.source_ref.replace(/^[^:]*:/, ''));
+  return s.created_by ? 'by ' + personHtml(s.created_by) : 'stored skill';
 }
 
 /* List */
 
 function skillCard(s) {
   if (!safeId(s.id)) return '';
-  const custom = !isBuiltin(s);
   const desc = s.description || firstLine(s.instructions, 120);
   const when = s.updated_at || s.created_at;
-  const sub = s.created_by ? 'by ' + personHtml(s.created_by) : escapeHtml(s.source_ref || (custom ? 'stored skill' : s.source));
   const ints = s.integrations || [];
   return `<article class="card link${s.enabled ? '' : ' off'}">
       <div class="card-head">
-        <div><div class="card-name" title="${escapeHtml(s.name)}"><a href="${skillPath(s.id)}">${escapeHtml(s.name)}</a></div><div class="card-sub">${sub}</div></div>
+        <div><div class="card-name" title="${escapeHtml(s.name)}"><a href="${skillPath(s.id)}">${escapeHtml(s.name)}</a></div><div class="card-sub">${originHtml(s)}</div></div>
       </div>
       <div class="card-desc">${escapeHtml(desc)}</div>
       <div class="card-scope start"><span class="scope-label">Offered to</span>${audienceHtml(s)}</div>

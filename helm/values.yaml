@@ -400,7 +400,7 @@ workflows:
 
 skills:
   # Same model as workflows above. Skills written in the console stay editable
-  # there; those synced from git are edited in git.
+  # there; those synced from git are changed, enabled included, only in git.
   gitops:
     enabled: false
     # owner: ""

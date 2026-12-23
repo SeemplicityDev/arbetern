@@ -96,11 +96,14 @@ export async function syncGitops(plural_, btn, alive, repaint) {
   if (alive()) repaint();
 }
 
+/** The file an item is synced from as a link to it, or plain text when it is not on GitHub. */
+export function sourceFileHtml(ref, text = ref) {
+  const url = sourceRefToURL(ref);
+  return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener" title="${escapeHtml(ref)}">${escapeHtml(text)}</a>` : escapeHtml(text);
+}
+
 export function gitopsBannerHtml(plural_, g, e) {
-  const link = sourceRefToURL(e.source_ref);
-  const src = link
-    ? `Edit it at <a href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(e.source_ref)}</a>.`
-    : 'Edits here would be overwritten on the next sync.';
+  const src = sourceRefToURL(e.source_ref) ? `Edit it at ${sourceFileHtml(e.source_ref)}.` : 'Edits here would be overwritten on the next sync.';
   const line = gitopsLineHtml(plural_, g);
   const failure = gitopsFailureFor(g, e.source_ref);
   const warning = gitopsWarningFor(g, e.label || plural_, e.id);

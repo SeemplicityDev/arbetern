@@ -17,7 +17,7 @@ var errUnchanged = errors.New("unchanged")
 // UpsertSpec is a skill as a descriptor declares it; the runtime fields of Skill are ignored.
 type UpsertSpec struct {
 	Skill
-	Enabled *bool `json:"enabled"` // nil enables a new skill and leaves a stored one as it is
+	Enabled *bool `json:"enabled"` // nil means enabled
 }
 
 // Upsert creates the skill at spec.ID or applies spec to the stored one, and reports whether anything changed.
@@ -29,18 +29,14 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (bool, error) {
 		return false, fmt.Errorf("id %q belongs to a built-in skill", spec.ID)
 	}
 	draft := spec.Skill
+	draft.Enabled = spec.Enabled == nil || *spec.Enabled
 	if err := draft.normalize(); err != nil {
 		return false, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	s, err := r.docs.Update(ctx, docKey(spec.ID), func(s *Skill) error {
 		before := *s
-		if !s.managed() {
-			// Only a person can have disabled a skill that was not synced yet.
-			s.Paused = !s.Enabled
-		}
 		s.declare(&draft)
-		s.Enabled = spec.enables(s)
 		if reflect.DeepEqual(before, *s) {
 			return errUnchanged
 		}
@@ -53,10 +49,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (bool, error) {
 		return false, nil
 	case errors.Is(err, store.ErrNotFound):
 		verb = "created"
-		s = &Skill{
-			ID: spec.ID, Kind: KindCustom, Enabled: spec.Enabled == nil || *spec.Enabled,
-			CreatedBy: strings.TrimSpace(spec.CreatedBy), CreatedAt: now,
-		}
+		s = &Skill{ID: spec.ID, Kind: KindCustom, CreatedBy: strings.TrimSpace(spec.CreatedBy), CreatedAt: now}
 		s.declare(&draft)
 		err = r.docs.Create(ctx, docKey(s.ID), s)
 	}
@@ -69,19 +62,8 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (bool, error) {
 
 func (s *Skill) declare(from *Skill) {
 	s.Name, s.Description, s.Instructions = from.Name, from.Description, from.Instructions
-	s.Audience, s.Integrations = from.Audience, from.Integrations
+	s.Audience, s.Integrations, s.Enabled = from.Audience, from.Integrations, from.Enabled
 	s.Source, s.SourceRef = from.Source, from.SourceRef
-}
-
-func (spec UpsertSpec) enables(stored *Skill) bool {
-	switch {
-	case spec.Enabled == nil:
-		return stored.Enabled
-	case !*spec.Enabled:
-		return false
-	}
-	// What a person disabled comes back only when a person enables it.
-	return stored.Enabled || !stored.Paused
 }
 
 // ListBySource returns copies of the stored skills whose Source equals src.
