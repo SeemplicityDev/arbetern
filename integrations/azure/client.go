@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -672,14 +673,12 @@ func (c *Client) doJSONRaw(ctx context.Context, method, endpoint string, body an
 		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
 			return nil, lastErr
 		}
-		if attempt == maxAttempts-1 {
+		wait := retryAfter(resp.Header, attempt)
+		if attempt == maxAttempts-1 || !httpx.Fits(ctx, wait) {
 			return nil, lastErr
 		}
-		wait := retryAfter(resp.Header, attempt)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
+		if err := httpx.SleepCtx(ctx, wait); err != nil {
+			return nil, err
 		}
 	}
 	return nil, lastErr

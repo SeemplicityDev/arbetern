@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/justmike1/arbetern/internal/safego"
 )
@@ -27,20 +29,23 @@ const (
 
 // Client provides access to the Salesforce REST API using OAuth 2.0 client credentials.
 type Client struct {
-	loginURL    string // e.g. "https://login.salesforce.com" or "https://test.salesforce.com"
-	instanceURL string // resolved after token fetch, e.g. "https://yourorg.my.salesforce.com"
-	apiVersion  string // e.g. "v62.0"
-	httpClient  *http.Client
+	loginURL   string // e.g. "https://login.salesforce.com" or "https://test.salesforce.com"
+	apiVersion string // e.g. "v62.0"
+	httpClient *http.Client
 
 	// OAuth 2.0 client credentials.
 	consumerKey    string
 	consumerSecret string
 
-	// Token management.
+	held     atomic.Pointer[grant] // nil until the first sign-in
+	renewing singleflight.Group
+}
+
+// A token is only good at the instance that issued it, so both are replaced together.
+type grant struct {
 	accessToken string
-	tokenExpiry time.Time
-	connected   bool // true once at least one OAuth token has been acquired
-	tokenMu     sync.RWMutex
+	instanceURL string // e.g. "https://yourorg.my.salesforce.com"
+	expires     time.Time
 }
 
 // NewClient creates a Salesforce API client using the OAuth 2.0 client credentials flow.
@@ -58,15 +63,12 @@ func NewClient(consumerKey, consumerSecret, loginURL string) *Client {
 		httpClient:     &http.Client{Timeout: 30 * time.Second},
 	}
 
-	if err := c.refreshToken(); err != nil {
+	if g, err := c.signIn(); err != nil {
 		log.Printf("[salesforce] initial OAuth failed, will retry every 5s: %v", err)
 		safego.Go("salesforce: connect retry", c.retryConnect)
 	} else {
-		c.tokenMu.Lock()
-		c.connected = true
-		c.tokenMu.Unlock()
 		log.Printf("[salesforce] OAuth token acquired, instance URL: %s (expires %s)",
-			c.instanceURL, c.tokenExpiry.Format(time.RFC3339))
+			g.instanceURL, g.expires.Format(time.RFC3339))
 	}
 
 	return c
@@ -77,21 +79,18 @@ func (c *Client) retryConnect() {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		if err := c.refreshToken(); err != nil {
+		g, err := c.signIn()
+		if err != nil {
 			log.Printf("[salesforce] OAuth retry failed: %v", err)
 			continue
 		}
-		c.tokenMu.Lock()
-		c.connected = true
-		c.tokenMu.Unlock()
 		log.Printf("[salesforce] OAuth token acquired after retry, instance URL: %s (expires %s)",
-			c.instanceURL, c.tokenExpiry.Format(time.RFC3339))
+			g.instanceURL, g.expires.Format(time.RFC3339))
 		return
 	}
 }
 
-// refreshToken fetches a new OAuth access token using the client credentials grant.
-func (c *Client) refreshToken() error {
+func (c *Client) signIn() (*grant, error) {
 	tokenURL := c.loginURL + "/services/oauth2/token"
 
 	payload := url.Values{
@@ -102,17 +101,17 @@ func (c *Client) refreshToken() error {
 
 	resp, err := c.httpClient.PostForm(tokenURL, payload)
 	if err != nil {
-		return fmt.Errorf("token request failed: %w", err)
+		return nil, fmt.Errorf("token request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
 	if err != nil {
-		return fmt.Errorf("read token response: %w", err)
+		return nil, fmt.Errorf("read token response: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("token endpoint returned HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("token endpoint returned HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
 	var tokenResp struct {
@@ -122,75 +121,80 @@ func (c *Client) refreshToken() error {
 		TokenType   string `json:"token_type"`
 	}
 	if err := json.Unmarshal(body, &tokenResp); err != nil {
-		return fmt.Errorf("unmarshal token response: %w", err)
+		return nil, fmt.Errorf("unmarshal token response: %w", err)
 	}
 	if tokenResp.AccessToken == "" {
-		return fmt.Errorf("empty access token in response: %s", string(body))
+		return nil, fmt.Errorf("empty access token in response: %s", string(body))
 	}
 	if tokenResp.InstanceURL == "" {
-		return fmt.Errorf("empty instance_url in response: %s", string(body))
+		return nil, fmt.Errorf("token response has no instance_url")
 	}
 
-	c.tokenMu.Lock()
-	c.accessToken = tokenResp.AccessToken
-	c.instanceURL = strings.TrimRight(tokenResp.InstanceURL, "/")
-	// Salesforce client_credentials tokens typically last 2 hours.
-	// Refresh 5 minutes before expiry to avoid edge-case failures.
-	c.tokenExpiry = time.Now().Add(115 * time.Minute)
-	c.tokenMu.Unlock()
-
-	return nil
+	g := &grant{
+		accessToken: tokenResp.AccessToken,
+		instanceURL: strings.TrimRight(tokenResp.InstanceURL, "/"),
+		// Salesforce client_credentials tokens typically last 2 hours.
+		// Refresh 5 minutes before expiry to avoid edge-case failures.
+		expires: time.Now().Add(115 * time.Minute),
+	}
+	c.held.Store(g)
+	return g, nil
 }
 
 // Ready reports whether the client has successfully obtained at least one OAuth token.
 func (c *Client) Ready() bool {
-	c.tokenMu.RLock()
-	defer c.tokenMu.RUnlock()
-	return c.connected
+	return c.held.Load() != nil
 }
 
-// getAccessToken returns a valid OAuth access token, refreshing if needed.
-func (c *Client) getAccessToken() (string, error) {
-	c.tokenMu.RLock()
-	if !c.connected {
-		c.tokenMu.RUnlock()
-		return "", fmt.Errorf("salesforce client not connected (OAuth pending)")
+func (c *Client) current() (*grant, error) {
+	g := c.held.Load()
+	if g == nil {
+		return nil, fmt.Errorf("salesforce client not connected (OAuth pending)")
 	}
-	token := c.accessToken
-	expiry := c.tokenExpiry
-	c.tokenMu.RUnlock()
-
-	if time.Now().Before(expiry) {
-		return token, nil
+	if time.Now().Before(g.expires) {
+		return g, nil
 	}
-
-	log.Printf("[salesforce] OAuth token expired, refreshing...")
-	if err := c.refreshToken(); err != nil {
-		return "", err
-	}
-	c.tokenMu.RLock()
-	defer c.tokenMu.RUnlock()
-	return c.accessToken, nil
+	return c.renew(g)
 }
 
-// apiRequest makes an authenticated request to the Salesforce REST API.
-func (c *Client) apiRequest(method, path string, body io.Reader) (*http.Response, error) {
-	token, err := c.getAccessToken()
+func (c *Client) renew(old *grant) (*grant, error) {
+	v, err, _ := c.renewing.Do("token", func() (any, error) {
+		if g := c.held.Load(); g != old {
+			return g, nil
+		}
+		log.Printf("[salesforce] OAuth token expired or rejected, refreshing...")
+		return c.signIn()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*grant), nil
+}
+
+// apiRequest makes an authenticated GET request to the Salesforce REST API; a rejected token is replaced once.
+func (c *Client) apiRequest(path string) (*http.Response, error) {
+	g, err := c.current()
 	if err != nil {
 		return nil, fmt.Errorf("get OAuth token: %w", err)
 	}
+	resp, err := c.send(g, path)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
+	}
+	_ = resp.Body.Close()
+	if g, err = c.renew(g); err != nil {
+		return nil, fmt.Errorf("get OAuth token: %w", err)
+	}
+	return c.send(g, path)
+}
 
-	fullURL := c.instanceURL + path
-	req, err := http.NewRequest(method, fullURL, body)
+func (c *Client) send(g *grant, path string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, g.instanceURL+path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+g.accessToken)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
 	return c.httpClient.Do(req)
 }
 
@@ -213,7 +217,7 @@ func (c *Client) Query(soql string) (*QueryResult, error) {
 	totalSize := 0
 
 	for {
-		resp, err := c.apiRequest(http.MethodGet, path, nil)
+		resp, err := c.apiRequest(path)
 		if err != nil {
 			return nil, fmt.Errorf("query request failed: %w", err)
 		}
@@ -286,7 +290,7 @@ type DescribeResult struct {
 func (c *Client) Describe(objectName string) (*DescribeResult, error) {
 	path := fmt.Sprintf("/services/data/%s/sobjects/%s/describe", c.apiVersion, url.PathEscape(objectName))
 
-	resp, err := c.apiRequest(http.MethodGet, path, nil)
+	resp, err := c.apiRequest(path)
 	if err != nil {
 		return nil, fmt.Errorf("describe request failed: %w", err)
 	}
@@ -327,20 +331,7 @@ type UserInfo struct {
 // GetIdentity calls the Salesforce identity endpoint to verify connectivity
 // and return information about the authenticated user.
 func (c *Client) GetIdentity() (*UserInfo, error) {
-	token, err := c.getAccessToken()
-	if err != nil {
-		return nil, fmt.Errorf("get OAuth token: %w", err)
-	}
-
-	identityURL := c.instanceURL + "/services/oauth2/userinfo"
-	req, err := http.NewRequest(http.MethodGet, identityURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.apiRequest("/services/oauth2/userinfo")
 	if err != nil {
 		return nil, fmt.Errorf("identity request failed: %w", err)
 	}
@@ -377,11 +368,14 @@ func (c *Client) GetIdentity() (*UserInfo, error) {
 		Email:       raw.Email,
 		UserType:    raw.UserType,
 		IsActive:    raw.Active,
-		InstanceURL: c.instanceURL,
+		InstanceURL: c.InstanceURL(),
 	}, nil
 }
 
 // InstanceURL returns the resolved Salesforce instance URL.
 func (c *Client) InstanceURL() string {
-	return c.instanceURL
+	if g := c.held.Load(); g != nil {
+		return g.instanceURL
+	}
+	return ""
 }

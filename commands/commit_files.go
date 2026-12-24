@@ -8,12 +8,15 @@ import (
 	"path"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/justmike1/arbetern/integrations/github"
 )
 
 const (
-	maxCommitChanges = 100
-	maxListedFiles   = 30
+	maxCommitChanges  = 100
+	maxListedFiles    = 30
+	commitReadsAtOnce = 8
 )
 
 type fileChangeArg struct {
@@ -103,31 +106,41 @@ func (h *GeneralHandler) commitFiles(ctx context.Context, channelID, userID, arg
 
 func (h *GeneralHandler) applyChanges(ctx context.Context, owner, repo, ref string, changes []fileChangeArg) ([]*pendingFile, string) {
 	byPath := map[string]*pendingFile{}
-	var order []*pendingFile
+	var files []*pendingFile
 	for i, ch := range changes {
 		p, ok := changePath(ch.Path)
 		if !ok {
 			return nil, fmt.Sprintf("Error: change %d: path %q is not a file path inside the repository.", i+1, ch.Path)
 		}
-		f, seen := byPath[p]
-		if !seen {
-			content, blob, err := h.ghClient.GetFileContent(ctx, owner, repo, p, ref)
+		if byPath[p] == nil {
+			byPath[p] = &pendingFile{path: p}
+			files = append(files, byPath[p])
+		}
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(commitReadsAtOnce)
+	for _, f := range files {
+		g.Go(func() error {
+			content, blob, err := h.ghClient.GetFileContent(gctx, owner, repo, f.path, ref)
 			switch {
 			case err == nil:
-				f = &pendingFile{path: p, original: content, blob: blob, content: content, exists: true}
-			case github.IsNotFound(err):
-				f = &pendingFile{path: p}
-			default:
-				return nil, fmt.Sprintf("Error reading %s: %v", p, err)
+				f.original, f.blob, f.content, f.exists = content, blob, content, true
+			case !github.IsNotFound(err):
+				return fmt.Errorf("reading %s: %w", f.path, err)
 			}
-			byPath[p] = f
-			order = append(order, f)
-		}
-		if problem := f.apply(ch); problem != "" {
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, fmt.Sprintf("Error %v", err)
+	}
+	for i, ch := range changes {
+		p, _ := changePath(ch.Path)
+		if problem := byPath[p].apply(ch); problem != "" {
 			return nil, fmt.Sprintf("Error: change %d (%s): %s Nothing was committed.", i+1, p, problem)
 		}
 	}
-	return order, ""
+	return files, ""
 }
 
 func changePath(p string) (string, bool) {

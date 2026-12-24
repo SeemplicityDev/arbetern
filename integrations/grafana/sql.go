@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sqlguard"
 )
 
@@ -138,7 +139,7 @@ func (c *Client) runSQL(ctx context.Context, ds Datasource, from, to time.Time, 
 
 func (c *Client) fanOut(targets []Datasource, fn func(ds Datasource) (map[string]SQLResult, error)) []DatasourceRun {
 	runs := make([]DatasourceRun, len(targets))
-	runConcurrent(len(targets), maxConcurrentRuns, func(i int) {
+	safego.Each("grafana: query a datasource", len(targets), maxConcurrentRuns, func(i int) {
 		res, err := fn(targets[i])
 		runs[i] = DatasourceRun{Datasource: targets[i], Results: res, Err: err}
 	})

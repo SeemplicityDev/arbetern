@@ -23,8 +23,10 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 // SourceMarker is the value written into the entity's Source field for
@@ -61,8 +63,8 @@ type ManagedItem struct {
 //   - an absolute https://github.com/<owner>/<repo>/blob/<ref>/<path> URL
 //     (cross-repo / cross-branch references).
 //
-// The fetcher is scoped to the reconcile that produced it (owner/repo/
-// branch are captured) and is safe to call only from within Parse.
+// The fetcher is scoped to the reconcile that produced it and is safe to
+// call only from within Parse.
 type FetchFunc func(ctx context.Context, ref string) (string, error)
 
 // Backend is the kind-specific glue between the generic reconcile loop
@@ -77,6 +79,7 @@ type Backend interface {
 	// Parse decodes the descriptor at repoPath into its label (see
 	// ResolveLabel), its id and the closure that writes it to the registry.
 	// An empty id skips the file; an error comes with the id when the file names one.
+	// Several descriptors are parsed at once.
 	Parse(ctx context.Context, repoPath string, body []byte, fetch FetchFunc) (label, id string, upsert UpsertFunc, err error)
 	// ListManaged returns the current set of items managed by this Backend
 	// (Source field == SourceMarker). Used for prune diffs.
@@ -139,6 +142,7 @@ type Syncer struct {
 	// runMu serialises reconcile() so a manual SyncNow can never overlap
 	// with the periodic tick.
 	runMu sync.Mutex
+	tree  *tree // guarded by runMu
 
 	mu       sync.Mutex
 	stop     chan struct{}
@@ -404,7 +408,11 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 		branch = b
 	}
 
-	entries, err := s.gh.GetDirectoryContents(ctx, owner, s.cfg.Repo, s.cfg.BasePath, branch)
+	src, err := s.treeOf(ctx, owner, branch)
+	var entries []string
+	if err == nil {
+		entries, err = src.dirs.Get(ctx, s.cfg.BasePath)
+	}
 	if err != nil {
 		// GitHub also answers 404 when the credentials lost access to the repository, so it never means "no descriptors".
 		if github.IsNotFound(err) {
@@ -415,7 +423,7 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 	}
 
 	want := make(map[string]desired, 16)
-	s.walk(ctx, owner, branch, entries, want, &missed)
+	s.walk(ctx, src, entries, want, &missed)
 	slices.Sort(missed.subdirs)
 
 	moves, failed := s.relabel(ctx, want, missed)
@@ -545,7 +553,13 @@ func (s *Syncer) warningOf(k string) string {
 	return s.warnings[k]
 }
 
-const maxFailureText = 500
+const (
+	maxFailureText = 500
+	readsAtOnce    = 8
+	treeTTL        = 24 * time.Hour
+)
+
+var errReadPanicked = errors.New("reading the descriptor failed inside arbetern")
 
 // Folders below the base path only group descriptors for people: each descriptor still names its own label.
 const (
@@ -553,9 +567,40 @@ const (
 	maxFolders     = 32
 )
 
+// tree is the repository at one commit: a reconcile never mixes two, and what it read is kept until the branch moves on.
+type tree struct {
+	owner, branch, commit string
+	files                 *ttlcache.Keyed[string, string]
+	dirs                  *ttlcache.Keyed[string, []string]
+}
+
+func (s *Syncer) treeOf(ctx context.Context, owner, branch string) (*tree, error) {
+	known := ""
+	if t := s.tree; t != nil && t.owner == owner && t.branch == branch {
+		known = t.commit
+	}
+	commit, err := s.gh.CommitAt(ctx, owner, s.cfg.Repo, branch, known)
+	if err != nil {
+		return nil, err
+	}
+	if commit != known {
+		s.tree = &tree{
+			owner: owner, branch: branch, commit: commit,
+			files: ttlcache.NewKeyed(treeTTL, 0, func(ctx context.Context, p string) (string, error) {
+				content, _, err := s.gh.GetFileContent(ctx, owner, s.cfg.Repo, p, commit)
+				return content, err
+			}),
+			dirs: ttlcache.NewKeyed(treeTTL, 0, func(ctx context.Context, p string) ([]string, error) {
+				return s.gh.GetDirectoryContents(ctx, owner, s.cfg.Repo, p, commit)
+			}),
+		}
+	}
+	return s.tree, nil
+}
+
 // walk collects the descriptors of the base path and of its folders, breadth first, so a file nearer the base path wins
 // a duplicate id; a folder it does not list stays unread.
-func (s *Syncer) walk(ctx context.Context, owner, branch string, entries []string, want map[string]desired, missed *unread) {
+func (s *Syncer) walk(ctx context.Context, src *tree, entries []string, want map[string]desired, missed *unread) {
 	type folder struct {
 		path  string
 		depth int
@@ -563,6 +608,7 @@ func (s *Syncer) walk(ctx context.Context, owner, branch string, entries []strin
 	var queue []folder
 	listed := 0
 	take := func(entries []string, depth int) {
+		var files []string
 		for _, entry := range entries {
 			switch {
 			case strings.HasSuffix(entry, "/"):
@@ -572,8 +618,11 @@ func (s *Syncer) walk(ctx context.Context, owner, branch string, entries []strin
 					missed.subdirs = append(missed.subdirs, entry)
 				}
 			case strings.HasSuffix(entry, ".json"):
-				s.collect(ctx, owner, branch, entry, want, *missed)
+				files = append(files, entry)
 			}
+		}
+		for _, d := range s.read(ctx, src, files) {
+			s.collect(d, want, *missed)
 		}
 	}
 	take(entries, 0)
@@ -581,7 +630,7 @@ func (s *Syncer) walk(ctx context.Context, owner, branch string, entries []strin
 		f := queue[0]
 		queue = queue[1:]
 		listed++
-		got, err := s.gh.GetDirectoryContents(ctx, owner, s.cfg.Repo, f.path, branch)
+		got, err := src.dirs.Get(ctx, f.path)
 		if err != nil {
 			log.Printf("%s list %s/: %v", s.prefix, f.path, err)
 			missed.subdirs = append(missed.subdirs, f.path+"/")
@@ -591,37 +640,51 @@ func (s *Syncer) walk(ctx context.Context, owner, branch string, entries []strin
 	}
 }
 
-func (s *Syncer) collect(ctx context.Context, owner, branch, filePath string, want map[string]desired, missed unread) {
-	content, _, err := s.gh.GetFileContent(ctx, owner, s.cfg.Repo, filePath, branch)
-	if err != nil {
-		log.Printf("%s read %s: %v (skipping file)", s.prefix, filePath, err)
-		missed.explain(filePath, "%v", err)
-		missed.paths[filePath] = true
-		return
-	}
-	label, id, upsert, err := s.backend.Parse(ctx, filePath, []byte(content), s.makeFetcher(owner, branch, filePath))
-	if err != nil {
-		log.Printf("%s parse %s: %v (skipping file)", s.prefix, filePath, err)
-		missed.explain(filePath, "%v", err)
-		missed.paths[filePath] = true
-		if id != "" {
-			missed.ids[id] = true
+type descriptor struct {
+	path, label, id string
+	upsert          UpsertFunc
+	failedTo        string // the step that err stopped
+	err             error
+}
+
+func (s *Syncer) read(ctx context.Context, src *tree, paths []string) []descriptor {
+	out := make([]descriptor, len(paths))
+	safego.Each("gitops: read a descriptor", len(paths), readsAtOnce, func(i int) {
+		d := descriptor{path: paths[i], failedTo: "read", err: errReadPanicked}
+		out[i] = d
+		var body string
+		if body, d.err = src.files.Get(ctx, d.path); d.err == nil {
+			d.failedTo = "parse"
+			d.label, d.id, d.upsert, d.err = s.backend.Parse(ctx, d.path, []byte(body), s.makeFetcher(src, d.path))
+		}
+		out[i] = d
+	})
+	return out
+}
+
+func (s *Syncer) collect(d descriptor, want map[string]desired, missed unread) {
+	if d.err != nil {
+		log.Printf("%s %s %s: %v (skipping file)", s.prefix, d.failedTo, d.path, d.err)
+		missed.explain(d.path, "%v", d.err)
+		missed.paths[d.path] = true
+		if d.id != "" {
+			missed.ids[d.id] = true
 		}
 		return
 	}
-	if strings.TrimSpace(id) == "" {
-		log.Printf("%s %s: missing id — skipping", s.prefix, filePath)
-		missed.explain(filePath, "missing id")
-		missed.paths[filePath] = true
+	if strings.TrimSpace(d.id) == "" {
+		log.Printf("%s %s: missing id — skipping", s.prefix, d.path)
+		missed.explain(d.path, "missing id")
+		missed.paths[d.path] = true
 		return
 	}
-	k := label + "/" + id
+	k := d.label + "/" + d.id
 	if existing, dup := want[k]; dup {
-		log.Printf("%s duplicate id %s in %s and %s — keeping first", s.prefix, k, existing.path, filePath)
-		missed.explain(filePath, "%s is already described in %s", k, existing.path)
+		log.Printf("%s duplicate id %s in %s and %s — keeping first", s.prefix, k, existing.path, d.path)
+		missed.explain(d.path, "%s is already described in %s", k, existing.path)
 		return
 	}
-	want[k] = desired{upsert: upsert, path: filePath}
+	want[k] = desired{upsert: d.upsert, path: d.path}
 }
 
 // unread is what one reconcile could not use; an item that may come from there is neither pruned nor reported missing.
@@ -708,11 +771,10 @@ func (s *Syncer) prune(want map[string]desired, missed unread) int {
 
 // makeFetcher returns a FetchFunc that resolves references encountered
 // while parsing a descriptor at descriptorPath. Relative references are
-// resolved against the descriptor's directory in the current
-// owner/repo@branch; absolute https://github.com/.../blob/... URLs are
-// honoured as-is and may target a different repo or branch.
-func (s *Syncer) makeFetcher(owner, branch, descriptorPath string) FetchFunc {
-	repo := s.cfg.Repo
+// resolved against the descriptor's directory in src; absolute
+// https://github.com/.../blob/... URLs are honoured as-is and may target
+// a different repo or branch.
+func (s *Syncer) makeFetcher(src *tree, descriptorPath string) FetchFunc {
 	descDir := path.Dir(descriptorPath)
 	return func(ctx context.Context, ref string) (string, error) {
 		ref = strings.TrimSpace(ref)
@@ -723,6 +785,9 @@ func (s *Syncer) makeFetcher(owner, branch, descriptorPath string) FetchFunc {
 			o, r, b, p, err := parseGitHubBlobURL(ref)
 			if err != nil {
 				return "", err
+			}
+			if strings.EqualFold(o, src.owner) && strings.EqualFold(r, s.cfg.Repo) && b == src.branch {
+				return src.files.Get(ctx, p)
 			}
 			content, _, err := s.gh.GetFileContent(ctx, o, r, p, b)
 			return content, err
@@ -736,8 +801,7 @@ func (s *Syncer) makeFetcher(owner, branch, descriptorPath string) FetchFunc {
 		if strings.HasPrefix(resolved, "../") || resolved == ".." {
 			return "", fmt.Errorf("reference %q escapes repo root", ref)
 		}
-		content, _, err := s.gh.GetFileContent(ctx, owner, repo, resolved, branch)
-		return content, err
+		return src.files.Get(ctx, resolved)
 	}
 }
 

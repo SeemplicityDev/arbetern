@@ -29,6 +29,7 @@ type keyedEntry[K comparable, V any] struct {
 	ready     chan struct{}
 	val       V
 	err       error
+	abandoned bool // the caller that fetched it left, which says nothing about the upstream: waiters fetch again
 	expiresAt time.Time
 	elem      *list.Element
 }
@@ -52,22 +53,30 @@ func Detached[K comparable, V any](timeout time.Duration, fetch func(ctx context
 // Get returns the cached value for key, fetching it when absent or stale.
 // Concurrent callers for the same key share one fetch.
 func (c *Keyed[K, V]) Get(ctx context.Context, key K) (V, error) {
-	c.mu.Lock()
-	if e, ok := c.entries[key]; ok && time.Now().Before(e.expiresAt) {
+	for {
+		c.mu.Lock()
+		e, ok := c.entries[key]
+		if !ok || !time.Now().Before(e.expiresAt) {
+			e = &keyedEntry[K, V]{key: key, ready: make(chan struct{}), expiresAt: time.Now().Add(c.ttl)}
+			c.putLocked(e)
+			c.mu.Unlock()
+			return c.load(ctx, e)
+		}
 		c.recency.MoveToFront(e.elem)
 		c.mu.Unlock()
 		select {
 		case <-e.ready:
-			return e.val, e.err
+			if !e.abandoned {
+				return e.val, e.err
+			}
 		case <-ctx.Done():
 			var zero V
 			return zero, ctx.Err()
 		}
 	}
-	e := &keyedEntry[K, V]{key: key, ready: make(chan struct{}), expiresAt: time.Now().Add(c.ttl)}
-	c.putLocked(e)
-	c.mu.Unlock()
+}
 
+func (c *Keyed[K, V]) load(ctx context.Context, e *keyedEntry[K, V]) (V, error) {
 	// Waiters may hold a context that never ends, so a fetch that panics must
 	// still release them and must not leave its entry cached.
 	fetched := false
@@ -77,8 +86,9 @@ func (c *Keyed[K, V]) Get(ctx context.Context, key K) (V, error) {
 			c.finish(e)
 		}
 	}()
-	e.val, e.err = c.fetch(ctx, key)
+	e.val, e.err = c.fetch(ctx, e.key)
 	fetched = true
+	e.abandoned = e.err != nil && ctx.Err() != nil
 	c.finish(e)
 	return e.val, e.err
 }
@@ -103,13 +113,12 @@ func (c *Keyed[K, V]) removeLocked(e *keyedEntry[K, V]) {
 }
 
 func (c *Keyed[K, V]) finish(e *keyedEntry[K, V]) {
-	close(e.ready)
-	if e.err == nil {
-		return
+	if e.err != nil {
+		c.mu.Lock()
+		c.removeLocked(e)
+		c.mu.Unlock()
 	}
-	c.mu.Lock()
-	c.removeLocked(e)
-	c.mu.Unlock()
+	close(e.ready)
 }
 
 // Cached returns the value for key when it is already cached and fresh.
@@ -132,6 +141,15 @@ func (c *Keyed[K, V]) Cached(key K) (V, bool) {
 		var zero V
 		return zero, false
 	}
+}
+
+// Set installs v for key, as if it had just been fetched.
+func (c *Keyed[K, V]) Set(key K, v V) {
+	e := &keyedEntry[K, V]{key: key, ready: make(chan struct{}), val: v, expiresAt: time.Now().Add(c.ttl)}
+	close(e.ready)
+	c.mu.Lock()
+	c.putLocked(e)
+	c.mu.Unlock()
 }
 
 // Invalidate drops key so the next Get fetches it again. A fetch already

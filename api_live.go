@@ -209,7 +209,7 @@ func (rt *runtime) handleInboxStream(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, "this connection cannot stream")
 		return
 	}
-	if err := live.ServeInbox(r.Context(), stream, rt.inbox, p.ID, live.Cursor(r, -1), live.Config{}); err != nil && r.Context().Err() == nil {
+	if err := live.ServeInbox(r.Context(), stream, rt.inbox, p.ID, live.Cursor(r, -1), live.Config{Stop: rt.ctrl.Draining()}); err != nil && r.Context().Err() == nil {
 		log.Printf("[api] notices of %s: %v", p.ID, err)
 	}
 }

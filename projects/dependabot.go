@@ -11,9 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/pypi"
 )
+
+const alertReadsAtOnce = 5
 
 var alertSeverities = []string{"low", "medium", "high", "critical"}
 
@@ -48,19 +52,28 @@ func (r *Registry) scanDependabot(ctx context.Context, p *Project, led *Ledger, 
 	if err != nil {
 		return led, err
 	}
-	var groups []Group
+	alerts := make([][]github.DependabotAlert, len(repos))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(alertReadsAtOnce)
+	for i, name := range repos {
+		g.Go(func() error {
+			open, err := r.gh.OpenDependabotAlerts(gctx, p.Repo.Owner, name, p.Signal.Severities, p.Signal.Ecosystems)
+			if errors.Is(err, github.ErrDependabotOff) {
+				log.Printf("[projects] %s: %s/%s has Dependabot alerts turned off", p.ID, p.Repo.Owner, name)
+				return nil
+			}
+			alerts[i] = open
+			return err
+		})
+	}
 	// Every scan replaces the candidates and judges merged fixes, so a repository that cannot be read fails the whole scan.
-	for _, name := range repos {
-		alerts, err := r.gh.OpenDependabotAlerts(ctx, p.Repo.Owner, name, p.Signal.Severities, p.Signal.Ecosystems)
-		if errors.Is(err, github.ErrDependabotOff) {
-			log.Printf("[projects] %s: %s/%s has Dependabot alerts turned off", p.ID, p.Repo.Owner, name)
-			continue
-		}
-		if err != nil {
-			return led, fmt.Errorf("reading Dependabot alerts: %w", err)
-		}
-		out.scanned += len(alerts)
-		groups = append(groups, alertGroups(p.Repo.Owner, name, alerts, keep, now)...)
+	if err := g.Wait(); err != nil {
+		return led, fmt.Errorf("reading Dependabot alerts: %w", err)
+	}
+	var groups []Group
+	for i, name := range repos {
+		out.scanned += len(alerts[i])
+		groups = append(groups, alertGroups(p.Repo.Owner, name, alerts[i], keep, now)...)
 	}
 	rankAlertGroups(groups)
 	out.groups = len(groups)

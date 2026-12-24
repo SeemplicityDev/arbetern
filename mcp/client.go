@@ -13,11 +13,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
-
 	"sync/atomic"
-	"time"
 
-	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -89,6 +86,7 @@ type Client struct {
 	url       string
 	headers   map[string]string
 	bearer    func(context.Context) (string, error)
+	rejected  func(token string)
 	http      *http.Client
 	sessionID string
 	nextID    atomic.Int64
@@ -120,10 +118,6 @@ type rpcResponse struct {
 	ID      json.RawMessage `json:"id"`
 	Result  json.RawMessage `json:"result"`
 	Error   *rpcError       `json:"error"`
-}
-
-func newClient(url string, headers map[string]string, bearer func(context.Context) (string, error), timeout time.Duration) *Client {
-	return &Client{url: url, headers: headers, bearer: bearer, http: httpx.SafeClient(timeout, 3)}
 }
 
 // Initialize performs the MCP handshake and records the session ID.
@@ -306,6 +300,26 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 }
 
 func (c *Client) post(ctx context.Context, body []byte) (*http.Response, error) {
+	var token string
+	if c.bearer != nil {
+		var err error
+		if token, err = c.bearer(ctx); err != nil {
+			return nil, fmt.Errorf("oauth token: %w", err)
+		}
+	}
+	resp, err := c.send(ctx, body, token)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || c.rejected == nil {
+		return resp, err
+	}
+	_ = resp.Body.Close()
+	c.rejected(token)
+	if token, err = c.bearer(ctx); err != nil {
+		return nil, fmt.Errorf("oauth token: %w", err)
+	}
+	return c.send(ctx, body, token)
+}
+
+func (c *Client) send(ctx context.Context, body []byte, token string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -323,11 +337,7 @@ func (c *Client) post(ctx context.Context, body []byte) (*http.Response, error) 
 			req.Header.Set(k, expandEnv(v))
 		}
 	}
-	if c.bearer != nil {
-		token, err := c.bearer(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("oauth token: %w", err)
-		}
+	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := c.http.Do(req)

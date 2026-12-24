@@ -120,10 +120,11 @@ export function sessionLink(id) {
   return (inDesktop() ? 'https://' + location.host : location.origin) + sessionPath(id);
 }
 
-/** Opens the share form of a session; onSaved gets the stored list once the opener has saved it. */
-export async function openShare(id, onSaved) {
+/** Opens the share form of a session if alive still says so by then; onSaved gets the stored list once the opener has saved it. */
+export async function openShare(id, onSaved, alive) {
   const url = `/api/sessions/${encodeURIComponent(id)}/share`;
   const out = await api.get(url);
+  if (!alive()) return;
   const st = { id, entries: (out.share || []).map(e => ({ ...e })), found: { people: [], groups: [] }, seq: 0 };
   form = st;
   openForm({

@@ -4,7 +4,7 @@ import {
   keepOpen, chipsHtml,
 } from '../dom.js';
 import { mayManage, mayStart } from '../state.js';
-import { openForm, formField, formValue, uiError } from '../lib/dialog.js';
+import { openForm, formField, formValue, changedFields, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc, renderRichText, renderCellValue } from '../lib/markdown.js';
 import { renderMetricsPayload, copyMetricsQuery } from '../lib/metrics.js';
 import {
@@ -296,6 +296,7 @@ async function movedHtml(id) {
 
 async function loadDetail(ctx, quiet) {
   const { label, id } = ctx.params;
+  if (!ctx.alive()) return;
   clearTimeout(view.timer);
   const [item, gitops] = await Promise.all([api.settle(api.get(itemApi('dashboard', label, id))), loadGitops('dashboards')]);
   if (!ctx.alive()) return;
@@ -336,6 +337,7 @@ async function editForm() {
     });
     return;
   }
+  const read = () => ({ label: formValue('dd-label'), ...(ownRun ? { run_as: formValue('dd-run-as'), skills: pickedSkills('dd-skills') } : {}) });
   openForm({
     title: 'Edit dashboard',
     subtitle: d.name || d.id,
@@ -347,13 +349,11 @@ async function editForm() {
         : '')
       + '<div class="form-hint">Sources, prompt and interval are changed by asking the assistant, or in the GitOps repository.</div>',
     onSave: async () => {
-      const body = { label: formValue('dd-label') };
+      const body = read();
       if (!body.label) throw new Error('Label is required.');
-      if (ownRun) {
-        body.run_as = formValue('dd-run-as');
-        body.skills = pickedSkills('dd-skills');
-      }
-      const saved = await api.patch(itemApi('dashboard', d.label, d.id), body);
+      const changes = changedFields(before, body);
+      if (!changes) return;
+      const saved = await api.patch(itemApi('dashboard', d.label, d.id), changes);
       if (!ctx.alive()) return;
       if (saved.label !== d.label) {
         ctx.go(itemPath('dashboard', saved.label, saved.id) || '/ui/dashboards');
@@ -363,6 +363,7 @@ async function editForm() {
       paintDetail();
     },
   });
+  const before = read();
 }
 
 export default {

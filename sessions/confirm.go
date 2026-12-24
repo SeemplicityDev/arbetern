@@ -72,13 +72,15 @@ func (c *Controller) Pending(ctx context.Context, session string) ([]Confirmatio
 	if err != nil {
 		return nil, err
 	}
+	asked, err := store.GetEach(ctx, c.b, keysOf(objects), decodeJSON[Confirmation])
+	if err != nil {
+		return nil, err
+	}
 	var out []Confirmation
-	for _, o := range objects {
-		q, _, err := store.GetJSON[Confirmation](ctx, c.b, o.Key)
-		if err != nil || q.State != ConfirmPending {
-			continue
+	for _, q := range asked {
+		if q != nil && q.State == ConfirmPending {
+			out = append(out, *q)
 		}
-		out = append(out, *q)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AskedAt.Before(out[j].AskedAt) })
 	return out, nil

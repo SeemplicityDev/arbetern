@@ -78,7 +78,7 @@ const (
 const (
 	tickTimeout        = 5 * time.Minute
 	queueTimeout       = 10 * time.Minute
-	leaseTTL           = 10 * time.Minute
+	leaseTTL           = 90 * time.Second
 	persistTimeout     = 30 * time.Second
 	viewTimeout        = 10 * time.Second
 	viewCacheTTL       = 5 * time.Second
@@ -104,6 +104,7 @@ const (
 	maxLearnings       = 5
 	maxOpenAttempts    = 10
 	maxPRSync          = 20
+	prReadsAtOnce      = 5
 	scanMaxEvents      = 5000
 	maxScanCatchUp     = 24 * time.Hour
 	scanMaxSamples     = 3

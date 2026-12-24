@@ -136,19 +136,15 @@ func ownComment(body string) bool {
 	return strings.Contains(body, commentMarker) || strings.Contains(body, footerPrefix) || strings.HasPrefix(body, "> ")
 }
 
-func (r *Registry) observePR(ctx context.Context, p *Project, led *Ledger, t Task, owner, repo string, number int, pr *github.PRState, out *tickOutcome) (*Ledger, error) {
+func (r *Registry) observePR(ctx context.Context, p *Project, led *Ledger, t Task, read prRead, out *tickOutcome) (*Ledger, error) {
 	self := r.tokenLogin(ctx)
 	if self == "" {
 		return led, errors.New("the GitHub token's login is unknown, so the project's own comments cannot be told apart")
 	}
-	discussion, err := r.gh.PullRequestDiscussion(ctx, owner, repo, number)
-	if err != nil {
-		return led, err
+	if read.followErr != nil {
+		return led, read.followErr
 	}
-	checks, err := r.gh.ChecksForRef(ctx, owner, repo, pr.HeadSHA)
-	if err != nil {
-		return led, err
-	}
+	owner, repo, number, pr, discussion, checks := read.owner, read.repo, read.number, read.state, read.discussion, read.checks
 	rv := t.Review
 	if rv == nil {
 		rv = &ReviewState{}
@@ -168,6 +164,7 @@ func (r *Registry) observePR(ctx context.Context, p *Project, led *Ledger, t Tas
 		pending:      len(items),
 		lastFeedback: last,
 	}
+	var err error
 	if obs.changes, err = r.readChanges(ctx, owner, repo, pr, rv); err != nil {
 		log.Printf("[projects] %s task %s: reading the changes of pull request #%d: %v", p.ID, t.ID, number, err)
 	}
@@ -301,7 +298,10 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 			return led
 		}
 	}
-	next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.markDone(w.taskID, w.pr.HeadSHA, w.content, now) })
+	// The note is posted, so its record is written even when the tick is ending; without it the next tick posts the note again.
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+	defer cancel()
+	next, _, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.markDone(w.taskID, w.pr.HeadSHA, w.content, now) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording pull request #%d as done: %v", k, w.taskID, w.number, err)
 		return led
@@ -319,7 +319,9 @@ func (r *Registry) stopFollowing(ctx context.Context, p *Project, led *Ledger, w
 		log.Printf("[projects] %s task %s: posting the stop note on pull request #%d: %v", k, w.taskID, w.number, err)
 		return led
 	}
-	next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.exhaust(w.taskID) })
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+	defer cancel()
+	next, _, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.exhaust(w.taskID) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording that pull request #%d ran out of rounds: %v", k, w.taskID, w.number, err)
 		return led

@@ -10,6 +10,8 @@ const M = 60 * S;
 export const SHOW_STALE_MS = 15 * M;
 /** Answers larger than this are passed through and not kept. */
 export const MAX_ENTRY_BYTES = 2 << 20;
+// The server's replicas take over each other's writes every 30 seconds; until then only a marked read is sure to see them.
+const SETTLE_MS = 45 * S;
 
 /** A map bounded by entry count and total weight that evicts its least recently used entries first. */
 export class LruCache {
@@ -78,7 +80,7 @@ const FRESH_FOR = [
   [/^\/api\/(settings|instructions|openapi\.json|models)$/, 10 * M],
   [/^\/api\/changes$/, 5 * M],
   [/^\/api\/pulls\/summary$/, 4 * M],
-  [/^\/api\/(integrations|me\/context|access\/catalog|directory\/names)$/, M],
+  [/^\/api\/(integrations|me|me\/context|access\/catalog|directory\/names)$/, M],
   [/^\/api\/(workflows|dashboards)\/_search$/, M],
   [/^\/api\/(backend|backend\/objects|backend\/vectors)$/, 30 * S],
   [/^\/api\/(skills|mcp|pulls|tickets|desktop\/devices)$/, 20 * S],
@@ -103,8 +105,10 @@ const ALSO_STALE = {
   dashboards: ['sessions'],
   projects: ['sessions'],
   mcp: ['access'],
-  access: ['sessions'],
+  access: ['sessions', 'me'],
 };
+
+const PRESENCE = /^\/api\/sessions\/[^/]+\/presence$/;
 
 /**
  * The kept answers by key. An entry is {data, etag, at, invalid, gen, flight}: at is when the server last confirmed
@@ -135,6 +139,11 @@ export function collectionOf(key) {
   return m ? m[1] : '';
 }
 
+const writtenAt = new Map();
+
+/** Whether key belongs to a collection written moments ago, here or in another tab. */
+export const justWritten = key => Date.now() - (writtenAt.get(collectionOf(key)) || 0) < SETTLE_MS;
+
 let channel = null;
 try {
   channel = new BroadcastChannel('arbetern-api-cache');
@@ -144,6 +153,7 @@ try {
 /** Marks every kept answer of these collections stale, here and, when share is set, in the console's other tabs. */
 export function markStale(collections, share = true) {
   const names = new Set(collections);
+  for (const name of names) writtenAt.set(name, Date.now());
   for (const [key, e] of answers) {
     if (!names.has(collectionOf(key))) continue;
     e.at = 0;
@@ -156,8 +166,9 @@ export function markStale(collections, share = true) {
   }
 }
 
-/** Marks stale what a write to key can change. */
+/** Marks stale what a write to key can change; saying who is present changes nothing that is kept. */
 export function staleAfterWrite(key) {
+  if (PRESENCE.test(key)) return;
   const name = collectionOf(key);
   if (name) markStale([name, ...(ALSO_STALE[name] || [])]);
 }

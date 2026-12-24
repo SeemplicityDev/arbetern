@@ -207,6 +207,15 @@ func (j *Journal) handler(kind string) (Handler, bool) {
 
 func key(kind, target string) string { return Prefix + kind + "/" + target + ".json" }
 
+// Waiting tells the holder of the target's lease whether an interrupted attempt is still to be resumed.
+func (j *Journal) Waiting(ctx context.Context, kind, target string) bool {
+	if j == nil || j.b == nil || !kindRe.MatchString(kind) || !targetRe.MatchString(target) {
+		return false
+	}
+	_, err := j.b.Stat(ctx, key(kind, target))
+	return err == nil
+}
+
 type ctxKey struct{}
 
 // Begin records that work on target has started and returns a context the

@@ -50,18 +50,17 @@ type Clients struct {
 
 // Router holds what the tools run against: the integration clients and the registries some tools manage.
 type Router struct {
-	c               Clients
-	pypiClient      *pypi.Client
-	dashboards      *dashboards.Registry
-	workflows       *workflows.Registry
-	mcp             *mcp.Registry
-	contextProvider *ContextProvider
-	catalog         *catalog.Index
-	appURL          string
-	perf            PerfRecorder
-	volatile        *volatileStore
-	data            *DataAccess
-	mayView         ViewerCheck
+	c          Clients
+	pypiClient *pypi.Client
+	dashboards *dashboards.Registry
+	workflows  *workflows.Registry
+	mcp        *mcp.Registry
+	catalog    *catalog.Index
+	appURL     string
+	perf       PerfRecorder
+	volatile   *volatileStore
+	data       *DataAccess
+	mayView    ViewerCheck
 }
 
 // ViewerCheck reports whether the person with the Slack id, empty when nobody is behind a call, is one of an item's viewers.
@@ -69,7 +68,7 @@ type ViewerCheck func(ctx context.Context, person string, viewers []string) bool
 
 // NewRouter returns a router over the given clients; appURL is the console's address, used in links.
 func NewRouter(c Clients, appURL string) *Router {
-	return &Router{c: c, pypiClient: pypi.NewClient(), contextProvider: NewContextProvider(c.Slack, defaultContextCacheTTL), appURL: appURL, volatile: newVolatileStore()}
+	return &Router{c: c, pypiClient: pypi.NewClient(), appURL: appURL, volatile: newVolatileStore()}
 }
 
 // SetRegistries lets the dashboard and workflow tools manage those registries.
@@ -91,9 +90,6 @@ func (r *Router) SetCatalog(c *catalog.Index) { r.catalog = c }
 
 // SetViewerCheck lets the dashboard tools show a dashboard that names viewers to those viewers; without it they show it to nobody.
 func (r *Router) SetViewerCheck(c ViewerCheck) { r.mayView = c }
-
-// ContextProvider exposes the channel-history cache so its sweeper can be started.
-func (r *Router) ContextProvider() *ContextProvider { return r.contextProvider }
 
 func (r *Router) newGeneralHandler() *GeneralHandler {
 	return &GeneralHandler{
@@ -118,7 +114,6 @@ func (r *Router) newGeneralHandler() *GeneralHandler {
 		dashboards:        r.dashboards,
 		workflows:         r.workflows,
 		mcp:               r.mcp,
-		contextProvider:   r.contextProvider,
 		catalog:           r.catalog,
 		appURL:            r.appURL,
 		entrySource:       origin.Slack,

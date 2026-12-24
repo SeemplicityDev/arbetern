@@ -48,9 +48,10 @@ const (
 	Prefix = "dashboards/"
 
 	// syncLeaseTTL bounds how long a crashed replica blocks a dashboard's next sync.
-	syncLeaseTTL = 5 * time.Minute
+	syncLeaseTTL = 90 * time.Second
 	// persistTimeout bounds the write of a finished sync's results.
 	persistTimeout = 30 * time.Second
+	sourcesAtOnce  = 4
 
 	// MinSyncInterval is the shortest allowed sync interval.
 	MinSyncInterval = 30 * time.Second
@@ -299,6 +300,9 @@ func (r *Registry) StartRefresh(ctx context.Context, interval time.Duration) {
 	r.docs.StartRefresh(ctx, interval, r.applyChanges)
 }
 
+// CatchUp takes over what other replicas stored before the call.
+func (r *Registry) CatchUp(ctx context.Context) error { return r.docs.CatchUp(ctx) }
+
 func (r *Registry) applyChanges(changes []store.Change[Dashboard]) {
 	r.mu.RLock()
 	active := r.active
@@ -330,7 +334,7 @@ func (r *Registry) arrival(d *Dashboard, gone map[string]bool) startMode {
 		moved = moved || (o.ID == d.ID && o.Label != d.Label && o.CreatedAt == d.CreatedAt)
 	})
 	switch {
-	case moved:
+	case moved, d.LastSync != "":
 		return startCatchUp
 	case d.Source == "gitops":
 		return startQuiet
@@ -391,9 +395,16 @@ func (r *Registry) Create(ctx context.Context, label, createdBy string, name, sh
 	if err := r.docs.Create(ctx, store.Key(label, id), d); err != nil {
 		return nil, err
 	}
-	r.startRunner(d, startNow)
+	r.startRunner(d, startQuiet)
+	r.syncNow(ctx, label, id)
 	log.Printf("[dashboards] created %s/%s (%q, every %s)", label, id, name, d.interval())
 	return d, nil
+}
+
+func (r *Registry) syncNow(ctx context.Context, label, id string) {
+	if err := r.Refresh(ctx, label, id); err != nil && !errors.Is(err, crud.ErrBusy) {
+		log.Printf("[dashboards] first sync of %s/%s: %v", label, id, err)
+	}
 }
 
 // Get returns a copy of the stored dashboard by label+id, or (nil,false) if missing.
@@ -882,7 +893,7 @@ type startMode int
 const (
 	// startQuiet waits for the next tick.
 	startQuiet startMode = iota
-	// startNow syncs immediately, for a create or an explicit refresh.
+	// startNow syncs immediately, for a new dashboard another replica stored without data.
 	startNow
 	// startCatchUp syncs once, after a short stagger, when the dashboard's
 	// data is already older than its interval — the state a restart or a
@@ -1043,14 +1054,14 @@ func (r *Registry) sync(ctx context.Context, label, id string, d *Dashboard) {
 		return
 	}
 
-	data := make(map[string]SourceResult, len(d.Sources))
-	for i, src := range d.Sources {
-		start := time.Now()
-		title := src.Name
-		if title == "" {
-			title = fmt.Sprintf("%s_%d", src.Type, i)
+	results := make([]SourceResult, len(d.Sources))
+	safego.Each("dashboards: source of "+label+"/"+id, len(d.Sources), sourcesAtOnce, func(i int) {
+		results[i] = SourceResult{Error: "the source could not be read"}
+		if ctx.Err() != nil {
+			return
 		}
-		content, err := r.executor.Execute(ctx, src)
+		start := time.Now()
+		content, err := r.executor.Execute(ctx, d.Sources[i])
 		res := SourceResult{
 			FetchedAt:  time.Now().UTC().Format(time.RFC3339),
 			DurationMS: time.Since(start).Milliseconds(),
@@ -1060,11 +1071,18 @@ func (r *Registry) sync(ctx context.Context, label, id string, d *Dashboard) {
 			res.Error = err.Error()
 			res.Content = nil
 		}
-		data[title] = res
-		// Respect cancellation between sources.
-		if ctx.Err() != nil {
-			return
+		results[i] = res
+	})
+	if ctx.Err() != nil {
+		return
+	}
+	data := make(map[string]SourceResult, len(d.Sources))
+	for i, src := range d.Sources {
+		title := src.Name
+		if title == "" {
+			title = fmt.Sprintf("%s_%d", src.Type, i)
 		}
+		data[title] = results[i]
 	}
 	syncedAt := time.Now().UTC().Format(time.RFC3339)
 	r.record(label, id, func(d *Dashboard) {
@@ -1225,9 +1243,11 @@ func (r *Registry) RenderInstance(ctx context.Context, label, templateID string,
 		}
 	}
 	k := store.Key(label, inst.ID)
+	scheduled := ""
 	err := r.docs.Create(ctx, k, inst)
 	if errors.Is(err, store.ErrConflict) {
 		_, err = r.docs.Update(ctx, k, func(d *Dashboard) error {
+			scheduled = d.SyncInterval
 			*d = *inst
 			return nil
 		})
@@ -1235,7 +1255,11 @@ func (r *Registry) RenderInstance(ctx context.Context, label, templateID string,
 	if err != nil {
 		return nil, err
 	}
-	r.startRunner(inst, startNow)
+	// Restarting the runner would cancel a render of this instance that is already under way.
+	if scheduled != inst.SyncInterval {
+		r.startRunner(inst, startQuiet)
+	}
+	r.syncNow(ctx, label, inst.ID)
 	log.Printf("[dashboards] render instance %s/%s of template %s", label, inst.ID, templateID)
 	cp := *inst
 	return &cp, nil
@@ -1266,6 +1290,9 @@ func (r *Registry) syncPrompt(ctx context.Context, label, id string, d *Dashboar
 	}
 
 	md, err := renderer.RenderPrompt(ctx, d, prompt)
+	if err != nil && ctx.Err() != nil {
+		return
+	}
 	syncedAt := time.Now().UTC().Format(time.RFC3339)
 	r.record(label, id, func(d *Dashboard) {
 		d.LastSync = syncedAt

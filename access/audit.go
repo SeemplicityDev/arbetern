@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ const (
 	auditBuffer       = 4096
 	auditFinalTimeout = 10 * time.Second
 	auditEvery        = 10 * time.Second
+	auditReadWindow   = 8
 )
 
 var auditDayRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
@@ -273,22 +275,23 @@ func (a *Audit) Read(ctx context.Context, day string, limit int) ([]Entry, error
 	newestFirst := func() {
 		sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
 	}
-	for _, o := range objects {
+	for window := range slices.Chunk(objects, auditReadWindow) {
 		// Entries are never newer than their object's flush time, so older objects cannot change the first limit entries.
 		if limit > 0 && len(out) >= limit {
 			newestFirst()
-			if !flushedAt(o).After(out[limit-1].At) {
+			if !flushedAt(window[0]).After(out[limit-1].At) {
 				break
 			}
 		}
-		body, _, err := a.backend.Get(ctx, o.Key)
-		if errors.Is(err, store.ErrNotFound) {
-			continue
+		keys := make([]string, len(window))
+		for i, o := range window {
+			keys[i] = o.Key
 		}
+		batches, err := store.GetEach(ctx, a.backend, keys, decodeLines)
 		if err != nil {
-			return nil, fmt.Errorf("audit: read %s: %w", o.Key, err)
+			return nil, fmt.Errorf("audit: read %s: %w", day, err)
 		}
-		out = append(out, decodeLines(body)...)
+		out = append(out, slices.Concat(batches...)...)
 	}
 	newestFirst()
 	if limit > 0 && len(out) > limit {
@@ -297,7 +300,7 @@ func (a *Audit) Read(ctx context.Context, day string, limit int) ([]Entry, error
 	return out, nil
 }
 
-func decodeLines(body []byte) []Entry {
+func decodeLines(body []byte) ([]Entry, error) {
 	var out []Entry
 	for _, line := range bytes.Split(body, []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -309,5 +312,5 @@ func decodeLines(body []byte) []Entry {
 		}
 		out = append(out, e)
 	}
-	return out
+	return out, nil
 }

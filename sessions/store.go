@@ -120,7 +120,7 @@ func (c *Controller) update(ctx context.Context, id string, fn func(*Session) bo
 }
 
 func (c *Controller) indexOpen(ctx context.Context, s *Session) {
-	_, err := store.Merge(ctx, c.b, openIndex, 0, func(ix *index) {
+	_, err := store.Merge(ctx, c.b, openIndex, recordAttempts, func(ix *index) {
 		if ix.Sessions == nil {
 			ix.Sessions = map[string]Summary{}
 		}
@@ -132,11 +132,9 @@ func (c *Controller) indexOpen(ctx context.Context, s *Session) {
 }
 
 func (c *Controller) indexDone(ctx context.Context, s *Session) {
-	if _, err := store.Merge(ctx, c.b, openIndex, 0, func(ix *index) { delete(ix.Sessions, s.ID) }); err != nil {
-		c.logf("index of open sessions: %v", err)
-	}
 	day := s.EndedAt.UTC().Format(time.DateOnly)
-	_, err := store.Merge(ctx, c.b, doneKey(day), 0, func(ix *index) {
+	// Written first: a session that did not reach it stays among the open ones, where the reaper tries again.
+	_, err := store.Merge(ctx, c.b, doneKey(day), recordAttempts, func(ix *index) {
 		if ix.Sessions == nil {
 			ix.Sessions = map[string]Summary{}
 		}
@@ -144,6 +142,10 @@ func (c *Controller) indexDone(ctx context.Context, s *Session) {
 	})
 	if err != nil {
 		c.logf("index of ended sessions: %v", err)
+		return
+	}
+	if _, err := store.Merge(ctx, c.b, openIndex, recordAttempts, func(ix *index) { delete(ix.Sessions, s.ID) }); err != nil {
+		c.logf("index of open sessions: %v", err)
 	}
 }
 
@@ -197,17 +199,20 @@ func (c *Controller) Events(ctx context.Context, id string, after int64) ([]Even
 	if err != nil {
 		return nil, err
 	}
-	var out []Event
+	keys := make([]string, 0, len(objs))
 	for i, o := range objs {
-		if i+1 < len(objs) && firstSeq(objs[i+1].Key) <= after+1 {
-			continue
+		if i+1 == len(objs) || firstSeq(objs[i+1].Key) > after+1 {
+			keys = append(keys, o.Key)
 		}
-		batch, _, err := store.GetJSON[[]Event](ctx, c.b, o.Key)
-		if errors.Is(err, store.ErrNotFound) {
+	}
+	batches, err := store.GetEach(ctx, c.b, keys, decodeJSON[[]Event])
+	if err != nil {
+		return nil, err
+	}
+	var out []Event
+	for _, batch := range batches {
+		if batch == nil {
 			continue
-		}
-		if err != nil {
-			return nil, err
 		}
 		for _, e := range *batch {
 			if e.Seq > after {
@@ -216,6 +221,11 @@ func (c *Controller) Events(ctx context.Context, id string, after int64) ([]Even
 		}
 	}
 	return out, nil
+}
+
+func decodeJSON[T any](body []byte) (*T, error) {
+	v := new(T)
+	return v, json.Unmarshal(body, v)
 }
 
 // AddInference stores one inference record of a session, without its text when it is marked Withheld or the session withholds.
@@ -260,19 +270,27 @@ func (c *Controller) Inferences(ctx context.Context, id string) ([]Inference, er
 	}
 	slices.SortFunc(objs, func(a, b store.Object) int { return strings.Compare(a.Key, b.Key) })
 	objs = objs[max(0, len(objs)-maxInferences):]
-	out := make([]Inference, 0, len(objs))
-	for _, o := range objs {
-		in, _, err := store.GetJSON[Inference](ctx, c.b, o.Key)
-		if errors.Is(err, store.ErrNotFound) {
+	stored, err := store.GetEach(ctx, c.b, keysOf(objs), decodeJSON[Inference])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Inference, 0, len(stored))
+	for i, in := range stored {
+		if in == nil {
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		in.ID = strings.TrimSuffix(path.Base(o.Key), ".json")
+		in.ID = strings.TrimSuffix(path.Base(objs[i].Key), ".json")
 		out = append(out, *in)
 	}
 	return out, nil
+}
+
+func keysOf(objs []store.Object) []string {
+	keys := make([]string, len(objs))
+	for i, o := range objs {
+		keys[i] = o.Key
+	}
+	return keys
 }
 
 func firstSeq(key string) int64 {

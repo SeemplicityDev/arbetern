@@ -26,6 +26,7 @@ import (
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sensitive"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 	"github.com/justmike1/arbetern/live"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
@@ -42,6 +43,11 @@ const (
 	gatewayInstructions = "These are the integration tools of this deployment. Each call is checked against what the person asking may do; a refusal says why."
 	policyRefresh       = 30 * time.Second
 	auditFlush          = 10 * time.Second
+	// The Slack directory serves group members up to two minutes old, so together a removal arrives within five.
+	membershipTTL = 3 * time.Minute
+
+	personTTL       = 5 * time.Minute
+	maxCachedPeople = 1024
 )
 
 // slackText escapes what Slack reads as markup in text that is not ours.
@@ -52,6 +58,7 @@ type runtime struct {
 	audit     *access.Audit
 	auditDone <-chan struct{}
 	directory *slack.Directory
+	people    *ttlcache.Keyed[string, access.Identity]
 	planner   *planner.Client
 	compiler  *harness.Compiler
 	models    *llm.Roster
@@ -137,9 +144,10 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		return nil, fmt.Errorf("slack identity: %w", err)
 	}
 	rt := &runtime{directory: slack.NewDirectory(d.slack, teamID), audit: access.NewAudit(d.backend)}
+	rt.people = ttlcache.NewKeyed(personTTL, maxCachedPeople, rt.directory.User)
 	rt.desktop.minVersion, rt.desktop.refreshIdle, rt.desktop.refreshMax = cfg.DesktopMinVersion, cfg.DesktopRefreshIdle, cfg.DesktopRefreshMax
 	devices := access.DeviceOptions{Enabled: cfg.DesktopEnabled, RefreshIdle: cfg.DesktopRefreshIdle, RefreshMax: cfg.DesktopRefreshMax}
-	if rt.access, err = access.New(ctx, d.backend, rt.directory, access.Options{BootstrapAdmins: cfg.AccessAdmins, Audit: rt.audit, Devices: devices}); err != nil {
+	if rt.access, err = access.New(ctx, d.backend, rt.directory, access.Options{BootstrapAdmins: cfg.AccessAdmins, MembershipTTL: membershipTTL, Audit: rt.audit, Devices: devices}); err != nil {
 		return nil, fmt.Errorf("access policy: %w", err)
 	}
 	if len(cfg.AccessAdmins) == 0 {
@@ -286,7 +294,7 @@ func plannerCalls(record func(metrics.Call)) planner.Observer {
 }
 
 func (rt *runtime) person(ctx context.Context, slackID string) harness.Person {
-	who, err := rt.directory.User(ctx, slackID)
+	who, err := rt.people.Get(ctx, slackID)
 	if err != nil {
 		return harness.Person{}
 	}

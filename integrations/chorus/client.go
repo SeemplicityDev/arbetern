@@ -225,9 +225,6 @@ func (c *Client) ListEngagements(filter EngagementFilter) ([]Engagement, error) 
 			return nil, err
 		}
 
-		// Diagnostic: log response shape to debug parsing mismatches.
-		log.Printf("[chorus] engagements page %d raw (%d bytes): %s", page+1, len(data), text.Truncate(string(data), 300))
-
 		// First try our expected struct.
 		var pg engagementsPage
 		if err := json.Unmarshal(data, &pg); err != nil {

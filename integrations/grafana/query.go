@@ -11,9 +11,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sqlguard"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -107,7 +107,7 @@ func (c *Client) RunPanels(ctx context.Context, opts RunOptions) (*RunResult, er
 	}
 	opts.Variables = vars
 	res := &RunResult{Dashboard: d, From: from, To: to, Range: start + " → " + end, Dropped: dropped, Panels: make([]PanelRun, len(ids))}
-	runConcurrent(len(ids), maxConcurrentRuns, func(i int) {
+	safego.Each("grafana: run a panel", len(ids), maxConcurrentRuns, func(i int) {
 		res.Panels[i] = c.runPanel(ctx, d, ids[i], from, to, opts)
 	})
 	return res, nil
@@ -420,19 +420,4 @@ func panelLink(dashboardURL string, id int, from, to time.Time, vars map[string]
 		}
 	}
 	return dashboardURL + "?" + q.Encode()
-}
-
-func runConcurrent(n, limit int, fn func(i int)) {
-	sem := make(chan struct{}, limit)
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(i int) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			fn(i)
-		}(i)
-	}
-	wg.Wait()
 }

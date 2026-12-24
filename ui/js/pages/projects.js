@@ -1021,6 +1021,7 @@ function pjfChanges(p, body) {
 /* Loading and actions */
 
 async function loadDetail(ctx, quiet) {
+  if (!ctx.alive()) return;
   clearTimeout(view.timer);
   const [r, gitops] = await Promise.all([api.settle(api.get('/api/projects/' + encodeURIComponent(ctx.params.id))), loadGitops('projects')]);
   if (!ctx.alive()) return;

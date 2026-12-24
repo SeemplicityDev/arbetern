@@ -123,6 +123,7 @@ func (t ConnectorTool) Schema() json.RawMessage {
 // Registry serves connectors from the state bucket.
 type Registry struct {
 	docs   *store.Documents[Connector]
+	http   *http.Client
 	tokens *tokenCache
 
 	mu        sync.RWMutex
@@ -132,6 +133,7 @@ type Registry struct {
 // New loads the connectors stored under Prefix.
 func New(ctx context.Context, b *store.Backend) (*Registry, error) {
 	r := &Registry{
+		http:   httpx.SafeClient(callTimeout, 3),
 		tokens: newTokenCache(),
 		docs: store.NewDocuments(b, Prefix, store.FlatKeyRe, func(c *Connector) error {
 			if c.ID == "" || !store.IDRe.MatchString(c.ID) {
@@ -150,6 +152,9 @@ func New(ctx context.Context, b *store.Backend) (*Registry, error) {
 func (r *Registry) StartRefresh(ctx context.Context, interval time.Duration) {
 	r.docs.StartRefresh(ctx, interval, nil)
 }
+
+// CatchUp takes over what other replicas stored before the call.
+func (r *Registry) CatchUp(ctx context.Context) error { return r.docs.CatchUp(ctx) }
 
 // Count is the number of registered connectors.
 func (r *Registry) Count() int { return r.docs.Len() }
@@ -308,10 +313,21 @@ func (r *Registry) Update(ctx context.Context, id string, p Patch) (*Connector, 
 	return &pub, nil
 }
 
+func (r *Registry) find(ctx context.Context, id string) (*Connector, error) {
+	c, err := r.docs.Find(ctx, docKey(id))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, fmt.Errorf("read connector %s: %w", id, err)
+	}
+	return c, nil
+}
+
 // Delete removes a connector.
 func (r *Registry) Delete(ctx context.Context, id string) error {
-	if _, ok := r.docs.Get(docKey(id)); !ok {
-		return ErrNotFound
+	if _, err := r.find(ctx, id); err != nil {
+		return err
 	}
 	if err := r.docs.Delete(ctx, docKey(id)); err != nil {
 		return fmt.Errorf("delete connector: %w", err)
@@ -322,14 +338,14 @@ func (r *Registry) Delete(ctx context.Context, id string) error {
 // Test performs the MCP handshake and tool discovery, recording the outcome
 // on the connector. A failed probe is stored as LastError, not returned.
 func (r *Registry) Test(ctx context.Context, id string) (*Connector, error) {
-	snapshot, ok := r.docs.Get(docKey(id))
-	if !ok {
-		return nil, ErrNotFound
+	snapshot, err := r.find(ctx, id)
+	if err != nil {
+		return nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
-	client := newClient(snapshot.URL, snapshot.Headers, r.bearer(snapshot.OAuth), discoveryTimeout)
+	client := r.client(snapshot)
 	info, err := client.Initialize(ctx)
 	var tools []ToolInfo
 	if err == nil {
@@ -418,7 +434,7 @@ func (r *Registry) Call(ctx context.Context, connectorID, tool string, args json
 
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	client := newClient(snapshot.URL, snapshot.Headers, r.bearer(snapshot.OAuth), callTimeout)
+	client := r.client(&snapshot)
 	if _, err := client.Initialize(ctx); err != nil {
 		return "", err
 	}
@@ -435,12 +451,14 @@ func (r *Registry) Call(ctx context.Context, connectorID, tool string, args json
 	return text, nil
 }
 
-func (r *Registry) bearer(o *OAuth) func(context.Context) (string, error) {
-	if o == nil {
-		return nil
+func (r *Registry) client(c *Connector) *Client {
+	out := &Client{url: c.URL, headers: c.Headers, http: r.http}
+	if c.OAuth != nil {
+		creds := *c.OAuth
+		out.bearer = func(ctx context.Context) (string, error) { return r.tokens.get(ctx, creds) }
+		out.rejected = func(token string) { r.tokens.drop(creds, token) }
 	}
-	creds := *o
-	return func(ctx context.Context) (string, error) { return r.tokens.get(ctx, creds) }
+	return out
 }
 
 func (c Connector) public() Connector {

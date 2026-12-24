@@ -43,6 +43,8 @@ func ServeInbox(ctx context.Context, st *Stream, box *inbox.Store, person string
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-cfg.Stop:
+			return st.Send(Bye(ByeRestart))
 		case <-lifetime.C:
 			return st.Send(Bye(ByeLifetime))
 		case <-ping.C:

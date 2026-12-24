@@ -31,9 +31,13 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
-	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 // MimeSpreadsheet is the Drive MIME type of a Google Sheets file.
@@ -59,6 +63,8 @@ const maxRoots = 50
 // query length, so a wide subtree is searched in several chunked requests rather
 // than one that fails.
 const parentsChunk = 40
+
+const maxParallelQueries = 4
 
 // errNoSharesReason is the model-facing phrasing for "no folder has been shared
 // with this connector". It points at the operator surface instead of printing the
@@ -122,6 +128,34 @@ const driveFileFields = "id,name,mimeType,modifiedTime,size,webViewLink,parents,
 
 // ── Root discovery ─────────────────────────────────────────────────────────
 
+// driveScope keeps the folder tree with the roots it was walked from, so a changed root set never meets an older tree.
+type driveScope struct {
+	roots []Root
+	tree  *ttlcache.Cache[map[string]bool]
+}
+
+func (c *Client) discoverScope(ctx context.Context) (*driveScope, error) {
+	roots, err := c.discoverRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &driveScope{roots: roots, tree: ttlcache.New(rootsCacheTTL, func(ctx context.Context) (map[string]bool, error) {
+		return c.walkTree(ctx, roots)
+	})}, nil
+}
+
+func (c *Client) currentScope(ctx context.Context) (*driveScope, error) {
+	s, err := c.scope.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(s.roots) == 0 {
+		// Not kept, so that the first folder shared is usable at once.
+		c.scope.Invalidate()
+	}
+	return s, nil
+}
+
 // Roots returns the top-level locations the connector can reach, cached for
 // rootsCacheTTL. When folder IDs were pinned by configuration those are the
 // roots; otherwise Drive is asked what has been shared with the service
@@ -130,36 +164,11 @@ func (c *Client) Roots(ctx context.Context) ([]Root, error) {
 	if c == nil {
 		return nil, fmt.Errorf("google client is not configured")
 	}
-	c.rootsMu.Lock()
-	if c.roots != nil && time.Since(c.rootsFetched) < rootsCacheTTL {
-		out := append([]Root(nil), c.roots...)
-		c.rootsMu.Unlock()
-		return out, nil
-	}
-	c.rootsMu.Unlock()
-
-	roots, err := c.discoverRoots(ctx)
+	s, err := c.currentScope(ctx)
 	if err != nil {
-		// Serve a stale snapshot rather than failing a tick over a transient
-		// Drive hiccup — the set of shares changes on human timescales.
-		c.rootsMu.Lock()
-		stale := append([]Root(nil), c.roots...)
-		c.rootsMu.Unlock()
-		if len(stale) > 0 {
-			return stale, nil
-		}
 		return nil, err
 	}
-
-	c.rootsMu.Lock()
-	c.roots = roots
-	c.rootsFetched = time.Now()
-	// A changed root set invalidates every cached subtree and scope verdict.
-	c.treeMu.Lock()
-	c.folderTree = nil
-	c.treeMu.Unlock()
-	c.rootsMu.Unlock()
-	return append([]Root(nil), roots...), nil
+	return slices.Clone(s.roots), nil
 }
 
 // discoverRoots resolves the root set from configuration or from Drive.
@@ -253,20 +262,16 @@ func (c *Client) DefaultRoot(ctx context.Context) *Root {
 }
 
 // scopeTree returns every folder ID inside scope: each root plus its
-// descendants, cached for rootsCacheTTL.
+// descendants.
 func (c *Client) scopeTree(ctx context.Context) (map[string]bool, error) {
-	c.treeMu.Lock()
-	if c.folderTree != nil && time.Since(c.treeFetched) < rootsCacheTTL {
-		out := c.folderTree
-		c.treeMu.Unlock()
-		return out, nil
-	}
-	c.treeMu.Unlock()
-
-	roots, err := c.Roots(ctx)
+	s, err := c.currentScope(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return s.tree.Get(ctx)
+}
+
+func (c *Client) walkTree(ctx context.Context, roots []Root) (map[string]bool, error) {
 	seen := make(map[string]bool, len(roots))
 	var frontier []string
 	for _, r := range roots {
@@ -284,45 +289,60 @@ func (c *Client) scopeTree(ctx context.Context) (map[string]bool, error) {
 		}
 		frontier = next
 	}
-
-	c.treeMu.Lock()
-	c.folderTree = seen
-	c.treeFetched = time.Now()
-	c.treeMu.Unlock()
 	return seen, nil
 }
 
 // childFolders lists the immediate subfolders of the given parents, recording
-// them in seen and returning the newly discovered ones. Parents are queried in
-// chunks so a wide tree does not build a query Drive rejects for length.
+// them in seen and returning the newly discovered ones.
 func (c *Client) childFolders(ctx context.Context, parents []string, seen map[string]bool) ([]string, error) {
-	var next []string
-	for _, chunk := range chunkStrings(parents, parentsChunk) {
+	files, err := c.filesIn(ctx, parents, func(inParents string) url.Values {
 		q := url.Values{}
-		q.Set("q", fmt.Sprintf("trashed = false and mimeType = %s and %s",
-			quoteDriveValue(mimeFolder), parentsClause(chunk)))
+		q.Set("q", fmt.Sprintf("trashed = false and mimeType = %s and %s", quoteDriveValue(mimeFolder), inParents))
 		q.Set("fields", "files(id)")
 		q.Set("pageSize", "500")
-		q.Set("supportsAllDrives", "true")
-		q.Set("includeItemsFromAllDrives", "true")
-
-		var resp struct {
-			Files []struct {
-				ID string `json:"id"`
-			} `json:"files"`
+		return q
+	})
+	if err != nil {
+		return nil, err
+	}
+	var next []string
+	for _, f := range files {
+		if f.ID == "" || seen[f.ID] {
+			continue
 		}
-		if err := c.apiRequest(ctx, "GET", driveBase+"/files?"+q.Encode(), nil, &resp, false); err != nil {
-			return nil, err
-		}
-		for _, f := range resp.Files {
-			if f.ID == "" || seen[f.ID] {
-				continue
-			}
-			seen[f.ID] = true
-			next = append(next, f.ID)
-		}
+		seen[f.ID] = true
+		next = append(next, f.ID)
 	}
 	return next, nil
+}
+
+func (c *Client) filesIn(ctx context.Context, parents []string, query func(inParents string) url.Values) ([]DriveFile, error) {
+	// Chunked so a wide tree does not build a query Drive rejects for length.
+	chunks := chunkStrings(parents, parentsChunk)
+	found := make([][]DriveFile, len(chunks))
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(maxParallelQueries)
+	for i, chunk := range chunks {
+		g.Go(func() error {
+			q := query(parentsClause(chunk))
+			// Shared drives are opted into explicitly; without these the query
+			// silently misses a folder that lives on a shared drive.
+			q.Set("supportsAllDrives", "true")
+			q.Set("includeItemsFromAllDrives", "true")
+			var resp struct {
+				Files []DriveFile `json:"files"`
+			}
+			if err := c.apiRequest(ctx, "GET", driveBase+"/files?"+q.Encode(), nil, &resp, false); err != nil {
+				return err
+			}
+			found[i] = resp.Files
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return slices.Concat(found...), nil
 }
 
 // chunkStrings splits s into slices of at most n elements.
@@ -465,12 +485,8 @@ func (c *Client) FindFiles(ctx context.Context, opts FindFilesOptions) (*FindFil
 		Pinned:    len(c.pinnedFolders) > 0,
 	}
 
-	seenFile := map[string]bool{}
-	for _, chunk := range chunkStrings(parents, parentsChunk) {
-		if len(out.Files) > limit {
-			break
-		}
-		clauses := []string{"trashed = false", parentsClause(chunk)}
+	files, err := c.filesIn(ctx, parents, func(inParents string) url.Values {
+		clauses := []string{"trashed = false", inParents}
 		if namePred != "" {
 			clauses = append(clauses, namePred)
 		}
@@ -479,30 +495,23 @@ func (c *Client) FindFiles(ctx context.Context, opts FindFilesOptions) (*FindFil
 		} else if !opts.IncludeFolders {
 			clauses = append(clauses, fmt.Sprintf("mimeType != %s", quoteDriveValue(mimeFolder)))
 		}
-
 		q := url.Values{}
 		q.Set("q", strings.Join(clauses, " and "))
 		q.Set("fields", "files("+driveFileFields+")")
 		q.Set("pageSize", fmt.Sprintf("%d", min(limit+1, 1000)))
 		q.Set("orderBy", "name")
-		// Shared drives are opted into explicitly; without these the query
-		// silently misses a folder that lives on a shared drive.
-		q.Set("supportsAllDrives", "true")
-		q.Set("includeItemsFromAllDrives", "true")
-
-		var resp struct {
-			Files []DriveFile `json:"files"`
+		return q
+	})
+	if err != nil {
+		return nil, err
+	}
+	seenFile := map[string]bool{}
+	for _, f := range files {
+		if seenFile[f.ID] {
+			continue
 		}
-		if err := c.apiRequest(ctx, "GET", driveBase+"/files?"+q.Encode(), nil, &resp, false); err != nil {
-			return nil, err
-		}
-		for _, f := range resp.Files {
-			if seenFile[f.ID] {
-				continue
-			}
-			seenFile[f.ID] = true
-			out.Files = append(out.Files, f)
-		}
+		seenFile[f.ID] = true
+		out.Files = append(out.Files, f)
 	}
 
 	sort.SliceStable(out.Files, func(i, j int) bool { return out.Files[i].Name < out.Files[j].Name })
@@ -513,7 +522,7 @@ func (c *Client) FindFiles(ctx context.Context, opts FindFilesOptions) (*FindFil
 	// Every hit came back from a parents-constrained query, so cache the
 	// in-scope verdict — a find-then-append flow then costs no extra lookup.
 	for _, f := range out.Files {
-		c.cacheScope(f.ID, true)
+		c.inScope.Set(f.ID, struct{}{})
 	}
 	return out, nil
 }
@@ -598,8 +607,19 @@ func (e *ErrOutOfScope) Error() string {
 }
 
 // withinScope returns nil when the connector may touch fileID, and an
-// *ErrOutOfScope otherwise. Verdicts are cached for parentsCacheTTL so a batch
-// write does not re-walk the ancestry of every target.
+// *ErrOutOfScope otherwise. That a file is in scope is cached for inScopeTTL so
+// a batch write does not re-walk the ancestry of every target. A refusal is not
+// cached: sharing the file or its folder is how people answer one.
+func (c *Client) withinScope(ctx context.Context, fileID string) error {
+	fileID = strings.TrimSpace(fileID)
+	if fileID == "" {
+		return fmt.Errorf("a file id is required")
+	}
+	_, err := c.inScope.Get(ctx, fileID)
+	return err
+}
+
+// checkScope asks Drive whether fileID is in scope.
 //
 // A file qualifies when any ancestor is a root (or a folder inside a root's
 // subtree). When no folders are pinned, a file shared DIRECTLY with the service
@@ -607,22 +627,7 @@ func (e *ErrOutOfScope) Error() string {
 // an explicit grant, and refusing it would mean a spreadsheet someone shared
 // one-to-one could never be used. Pinning folders turns that off: pins are the
 // way to say "only these folders, regardless of what else was shared".
-func (c *Client) withinScope(ctx context.Context, fileID string) error {
-	fileID = strings.TrimSpace(fileID)
-	if fileID == "" {
-		return fmt.Errorf("a file id is required")
-	}
-
-	c.parentsMu.Lock()
-	entry, ok := c.parentsCache[fileID]
-	c.parentsMu.Unlock()
-	if ok && time.Since(entry.fetchedAt) < parentsCacheTTL {
-		if entry.inScope {
-			return nil
-		}
-		return &ErrOutOfScope{FileID: fileID, Reason: entry.reason}
-	}
-
+func (c *Client) checkScope(ctx context.Context, fileID string) error {
 	tree, err := c.scopeTree(ctx)
 	if err != nil {
 		return err
@@ -650,13 +655,11 @@ func (c *Client) withinScope(ctx context.Context, fileID string) error {
 		}
 		for _, p := range f.Parents {
 			if tree[p] {
-				c.cacheScope(fileID, true)
 				return nil
 			}
 		}
 		if hop == 0 && !pinned && f.IsSharedWithMe() {
 			// Shared one-to-one rather than via a folder.
-			c.cacheScope(fileID, true)
 			return nil
 		}
 		if len(f.Parents) == 0 {
@@ -669,7 +672,6 @@ func (c *Client) withinScope(ctx context.Context, fileID string) error {
 	if pinned {
 		reason = "it is not inside any of the folders this deployment is pinned to"
 	}
-	c.cacheScopeReason(fileID, false, reason)
 	return &ErrOutOfScope{FileID: fileID, Reason: reason}
 }
 
@@ -687,17 +689,6 @@ func (c *Client) folderInScope(ctx context.Context, folderID string) error {
 		reason = "it is not one of the folders this deployment is pinned to"
 	}
 	return &ErrOutOfScope{FileID: folderID, Reason: reason}
-}
-
-// cacheScope records an in-scope verdict for fileID.
-func (c *Client) cacheScope(fileID string, inScope bool) {
-	c.cacheScopeReason(fileID, inScope, "")
-}
-
-func (c *Client) cacheScopeReason(fileID string, inScope bool, reason string) {
-	c.parentsMu.Lock()
-	c.parentsCache[fileID] = parentsEntry{inScope: inScope, reason: reason, fetchedAt: time.Now()}
-	c.parentsMu.Unlock()
 }
 
 // VerifyAccess resolves the reachable roots once, so a deployment where nothing

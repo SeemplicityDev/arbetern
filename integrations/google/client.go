@@ -47,9 +47,12 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 // Google API endpoints. Variables rather than constants so a test can point
@@ -102,10 +105,12 @@ const (
 	// plus this many retries).
 	maxRetries = 5
 
-	// parentsCacheTTL is how long a file's resolved folder ancestry is trusted.
+	// inScopeTTL is how long a file found in scope is trusted to stay there.
 	// A file's parents change rarely, and re-checking on every call would double
 	// the request count of every write.
-	parentsCacheTTL = 10 * time.Minute
+	inScopeTTL        = 10 * time.Minute
+	maxInScope        = 4096
+	scopeCheckTimeout = 2 * time.Minute
 
 	// rootsCacheTTL is how long the discovered set of shared folders / drives
 	// and their subtrees is trusted. Shares change on human timescales, so a
@@ -142,31 +147,13 @@ type Client struct {
 	accessToken string
 	tokenExpiry time.Time
 	connected   bool
+	minting     singleflight.Group
 
 	writes *budget
 	reads  *budget
 
-	// parentsCache memoises "may the connector touch this file", keyed by file
-	// ID. See withinScope.
-	parentsMu    sync.Mutex
-	parentsCache map[string]parentsEntry
-
-	// roots caches the top-level shared folders / drives.
-	rootsMu      sync.Mutex
-	roots        []Root
-	rootsFetched time.Time
-
-	// folderTree caches every in-scope folder ID (each root plus its
-	// descendants), so a file in a subfolder is still recognised as in-scope.
-	treeMu      sync.Mutex
-	folderTree  map[string]bool
-	treeFetched time.Time
-}
-
-type parentsEntry struct {
-	inScope   bool
-	reason    string // why it was refused, for a cached negative verdict
-	fetchedAt time.Time
+	scope   *ttlcache.Cache[*driveScope]
+	inScope *ttlcache.Keyed[string, struct{}] // by file ID
 }
 
 // NewClient builds a Google client from a service-account key.
@@ -205,8 +192,11 @@ func NewClient(credentialsJSON, folderIDs, scopes string) (*Client, error) {
 		httpClient:    &http.Client{Timeout: httpTimeout},
 		writes:        newBudget(writeBudgetPerMin),
 		reads:         newBudget(readBudgetPerMin),
-		parentsCache:  make(map[string]parentsEntry),
 	}
+	c.scope = ttlcache.New(rootsCacheTTL, c.discoverScope)
+	c.inScope = ttlcache.NewKeyed(inScopeTTL, maxInScope, ttlcache.Detached(scopeCheckTimeout, func(ctx context.Context, fileID string) (struct{}, error) {
+		return struct{}{}, c.checkScope(ctx, fileID)
+	}))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -467,25 +457,38 @@ func (c *Client) signAssertion(now time.Time) (string, error) {
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// token returns a valid access token, refreshing it when it is close to expiry.
-func (c *Client) token(ctx context.Context) (string, error) {
-	c.tokenMu.RLock()
-	tok, expiry, connected := c.accessToken, c.tokenExpiry, c.connected
-	c.tokenMu.RUnlock()
-
-	if connected && time.Now().Add(tokenSkew).Before(expiry) {
-		return tok, nil
-	}
-	if err := c.refreshToken(ctx); err != nil {
-		if connected {
-			// A refresh failure with a still-valid token in hand is not fatal.
-			return tok, nil
-		}
-		return "", err
-	}
+func (c *Client) heldToken() (string, time.Duration) {
 	c.tokenMu.RLock()
 	defer c.tokenMu.RUnlock()
-	return c.accessToken, nil
+	return c.accessToken, time.Until(c.tokenExpiry)
+}
+
+// token returns a valid access token, refreshing it when it is close to expiry.
+func (c *Client) token(ctx context.Context) (string, error) {
+	tok, left := c.heldToken()
+	if left > tokenSkew {
+		return tok, nil
+	}
+	minted := c.minting.DoChan("", func() (any, error) {
+		if _, left := c.heldToken(); left > tokenSkew {
+			return nil, nil
+		}
+		// Not the caller's context: others may be waiting for the same token.
+		ctx, cancel := context.WithTimeout(context.Background(), httpTimeout)
+		defer cancel()
+		return nil, c.refreshToken(ctx)
+	})
+	select {
+	case r := <-minted:
+		if r.Err != nil && left <= 0 {
+			return "", r.Err
+		}
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	// After a failed refresh this is still the old token, good until it expires.
+	tok, _ = c.heldToken()
+	return tok, nil
 }
 
 // ── Request plumbing (budget + retry/backoff) ──────────────────────────────

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -20,9 +21,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sqlguard"
-
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -39,6 +40,9 @@ const (
 	// maxPollDuration caps how long we keep polling a long-running statement
 	// (e.g. an AI_FORECAST) before giving up and cancelling it.
 	maxPollDuration = 4 * time.Minute
+
+	cancelTimeout   = 10 * time.Second
+	maxReadAttempts = 5
 
 	// defaultRowLimit / maxRowLimit bound how many rows we return to the LLM.
 	// INLINE disposition also caps the whole result set at 25 MiB server-side.
@@ -185,7 +189,7 @@ func (c *Client) discoverWarehouse(ctx context.Context, host string) (string, er
 	}
 
 	var resp warehousesResponse
-	if err := c.doJSON(ctx, host, http.MethodGet, "/api/2.0/sql/warehouses", nil, &resp); err != nil {
+	if err := c.getJSON(ctx, host, "/api/2.0/sql/warehouses", &resp); err != nil {
 		return "", fmt.Errorf("no warehouse_id given and listing warehouses on %s failed: %w", hostLabel(host), err)
 	}
 	usable := make([]warehouseInfo, 0, len(resp.Warehouses))
@@ -215,6 +219,14 @@ func (c *Client) discoverWarehouse(ctx context.Context, host string) (string, er
 	c.mu.Unlock()
 	log.Printf("[databricks] using warehouse %q (%s, state=%s) on %s", pick.Name, pick.ID, pick.State, hostLabel(host))
 	return pick.ID, nil
+}
+
+func (c *Client) forgetWarehouse(host, warehouseID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.warehouses[host] == warehouseID {
+		delete(c.warehouses, host)
+	}
 }
 
 // canonicalHost maps a permitted host onto its configured spelling so
@@ -311,29 +323,15 @@ func (c *Client) Query(ctx context.Context, sqlText string, params []QueryParam,
 	var resp statementResponse
 	// POST path must not have a trailing slash (a trailing slash returns 404).
 	if err := c.doJSON(ctx, host, http.MethodPost, "/api/2.0/sql/statements", reqBody, &resp); err != nil {
+		c.forgetWarehouse(host, warehouseID)
 		return nil, err
 	}
-
-	// Poll until the statement leaves PENDING/RUNNING.
-	deadline := time.Now().Add(maxPollDuration)
-	for isPending(resp.Status.State) {
-		if time.Now().After(deadline) {
-			// Best-effort cancel so the warehouse isn't left running our query.
-			cctx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
-			_ = c.cancel(cctx, host, resp.StatementID)
-			ccancel()
-			return nil, fmt.Errorf("statement %s did not complete within %s", resp.StatementID, maxPollDuration)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(pollInterval):
-		}
-		var polled statementResponse
-		if err := c.doJSON(ctx, host, http.MethodGet, "/api/2.0/sql/statements/"+url.PathEscape(resp.StatementID), nil, &polled); err != nil {
-			return nil, err
-		}
-		resp = polled
+	if err := c.await(ctx, host, &resp); err != nil {
+		// Best-effort cancel so the warehouse isn't left running our query.
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+		defer ccancel()
+		_ = c.cancel(cctx, host, resp.StatementID)
+		return nil, err
 	}
 
 	switch resp.Status.State {
@@ -385,7 +383,7 @@ collect:
 		}
 		var next resultData
 		path := fmt.Sprintf("/api/2.0/sql/statements/%s/result/chunks/%d", url.PathEscape(resp.StatementID), *chunk.NextChunkIndex)
-		if err := c.doJSON(ctx, host, http.MethodGet, path, nil, &next); err != nil {
+		if err := c.getJSON(ctx, host, path, &next); err != nil {
 			return nil, err
 		}
 		chunk = &next
@@ -393,6 +391,24 @@ collect:
 
 	out.RowCount = len(out.Rows)
 	return out, nil
+}
+
+func (c *Client) await(ctx context.Context, host string, resp *statementResponse) error {
+	deadline := time.Now().Add(maxPollDuration)
+	for isPending(resp.Status.State) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("statement %s did not complete within %s", resp.StatementID, maxPollDuration)
+		}
+		if err := httpx.SleepCtx(ctx, pollInterval); err != nil {
+			return err
+		}
+		var polled statementResponse
+		if err := c.getJSON(ctx, host, "/api/2.0/sql/statements/"+url.PathEscape(resp.StatementID), &polled); err != nil {
+			return err
+		}
+		*resp = polled
+	}
+	return nil
 }
 
 // cancel asks Databricks to stop executing a statement (best effort).
@@ -409,6 +425,36 @@ func isPending(state string) bool {
 }
 
 // HTTP + auth helpers
+
+type statusError struct {
+	code       int
+	retryAfter time.Duration
+	msg        string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
+func passing(err error) (hint time.Duration, ok bool) {
+	var refused *statusError
+	if errors.As(err, &refused) {
+		return refused.retryAfter, httpx.RetryableStatus(refused.code)
+	}
+	var unsent *url.Error
+	return 0, errors.As(err, &unsent)
+}
+
+func (c *Client) getJSON(ctx context.Context, host, path string, out any) error {
+	for attempt := 1; ; attempt++ {
+		err := c.doJSON(ctx, host, http.MethodGet, path, nil, out)
+		hint, again := passing(err)
+		if !again || ctx.Err() != nil || attempt == maxReadAttempts {
+			return err
+		}
+		if err := httpx.SleepCtx(ctx, httpx.Backoff(attempt, hint)); err != nil {
+			return err
+		}
+	}
+}
 
 // doJSON performs an authenticated JSON request against one workspace. A nil
 // body sends no payload; a nil out discards the response. host must already
@@ -450,7 +496,8 @@ func (c *Client) doJSON(ctx context.Context, host, method, path string, body any
 		return fmt.Errorf("read databricks response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("databricks HTTP %d for %s %s: %s", resp.StatusCode, method, path, text.Truncate(string(data), 500))
+		return &statusError{code: resp.StatusCode, retryAfter: httpx.RetryAfter(resp.Header),
+			msg: fmt.Sprintf("databricks HTTP %d for %s %s: %s", resp.StatusCode, method, path, text.Truncate(string(data), 500))}
 	}
 	if out == nil || len(data) == 0 {
 		return nil

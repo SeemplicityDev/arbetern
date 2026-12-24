@@ -25,6 +25,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	cetypes "github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 const (
@@ -46,6 +48,9 @@ const (
 	// Explorer charges (each API call costs $0.01). 90 days is plenty
 	// for weekly / monthly trend analysis.
 	MaxDays = 90
+
+	dimensionsTTL       = 10 * time.Minute
+	maxCachedDimensions = 64
 )
 
 // Client wraps the AWS SDK clients arbetern uses (Cost Explorer, S3 and
@@ -57,6 +62,8 @@ type Client struct {
 	cfg    awsv2.Config
 	s3cfg  awsv2.Config // the pod's own identity: buckets live in its account, cost data in the keys' one
 	region string
+
+	dimensions *ttlcache.Keyed[dimensionQuery, []string] // every lookup is billed
 
 	// athenaMu guards the lazily-populated Athena clients. Athena is regional
 	// and every call names its own region, so clients are cached per region
@@ -128,7 +135,7 @@ func NewClient(ctx context.Context, region string, keys Keys) (*Client, error) {
 	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
 		return nil, fmt.Errorf("resolve AWS credentials: %w", err)
 	}
-	return &Client{
+	c := &Client{
 		ce:            costexplorer.NewFromConfig(cfg),
 		cfg:           cfg,
 		s3cfg:         s3cfg,
@@ -136,7 +143,9 @@ func NewClient(ctx context.Context, region string, keys Keys) (*Client, error) {
 		athenaClients: make(map[string]*athena.Client),
 		s3Clients:     make(map[string]*s3.Client),
 		bucketRegions: make(map[string]string),
-	}, nil
+	}
+	c.dimensions = ttlcache.NewKeyed(dimensionsTTL, maxCachedDimensions, c.fetchDimension)
+	return c, nil
 }
 
 // Region returns the region used for signing Cost Explorer calls.
@@ -496,15 +505,25 @@ func (c *Client) GetDimensionValues(ctx context.Context, opts DimensionValuesOpt
 	if err != nil {
 		return nil, err
 	}
+	values, err := c.dimensions.Get(ctx, dimensionQuery{dimension: dim, search: strings.TrimSpace(opts.Search), start: start, end: end})
+	if err != nil {
+		return nil, err
+	}
+	return &DimensionValuesResult{Dimension: dim, Start: start, End: end, Values: values}, nil
+}
+
+type dimensionQuery struct{ dimension, search, start, end string }
+
+func (c *Client) fetchDimension(ctx context.Context, q dimensionQuery) ([]string, error) {
 	in := &costexplorer.GetDimensionValuesInput{
-		Dimension: cetypes.Dimension(dim),
+		Dimension: cetypes.Dimension(q.dimension),
 		TimePeriod: &cetypes.DateInterval{
-			Start: awsv2.String(start),
-			End:   awsv2.String(end),
+			Start: awsv2.String(q.start),
+			End:   awsv2.String(q.end),
 		},
 	}
-	if s := strings.TrimSpace(opts.Search); s != "" {
-		in.SearchString = awsv2.String(s)
+	if q.search != "" {
+		in.SearchString = awsv2.String(q.search)
 	}
 	var values []string
 	for {
@@ -523,12 +542,7 @@ func (c *Client) GetDimensionValues(ctx context.Context, opts DimensionValuesOpt
 		in.NextPageToken = out.NextPageToken
 	}
 	sort.Strings(values)
-	return &DimensionValuesResult{
-		Dimension: dim,
-		Start:     start,
-		End:       end,
-		Values:    values,
-	}, nil
+	return values, nil
 }
 
 // Helpers

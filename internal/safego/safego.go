@@ -14,6 +14,7 @@ import (
 	"context"
 	"log"
 	"runtime/debug"
+	"sync"
 	"time"
 )
 
@@ -27,6 +28,20 @@ func Go(name string, fn func()) {
 func Run(name string, fn func()) {
 	defer Recover(name)
 	fn()
+}
+
+// Each runs fn for every index below n, at most limit at a time and each under Recover, and returns once all are done.
+func Each(name string, n, limit int, fn func(i int)) {
+	sem := make(chan struct{}, max(limit, 1))
+	var wg sync.WaitGroup
+	for i := range n {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			Run(name, func() { fn(i) })
+		})
+	}
+	wg.Wait()
 }
 
 // Tick runs fn every interval, each run guarded on its own, until ctx ends. Use

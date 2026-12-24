@@ -99,6 +99,23 @@ func (k *keyring) get(id string) (keyRecord, bool) {
 	return *rec, true
 }
 
+func (k *keyring) findLocked(ctx context.Context, id string) (keyRecord, error) {
+	if rec, ok := k.get(id); ok {
+		return rec, nil
+	}
+	if !keyIDRe.MatchString(id) {
+		return keyRecord{}, ErrKeyNotFound
+	}
+	rec, err := k.docs.Find(ctx, keyDoc(id))
+	switch {
+	case errors.Is(err, store.ErrNotFound), err == nil && rec.ID != id:
+		return keyRecord{}, ErrKeyNotFound
+	case err != nil:
+		return keyRecord{}, fmt.Errorf("access: read API key: %w", err)
+	}
+	return *rec, nil
+}
+
 func (k *keyring) each(fn func(r *keyRecord)) {
 	if k == nil {
 		return
@@ -150,9 +167,9 @@ func (k *keyring) create(ctx context.Context, draft APIKey, by string) (APIKey, 
 func (k *keyring) update(ctx context.Context, id string, p KeyPatch, by string) (before, after APIKey, err error) {
 	k.write.Lock()
 	defer k.write.Unlock()
-	cur, ok := k.get(id)
-	if !ok {
-		return APIKey{}, APIKey{}, ErrKeyNotFound
+	cur, err := k.findLocked(ctx, id)
+	if err != nil {
+		return APIKey{}, APIKey{}, err
 	}
 	if p.Name != nil && k.nameTaken(strings.TrimSpace(*p.Name), id) {
 		return APIKey{}, APIKey{}, ErrKeyNameTaken
@@ -190,9 +207,9 @@ func (k *keyring) update(ctx context.Context, id string, p KeyPatch, by string) 
 func (k *keyring) remove(ctx context.Context, id string) (APIKey, error) {
 	k.write.Lock()
 	defer k.write.Unlock()
-	cur, ok := k.get(id)
-	if !ok {
-		return APIKey{}, ErrKeyNotFound
+	cur, err := k.findLocked(ctx, id)
+	if err != nil {
+		return APIKey{}, err
 	}
 	if err := k.docs.Delete(ctx, keyDoc(id)); err != nil {
 		return APIKey{}, fmt.Errorf("access: delete API key: %w", err)

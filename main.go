@@ -407,7 +407,13 @@ type slackPerson struct {
 	aliases []string
 }
 
-const profileLookupTTL = 24 * time.Hour
+const (
+	profileLookupTTL  = 24 * time.Hour
+	nameLookupsAtOnce = 4
+	slackHold         = 30 * time.Second
+)
+
+var errSlackHeld = errors.New("slack failed to answer a lookup moments ago")
 
 // The email key is a one-way hash, so a Slack ID links to it and never the reverse.
 type profileEnricher struct {
@@ -415,12 +421,15 @@ type profileEnricher struct {
 	planner  *planner.Client
 	people   *ttlcache.Keyed[string, slackPerson]
 	channels *ttlcache.Keyed[string, channelLabel]
+	hold     httpx.Window
+	waiting  sync.Map // ids with a lookup under way
+	slots    chan struct{}
 	// scopeWarned keeps the missing-scope notice to one line per process.
 	scopeWarned atomic.Bool
 }
 
 func newProfileEnricher(slackClient *slack.Client, plannerClient *planner.Client) *profileEnricher {
-	p := &profileEnricher{slack: slackClient, planner: plannerClient}
+	p := &profileEnricher{slack: slackClient, planner: plannerClient, slots: make(chan struct{}, nameLookupsAtOnce)}
 	p.people = ttlcache.NewKeyed(profileLookupTTL, lookupCacheMax, p.fetchPerson)
 	p.channels = ttlcache.NewKeyed(profileLookupTTL, lookupCacheMax, p.fetchChannel)
 	return p
@@ -442,17 +451,34 @@ func (p *profileEnricher) displayName(id string) string {
 	if person, ok := p.people.Cached(id); ok {
 		return person.facts.Name
 	}
-	safego.Go("resolve user name "+id, func() { p.lookup(context.Background(), id) })
+	if _, waiting := p.waiting.LoadOrStore(id, nil); !waiting {
+		safego.Go("resolve user name "+id, func() {
+			defer p.waiting.Delete(id)
+			p.slots <- struct{}{}
+			defer func() { <-p.slots }()
+			p.lookup(context.Background(), id)
+		})
+	}
 	return ""
 }
 
-// fetchPerson and fetchChannel never report an error, so a miss is cached like
-// a hit and the hourly profile pass does not re-ask Slack what it already knows.
+func (p *profileEnricher) unanswered(err error) error {
+	// A final answer is cached like a hit, so the hourly profile pass does not re-ask Slack what it already knows.
+	if slack.IsAnswer(err) {
+		return nil
+	}
+	p.hold.Close(slackHold)
+	return err
+}
+
 func (p *profileEnricher) fetchPerson(_ context.Context, id string) (slackPerson, error) {
+	if p.hold.Left() > 0 {
+		return slackPerson{}, errSlackHeld
+	}
 	user, err := p.slack.GetUserInfo(id)
 	if err != nil {
 		log.Printf("[user-context] slack users.info %s failed: %v", id, err)
-		return slackPerson{}, nil
+		return slackPerson{}, p.unanswered(err)
 	}
 	if user == nil {
 		return slackPerson{}, nil
@@ -469,9 +495,12 @@ func (p *profileEnricher) fetchPerson(_ context.Context, id string) (slackPerson
 }
 
 func (p *profileEnricher) fetchChannel(_ context.Context, id string) (channelLabel, error) {
+	if p.hold.Left() > 0 {
+		return channelLabel{reason: channelUnanswered}, errSlackHeld
+	}
 	name, err := p.slack.GetChannelName(id)
 	if err != nil {
-		return channelLabel{reason: p.channelNameReason(id, err)}, nil
+		return channelLabel{reason: p.channelNameReason(id, err)}, p.unanswered(err)
 	}
 	if name == "" {
 		return channelLabel{reason: "Slack returned no name for this channel."}, nil
@@ -512,6 +541,8 @@ func (p *profileEnricher) ChannelName(ctx context.Context, id string) (string, s
 	return out.label, out.reason
 }
 
+const channelUnanswered = "Slack would not answer for this channel."
+
 // channelNameReason turns a conversations.info failure into the sentence that
 // tells someone what to do about it.
 func (p *profileEnricher) channelNameReason(id string, err error) string {
@@ -529,7 +560,7 @@ func (p *profileEnricher) channelNameReason(id string, err error) string {
 		return "This channel is archived."
 	default:
 		log.Printf("[user-context] slack conversations.info %s failed: %v", id, err)
-		return "Slack would not answer for this channel."
+		return channelUnanswered
 	}
 }
 
@@ -1792,7 +1823,6 @@ func main() {
 	}
 
 	tools := commands.NewRouter(clients, cfg.AppURL)
-	tools.ContextProvider().StartGC(context.Background(), tools.ContextProvider().TTL())
 	tools.SetRegistries(dashRegistry, wfRegistry)
 	tools.SetMCP(mcpRegistry)
 	tools.SetCatalog(catalogIndex)
@@ -2116,7 +2146,14 @@ func main() {
 	safego.Go("warm: usage summary", func() { _ = billingStore.Summarize(30) })
 	safego.Go("warm: performance summary", func() { _ = perfStore.Summarize(30) })
 
-	http.Handle("/api/", httpx.Compress(rt.consoleGate(httpx.Conditional(apiMux))))
+	shared := map[string]func(context.Context) error{
+		"workflows": wfRegistry.CatchUp, "dashboards": dashRegistry.CatchUp, "skills": skillRegistry.CatchUp, "mcp": mcpRegistry.CatchUp,
+		"access": rt.access.CatchUp, "me": rt.access.Refresh,
+	}
+	if projRegistry != nil {
+		shared["projects"] = projRegistry.CatchUp
+	}
+	http.Handle("/api/", httpx.Compress(rt.consoleGate(httpx.Conditional(catchUp(apiMux, shared)))))
 
 	dashRegistry.RegisterRoutes(apiMux, rt.startGate(access.RoleDashboardAdmin, func(label, id string) (string, bool) {
 		d, ok := dashRegistry.Get(label, id)
@@ -2326,8 +2363,9 @@ func main() {
 			}
 		})
 	}
+	// Not fatal: the lease, the running tasks and the unwritten records below still have to be seen to.
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatalf("graceful shutdown failed: %v", err)
+		log.Printf("console server shutdown: %v", err)
 	}
 	stopping.Wait()
 	// Hand the scheduling lease over right away rather than letting it expire.

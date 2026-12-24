@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/series"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -26,6 +29,8 @@ const (
 	// 5 MiB; use a generous cap to avoid truncating the JSON mid-stream.
 	maxResponseBody = 64 << 20 // 64 MiB
 )
+
+var errAskPanicked = errors.New("the query failed unexpectedly")
 
 // Client talks to the Datadog REST API (v1/v2).
 type Client struct {
@@ -497,6 +502,9 @@ func (c *Client) doRequest(ctx context.Context, method, u, logPath string, bodyB
 
 		if policy.repeats(resp.StatusCode) && attempt < ddMaxRetries {
 			wait := ddRetryWait(resp, attempt)
+			if !httpx.Fits(ctx, wait) {
+				return body, resp, nil
+			}
 			log.Printf("[datadog:%s] %s %s -> %d, retrying in %s (attempt %d/%d)",
 				c.SiteLabel(), method, logPath, resp.StatusCode, wait, attempt+1, ddMaxRetries)
 			if ctxSleep(ctx, wait) {
@@ -700,64 +708,73 @@ func (mc *MultiClient) clients(site string) []*Client {
 	return nil
 }
 
-// SearchLogs queries logs on the target site(s) and returns formatted output.
-func (mc *MultiClient) SearchLogs(ctx context.Context, site, query, from, to string, limit int) (string, error) {
+type siteAnswer[T any] struct {
+	client *Client
+	val    T
+	err    error
+}
+
+func askSites[T any](cs []*Client, ask func(*Client) (T, error)) []siteAnswer[T] {
+	out := make([]siteAnswer[T], len(cs))
+	safego.Each("datadog: ask a site", len(cs), len(cs), func(i int) {
+		out[i] = siteAnswer[T]{client: cs[i], err: errAskPanicked}
+		out[i].val, out[i].err = ask(cs[i])
+	})
+	return out
+}
+
+func (mc *MultiClient) perSite(site, sep string, ask func(*Client) (string, error)) (string, error) {
 	cs := mc.clients(site)
 	if len(cs) == 0 {
 		return "", fmt.Errorf("no Datadog client configured for site %q", site)
 	}
-	multi := len(cs) > 1
 	var parts []string
-	var lastErr error
-	for _, c := range cs {
-		resp, err := c.SearchLogs(ctx, query, from, to, limit)
-		if err != nil {
-			lastErr = err
-			if multi {
-				parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", c.SiteLabel(), err))
-			}
+	var errs []error
+	for _, a := range askSites(cs, ask) {
+		if a.err != nil {
+			errs = append(errs, fmt.Errorf("[%s] %w", a.client.SiteLabel(), a.err))
+			parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", a.client.SiteLabel(), a.err))
 			continue
 		}
-		formatted := FormatLogSearch(resp, c.Site())
-		if multi {
-			formatted = fmt.Sprintf("*[%s]*\n%s", c.SiteLabel(), formatted)
+		parts = append(parts, a.val)
+	}
+	if len(errs) == len(cs) {
+		return "", errors.Join(errs...)
+	}
+	return strings.Join(parts, sep), nil
+}
+
+func (mc *MultiClient) labelled(site, sep string, ask func(*Client) (string, error)) (string, error) {
+	multi := len(mc.clients(site)) > 1
+	return mc.perSite(site, sep, func(c *Client) (string, error) {
+		out, err := ask(c)
+		if err == nil && multi {
+			out = fmt.Sprintf("*[%s]*\n%s", c.SiteLabel(), out)
 		}
-		parts = append(parts, formatted)
-	}
-	if len(parts) == 0 {
-		return "", lastErr
-	}
-	return strings.Join(parts, "\n"), nil
+		return out, err
+	})
+}
+
+// SearchLogs queries logs on the target site(s) and returns formatted output.
+func (mc *MultiClient) SearchLogs(ctx context.Context, site, query, from, to string, limit int) (string, error) {
+	return mc.labelled(site, "\n", func(c *Client) (string, error) {
+		resp, err := c.SearchLogs(ctx, query, from, to, limit)
+		if err != nil {
+			return "", err
+		}
+		return FormatLogSearch(resp, c.Site()), nil
+	})
 }
 
 // ListMonitors queries monitors on the target site(s) and returns formatted output.
 func (mc *MultiClient) ListMonitors(ctx context.Context, site, query string, limit int) (string, error) {
-	cs := mc.clients(site)
-	if len(cs) == 0 {
-		return "", fmt.Errorf("no Datadog client configured for site %q", site)
-	}
-	multi := len(cs) > 1
-	var parts []string
-	var lastErr error
-	for _, c := range cs {
-		monitors, err := c.ListMonitors(ctx, query, limit)
+	return mc.labelled(site, "\n", func(c *Client) (string, error) {
+		resp, err := c.ListMonitors(ctx, query, limit)
 		if err != nil {
-			lastErr = err
-			if multi {
-				parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", c.SiteLabel(), err))
-			}
-			continue
+			return "", err
 		}
-		formatted := FormatMonitors(monitors, c.Site())
-		if multi {
-			formatted = fmt.Sprintf("*[%s]*\n%s", c.SiteLabel(), formatted)
-		}
-		parts = append(parts, formatted)
-	}
-	if len(parts) == 0 {
-		return "", lastErr
-	}
-	return strings.Join(parts, "\n"), nil
+		return FormatMonitors(resp, c.Site()), nil
+	})
 }
 
 // GetMonitor fetches a monitor by ID. When site is empty, tries both and returns the first success.
@@ -784,32 +801,13 @@ func (mc *MultiClient) GetMonitor(ctx context.Context, site, monitorID string) (
 
 // ListHosts queries hosts on the target site(s) and returns formatted output.
 func (mc *MultiClient) ListHosts(ctx context.Context, site, filter string, count int) (string, error) {
-	cs := mc.clients(site)
-	if len(cs) == 0 {
-		return "", fmt.Errorf("no Datadog client configured for site %q", site)
-	}
-	multi := len(cs) > 1
-	var parts []string
-	var lastErr error
-	for _, c := range cs {
+	return mc.labelled(site, "\n", func(c *Client) (string, error) {
 		resp, err := c.ListHosts(ctx, filter, count)
 		if err != nil {
-			lastErr = err
-			if multi {
-				parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", c.SiteLabel(), err))
-			}
-			continue
+			return "", err
 		}
-		formatted := FormatHosts(resp, c.Site())
-		if multi {
-			formatted = fmt.Sprintf("*[%s]*\n%s", c.SiteLabel(), formatted)
-		}
-		parts = append(parts, formatted)
-	}
-	if len(parts) == 0 {
-		return "", lastErr
-	}
-	return strings.Join(parts, "\n"), nil
+		return FormatHosts(resp, c.Site()), nil
+	})
 }
 
 // GetDashboard fetches a dashboard by ID. When site is empty, tries both and returns the first success.
@@ -836,32 +834,13 @@ func (mc *MultiClient) GetDashboard(ctx context.Context, site, dashboardID strin
 
 // ListDashboards queries dashboards on the target site(s) and returns formatted output.
 func (mc *MultiClient) ListDashboards(ctx context.Context, site, query string, count int) (string, error) {
-	cs := mc.clients(site)
-	if len(cs) == 0 {
-		return "", fmt.Errorf("no Datadog client configured for site %q", site)
-	}
-	multi := len(cs) > 1
-	var parts []string
-	var lastErr error
-	for _, c := range cs {
-		dashboards, err := c.ListDashboards(ctx, query, count)
+	return mc.labelled(site, "\n", func(c *Client) (string, error) {
+		resp, err := c.ListDashboards(ctx, query, count)
 		if err != nil {
-			lastErr = err
-			if multi {
-				parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", c.SiteLabel(), err))
-			}
-			continue
+			return "", err
 		}
-		formatted := FormatDashboardList(dashboards, c.Site())
-		if multi {
-			formatted = fmt.Sprintf("*[%s]*\n%s", c.SiteLabel(), formatted)
-		}
-		parts = append(parts, formatted)
-	}
-	if len(parts) == 0 {
-		return "", lastErr
-	}
-	return strings.Join(parts, "\n"), nil
+		return FormatDashboardList(resp, c.Site()), nil
+	})
 }
 
 // Metrics query (v1 /api/v1/query)
@@ -917,32 +896,13 @@ func (c *Client) QueryMetrics(ctx context.Context, query, from, to string) (*Met
 // QueryMetrics runs a metrics query across one or both sites and returns a
 // formatted result. `site` is "us", "eu", or "" for all configured sites.
 func (mc *MultiClient) QueryMetrics(ctx context.Context, site, query, from, to string) (string, error) {
-	cs := mc.clients(site)
-	if len(cs) == 0 {
-		return "", fmt.Errorf("no Datadog client configured for site %q", site)
-	}
-	multi := len(cs) > 1
-	var parts []string
-	var lastErr error
-	for _, c := range cs {
+	return mc.labelled(site, "\n\n", func(c *Client) (string, error) {
 		resp, err := c.QueryMetrics(ctx, query, from, to)
 		if err != nil {
-			lastErr = err
-			if multi {
-				parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", c.SiteLabel(), err))
-			}
-			continue
+			return "", err
 		}
-		formatted := FormatMetricsQuery(resp, c.Site())
-		if multi {
-			formatted = fmt.Sprintf("*[%s]*\n%s", c.SiteLabel(), formatted)
-		}
-		parts = append(parts, formatted)
-	}
-	if len(parts) == 0 {
-		return "", lastErr
-	}
-	return strings.Join(parts, "\n\n"), nil
+		return FormatMetricsQuery(resp, c.Site()), nil
+	})
 }
 
 // MetricsChartSeries is one pre-aggregated series rendered as a line in a chart.
@@ -996,16 +956,17 @@ func (mc *MultiClient) QueryMetricsRaw(ctx context.Context, site, query, from, t
 	}
 	payload := &MetricsChartPayload{Kind: "datadog_metrics"}
 	var lastErr error
-	for _, c := range cs {
+	answers := askSites(cs, func(c *Client) (*MetricsQueryResponse, error) { return c.QueryMetrics(ctx, query, from, to) })
+	for _, a := range answers {
 		siteEntry := MetricsChartSite{
-			Site:  c.Site(),
-			Label: c.SiteLabel(),
+			Site:  a.client.Site(),
+			Label: a.client.SiteLabel(),
 			Query: query,
 		}
-		resp, err := c.QueryMetrics(ctx, query, from, to)
-		if err != nil {
-			siteEntry.Error = err.Error()
-			lastErr = err
+		resp := a.val
+		if a.err != nil {
+			siteEntry.Error = a.err.Error()
+			lastErr = a.err
 			payload.Sites = append(payload.Sites, siteEntry)
 			continue
 		}

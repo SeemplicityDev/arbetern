@@ -12,10 +12,13 @@ import (
 
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/redact"
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"
 )
+
+var errPRUnread = errors.New("the pull request could not be read")
 
 type tickOutcome struct {
 	errs           []string
@@ -247,6 +250,43 @@ func prCoordinates(p *Project, t *Task) (owner, repo string, number int) {
 	return r.Owner, r.Name, t.PR.Number
 }
 
+// prRead has a discussion and checks only while the project follows the pull request.
+type prRead struct {
+	owner, repo string
+	number      int
+	state       *github.PRState
+	err         error
+	discussion  []github.DiscussionItem
+	checks      []github.Check
+	followErr   error
+}
+
+func (r *Registry) readPRs(ctx context.Context, p *Project, tasks []Task) []prRead {
+	reads := make([]prRead, len(tasks))
+	safego.Each("projects: read a pull request", len(tasks), prReadsAtOnce, func(i int) {
+		reads[i].err = errPRUnread
+		reads[i] = r.readPR(ctx, p, &tasks[i])
+	})
+	return reads
+}
+
+func (r *Registry) readPR(ctx context.Context, p *Project, t *Task) prRead {
+	var read prRead
+	read.owner, read.repo, read.number = prCoordinates(p, t)
+	if read.repo == "" {
+		return read
+	}
+	read.state, read.err = r.gh.PullRequestState(ctx, read.owner, read.repo, read.number)
+	if read.err != nil || read.state.State == github.PRStateClosed || !p.Review.FollowUp {
+		return read
+	}
+	read.discussion, read.followErr = r.gh.PullRequestDiscussion(ctx, read.owner, read.repo, read.number)
+	if read.followErr == nil {
+		read.checks, read.followErr = r.gh.ChecksForRef(ctx, read.owner, read.repo, read.state.HeadSHA)
+	}
+	return read
+}
+
 func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits Limits, out *tickOutcome) (*Ledger, error) {
 	open := led.openPRTasks(maxPRSync)
 	if len(open) == 0 {
@@ -256,12 +296,14 @@ func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits 
 		return led, errors.New("GitHub is not configured")
 	}
 	var errs []error
-	for _, t := range open {
-		owner, repo, number := prCoordinates(p, &t)
+	reads := r.readPRs(ctx, p, open)
+	for i, t := range open {
+		read := reads[i]
+		owner, repo, number := read.owner, read.repo, read.number
 		if repo == "" {
 			continue
 		}
-		st, err := r.gh.PullRequestState(ctx, owner, repo, number)
+		st, err := read.state, read.err
 		if github.IsNotFound(err) {
 			led = r.unreadablePR(ctx, p, led, t, number)
 			continue
@@ -277,7 +319,7 @@ func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits 
 		}
 		if st.State != github.PRStateClosed {
 			if p.Review.FollowUp {
-				next, err := r.observePR(ctx, p, led, t, owner, repo, number, st, out)
+				next, err := r.observePR(ctx, p, led, t, read, out)
 				if err != nil {
 					errs = append(errs, fmt.Errorf("following pull request #%d: %w", number, err))
 				}
@@ -676,5 +718,5 @@ func (r *Registry) recordTick(p *Project, out *tickOutcome) {
 		r.stopRunner(p.ID)
 		r.notify(p, notePaused(p, reason))
 	}
-	r.touch(p.ID)
+	r.states.Invalidate(p.ID)
 }

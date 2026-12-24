@@ -1,175 +1,19 @@
 package commands
 
 import (
-	"context"
 	"fmt"
-	"log"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	slacklib "github.com/slack-go/slack"
 
 	"github.com/justmike1/arbetern/integrations/slack"
-	"github.com/justmike1/arbetern/internal/safego"
 )
 
-const (
-	// contextMessageLimit is the number of recent Slack messages we fetch
-	// from the conversation (channel or DM) to ground the reply.
-	// We always fetch this many regardless of conversation type so DMs and
-	// channels receive equivalent recent-history context.
-	contextMessageLimit = 50
-	// defaultContextCacheTTL is how long a channel's recent history is reused
-	// before Slack is asked again.
-	defaultContextCacheTTL = 7 * time.Minute
-	// contextCacheMaxEntries caps the number of distinct channels held in
-	// memory. The expiry sweeper handles steady-state pruning; this cap
-	// is a hard safety net against pathological key growth.
-	contextCacheMaxEntries = 4096
-)
-
-type ContextProvider struct {
-	slackClient SlackClient
-	ttl         time.Duration
-	mu          sync.Mutex
-	cache       map[string]*contextEntry
-}
-
-type contextEntry struct {
-	messages  []slacklib.Message
-	fetchedAt time.Time
-}
-
-// NewContextProvider builds a Slack-backed channel context cache. ttl
-// controls how long a fetched window is reused before re-hitting Slack;
-// passing zero falls back to defaultContextCacheTTL.
-func NewContextProvider(slackClient SlackClient, ttl time.Duration) *ContextProvider {
-	if ttl <= 0 {
-		ttl = defaultContextCacheTTL
-	}
-	return &ContextProvider{
-		slackClient: slackClient,
-		ttl:         ttl,
-		cache:       make(map[string]*contextEntry),
-	}
-}
-
-// TTL returns the cache horizon currently in effect.
-func (cp *ContextProvider) TTL() time.Duration { return cp.ttl }
-
-func (cp *ContextProvider) GetChannelContext(channelID string) (string, error) {
-	cp.mu.Lock()
-	entry, ok := cp.cache[channelID]
-	if ok && time.Since(entry.fetchedAt) < cp.ttl {
-		cp.mu.Unlock()
-		return formatMessages(entry.messages), nil
-	}
-	cp.mu.Unlock()
-
-	return cp.GetFreshChannelContext(channelID)
-}
-
-func (cp *ContextProvider) GetFreshChannelContext(channelID string) (string, error) {
-	messages, err := cp.slackClient.FetchChannelHistory(channelID, contextMessageLimit)
-	if err != nil {
-		return "", fmt.Errorf("failed to fetch channel context: %w", err)
-	}
-
-	cp.mu.Lock()
-	cp.cache[channelID] = &contextEntry{
-		messages:  messages,
-		fetchedAt: time.Now(),
-	}
-	// Defensive cap: if the map has somehow grown past the safety
-	// threshold (e.g. GC sweeper hasn't run yet), evict the oldest
-	// entries inline so memory cannot grow unbounded between sweeps.
-	if len(cp.cache) > contextCacheMaxEntries {
-		cp.evictOldestLocked(len(cp.cache) - contextCacheMaxEntries)
-	}
-	cp.mu.Unlock()
-
-	return formatMessages(messages), nil
-}
-
-// StartGC launches a background goroutine that sweeps the cache every
-// `interval`, dropping entries older than the cache TTL. The goroutine
-// exits when ctx is cancelled. Safe to call with a nil receiver.
-func (cp *ContextProvider) StartGC(ctx context.Context, interval time.Duration) {
-	if cp == nil {
-		return
-	}
-	if interval <= 0 {
-		interval = cp.ttl
-		if interval <= 0 {
-			interval = defaultContextCacheTTL
-		}
-	}
-	safego.Go("context cache: sweep loop", func() {
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				safego.Run("context cache: sweep", cp.sweep)
-			}
-		}
-	})
-}
-
-func (cp *ContextProvider) sweep() {
-	cp.mu.Lock()
-	defer cp.mu.Unlock()
-	if len(cp.cache) == 0 {
-		return
-	}
-	cutoff := time.Now().Add(-cp.ttl)
-	removed := 0
-	for k, v := range cp.cache {
-		if v.fetchedAt.Before(cutoff) {
-			delete(cp.cache, k)
-			removed++
-		}
-	}
-	if removed > 0 {
-		log.Printf("[context-cache] gc: removed %d stale channel entries (remaining=%d)",
-			removed, len(cp.cache))
-	}
-}
-
-// evictOldestLocked drops the n oldest entries from the cache. Caller
-// must hold cp.mu. Used as a safety valve when the map grows past the
-// hard cap between GC sweeps.
-func (cp *ContextProvider) evictOldestLocked(n int) {
-	if n <= 0 {
-		return
-	}
-	type kv struct {
-		key string
-		ts  time.Time
-	}
-	all := make([]kv, 0, len(cp.cache))
-	for k, v := range cp.cache {
-		all = append(all, kv{k, v.fetchedAt})
-	}
-	// Partial sort would be cheaper, but n is bounded and this only fires
-	// in pathological cases — keep the implementation simple.
-	for i := 0; i < n && len(all) > 0; i++ {
-		oldest := 0
-		for j := 1; j < len(all); j++ {
-			if all[j].ts.Before(all[oldest].ts) {
-				oldest = j
-			}
-		}
-		delete(cp.cache, all[oldest].key)
-		all[oldest] = all[len(all)-1]
-		all = all[:len(all)-1]
-	}
-}
+// contextMessageLimit is how many recent messages of a channel fetch_channel_context reads.
+const contextMessageLimit = 50
 
 func formatMessages(messages []slacklib.Message) string {
 	if len(messages) == 0 {

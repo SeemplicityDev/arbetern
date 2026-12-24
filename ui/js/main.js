@@ -116,6 +116,7 @@ function makeContext(seq, route) {
 
 async function route_() {
   if (gate) return;
+  refreshMe();
   leave();
   const seq = ++routeSeq;
   const route = match(location.pathname) || { page: 'overview', params: {}, unknown: true };
@@ -184,7 +185,12 @@ function adoptMe(me) {
 }
 
 async function loadMe() {
-  return adoptMe(await api.get('/api/me'));
+  return adoptMe(await api.get('/api/me', { revalidate: true }));
+}
+
+// Roles and grants change while a tab stays open.
+function refreshMe() {
+  api.get('/api/me').then(me => { if (me !== state.me && adoptMe(me)) route_(); }).catch(() => {});
 }
 
 function adoptSettings(settings) {

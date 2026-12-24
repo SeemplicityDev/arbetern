@@ -59,8 +59,9 @@ const (
 	// Prefix is the object prefix workflow descriptors are stored under.
 	Prefix = "workflows/"
 
-	// runLeaseTTL bounds how long a crashed replica blocks a workflow's next run.
-	runLeaseTTL = 5 * time.Minute
+	// runLeaseTTL bounds how long a crashed replica blocks a workflow's next run. It must end before the journal counts
+	// the run as interrupted, or the resumed run finds the workflow still locked and is dropped.
+	runLeaseTTL = 90 * time.Second
 	// persistTimeout bounds the write of a finished run's outcome.
 	persistTimeout = 30 * time.Second
 
@@ -511,6 +512,7 @@ func (r *Registry) record(ctx context.Context, label, id string, entry RunLog) {
 	_, err := r.docs.Update(ctx, store.Key(label, id), func(w *Workflow) error {
 		if entry.Error != "" {
 			w.LastError = entry.Error
+			w.LastRun = max(w.LastRun, entry.StartedAt)
 		}
 		w.Runs = append([]RunLog{entry}, w.Runs...)
 		if len(w.Runs) > MaxRunHistory {
@@ -658,6 +660,9 @@ func (r *Registry) LoadAll(ctx context.Context) error {
 func (r *Registry) StartRefresh(ctx context.Context, interval time.Duration) {
 	r.docs.StartRefresh(ctx, interval, r.applyChanges)
 }
+
+// CatchUp takes over what other replicas stored before the call.
+func (r *Registry) CatchUp(ctx context.Context) error { return r.docs.CatchUp(ctx) }
 
 func (r *Registry) applyChanges(changes []store.Change[Workflow]) {
 	r.mu.RLock()
@@ -1509,9 +1514,12 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 // write races that would otherwise happen if a slow tick (or manual /run)
 // overlapped another trigger.
 func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, given map[string]string) (string, error) {
-	orig, ok := r.docs.Get(store.Key(label, id))
-	if !ok {
-		return "", fmt.Errorf("workflow %s/%s not found", label, id)
+	orig, err := r.docs.Find(ctx, store.Key(label, id))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "", fmt.Errorf("workflow %s/%s not found", label, id)
+		}
+		return "", fmt.Errorf("read workflow %s/%s: %w", label, id, err)
 	}
 	r.mu.RLock()
 	exec := r.executor
@@ -1550,6 +1558,22 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 	if triggeredBy == "" {
 		triggeredBy = w.triggerType()
 	}
+	r.mu.RLock()
+	jr := r.inflight
+	r.mu.RUnlock()
+	if strings.HasPrefix(triggeredBy, TriggerSchedule) {
+		skip := ""
+		switch {
+		case !w.Enabled:
+			skip = "it is paused"
+		case jr.Waiting(ctx, JournalKind, label+"/"+id):
+			skip = "an interrupted run is resumed first"
+		}
+		if skip != "" {
+			log.Printf("[workflows] skip %s/%s (%s): %s", label, id, triggeredBy, skip)
+			return "", nil
+		}
+	}
 	given = maps.Clone(given)
 	values := w.inputValues(given)
 	if w.Items != nil && values[w.Items.Input] == "" {
@@ -1579,9 +1603,6 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 		}
 	}
 
-	r.mu.RLock()
-	jr := r.inflight
-	r.mu.RUnlock()
 	ctx, inflight := jr.Begin(ctx, JournalKind, label+"/"+id, journalDetail(triggeredBy, given))
 
 	start := time.Now()
@@ -1716,8 +1737,10 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 		r.stopRunner(label, id)
 	}
 
-	// Emit event to any listener workflows.
-	r.fireListeners(ctx, label, id, firstError == nil)
+	// Listeners wait for the resumed run when this one was cut short.
+	if !cancelled {
+		r.fireListeners(ctx, label, id, firstError == nil)
+	}
 
 	return finalResult, firstError
 }

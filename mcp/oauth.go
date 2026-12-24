@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -80,7 +82,9 @@ func validateOAuth(o *OAuth, headers map[string]string) error {
 }
 
 type tokenCache struct {
-	client *http.Client
+	client  *http.Client
+	minting singleflight.Group
+
 	mu     sync.Mutex
 	tokens map[[sha256.Size]byte]cachedToken
 }
@@ -94,16 +98,54 @@ func newTokenCache() *tokenCache {
 	return &tokenCache{client: httpx.SafeClient(tokenTimeout, 0), tokens: map[[sha256.Size]byte]cachedToken{}}
 }
 
+func (o OAuth) expanded() OAuth {
+	return OAuth{TokenURL: o.TokenURL, ClientID: expandEnv(o.ClientID), ClientSecret: expandEnv(o.ClientSecret), Scope: expandEnv(o.Scope)}
+}
+
+func (o OAuth) key() [sha256.Size]byte {
+	return sha256.Sum256([]byte(strings.Join([]string{o.TokenURL, o.ClientID, o.ClientSecret, o.Scope}, "\x00")))
+}
+
 func (tc *tokenCache) get(ctx context.Context, o OAuth) (string, error) {
-	id, secret, scope := expandEnv(o.ClientID), expandEnv(o.ClientSecret), expandEnv(o.Scope)
-	key := sha256.Sum256([]byte(strings.Join([]string{o.TokenURL, id, secret, scope}, "\x00")))
-	tc.mu.Lock()
-	cached, ok := tc.tokens[key]
-	tc.mu.Unlock()
-	if ok && time.Now().Before(cached.expires) {
-		return cached.value, nil
+	o = o.expanded()
+	key := o.key()
+	if value, ok := tc.cached(key); ok {
+		return value, nil
 	}
-	value, ttl, err := tc.request(ctx, o.TokenURL, id, secret, scope)
+	// The request outlives a caller that gives up, so the callers waiting on it still get its token.
+	minted := tc.minting.DoChan(string(key[:]), func() (any, error) {
+		if value, ok := tc.cached(key); ok {
+			return value, nil
+		}
+		return tc.mint(key, o)
+	})
+	select {
+	case r := <-minted:
+		value, _ := r.Val.(string)
+		return value, r.Err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (tc *tokenCache) cached(key [sha256.Size]byte) (string, bool) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	t, ok := tc.tokens[key]
+	return t.value, ok && time.Now().Before(t.expires)
+}
+
+func (tc *tokenCache) drop(o OAuth, token string) {
+	key := o.expanded().key()
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if tc.tokens[key].value == token {
+		delete(tc.tokens, key)
+	}
+}
+
+func (tc *tokenCache) mint(key [sha256.Size]byte, o OAuth) (string, error) {
+	value, ttl, err := tc.request(o)
 	if err != nil {
 		return "", err
 	}
@@ -119,18 +161,18 @@ func (tc *tokenCache) get(ctx context.Context, o OAuth) (string, error) {
 	return value, nil
 }
 
-func (tc *tokenCache) request(ctx context.Context, tokenURL, id, secret, scope string) (string, time.Duration, error) {
+func (tc *tokenCache) request(o OAuth) (string, time.Duration, error) {
 	form := url.Values{"grant_type": {"client_credentials"}}
-	if scope != "" {
-		form.Set("scope", scope)
+	if o.Scope != "" {
+		form.Set("scope", o.Scope)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, o.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", 0, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	req.SetBasicAuth(id, secret)
+	req.SetBasicAuth(o.ClientID, o.ClientSecret)
 	resp, err := tc.client.Do(req)
 	if err != nil {
 		return "", 0, fmt.Errorf("token request failed: %w", err)

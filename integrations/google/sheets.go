@@ -83,10 +83,10 @@ type BatchAppendResult struct {
 // naming the same spreadsheet and tab are merged so their rows travel in a
 // single request, preserving the order they were supplied in.
 //
-// Every distinct spreadsheet is checked against the scoped folder before any
-// write is issued: a batch containing one out-of-scope target fails that target
-// and still writes the rest, rather than silently writing outside the folder or
-// discarding valid work.
+// Every spreadsheet is checked against the scoped folder before it is written:
+// a batch containing one out-of-scope target fails that target and still writes
+// the rest, rather than silently writing outside the folder or discarding valid
+// work.
 func (c *Client) BatchAppend(ctx context.Context, targets []AppendTarget, valueInputRaw bool) (*BatchAppendResult, error) {
 	if c == nil {
 		return nil, fmt.Errorf("google client is not configured")
@@ -131,15 +131,6 @@ func (c *Client) BatchAppend(ctx context.Context, targets []AppendTarget, valueI
 		return nil, fmt.Errorf("batch touches %d (spreadsheet, tab) targets, above the limit of %d; split it across calls", len(order), maxBatchTargets)
 	}
 
-	// Scope-check each distinct spreadsheet once.
-	scopeErr := make(map[string]error)
-	for _, k := range order {
-		if _, done := scopeErr[k.sheet]; done {
-			continue
-		}
-		scopeErr[k.sheet] = c.withinScope(ctx, k.sheet)
-	}
-
 	result := &BatchAppendResult{Outcomes: make([]AppendOutcome, len(order))}
 	valueInputOption := "USER_ENTERED"
 	if valueInputRaw {
@@ -159,19 +150,20 @@ func (c *Client) BatchAppend(ctx context.Context, targets []AppendTarget, valueI
 			Tab:           t.Tab,
 			RowsRequested: len(t.Rows),
 		}
-		if err := scopeErr[t.SpreadsheetID]; err != nil {
-			out.Error = err.Error()
-			result.Outcomes[idx] = out
-			result.Failed++
-			continue
-		}
-
 		wg.Add(1)
 		go func(idx int, t *AppendTarget, out AppendOutcome) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
+			if err := c.withinScope(ctx, t.SpreadsheetID); err != nil {
+				out.Error = err.Error()
+				mu.Lock()
+				result.Outcomes[idx] = out
+				result.Failed++
+				mu.Unlock()
+				return
+			}
 			resp, err := c.appendValues(ctx, t.SpreadsheetID, t.Tab, t.Rows, valueInputOption)
 			mu.Lock()
 			reqs++

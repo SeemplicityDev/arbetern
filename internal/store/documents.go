@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
@@ -36,6 +37,14 @@ type Documents[T any] struct {
 	// rejected remembers the ETag of every object that failed to decode or
 	// validate, so it is logged once and not fetched again until it changes.
 	rejected map[string]string
+	// unreported holds the value Refresh last reported for every key that has
+	// since been cached in a version of another replica.
+	unreported map[string]*T
+
+	// turn admits one CatchUp at a time and guards the fields below it.
+	turn     chan struct{}
+	onChange func([]Change[T])
+	upTo     time.Time // when the last complete refresh started
 }
 
 type entry[T any] struct {
@@ -58,7 +67,11 @@ func NewDocuments[T any](b *Backend, prefix string, keyRe *regexp.Regexp, valida
 	if prefix != "" && !strings.HasSuffix(prefix, "/") {
 		prefix += "/"
 	}
-	return &Documents[T]{b: b, prefix: prefix, keyRe: keyRe, validate: validate, items: map[string]*entry[T]{}, rejected: map[string]string{}}
+	return &Documents[T]{
+		b: b, prefix: prefix, keyRe: keyRe, validate: validate,
+		items: map[string]*entry[T]{}, rejected: map[string]string{}, unreported: map[string]*T{},
+		turn: make(chan struct{}, 1),
+	}
 }
 
 func (d *Documents[T]) accepts(key string) bool {
@@ -152,6 +165,14 @@ func (d *Documents[T]) Get(key string) (*T, bool) {
 	return &cp, true
 }
 
+// Find is Get, except that a document this replica has not cached yet is read from the bucket.
+func (d *Documents[T]) Find(ctx context.Context, key string) (*T, error) {
+	if v, ok := d.Get(key); ok {
+		return v, nil
+	}
+	return d.Reload(ctx, key)
+}
+
 // Range calls fn with a shallow copy of every cached document.
 func (d *Documents[T]) Range(fn func(key string, v *T)) {
 	d.mu.RLock()
@@ -188,12 +209,10 @@ func (d *Documents[T]) Update(ctx context.Context, key string, fn func(*T) error
 		e, ok := d.items[key]
 		d.mu.RUnlock()
 		if !ok {
-			fresh, err := d.fetch(ctx, key)
-			if err != nil {
+			var err error
+			if e, err = d.reread(ctx, key); err != nil {
 				return nil, err
 			}
-			d.set(key, fresh)
-			e = fresh
 		}
 		v, err := clone(e.val)
 		if err != nil {
@@ -205,18 +224,14 @@ func (d *Documents[T]) Update(ctx context.Context, key string, fn func(*T) error
 		tag, err := PutJSON(ctx, d.b, d.prefix+key, v, Condition{IfMatch: e.etag})
 		switch {
 		case errors.Is(err, ErrConflict) && attempt < maxUpdateAttempts:
-			fresh, ferr := d.fetch(ctx, key)
-			if errors.Is(ferr, ErrNotFound) {
-				d.remove(key)
-				return nil, ErrNotFound
+			if _, err := d.reread(ctx, key); err != nil {
+				return nil, err
 			}
-			if ferr != nil {
-				return nil, ferr
-			}
-			d.set(key, fresh)
 			continue
 		case errors.Is(err, ErrNotFound):
-			d.remove(key)
+			d.mu.Lock()
+			d.adoptLocked(key, nil)
+			d.mu.Unlock()
 			return nil, ErrNotFound
 		case err != nil:
 			return nil, err
@@ -232,30 +247,73 @@ func (d *Documents[T]) Reload(ctx context.Context, key string) (*T, error) {
 	if !d.accepts(key) {
 		return nil, ErrNotFound
 	}
+	e, err := d.reread(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	cp := *e.val
+	return &cp, nil
+}
+
+func (d *Documents[T]) reread(ctx context.Context, key string) (*entry[T], error) {
 	d.mu.RLock()
-	before, known := d.items[key]
+	before := d.items[key]
 	d.mu.RUnlock()
 	fresh, err := d.fetch(ctx, key)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if cur, ok := d.items[key]; ok != known || (ok && cur.etag != before.etag) {
-		if !ok {
+	if cur := d.items[key]; cur != before {
+		if cur == nil {
 			return nil, ErrNotFound
 		}
-		cp := *cur.val
-		return &cp, nil
+		return cur, nil
 	}
 	switch {
 	case errors.Is(err, ErrNotFound):
-		delete(d.items, key)
+		d.adoptLocked(key, nil)
 		return nil, ErrNotFound
 	case err != nil:
 		return nil, err
 	}
-	d.items[key] = fresh
-	delete(d.rejected, key)
-	cp := *fresh.val
-	return &cp, nil
+	d.adoptLocked(key, fresh)
+	return fresh, nil
+}
+
+func (d *Documents[T]) adoptLocked(key string, fresh *entry[T]) {
+	old := d.items[key]
+	if fresh == nil {
+		delete(d.items, key)
+	} else {
+		d.items[key] = fresh
+		delete(d.rejected, key)
+	}
+	if old == nil && fresh == nil || old != nil && fresh != nil && old.etag == fresh.etag {
+		return
+	}
+	if _, waiting := d.unreported[key]; !waiting {
+		var was *T
+		if old != nil {
+			was = old.val
+		}
+		d.unreported[key] = was
+	}
+}
+
+func (d *Documents[T]) takeChanges() []Change[T] {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var changes []Change[T]
+	for key, old := range d.unreported {
+		c := Change[T]{Key: key, Old: old}
+		if e, ok := d.items[key]; ok {
+			c.New = e.val
+		}
+		if c.Old != nil || c.New != nil {
+			changes = append(changes, c)
+		}
+	}
+	clear(d.unreported)
+	return changes
 }
 
 // Delete removes the document; a missing document is not an error.
@@ -270,6 +328,9 @@ func (d *Documents[T]) Delete(ctx context.Context, key string) error {
 // Refresh reconciles the cache with the bucket and reports every document
 // that was created, replaced or deleted by someone else.
 func (d *Documents[T]) Refresh(ctx context.Context) ([]Change[T], error) {
+	d.mu.RLock()
+	before := maps.Clone(d.items)
+	d.mu.RUnlock()
 	objs, err := d.b.List(ctx, d.prefix)
 	if err != nil {
 		return nil, err
@@ -281,17 +342,13 @@ func (d *Documents[T]) Refresh(ctx context.Context) ([]Change[T], error) {
 			remote[key] = o.ETag
 		}
 	}
-	var changes []Change[T]
 	var stale []string
 	d.mu.Lock()
 	for key, e := range d.items {
-		tag, ok := remote[key]
-		if !ok {
-			changes = append(changes, Change[T]{Key: key, Old: e.val})
-			delete(d.items, key)
-			continue
-		}
-		if tag != e.etag {
+		switch tag, ok := remote[key]; {
+		case !ok && before[key] == e:
+			d.adoptLocked(key, nil)
+		case ok && tag != e.etag:
 			stale = append(stale, key)
 		}
 	}
@@ -312,38 +369,50 @@ func (d *Documents[T]) Refresh(ctx context.Context) ([]Change[T], error) {
 	d.mu.Unlock()
 
 	for _, key := range stale {
-		fresh, err := d.fetch(ctx, key)
+		_, err := d.reread(ctx, key)
 		switch {
-		case errors.Is(err, ErrNotFound):
-			if old := d.remove(key); old != nil {
-				changes = append(changes, Change[T]{Key: key, Old: old.val})
-			}
-			continue
+		case err == nil, errors.Is(err, ErrNotFound):
 		case errors.Is(err, errInvalid):
 			log.Printf("[store] skipping %s%s: %v", d.prefix, key, err)
 			d.mu.Lock()
 			d.rejected[key] = remote[key]
 			d.mu.Unlock()
-			continue
-		case err != nil:
-			return changes, err
+		default:
+			return d.takeChanges(), err
 		}
-		old := d.set(key, fresh)
-		if old != nil && old.etag == fresh.etag {
-			continue
-		}
-		c := Change[T]{Key: key, New: fresh.val}
-		if old != nil {
-			c.Old = old.val
-		}
-		changes = append(changes, c)
 	}
-	return changes, nil
+	return d.takeChanges(), nil
+}
+
+// CatchUp runs Refresh now and hands its changes to the onChange of StartRefresh.
+func (d *Documents[T]) CatchUp(ctx context.Context) error {
+	asked := time.Now()
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-d.turn }()
+	if d.upTo.After(asked) {
+		return nil
+	}
+	started := time.Now()
+	changes, err := d.Refresh(ctx)
+	if err == nil {
+		d.upTo = started
+	}
+	if len(changes) > 0 && d.onChange != nil {
+		d.onChange(changes)
+	}
+	return err
 }
 
 // StartRefresh runs Refresh every interval until ctx ends, handing each
 // non-empty change set to onChange.
 func (d *Documents[T]) StartRefresh(ctx context.Context, interval time.Duration, onChange func([]Change[T])) {
+	d.turn <- struct{}{}
+	d.onChange = onChange
+	<-d.turn
 	name := "store: refresh " + d.prefix
 	safego.Go(name, func() {
 		t := time.NewTicker(interval)
@@ -354,12 +423,8 @@ func (d *Documents[T]) StartRefresh(ctx context.Context, interval time.Duration,
 				return
 			case <-t.C:
 				safego.Run(name, func() {
-					changes, err := d.Refresh(ctx)
-					if err != nil {
+					if err := d.CatchUp(ctx); err != nil {
 						log.Printf("[store] refresh %s: %v", d.prefix, err)
-					}
-					if len(changes) > 0 && onChange != nil {
-						onChange(changes)
 					}
 				})
 			}
@@ -367,21 +432,17 @@ func (d *Documents[T]) StartRefresh(ctx context.Context, interval time.Duration,
 	})
 }
 
-func (d *Documents[T]) set(key string, e *entry[T]) *entry[T] {
+func (d *Documents[T]) set(key string, e *entry[T]) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	old := d.items[key]
 	d.items[key] = e
 	delete(d.rejected, key)
-	return old
 }
 
-func (d *Documents[T]) remove(key string) *entry[T] {
+func (d *Documents[T]) remove(key string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	old := d.items[key]
 	delete(d.items, key)
-	return old
 }
 
 func clone[T any](v *T) (*T, error) {

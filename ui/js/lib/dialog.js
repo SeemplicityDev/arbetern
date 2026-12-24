@@ -119,6 +119,12 @@ export function kvValues(containerId) {
   return out;
 }
 
+/** What differs in after, or null; a save that sends only this undoes nothing someone else changed meanwhile. */
+export function changedFields(before, after) {
+  const changed = Object.entries(after).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k]));
+  return changed.length ? Object.fromEntries(changed) : null;
+}
+
 export const actions = {
   'dialog-ok': () => settleDialog(true),
   'dialog-cancel': () => settleDialog(false),

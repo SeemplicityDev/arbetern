@@ -4,7 +4,7 @@ import {
   plural, debounce, keepOpen, chipsHtml,
 } from '../dom.js';
 import { mayManage, mayStart } from '../state.js';
-import { openForm, formField, formValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
+import { openForm, formField, formValue, checkRow, changedFields, uiConfirm, uiError } from '../lib/dialog.js';
 import {
   itemPath, itemApi, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsWarningFor, gitopsBannerHtml, syncGitops,
   labelPillsHtml, groupedRowsHtml, searchRank, runSearch, searchNoteText, confirmDelete, detailHeadHtml, skillPickerHtml,
@@ -258,6 +258,7 @@ async function movedHtml(id) {
 
 async function loadDetail(ctx, quiet) {
   const { label, id } = ctx.params;
+  if (!ctx.alive()) return;
   clearTimeout(view.timer);
   const [item, gitops] = await Promise.all([api.settle(api.get(itemApi('workflow', label, id))), loadGitops('workflows')]);
   if (!ctx.alive()) return;
@@ -306,6 +307,31 @@ async function workflowForm(w) {
   const trig = e.trigger || {};
   view.editTasks = Array.isArray(e.tasks) ? e.tasks.map(t => ({ ...t })) : [];
   const mode = view.editTasks.length ? 'tasks' : 'prompt';
+  const read = () => {
+    const body = {
+      name: formValue('wfd-name'),
+      label: formValue('wfd-label'),
+      description: byId('wfd-desc').value,
+      enabled: byId('wfd-enabled').checked,
+      trigger: { type: formValue('wfd-trigger'), ref: formValue('wfd-ref') },
+      run_as: formValue('wfd-run-as'),
+      model: formValue('wfd-model'),
+      size: formValue('wfd-size'),
+      skills: pickedSkills('wfd-skills'),
+    };
+    const cron = formValue('wfd-cron');
+    if (cron) body.cron = cron;
+    const active = document.querySelector('.wfd-mode.active');
+    if (active && active.dataset.value === 'tasks') {
+      syncTasks();
+      body.tasks = view.editTasks.map(t => ({ ...t, name: (t.name || '').trim(), [textKey(t)]: (t[textKey(t)] || '').trim() })).filter(t => t.name || t[textKey(t)]);
+      body.prompt = '';
+    } else {
+      body.prompt = byId('wfd-prompt').value;
+      body.tasks = [];
+    }
+    return body;
+  };
   openForm({
     title: isNew ? 'New workflow' : 'Edit workflow',
     subtitle: isNew ? 'Runs unattended when its trigger fires; creating it starts no run' : e.name || e.id,
@@ -331,35 +357,18 @@ async function workflowForm(w) {
       + `<div id="wfd-prompt-row"${mode === 'tasks' ? ' hidden' : ''}>${formField('Prompt', `<textarea class="form-textarea" id="wfd-prompt">${escapeHtml(e.prompt || '')}</textarea>`)}</div>`
       + `<div id="wfd-tasks-row"${mode === 'prompt' ? ' hidden' : ''}>${formField('Tasks', `<div class="tasks-editor" id="wfd-tasks">${tasksHtml()}</div><div><button type="button" class="btn-mini" data-action="wfd-add-task" data-value="prompt">Add task</button> <button type="button" class="btn-mini" data-action="wfd-add-task" data-value="run">Add script</button></div>`, 'Tasks run in order; each output is fed into the next prompt.')}</div>`,
     onSave: async () => {
-      const body = {
-        name: formValue('wfd-name'),
-        label: formValue('wfd-label'),
-        description: byId('wfd-desc').value,
-        enabled: byId('wfd-enabled').checked,
-        trigger: { type: formValue('wfd-trigger'), ref: formValue('wfd-ref') },
-        run_as: formValue('wfd-run-as'),
-        model: formValue('wfd-model'),
-        size: formValue('wfd-size'),
-        skills: pickedSkills('wfd-skills'),
-      };
-      const cron = formValue('wfd-cron');
-      if (cron) body.cron = cron;
+      const body = read();
       if (!body.name) throw new Error('Name is required.');
       if (!body.label) throw new Error('Label is required.');
-      const active = document.querySelector('.wfd-mode.active');
-      if (active && active.dataset.value === 'tasks') {
-        syncTasks();
-        const cleaned = view.editTasks.map(t => ({ ...t, name: (t.name || '').trim(), [textKey(t)]: (t[textKey(t)] || '').trim() })).filter(t => t.name || t[textKey(t)]);
-        if (!cleaned.length) throw new Error('At least one task is required in subflow mode.');
-        cleaned.forEach((t, i) => { if (!t.name || !t[textKey(t)]) throw new Error(`Task ${i + 1} needs both a name and a ${textKey(t) === 'run' ? 'script' : 'prompt'}.`); });
-        body.tasks = cleaned;
-        body.prompt = '';
-      } else {
-        body.prompt = byId('wfd-prompt').value;
-        body.tasks = [];
-        if (!body.prompt.trim()) throw new Error('Prompt is required in monoflow mode.');
+      if (document.querySelector('.wfd-mode.active').dataset.value === 'tasks') {
+        if (!body.tasks.length) throw new Error('At least one task is required in subflow mode.');
+        body.tasks.forEach((t, i) => { if (!t.name || !t[textKey(t)]) throw new Error(`Task ${i + 1} needs both a name and a ${textKey(t) === 'run' ? 'script' : 'prompt'}.`); });
+      } else if (!body.prompt.trim()) {
+        throw new Error('Prompt is required in monoflow mode.');
       }
-      const saved = isNew ? await api.post('/api/workflows', body) : await api.patch(itemApi('workflow', w.label, w.id), body);
+      const changes = isNew ? body : changedFields(before, body);
+      if (!changes) return;
+      const saved = isNew ? await api.post('/api/workflows', body) : await api.patch(itemApi('workflow', w.label, w.id), changes);
       if (!ctx.alive()) return;
       if (isNew || saved.label !== w.label) {
         ctx.go(itemPath('workflow', saved.label, saved.id) || '/ui/workflows');
@@ -369,6 +378,7 @@ async function workflowForm(w) {
       paintDetail();
     },
   });
+  const before = read();
 }
 
 function queued(btn) {

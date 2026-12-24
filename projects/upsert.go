@@ -74,7 +74,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (p *Project, cha
 	if err != nil {
 		return nil, false, err
 	}
-	r.touch(spec.ID)
+	r.states.Invalidate(spec.ID)
 	log.Printf("[projects] upsert updated %s (%q, source=%s)", p.ID, p.Name, p.Source)
 	return p, true, nil
 }

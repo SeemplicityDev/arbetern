@@ -2,6 +2,7 @@ package datadog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -267,26 +268,26 @@ func (mc *MultiClient) AggregatePercentilesReport(ctx context.Context, site, que
 	}
 	compute := percentilePreset(measure)
 	groupByReq := buildPercentileGroupBy(facets, measure)
-	multi := len(cs) > 1
 	var (
 		parts   []string
 		results []PercentileResult
-		lastErr error
+		errs    []error
 	)
-	for _, c := range cs {
-		resp, err := c.LogsAggregate(ctx, query, from, to, compute, groupByReq)
-		if err != nil {
-			lastErr = err
-			if multi {
-				parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", c.SiteLabel(), err))
-			}
+	answers := askSites(cs, func(c *Client) (*AggregateResponse, error) {
+		return c.LogsAggregate(ctx, query, from, to, compute, groupByReq)
+	})
+	for _, a := range answers {
+		label, resp := a.client.SiteLabel(), a.val
+		if a.err != nil {
+			errs = append(errs, fmt.Errorf("[%s] %w", label, a.err))
+			parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", label, a.err))
 			continue
 		}
-		parts = append(parts, FormatAggregatePercentiles(resp, c.SiteLabel(), facets, measure)+clipNote(resp.Data.Buckets, facets))
-		results = append(results, percentileResultFromResponse(resp, c.SiteLabel(), facets, measure))
+		parts = append(parts, FormatAggregatePercentiles(resp, label, facets, measure)+clipNote(resp.Data.Buckets, facets))
+		results = append(results, percentileResultFromResponse(resp, label, facets, measure))
 	}
-	if len(parts) == 0 && lastErr != nil {
-		return "", nil, lastErr
+	if len(errs) == len(cs) {
+		return "", nil, errors.Join(errs...)
 	}
 	return strings.Join(parts, "\n\n"), results, nil
 }
@@ -416,35 +417,18 @@ func (mc *MultiClient) LogCountsOverTime(ctx context.Context, site, query, from,
 	} else {
 		start, end = time.Time{}, time.Time{}
 	}
-	cs := mc.clients(site)
-	if len(cs) == 0 {
-		return "", fmt.Errorf("no Datadog client configured for site %q", site)
-	}
 	compute := []AggregateCompute{{Aggregation: "count", Type: "timeseries", Interval: interval}}
 	groupByReq := buildPercentileGroupBy(facets, "")
 	for i := range groupByReq {
 		groupByReq[i].Limit = maxCountGroups
 	}
-	multi := len(cs) > 1
-	var (
-		parts   []string
-		lastErr error
-	)
-	for _, c := range cs {
+	return mc.perSite(site, "\n\n", func(c *Client) (string, error) {
 		var resp countSeriesResponse
 		if err := c.aggregate(ctx, query, from, to, compute, groupByReq, &resp); err != nil {
-			lastErr = err
-			if multi {
-				parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", c.SiteLabel(), err))
-			}
-			continue
+			return "", err
 		}
-		parts = append(parts, formatLogCounts(&resp, c.SiteLabel(), facets, step, start, end))
-	}
-	if len(parts) == 0 && lastErr != nil {
-		return "", lastErr
-	}
-	return strings.Join(parts, "\n\n"), nil
+		return formatLogCounts(&resp, c.SiteLabel(), facets, step, start, end), nil
+	})
 }
 
 func formatLogCounts(resp *countSeriesResponse, siteLabel string, facets []string, step time.Duration, start, end time.Time) string {

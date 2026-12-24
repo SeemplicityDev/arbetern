@@ -83,6 +83,9 @@ func NewController(b *store.Backend, r Runner, cfg Config) *Controller {
 	return &Controller{b: b, runner: r, cfg: cfg.withDefaults(), now: time.Now, hooks: map[Kind]Hooks{}, wakers: map[string]chan struct{}{}, draining: make(chan struct{})}
 }
 
+// Draining is closed once Drain has been called.
+func (c *Controller) Draining() <-chan struct{} { return c.draining }
+
 // Drain makes waiting polls answer at once and later ones not wait, so a replica can stop without holding its long polls open.
 func (c *Controller) Drain() {
 	c.drainOnce.Do(func() { close(c.draining) })
@@ -336,6 +339,8 @@ func (c *Controller) discard(ctx context.Context, key, id string) {
 
 func (s *Session) accepting() bool { return s.State.Open() && s.ClosingAt.IsZero() }
 
+func (s *Session) unoccupied(time.Time) bool { return s.Turn == nil && len(s.Pending) == 0 }
+
 func (s *Session) knows(key string) bool {
 	if s.Turn != nil && s.Turn.Key == key {
 		return true
@@ -447,16 +452,22 @@ func (c *Controller) Stop(ctx context.Context, id string) (stopping bool, err er
 
 // Close asks a session to end; its pod exits on its next poll.
 func (c *Controller) Close(ctx context.Context, id, reason string) error {
-	_, err := c.update(ctx, id, func(s *Session) bool {
-		if !s.accepting() {
+	_, err := c.closeWhile(ctx, id, reason, nil)
+	return err
+}
+
+func (c *Controller) closeWhile(ctx context.Context, id, reason string, while condition) (*Session, error) {
+	s, err := c.update(ctx, id, func(s *Session) bool {
+		now := c.now().UTC()
+		if !s.accepting() || while != nil && !while(s, now) {
 			return false
 		}
-		s.ClosingAt = c.now().UTC()
+		s.ClosingAt = now
 		s.Reason = reason
 		return true
 	})
 	c.wake(id)
-	return err
+	return s, err
 }
 
 // Mark keeps a small value with the session for its hooks.
@@ -736,8 +747,12 @@ func (c *Controller) pollOnce(ctx context.Context, id, ack string, busy bool) (P
 		}
 		return c.pollOnce(ctx, id, "", busy)
 	case done:
-		if err := c.Close(ctx, id, ReasonCompleted); err != nil {
+		s, err := c.closeWhile(ctx, id, ReasonCompleted, (*Session).unoccupied)
+		if err != nil {
 			return PollResult{}, err
+		}
+		if s.accepting() {
+			return c.pollOnce(ctx, id, "", busy)
 		}
 		return PollResult{Control: ControlExit}, nil
 	}
@@ -841,9 +856,13 @@ func (c *Controller) Finish(ctx context.Context, id, reason, detail string) erro
 }
 
 func (c *Controller) finish(ctx context.Context, id, reason, detail string) (*Session, error) {
+	return c.finishWhile(ctx, id, reason, detail, nil)
+}
+
+func (c *Controller) finishWhile(ctx context.Context, id, reason, detail string, while condition) (*Session, error) {
 	ended := false
 	s, err := c.update(ctx, id, func(s *Session) bool {
-		ended = s.State.Open()
+		ended = s.State.Open() && (while == nil || while(s, c.now().UTC()))
 		if !ended {
 			return false
 		}

@@ -497,7 +497,7 @@ func (c *Client) GetArticles(ctx context.Context, articleIDs []string, langCode 
 		return nil, errors.New("article_id is required")
 	}
 	out := make([]ArticleResult, len(ids))
-	runConcurrent(ctx, len(ids), maxConcurrent, func(ctx context.Context, i int) {
+	safego.Each("document360: read an article", len(ids), maxConcurrent, func(i int) {
 		a, err := c.GetArticle(ctx, ids[i], langCode)
 		out[i] = ArticleResult{ID: ids[i], Article: a, Err: err}
 	})
@@ -565,7 +565,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (*SearchResult,
 		err  error
 	}
 	results := make([]queryResult, len(queries))
-	runConcurrent(ctx, len(queries), maxConcurrent, func(ctx context.Context, i int) {
+	safego.Each("document360: search", len(queries), maxConcurrent, func(i int) {
 		q := url.Values{
 			"query":     {queries[i]},
 			"page":      {strconv.Itoa(page)},
@@ -618,7 +618,7 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (*SearchResult,
 	if limit > len(out.Hits) {
 		limit = len(out.Hits)
 	}
-	runConcurrent(ctx, limit, maxConcurrent, func(ctx context.Context, i int) {
+	safego.Each("document360: read a hit", limit, maxConcurrent, func(i int) {
 		a, err := c.GetArticle(ctx, out.Hits[i].ArticleID, lang)
 		if err != nil {
 			out.Hits[i].BodyNote = "content unavailable: " + err.Error()
@@ -629,39 +629,6 @@ func (c *Client) Search(ctx context.Context, opts SearchOptions) (*SearchResult,
 	})
 	out.ContentRead = limit
 	return out, nil
-}
-
-// ── Concurrency ────────────────────────────────────────────────────────────
-
-// runConcurrent calls fn for every index below n, at most limit at a time,
-// and returns once all have finished. fn records its own result; a cancelled
-// context is reported by the per-item error each fn observes.
-func runConcurrent(ctx context.Context, n, limit int, fn func(ctx context.Context, i int)) {
-	if n <= 0 {
-		return
-	}
-	if limit < 1 {
-		limit = 1
-	}
-	if limit > n {
-		limit = n
-	}
-	idx := make(chan int, n)
-	for i := 0; i < n; i++ {
-		idx <- i
-	}
-	close(idx)
-	var wg sync.WaitGroup
-	wg.Add(limit)
-	for w := 0; w < limit; w++ {
-		go func() {
-			defer wg.Done()
-			for i := range idx {
-				fn(ctx, i)
-			}
-		}()
-	}
-	wg.Wait()
 }
 
 // dedupeStrings trims, drops blanks and duplicates (case-insensitively) and

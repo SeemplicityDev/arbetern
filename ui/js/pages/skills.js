@@ -1,7 +1,7 @@
 import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, errorHtml, fmtDateTime, timeAgo, plural, chipsHtml, factListHtml, safeId, keepOpen } from '../dom.js';
 import { mayManage } from '../state.js';
-import { openForm, formField, formValue, listValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
+import { openForm, formField, formValue, listValue, checkRow, changedFields, uiConfirm, uiError } from '../lib/dialog.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
 import { personHtml, subjectChipsHtml } from '../lib/people.js';
 import { detailHeadHtml, gitopsApi, loadGitops, gitopsLineHtml, gitopsProblemsHtml, gitopsBannerHtml, sourceFileHtml, syncGitops } from '../lib/automation.js';
@@ -190,6 +190,14 @@ function show(saved) {
 function skillForm(s) {
   const isNew = !s;
   const ctx = view.ctx;
+  const read = () => ({
+    name: formValue('f-name'),
+    description: formValue('f-desc'),
+    instructions: byId('f-instructions').value.trim(),
+    audience: listValue('f-audience'),
+    integrations: listValue('f-integrations'),
+    enabled: byId('f-enabled').checked,
+  });
   openForm({
     title: isNew ? 'New skill' : 'Edit skill',
     subtitle: isNew ? 'Offered to the sessions of the people you name' : s.name,
@@ -203,20 +211,15 @@ function skillForm(s) {
         'Integration ids the skill needs, one a line (a connector is <code>mcp:&lt;id&gt;</code>). It is only offered to a session that can reach them.')
       + checkRow('f-enabled', !s || s.enabled, 'Enabled'),
     onSave: async () => {
-      const body = {
-        name: formValue('f-name'),
-        description: formValue('f-desc'),
-        instructions: byId('f-instructions').value.trim(),
-        audience: listValue('f-audience'),
-        integrations: listValue('f-integrations'),
-        enabled: byId('f-enabled').checked,
-      };
+      const body = isNew ? read() : changedFields(before, read());
+      if (!body) return;
       const saved = isNew ? await api.post('/api/skills', body) : await api.patch(skillApi(s.id), body);
       if (!ctx.alive()) return;
       if (isNew) ctx.go(skillPath(saved.id));
       else show(saved);
     },
   });
+  const before = read();
 }
 
 const find = id => (view.item ? [view.item] : view.skills).find(s => s.id === id);

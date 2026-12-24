@@ -173,7 +173,10 @@ memory, and ETags replace explicit invalidation.
 - **Reconciliation.** Every 30 seconds each replica lists its prefixes (one
   request per registry, ETags included), fetches only the documents whose
   ETag changed and evicts the ones that disappeared. A change made on one
-  replica is visible on the others within that window. Objects whose key does
+  replica is visible on the others within that window. The console marks what
+  it reads in the 45 seconds after its own change, and the replica answering
+  such a read reconciles that registry first, so people see what they saved
+  whichever replica answers. Objects whose key does
   not have the descriptor shape (`<label>/<id>.json` or `<id>.json`) are
   ignored, and an object that fails to decode is logged once and left alone
   until its ETag changes.
@@ -209,10 +212,9 @@ with conditional writes:
   takes over, and a graceful shutdown releases the lease immediately.
 - `locks/workflows/<label>/<id>` and `locks/dashboards/<label>/<id>` — taken
   for the duration of one run or sync, so a manual "Run now" handled by one
-  replica cannot overlap a scheduled run on the leader. They expire five
-  minutes after a crash.
-- `locks/projects/<id>` — the same for one project tick. It expires ten
-  minutes after a crash.
+  replica cannot overlap a scheduled run on the leader. They expire 90
+  seconds after a crash.
+- `locks/projects/<id>` — the same for one project tick.
 
 Followers still accept every write (a workflow edited in the console, a GitOps
 `sync now`); the leader picks the change up on its next reconciliation and
@@ -243,7 +245,8 @@ nudges the local worker, so a task usually starts within milliseconds.
 
 One listing covers the whole `queue/` prefix, and an idle queue backs its
 polling off from 5 to 30 seconds. A task enqueued on another replica therefore
-waits at most one poll.
+waits at most one poll. Each replica works on up to four tasks of a topic at a
+time, and a long task delays neither the next listing nor the other topics.
 
 | Topic | Mode | What it defers |
 |---|---|---|
@@ -271,7 +274,10 @@ entry, which keeps the run's inputs and the item it took, is written when a run 
 rewrites it every 20 seconds. An entry whose heartbeat has been silent for two
 minutes is a run whose replica went away, and the replica holding the
 scheduling lease sweeps for those once a minute and starts the run again
-through the `workflow-run` queue topic. The bounds:
+through the `workflow-run` queue topic. The lease of the interrupted run has
+expired by then, a schedule that comes due in between gives way to the resumed
+run, and workflows that follow this one wait for the resumed run's result. The
+bounds:
 
 - **Attempts.** A run is started at most twice. Past that it is abandoned and
   written into the workflow's history as interrupted.
@@ -312,10 +318,11 @@ schedules start:
 
 ## Shutting down
 
-`SIGTERM` makes waiting session polls answer at once, stops the HTTP servers,
-hands the scheduling lease over, waits up to 20 seconds for the queue tasks
-that were already running, and then flushes the audit log and the buffered
-usage and performance samples.
+`SIGTERM` makes waiting session polls answer at once, ends the console's live
+streams, stops the HTTP servers, hands the scheduling lease over, waits up to
+20 seconds for the queue tasks that were already running, and then flushes the
+audit log and the buffered usage and performance samples. A server that does
+not stop in time is logged, and the steps after it still run.
 
 The chart sets `terminationGracePeriodSeconds: 120` because that sequence needs
 longer than Kubernetes' 30-second default.

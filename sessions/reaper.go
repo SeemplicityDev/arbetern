@@ -34,25 +34,36 @@ func (c *Controller) Reap(ctx context.Context) {
 	}
 }
 
+// condition is checked again as the end of a session is written: a prompt or a check-in may have come in meanwhile.
+type condition func(s *Session, now time.Time) bool
+
+func (s *Session) unstarted(now time.Time) bool { return s.State == Starting && now.After(s.StartBy) }
+
+func (s *Session) lost(now time.Time) bool { return s.State == Live && now.Sub(s.SeenAt) > lostAfter }
+
+func (s *Session) idle(now time.Time) bool {
+	return s.State == Live && s.unoccupied(now) && now.Sub(s.ActiveAt) > time.Duration(s.IdleSeconds)*time.Second
+}
+
 func (c *Controller) reapOne(ctx context.Context, s *Session) {
 	now := c.now().UTC()
 	switch {
 	case !s.State.Open():
 		c.indexDone(ctx, s)
-	case s.State == Starting && now.After(s.StartBy):
+	case s.unstarted(now):
 		if c.stillStarting(ctx, s, now) {
 			return
 		}
-		c.end(ctx, s, ReasonNotStarted, c.runnerDetail(ctx, s, "the pod did not check in before its start deadline"))
+		c.end(ctx, s, ReasonNotStarted, c.runnerDetail(ctx, s, "the pod did not check in before its start deadline"), (*Session).unstarted)
 	case !s.ClosingAt.IsZero() && now.Sub(s.ClosingAt) > closingGrace:
-		c.end(ctx, s, s.Reason, "")
+		c.end(ctx, s, s.Reason, "", nil)
 	case !s.ClosingAt.IsZero():
 	case now.After(s.ExpiresAt):
-		c.close(ctx, s, ReasonLifetime)
-	case s.State == Live && now.Sub(s.SeenAt) > lostAfter:
-		c.end(ctx, s, ReasonPodLost, c.runnerDetail(ctx, s, "the pod stopped calling in"))
-	case s.State == Live && s.Turn == nil && len(s.Pending) == 0 && now.Sub(s.ActiveAt) > time.Duration(s.IdleSeconds)*time.Second:
-		c.close(ctx, s, ReasonIdle)
+		c.close(ctx, s, ReasonLifetime, nil)
+	case s.lost(now):
+		c.end(ctx, s, ReasonPodLost, c.runnerDetail(ctx, s, "the pod stopped calling in"), (*Session).lost)
+	case s.idle(now):
+		c.close(ctx, s, ReasonIdle, (*Session).idle)
 	}
 }
 
@@ -64,15 +75,19 @@ func (c *Controller) stillStarting(ctx context.Context, s *Session, now time.Tim
 	return err == nil && st.Present && (st.Phase == PhasePending || st.Phase == PhaseRunning)
 }
 
-func (c *Controller) close(ctx context.Context, s *Session, reason string) {
-	if err := c.Close(ctx, s.ID, reason); err != nil {
+func (c *Controller) close(ctx context.Context, s *Session, reason string, while condition) {
+	if _, err := c.closeWhile(ctx, s.ID, reason, while); err != nil {
 		c.logf("reaper: close %s: %v", s.ID, err)
 	}
 }
 
-func (c *Controller) end(ctx context.Context, s *Session, reason, detail string) {
-	if _, err := c.finish(ctx, s.ID, reason, detail); err != nil {
+func (c *Controller) end(ctx context.Context, s *Session, reason, detail string, while condition) {
+	cur, err := c.finishWhile(ctx, s.ID, reason, detail, while)
+	if err != nil {
 		c.logf("reaper: end %s: %v", s.ID, err)
+		return
+	}
+	if cur.State.Open() {
 		return
 	}
 	if err := c.runner.Stop(ctx, s); err != nil {

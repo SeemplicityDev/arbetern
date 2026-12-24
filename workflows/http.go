@@ -12,6 +12,7 @@ import (
 
 	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/store"
 )
 
 // RegisterRoutes mounts the workflows API; authorize gates every request that changes state or starts a run, and
@@ -27,6 +28,7 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.
 	crud.Mount(apiMux, crud.Spec{
 		Kind:       "workflow",
 		KindPlural: "workflows",
+		Fetch:      func(ctx context.Context, label, id string) { _, _ = r.docs.Find(ctx, store.Key(label, id)) },
 		Get: func(label, id string) (any, string, bool) {
 			wf, ok := r.Get(label, id)
 			if !ok {

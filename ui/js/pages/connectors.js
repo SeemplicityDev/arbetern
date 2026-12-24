@@ -1,7 +1,7 @@
 import * as api from '../api.js';
 import { byId, escapeHtml, emptyHtml, errorHtml, timeAgo, plural } from '../dom.js';
 import { hasRole, mayRead, mayWrite, SENSITIVE_HINT } from '../state.js';
-import { openForm, formField, formValue, checkRow, kvRowHtml, kvValues, uiAlert, uiConfirm, uiError } from '../lib/dialog.js';
+import { openForm, formField, formValue, checkRow, kvRowHtml, kvValues, changedFields, uiAlert, uiConfirm, uiError } from '../lib/dialog.js';
 
 const view = { list: [], ctx: null };
 
@@ -107,6 +107,15 @@ function connectorForm(c) {
   const isNew = !c;
   const headers = Object.entries((c && c.headers) || {});
   const oauth = (c && c.oauth) || {};
+  const read = () => ({
+    name: formValue('f-name'),
+    description: formValue('f-desc'),
+    url: formValue('f-url'),
+    headers: kvValues('f-headers'),
+    oauth: oauthValue(c),
+    enabled: byId('f-enabled').checked,
+    sensitive: byId('f-sensitive').checked,
+  });
   openForm({
     title: isNew ? 'Add connector' : 'Edit connector',
     subtitle: isNew ? 'A Model Context Protocol server reachable over HTTP' : c.name,
@@ -128,16 +137,12 @@ function connectorForm(c) {
       + `<div class="form-hint">${escapeHtml(SENSITIVE_HINT)}</div>`
       + `<div class="form-hint">Who may use the connector is not set here: grant <code>mcp:${escapeHtml(c ? c.id : '<id>')}</code> in the access policy.</div>`,
     onSave: async () => {
-      const body = {
-        name: formValue('f-name'),
-        description: formValue('f-desc'),
-        url: formValue('f-url'),
-        headers: kvValues('f-headers'),
-        oauth: oauthValue(c),
-        enabled: byId('f-enabled').checked,
-        sensitive: byId('f-sensitive').checked,
-      };
-      const saved = isNew ? await api.post('/api/mcp', body) : await api.patch('/api/mcp/' + encodeURIComponent(c.id), body);
+      const body = read();
+      const changes = isNew ? body : changedFields(before, body);
+      if (!changes) return;
+      // Another server starts without credentials, except for the ones sent along.
+      if (changes.url) Object.assign(changes, { headers: body.headers, oauth: body.oauth });
+      const saved = isNew ? await api.post('/api/mcp', body) : await api.patch('/api/mcp/' + encodeURIComponent(c.id), changes);
       await load(view.ctx);
       const cleared = (saved && saved.cleared_headers) || [];
       if (cleared.length) {
@@ -147,6 +152,7 @@ function connectorForm(c) {
       }
     },
   });
+  const before = read();
 }
 
 export default {

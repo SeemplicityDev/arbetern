@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // DefaultMergeAttempts is how many times Merge re-reads and re-applies before
@@ -56,6 +58,32 @@ func Merge[T any](ctx context.Context, b *Backend, key string, attempts int, fn 
 		return doc, nil
 	}
 	return nil, ErrConflict
+}
+
+// GetEach decodes the objects at keys, a few at a time, in the order of keys; one that is gone leaves a zero value.
+func GetEach[T any](ctx context.Context, b *Backend, keys []string, decode func(body []byte) (T, error)) ([]T, error) {
+	out := make([]T, len(keys))
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(loadConcurrency)
+	for i, key := range keys {
+		g.Go(func() error {
+			body, _, err := b.Get(ctx, key)
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if out[i], err = decode(body); err != nil {
+				return fmt.Errorf("decode %s: %w", key, err)
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // LoadMatching decodes every JSON object under prefix whose base name starts

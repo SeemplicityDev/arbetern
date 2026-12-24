@@ -246,6 +246,17 @@ func (e *Engine) StartRefresh(ctx context.Context, interval time.Duration) {
 	}()
 }
 
+// CatchUp takes over the policy, the API keys and the desktop devices as stored before the call.
+func (e *Engine) CatchUp(ctx context.Context) error {
+	if e == nil {
+		return errNoBackend
+	}
+	var err error
+	steps := []func(){func() { err = e.Refresh(ctx) }, func() { e.keys.refresh(ctx) }, func() { e.devices.refresh(ctx) }}
+	safego.Each("access: catch up", len(steps), len(steps), func(i int) { steps[i]() })
+	return err
+}
+
 // SetPolicy stores the next policy for an access admin; next.Version must be the version it was edited from.
 func (e *Engine) SetPolicy(ctx context.Context, next Policy, by Principal) (Policy, error) {
 	if e == nil {
@@ -338,7 +349,7 @@ func (e *Engine) Principal(ctx context.Context, slackID string) (Principal, erro
 	if err != nil {
 		return Principal{}, err
 	}
-	return clonePrincipal(entry.principal), nil
+	return e.withGroups(ctx, entry.principal), nil
 }
 
 // PrincipalByEmail resolves the workspace member who owns the address.
@@ -374,7 +385,7 @@ func (e *Engine) PrincipalByEmail(ctx context.Context, email string) (Principal,
 	if found.err != nil {
 		return Principal{}, found.err
 	}
-	return clonePrincipal(found.principal), nil
+	return e.withGroups(ctx, found.principal), nil
 }
 
 func (e *Engine) lookUpEmail(ctx context.Context, addr string, renewal bool) principalEntry {
@@ -401,7 +412,7 @@ func (e *Engine) lookUpEmail(ctx context.Context, addr string, renewal bool) pri
 		}
 		return hit
 	}
-	entry := e.build(ctx, who.ID, who)
+	entry := entryOf(who.ID, who)
 	e.cache.putPrincipal(gen, who.ID, liveSlot(entry, now, e.opts.PrincipalTTL), now)
 	return entry
 }
@@ -443,23 +454,27 @@ func (e *Engine) lookUpPrincipal(ctx context.Context, id string, renewal bool) p
 		}
 		return entry
 	}
-	entry := e.build(ctx, id, who)
+	entry := entryOf(id, who)
 	e.cache.putPrincipal(gen, id, liveSlot(entry, now, e.opts.PrincipalTTL), now)
 	return entry
 }
 
-func (e *Engine) build(ctx context.Context, id string, who Identity) principalEntry {
-	p := Principal{
+func entryOf(id string, who Identity) principalEntry {
+	return principalEntry{deleted: who.Deleted, principal: Principal{
 		Kind:     Person,
 		ID:       id,
 		Email:    normalEmail(who.Email),
 		Name:     who.Name,
 		External: who.Bot || who.Guest || who.Stranger || who.Deleted,
-	}
+	}}
+}
+
+func (e *Engine) withGroups(ctx context.Context, p Principal) Principal {
 	if !p.External {
-		p.Groups = e.groupsOf(ctx, id)
+		// Not cached with the profile: that would add the profile's lifetime to theirs.
+		p.Groups = e.groupsOf(ctx, p.ID)
 	}
-	return principalEntry{principal: p, deleted: who.Deleted}
+	return p
 }
 
 func (e *Engine) groupsOf(ctx context.Context, user string) []string {
@@ -489,11 +504,6 @@ func normalEmail(raw string) string {
 		return ""
 	}
 	return addr
-}
-
-func clonePrincipal(p Principal) Principal {
-	p.Groups = slices.Clone(p.Groups)
-	return p
 }
 
 func (e *Engine) current(ctx context.Context, p Principal) (Principal, error) {
@@ -794,7 +804,7 @@ func (e *Engine) shadow(ctx context.Context, p Principal, r Request, guardrail b
 		derived = false
 	}
 	if derived != guardrail {
-		e.opts.OnShadow(clonePrincipal(p), r, guardrail, derived)
+		e.opts.OnShadow(p, r, guardrail, derived)
 	}
 }
 

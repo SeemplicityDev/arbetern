@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -39,7 +40,6 @@ const (
 	defaultMaxAttempts = 3
 	retryBackoff       = 30 * time.Second
 	maxRetryBackoff    = 15 * time.Minute
-	maxBatch           = 64
 	maxWorkers         = 4
 	maxErrorChars      = 400
 )
@@ -100,6 +100,8 @@ func (o Options) withDefaults() Options {
 type registration struct {
 	opts    Options
 	handler Handler
+	due     []string // keys no worker has taken yet
+	workers int
 }
 
 // TopicStat reports one topic's backlog, for operational display.
@@ -118,9 +120,11 @@ type Queue struct {
 	mu     sync.RWMutex
 	topics map[string]*registration
 	stats  []TopicStat
+	// running holds the tasks this replica is working on. A claim does not keep its own holder out, so a poll must.
+	running map[string]bool
 
-	wake chan struct{}
-	sem  chan struct{}
+	wake    chan struct{}
+	workers sync.WaitGroup
 	// done closes when the worker loop has returned and every task it had in
 	// flight has finished. See Drain.
 	done chan struct{}
@@ -129,13 +133,13 @@ type Queue struct {
 // New returns a queue over b. Register topics before calling Start.
 func New(b *store.Backend) *Queue {
 	return &Queue{
-		b:      b,
-		holder: store.InstanceID(),
-		poll:   defaultPoll,
-		topics: map[string]*registration{},
-		wake:   make(chan struct{}, 1),
-		sem:    make(chan struct{}, maxWorkers),
-		done:   make(chan struct{}),
+		b:       b,
+		holder:  store.InstanceID(),
+		poll:    defaultPoll,
+		topics:  map[string]*registration{},
+		running: map[string]bool{},
+		wake:    make(chan struct{}, 1),
+		done:    make(chan struct{}),
 	}
 }
 
@@ -238,6 +242,7 @@ func (q *Queue) Start(ctx context.Context) {
 	}
 	safego.Go("queue: worker", func() {
 		defer close(q.done)
+		defer q.workers.Wait()
 		idle := 0
 		for {
 			found := 0
@@ -282,8 +287,8 @@ func (q *Queue) Drain(ctx context.Context) {
 }
 
 // pollOnce lists the whole queue prefix once — not once per topic, so adding a
-// topic costs no extra requests — and hands every due task to a worker. It
-// returns how many tasks it saw.
+// topic costs no extra requests — and hands every task to the workers of its
+// topic without waiting for them. It returns how many tasks it saw.
 func (q *Queue) pollOnce(ctx context.Context) int {
 	objs, err := q.b.List(ctx, Prefix)
 	if err != nil {
@@ -292,11 +297,12 @@ func (q *Queue) pollOnce(ctx context.Context) int {
 	}
 	sort.Slice(objs, func(i, j int) bool { return objs[i].Key < objs[j].Key })
 
-	stats := map[string]*TopicStat{}
-	for _, topic := range q.Topics() {
+	topics := q.Topics()
+	stats := make(map[string]*TopicStat, len(topics))
+	for _, topic := range topics {
 		stats[topic] = &TopicStat{Topic: topic}
 	}
-	var wg sync.WaitGroup
+	due := map[string][]string{}
 	for _, o := range objs {
 		topic, name, ok := strings.Cut(strings.TrimPrefix(o.Key, Prefix), "/")
 		if !ok || !strings.HasSuffix(name, ".json") {
@@ -304,41 +310,69 @@ func (q *Queue) pollOnce(ctx context.Context) int {
 		}
 		// A task for a topic this binary does not know is left alone: during a
 		// rolling deploy the replica that does know it will take it.
-		reg := q.registration(topic)
 		st := stats[topic]
-		if reg == nil || st == nil {
+		if st == nil {
 			continue
 		}
 		if st.Pending == 0 {
 			st.OldestAge = time.Since(o.LastModified).Round(time.Second).String()
 		}
 		st.Pending++
-		if st.Pending > maxBatch {
-			continue
-		}
-		key := o.Key
-		wg.Add(1)
-		q.sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-q.sem }()
-			safego.Run("queue: task "+topic, func() { q.claimAndRun(ctx, reg, key) })
-		}()
+		due[topic] = append(due[topic], o.Key)
 	}
-	wg.Wait()
 
-	out := make([]TopicStat, 0, len(stats))
+	out := make([]TopicStat, 0, len(topics))
 	total := 0
-	for _, topic := range q.Topics() {
-		if st := stats[topic]; st != nil {
-			out = append(out, *st)
-			total += st.Pending
-		}
+	for _, topic := range topics {
+		out = append(out, *stats[topic])
+		total += stats[topic].Pending
 	}
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	q.stats = out
-	q.mu.Unlock()
+	for _, topic := range topics {
+		q.dispatchLocked(ctx, topic, due[topic])
+	}
 	return total
+}
+
+func (q *Queue) dispatchLocked(ctx context.Context, topic string, due []string) {
+	reg := q.topics[topic]
+	reg.due = slices.DeleteFunc(due, func(key string) bool { return q.running[key] })
+	for range min(maxWorkers-reg.workers, len(reg.due)) {
+		reg.workers++
+		q.workers.Add(1)
+		safego.Go("queue: "+topic, func() {
+			defer q.workers.Done()
+			q.work(ctx, topic, reg)
+		})
+	}
+}
+
+func (q *Queue) work(ctx context.Context, topic string, reg *registration) {
+	for {
+		key, ok := q.take(ctx, reg)
+		if !ok {
+			return
+		}
+		safego.Run("queue: task "+topic, func() { q.claimAndRun(ctx, reg, key) })
+		q.mu.Lock()
+		delete(q.running, key)
+		q.mu.Unlock()
+	}
+}
+
+func (q *Queue) take(ctx context.Context, reg *registration) (string, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(reg.due) == 0 || ctx.Err() != nil {
+		reg.workers--
+		return "", false
+	}
+	key := reg.due[0]
+	reg.due = reg.due[1:]
+	q.running[key] = true
+	return key, true
 }
 
 // claimAndRun takes ownership of one task with a conditional write and runs it.

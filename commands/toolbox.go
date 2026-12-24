@@ -57,6 +57,7 @@ const (
 	lockBranches      = "tools.branches.lock"
 	stateKeyAggregate = "tools.aggregate."
 	stateKeyPosted    = "tools.posted."
+	lockPosting       = "tools.posting."
 
 	// postGuardWindow matches the longest unattended run, the span one run's repeated post can fall in.
 	postGuardWindow = 30 * time.Minute
@@ -279,6 +280,7 @@ func defaultThread(args, threadTS string) (string, string) {
 type callState interface {
 	aggregate(id string) (cachedAggregate, bool)
 	saveAggregate(a cachedAggregate) string
+	holdPost(ctx context.Context, sig string) (release func(), err error)
 	postedTS(sig string) (string, bool)
 	notePosted(sig, ts string)
 }
@@ -292,6 +294,13 @@ func (h *GeneralHandler) lookupAggregate(id string) (cachedAggregate, bool) {
 }
 
 func (h *GeneralHandler) guardsDuplicatePosts() bool { return h.unattended || h.state != nil }
+
+func (h *GeneralHandler) holdPost(ctx context.Context, sig string) (func(), error) {
+	if h.state != nil {
+		return h.state.holdPost(ctx, sig)
+	}
+	return func() {}, nil
+}
 
 func (h *GeneralHandler) postedTS(sig string) (string, bool) {
 	if h.state != nil {
@@ -361,9 +370,18 @@ func (s *sessionState) saveAggregate(a cachedAggregate) string {
 	return id
 }
 
-func postedKey(sig string) string {
+func postedKey(sig string) string { return stateKeyPosted + digest(sig) }
+
+func digest(sig string) string {
 	sum := sha256.Sum256([]byte(sig))
-	return stateKeyPosted + hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *sessionState) holdPost(ctx context.Context, sig string) (func(), error) {
+	if l, ok := s.store.(locker); ok {
+		return l.Hold(ctx, lockPosting+digest(sig))
+	}
+	return func() {}, nil
 }
 
 func (s *sessionState) postedTS(sig string) (string, bool) {

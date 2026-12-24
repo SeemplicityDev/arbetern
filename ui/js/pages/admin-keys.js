@@ -2,7 +2,7 @@ import * as api from '../api.js';
 import { byId, $$, escapeHtml, emptyHtml, errorHtml, timeAgo, fmtDateTime, hasTime, plural } from '../dom.js';
 import { KEY_AREA_LABELS, policyCards } from '../state.js';
 import { logoHtml } from '../lib/logos.js';
-import { openForm, formField, formValue, checkRow, uiConfirm, uiError } from '../lib/dialog.js';
+import { openForm, formField, formValue, checkRow, changedFields, uiConfirm, uiError } from '../lib/dialog.js';
 import { personHtml } from '../lib/people.js';
 
 const LEVEL_LEGEND = 'R read · W write, which includes read';
@@ -168,6 +168,7 @@ function keyForm(k) {
   const perms = (k && k.permissions) || {};
   const starts = startChips(perms);
   const reach = integrationRows(perms);
+  const read = () => ({ name: formValue('f-name'), description: formValue('f-desc'), enabled: byId('f-enabled').checked, permissions: permissionsIn() });
   openForm({
     title: isNew ? 'New API key' : 'Edit API key',
     subtitle: isNew ? 'A credential for scripts, with permissions of its own' : k.name,
@@ -185,17 +186,19 @@ function keyForm(k) {
         'Channel ids its sessions may post in, comma-separated. Empty means any channel the Slack app is in.')
       + checkRow('f-enabled', !k || k.enabled, 'Enabled'),
     onSave: async () => {
-      const body = { name: formValue('f-name'), description: formValue('f-desc'), enabled: byId('f-enabled').checked, permissions: permissionsIn() };
       if (!isNew) {
-        await api.patch(keyUrl(k.id), body);
+        const changes = changedFields(before, read());
+        if (!changes) return undefined;
+        await api.patch(keyUrl(k.id), changes);
         await load(view.ctx);
         return undefined;
       }
-      const made = await api.post('/api/access/keys', body);
+      const made = await api.post('/api/access/keys', read());
       await load(view.ctx);
       return () => revealToken(made.key, made.token);
     },
   });
+  const before = read();
 }
 
 /** The API keys of the deployment: create one and see it once, change what it may do, disable or delete it. */

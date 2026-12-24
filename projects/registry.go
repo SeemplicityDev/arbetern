@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/justmike1/arbetern/integrations/datadog"
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/queue"
@@ -52,11 +54,6 @@ type runner struct {
 	done   chan struct{}
 }
 
-type stateKey struct {
-	id  string
-	gen uint64
-}
-
 type projectState struct {
 	ledger *Ledger
 	memory *Memory
@@ -72,12 +69,11 @@ type Registry struct {
 	mu      sync.RWMutex
 	runners map[string]*runner
 	busy    map[string]bool
-	gens    map[string]uint64
 	baseCtx context.Context
 	active  bool
 	tasks   *queue.Queue
 
-	states *ttlcache.Keyed[stateKey, *projectState]
+	states *ttlcache.Keyed[string, *projectState]
 	login  *ttlcache.Cache[string]
 	orgs   *ttlcache.Keyed[string, []github.OrgRepository]
 
@@ -97,7 +93,6 @@ func New(deps Deps) *Registry {
 		gh:      deps.GitHub,
 		runners: map[string]*runner{},
 		busy:    map[string]bool{},
-		gens:    map[string]uint64{},
 	}
 	r.docs = store.NewDocuments(deps.Backend, Prefix, store.FlatKeyRe, func(p *Project) error {
 		if !store.IDRe.MatchString(p.ID) {
@@ -224,6 +219,9 @@ func (r *Registry) trigger(ctx context.Context, id string) error {
 func (r *Registry) StartRefresh(ctx context.Context, interval time.Duration) {
 	r.docs.StartRefresh(ctx, interval, r.applyChanges)
 }
+
+// CatchUp takes over what other replicas stored before the call.
+func (r *Registry) CatchUp(ctx context.Context) error { return r.docs.CatchUp(ctx) }
 
 func (r *Registry) applyChanges(changes []store.Change[Project]) {
 	r.mu.RLock()
@@ -426,7 +424,7 @@ func (r *Registry) defaultBranch(ctx context.Context, repo Repo) (string, error)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	base, err := r.gh.GetDefaultBranch(ctx, repo.Owner, repo.Name)
+	base, err := r.gh.CurrentDefaultBranch(ctx, repo.Owner, repo.Name)
 	if err != nil {
 		return "", invalidf("could not read the default branch of %s/%s: %v", repo.Owner, repo.Name, err)
 	}
@@ -706,7 +704,7 @@ func (r *Registry) update(ctx context.Context, id string, pt projectPatch) (*Pro
 	if err != nil {
 		return nil, err
 	}
-	r.touch(id)
+	r.states.Invalidate(id)
 	log.Printf("[projects] updated %s (%q, enabled=%t)", id, updated.Name, updated.Enabled)
 	return updated, nil
 }
@@ -794,7 +792,7 @@ func (r *Registry) Delete(id string) error {
 	if err := r.docs.Delete(ctx, docKey(id)); err != nil {
 		return fmt.Errorf("remove project: %w", err)
 	}
-	r.touch(id)
+	r.states.Invalidate(id)
 	if lerr != nil {
 		log.Printf("[projects] reading the ledger of %s before deleting its sessions: %v", id, lerr)
 	} else {
@@ -887,7 +885,7 @@ func (r *Registry) view(id string) (*projectView, bool) {
 		return nil, false
 	}
 	v := &projectView{Project: *p, Tasks: []taskView{}, Backlog: []Candidate{}, Memory: []Note{}}
-	st, err := r.state(ctx, id)
+	st, err := r.states.Get(ctx, id)
 	if err != nil {
 		log.Printf("[projects] reading the state of %s: %v", id, err)
 		v.StateError = "The tasks, backlog and memory could not be read; try again shortly."
@@ -901,30 +899,15 @@ func (r *Registry) view(id string) (*projectView, bool) {
 	return v, true
 }
 
-func (r *Registry) state(ctx context.Context, id string) (*projectState, error) {
-	r.mu.RLock()
-	gen := r.gens[id]
-	r.mu.RUnlock()
-	return r.states.Get(ctx, stateKey{id: id, gen: gen})
-}
-
-// touch moves the project to a fresh state-cache generation, so this replica's next view reads its own writes.
-func (r *Registry) touch(id string) {
-	r.mu.Lock()
-	r.gens[id]++
-	r.mu.Unlock()
-}
-
-func (r *Registry) fetchState(ctx context.Context, k stateKey) (*projectState, error) {
-	led, err := r.readLedger(ctx, k.id)
-	if err != nil {
+func (r *Registry) fetchState(ctx context.Context, id string) (*projectState, error) {
+	var st projectState
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) { st.ledger, err = r.readLedger(ctx, id); return err })
+	g.Go(func() (err error) { st.memory, err = r.readMemory(ctx, id); return err })
+	if err := g.Wait(); err != nil {
 		return nil, err
 	}
-	mem, err := r.readMemory(ctx, k.id)
-	if err != nil {
-		return nil, err
-	}
-	return &projectState{ledger: led, memory: mem}, nil
+	return &st, nil
 }
 
 func (r *Registry) readLedger(ctx context.Context, id string) (*Ledger, error) {
@@ -964,7 +947,7 @@ func (r *Registry) mergeLedger(ctx context.Context, id string, cur *Ledger, fn f
 	if err != nil {
 		return cur, false, err
 	}
-	r.touch(id)
+	r.states.Invalidate(id)
 	return doc, changed, nil
 }
 
@@ -979,7 +962,7 @@ func (r *Registry) mergeMemory(ctx context.Context, id string, fn func(*Memory) 
 	if err != nil {
 		return nil, false, err
 	}
-	r.touch(id)
+	r.states.Invalidate(id)
 	return doc, changed, nil
 }
 

@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"log"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -15,7 +18,27 @@ const (
 	pastDayTTL         = 10 * time.Minute
 	maxPastDays        = 64
 	sharedFetchTimeout = 20 * time.Second
+	catchUpTimeout     = 5 * time.Second
 )
+
+// afterWriteHeader is what ui/js/api.js puts on reads that follow the console's own change.
+const afterWriteHeader = "X-Arbetern-After-Write"
+
+func catchUp(next http.Handler, kinds map[string]func(context.Context) error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.Header.Get(afterWriteHeader) != "" {
+			kind, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/"), "/")
+			if refresh := kinds[kind]; refresh != nil {
+				ctx, cancel := context.WithTimeout(r.Context(), catchUpTimeout)
+				if err := refresh(ctx); err != nil && r.Context().Err() == nil {
+					log.Printf("[api] catch up on %q: %v", kind, err)
+				}
+				cancel()
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // dayCache keeps answers per UTC day ("" for the current state): a day that has ended no longer changes, so it is
 // kept far longer than today.

@@ -33,17 +33,17 @@ func NewLease(b *Backend, key, holder string, ttl time.Duration) *Lease {
 // context stays live while the lease is held and renewed in the background;
 // release gives the lease up. ok is false when someone else holds it.
 func (l *Lease) Acquire(ctx context.Context) (held context.Context, release func(), ok bool, err error) {
-	tag, ok, err := l.claim(ctx)
-	if err != nil || !ok {
+	tag, expires, err := l.claim(ctx)
+	if err != nil || tag == "" {
 		return nil, nil, false, err
 	}
 	held, cancel := context.WithCancel(ctx)
-	h := &holding{lease: l, tag: tag, expires: time.Now().Add(l.ttl), cancel: cancel, stop: make(chan struct{})}
+	h := &holding{lease: l, tag: tag, expires: expires, cancel: cancel, stop: make(chan struct{})}
 	go h.renew(held)
 	return held, h.release, true, nil
 }
 
-func (l *Lease) claim(ctx context.Context) (string, bool, error) {
+func (l *Lease) claim(ctx context.Context) (tag string, expires time.Time, err error) {
 	now := time.Now().UTC()
 	rec := leaseRecord{Holder: l.holder, Expires: now.Add(l.ttl)}
 	cur, tag, err := GetJSON[leaseRecord](ctx, l.b, l.key)
@@ -51,19 +51,19 @@ func (l *Lease) claim(ctx context.Context) (string, bool, error) {
 	case errors.Is(err, ErrNotFound):
 		tag, err = PutJSON(ctx, l.b, l.key, rec, Condition{IfNoneMatch: true})
 	case err != nil:
-		return "", false, err
+		return "", time.Time{}, err
 	case cur.Holder != l.holder && cur.Expires.After(now):
-		return "", false, nil
+		return "", time.Time{}, nil
 	default:
 		tag, err = PutJSON(ctx, l.b, l.key, rec, Condition{IfMatch: tag})
 	}
 	if errors.Is(err, ErrConflict) {
-		return "", false, nil
+		return "", time.Time{}, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", time.Time{}, err
 	}
-	return tag, true, nil
+	return tag, rec.Expires, nil
 }
 
 type holding struct {
@@ -89,10 +89,13 @@ func (h *holding) renew(ctx context.Context) {
 		case <-t.C:
 		}
 		h.mu.Lock()
-		tag := h.tag
+		tag, expires := h.tag, h.expires
 		h.mu.Unlock()
 		rec := leaseRecord{Holder: h.lease.holder, Expires: time.Now().UTC().Add(h.lease.ttl)}
-		newTag, err := PutJSON(ctx, h.lease.b, h.lease.key, rec, Condition{IfMatch: tag})
+		// Another replica may take the lease the moment it expires, so a renewal that has not landed by then has failed.
+		wctx, cancel := context.WithDeadline(ctx, expires)
+		newTag, err := PutJSON(wctx, h.lease.b, h.lease.key, rec, Condition{IfMatch: tag})
+		cancel()
 		if err == nil {
 			h.mu.Lock()
 			h.tag, h.expires = newTag, rec.Expires

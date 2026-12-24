@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"sync"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/commands"
@@ -100,15 +101,17 @@ func (t sessionTools) RecordArgs(name string, args json.RawMessage) string {
 // A project session writes to the branches its work order names, which earlier rounds created; its git rule decides for the file tools too.
 func (t sessionTools) branches(ctx context.Context, s *sessions.Session) commands.BranchOwnership {
 	if git := t.ctrl.Hooks(s.Kind).Git; git != nil && s.Kind == sessions.KindProject {
-		return workOrderBranches{scope: git(ctx, s)}
+		return workOrderBranches{scope: sync.OnceValue(func() sessions.GitScope { return git(ctx, s) })}
 	}
 	return conversationBranches{ctrl: t.ctrl, conversation: s.Conversation()}
 }
 
-type workOrderBranches struct{ scope sessions.GitScope }
+// The scope costs a read of the project's ledger, so it is read only once a tool asks about a branch.
+type workOrderBranches struct{ scope func() sessions.GitScope }
 
 func (b workOrderBranches) Owns(_ context.Context, owner, repo, branch string) (bool, error) {
-	return !b.scope.Disabled && b.scope.Push != nil && b.scope.Push(owner, repo, branch, false) == nil, nil
+	scope := b.scope()
+	return !scope.Disabled && scope.Push != nil && scope.Push(owner, repo, branch, false) == nil, nil
 }
 
 func (workOrderBranches) Record(context.Context, string, string, string) error { return nil }

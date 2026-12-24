@@ -140,6 +140,9 @@ func (r *Registry) StartRefresh(ctx context.Context, interval time.Duration) {
 	r.docs.StartRefresh(ctx, interval, nil)
 }
 
+// CatchUp takes over what other replicas stored before the call.
+func (r *Registry) CatchUp(ctx context.Context) error { return r.docs.CatchUp(ctx) }
+
 // Count is the number of stored skills.
 func (r *Registry) Count() int { return r.docs.Len() }
 
@@ -197,11 +200,7 @@ func (r *Registry) Get(id string) (*Skill, bool) {
 }
 
 func (r *Registry) find(ctx context.Context, id string) (*Skill, error) {
-	if s, ok := r.Get(id); ok {
-		return s, nil
-	}
-	// Another replica may have stored it since the cache was last refreshed.
-	s, err := r.docs.Reload(ctx, docKey(id))
+	s, err := r.docs.Find(ctx, docKey(id))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return nil, ErrNotFound
@@ -286,8 +285,8 @@ func (r *Registry) Delete(ctx context.Context, id string) error {
 	if isBuiltin(id) {
 		return ErrReadOnly
 	}
-	if _, ok := r.docs.Get(docKey(id)); !ok {
-		return ErrNotFound
+	if _, err := r.find(ctx, id); err != nil {
+		return err
 	}
 	if err := r.docs.Delete(ctx, docKey(id)); err != nil {
 		return fmt.Errorf("delete skill: %w", err)

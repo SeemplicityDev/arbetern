@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -26,6 +27,7 @@ const (
 	maxDBMStatements     = 50
 	maxDBMGroupByTags    = 2
 	maxDBMBaselineDays   = 30
+	scalarQueriesAtOnce  = 3
 	defaultDBMGroups     = 10
 	maxDBMGroups         = 30
 	dbmDetailGroups      = 3
@@ -76,7 +78,7 @@ type DBMSamplesOptions struct {
 
 // DBMTopQueries ranks Postgres statements by Database Monitoring query metrics on the target site(s).
 func (mc *MultiClient) DBMTopQueries(ctx context.Context, site string, opts DBMTopQueriesOptions) (string, error) {
-	return mc.perSite(site, func(c *Client) (string, error) {
+	return mc.perSite(site, "\n\n", func(c *Client) (string, error) {
 		res, err := c.dbmTopQueries(ctx, opts)
 		if err != nil {
 			return "", err
@@ -87,35 +89,13 @@ func (mc *MultiClient) DBMTopQueries(ctx context.Context, site string, opts DBMT
 
 // DBMSamples searches Database Monitoring query samples and explain plans on the target site(s), grouped by statement.
 func (mc *MultiClient) DBMSamples(ctx context.Context, site string, opts DBMSamplesOptions) (string, error) {
-	return mc.perSite(site, func(c *Client) (string, error) {
+	return mc.perSite(site, "\n\n", func(c *Client) (string, error) {
 		res, err := c.dbmSamples(ctx, opts)
 		if err != nil {
 			return "", err
 		}
 		return res.format(c.SiteLabel()), nil
 	})
-}
-
-func (mc *MultiClient) perSite(site string, run func(*Client) (string, error)) (string, error) {
-	cs := mc.clients(site)
-	if len(cs) == 0 {
-		return "", fmt.Errorf("no Datadog client configured for site %q", site)
-	}
-	var parts []string
-	var errs []error
-	for _, c := range cs {
-		out, err := run(c)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("[%s] %w", c.SiteLabel(), err))
-			parts = append(parts, fmt.Sprintf("*[%s]* Error: %v", c.SiteLabel(), err))
-			continue
-		}
-		parts = append(parts, out)
-	}
-	if len(errs) == len(cs) {
-		return "", errors.Join(errs...)
-	}
-	return strings.Join(parts, "\n\n"), nil
 }
 
 type dbmStatement struct {
@@ -203,67 +183,93 @@ func (c *Client) dbmTopQueries(ctx context.Context, o DBMTopQueriesOptions) (*db
 		return res, nil
 	}
 
-	if total, unit, err := c.queryScalar(ctx, fromMs, toMs, "t", map[string]string{"t": "sum:postgresql.queries.time{" + res.scope + "}"}, nil, 0); err != nil {
-		res.notes = append(res.notes, "total for the scope unavailable: "+err.Error())
-	} else if len(total) > 0 {
-		res.scopeNs, res.hasScope = total[0].value*nanosPer(unit), true
-	}
-
+	var details []dbmDetail
 	detailScope, detailLimit := res.scope, 1000
 	if res.bySignature {
-		if len(sigs) == 0 {
-			return res, nil
-		}
 		detailScope, detailLimit = signatureScope(res.scope, sigs), min(len(sigs)*25, 1000)
 	}
-	merge := func(fromMs, toMs int64, metric string, extra []string, apply func(st *dbmStatement, r scalarRow, unit string)) bool {
-		k := slices.Concat(sigKey, extra, groupBy)
-		rows, unit, err := c.queryScalar(ctx, fromMs, toMs, "v", map[string]string{"v": dbmMetricQuery(metric, detailScope, k)}, k, detailLimit)
-		if err != nil {
-			res.notes = append(res.notes, fmt.Sprintf("postgresql.queries.%s unavailable for %s → %s: %v", metric, formatMs(fromMs), formatMs(toMs), err))
-			return false
+	if !res.bySignature || len(sigs) > 0 {
+		res.baseDays = min(max(o.BaselineDays, 0), maxDBMBaselineDays)
+		details = res.details()
+	}
+	queries := []scalarQuery{{fromMs: fromMs, toMs: toMs, metric: "sum:postgresql.queries.time{" + res.scope + "}"}}
+	for _, d := range details {
+		k := slices.Concat(sigKey, d.extra, groupBy)
+		queries = append(queries, scalarQuery{fromMs: d.fromMs, toMs: d.toMs, metric: dbmMetricQuery(d.metric, detailScope, k), keys: k, limit: detailLimit})
+	}
+	answers := c.queryScalars(ctx, queries)
+
+	if total := answers[0]; total.err != nil {
+		res.notes = append(res.notes, "total for the scope unavailable: "+total.err.Error())
+	} else if len(total.rows) > 0 {
+		res.scopeNs, res.hasScope = total.rows[0].value*nanosPer(total.unit), true
+	}
+	res.baseOK = res.baseDays > 0
+	for i, d := range details {
+		a := answers[i+1]
+		if a.err != nil {
+			res.notes = append(res.notes, fmt.Sprintf("postgresql.queries.%s unavailable for %s → %s: %v", d.metric, formatMs(d.fromMs), formatMs(d.toMs), a.err))
+			res.baseOK = res.baseOK && !d.baseline
+			continue
 		}
-		for _, r := range rows {
-			if i, ok := index[statementKey(r.tags["query_signature"], tagValues(r.tags, groupBy))]; ok {
-				apply(&res.statements[i], r, unit)
+		for _, r := range a.rows {
+			if at, ok := index[statementKey(r.tags["query_signature"], tagValues(r.tags, groupBy))]; ok {
+				d.apply(&res.statements[at], r, a.unit)
 			}
 		}
-		return true
 	}
-	if res.sort == DBMSortMeanTime {
-		merge(fromMs, toMs, "time", nil, func(st *dbmStatement, r scalarRow, unit string) {
+	return res, nil
+}
+
+type dbmDetail struct {
+	fromMs, toMs int64
+	metric       string
+	extra        []string
+	baseline     bool
+	apply        func(st *dbmStatement, r scalarRow, unit string)
+}
+
+func (r *dbmTopResult) details() []dbmDetail {
+	var out []dbmDetail
+	add := func(metric string, extra []string, apply func(st *dbmStatement, r scalarRow, unit string)) {
+		out = append(out, dbmDetail{fromMs: r.fromMs, toMs: r.toMs, metric: metric, extra: extra, apply: apply})
+	}
+	if r.sort == DBMSortMeanTime {
+		add("time", nil, func(st *dbmStatement, r scalarRow, unit string) {
 			st.totalNs += r.value * nanosPer(unit)
 			st.hasTotal = true
 		})
 	}
 	var withText []string
-	if res.bySignature {
+	if r.bySignature {
 		withText = []string{"query"}
 	}
-	merge(fromMs, toMs, "count", withText, func(st *dbmStatement, r scalarRow, _ string) {
+	add("count", withText, func(st *dbmStatement, r scalarRow, _ string) {
 		st.calls += r.value
 		st.hasCalls = true
 		if t := r.tags["query"]; t != "N/A" && len(t) > len(st.text) {
 			st.text = t
 		}
 	})
-	if res.bySignature {
-		merge(fromMs, toMs, "rows", nil, func(st *dbmStatement, r scalarRow, _ string) {
+	if r.bySignature {
+		add("rows", nil, func(st *dbmStatement, r scalarRow, _ string) {
 			st.rows += r.value
 			st.hasRows = true
 		})
 	}
-	if o.BaselineDays > 0 {
-		res.baseDays = min(o.BaselineDays, maxDBMBaselineDays)
-		baseFrom := fromMs - int64(res.baseDays)*dayMs
-		res.baseOK = merge(baseFrom, fromMs, "time", nil, func(st *dbmStatement, r scalarRow, unit string) {
+	if r.baseDays > 0 {
+		base := dbmDetail{fromMs: r.fromMs - int64(r.baseDays)*dayMs, toMs: r.fromMs, baseline: true}
+		spent, calls := base, base
+		spent.metric, spent.apply = "time", func(st *dbmStatement, r scalarRow, unit string) {
 			st.baseNs += r.value * nanosPer(unit)
 			st.hasBase = true
-		}) && merge(baseFrom, fromMs, "count", nil, func(st *dbmStatement, r scalarRow, _ string) {
+		}
+		calls.metric, calls.apply = "count", func(st *dbmStatement, r scalarRow, _ string) {
 			st.baseCalls += r.value
-		})
+		}
+		out = append(out, spent, calls)
 	}
-	return res, nil
+	return out
 }
 
 func (r *dbmTopResult) format(siteLabel string) string {
@@ -476,6 +482,29 @@ type scalarResponse struct {
 type scalarRow struct {
 	tags  map[string]string
 	value float64
+}
+
+type scalarQuery struct {
+	fromMs, toMs int64
+	metric       string
+	keys         []string
+	limit        int
+}
+
+type scalarAnswer struct {
+	rows []scalarRow
+	unit string
+	err  error
+}
+
+func (c *Client) queryScalars(ctx context.Context, queries []scalarQuery) []scalarAnswer {
+	out := make([]scalarAnswer, len(queries))
+	safego.Each("datadog: query metrics", len(queries), scalarQueriesAtOnce, func(i int) {
+		q, a := queries[i], &out[i]
+		a.err = errAskPanicked
+		a.rows, a.unit, a.err = c.queryScalar(ctx, q.fromMs, q.toMs, "v", map[string]string{"v": q.metric}, q.keys, q.limit)
+	})
+	return out
 }
 
 func (c *Client) queryScalar(ctx context.Context, fromMs, toMs int64, formula string, queries map[string]string, groupBy []string, limit int) ([]scalarRow, string, error) {

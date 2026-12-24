@@ -19,13 +19,27 @@ import (
 
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 type Client struct {
 	api   *gh.Client
 	token string
 	app   *appAuth
+
+	author          *ttlcache.Cache[commitAuthor]
+	defaultBranches *ttlcache.Keyed[repoName, string]
 }
+
+type repoName struct{ owner, repo string }
+
+type commitAuthor struct{ name, email string }
+
+const (
+	commitAuthorTTL   = 24 * time.Hour
+	defaultBranchTTL  = 10 * time.Minute
+	maxCachedBranches = 1024
+)
 
 // apiTimeout bounds every GitHub call. go-github defaults to a client with no
 // timeout, and most calls here run under a turn context that has no deadline
@@ -41,7 +55,7 @@ func NewClient(token string) *Client {
 		log.Printf("[github] client setup failed: %v", err)
 		api, _ = gh.NewClient(gh.WithTimeout(apiTimeout))
 	}
-	return &Client{api: api, token: token}
+	return (&Client{api: api, token: token}).withCaches()
 }
 
 // NewAppClient authenticates as a GitHub App installation, so GitHub shows the App's bot account as the author of everything arbetern does.
@@ -54,7 +68,13 @@ func NewAppClient(cfg AppConfig) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{api: api, app: app}, nil
+	return (&Client{api: api, app: app}).withCaches(), nil
+}
+
+func (c *Client) withCaches() *Client {
+	c.author = ttlcache.New(commitAuthorTTL, c.fetchCommitAuthor)
+	c.defaultBranches = ttlcache.NewKeyed(defaultBranchTTL, maxCachedBranches, ttlcache.Detached(apiTimeout, c.fetchDefaultBranch))
+	return c
 }
 
 // IsApp reports whether the client authenticates as a GitHub App installation.
@@ -84,15 +104,20 @@ func (c *Client) CommitAuthor(ctx context.Context) (name, email string, err erro
 	if c.app == nil {
 		return "", "", nil
 	}
+	a, err := c.author.Get(ctx)
+	return a.name, a.email, err
+}
+
+func (c *Client) fetchCommitAuthor(ctx context.Context) (commitAuthor, error) {
 	login, err := c.app.login(ctx)
 	if err != nil {
-		return "", "", err
+		return commitAuthor{}, err
 	}
 	user, _, err := c.api.Users.Get(ctx, login)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to read the GitHub App's bot account: %w", err)
+		return commitAuthor{}, fmt.Errorf("failed to read the GitHub App's bot account: %w", err)
 	}
-	return login, fmt.Sprintf("%d+%s@users.noreply.github.com", user.GetID(), login), nil
+	return commitAuthor{name: login, email: fmt.Sprintf("%d+%s@users.noreply.github.com", user.GetID(), login)}, nil
 }
 
 func (c *Client) GetAuthenticatedUser(ctx context.Context) (string, error) {
@@ -186,10 +211,25 @@ func (c *Client) GetFileContent(ctx context.Context, owner, repo, path, branch s
 	return content, file.GetSHA(), nil
 }
 
+// GetDefaultBranch returns a repository's default branch, up to 10 minutes old.
 func (c *Client) GetDefaultBranch(ctx context.Context, owner, repo string) (string, error) {
-	r, _, err := c.api.Repositories.Get(ctx, owner, repo)
+	return c.defaultBranches.Get(ctx, repoName{owner, repo})
+}
+
+// CurrentDefaultBranch reads a repository's default branch from GitHub, for a caller that keeps the answer.
+func (c *Client) CurrentDefaultBranch(ctx context.Context, owner, repo string) (string, error) {
+	name := repoName{owner, repo}
+	branch, err := c.fetchDefaultBranch(ctx, name)
+	if err == nil {
+		c.defaultBranches.Set(name, branch)
+	}
+	return branch, err
+}
+
+func (c *Client) fetchDefaultBranch(ctx context.Context, name repoName) (string, error) {
+	r, _, err := c.api.Repositories.Get(ctx, name.owner, name.repo)
 	if err != nil {
-		return "", fmt.Errorf("failed to get repository %s/%s: %w", owner, repo, err)
+		return "", fmt.Errorf("failed to get repository %s/%s: %w", name.owner, name.repo, err)
 	}
 	return r.GetDefaultBranch(), nil
 }
@@ -728,6 +768,18 @@ func (c *Client) GetDirectoryContents(ctx context.Context, owner, repo, path, br
 		entries = append(entries, name)
 	}
 	return entries, nil
+}
+
+// CommitAt returns the commit ref points at, at no cost in rate limit while that is still known.
+func (c *Client) CommitAt(ctx context.Context, owner, repo, ref, known string) (string, error) {
+	sha, resp, err := c.api.Repositories.GetCommitSHA1(ctx, owner, repo, ref, known)
+	switch {
+	case resp != nil && resp.StatusCode == http.StatusNotModified:
+		return known, nil
+	case err != nil:
+		return "", fmt.Errorf("failed to read the commit of %s: %w", ref, err)
+	}
+	return sha, nil
 }
 
 func (c *Client) ListOrgRepos(ctx context.Context, org string) ([]string, error) {
@@ -1826,11 +1878,13 @@ func (c *Client) GetWorkflowRunSummary(ctx context.Context, owner, repo string, 
 		return summary, err
 	}
 
-	for _, job := range jobs {
+	details := c.jobDetails(ctx, owner, repo, jobs)
+	for i, job := range jobs {
 		js := WorkflowJobSummary{
 			Name:       job.GetName(),
 			Status:     job.GetStatus(),
 			Conclusion: job.GetConclusion(),
+			LogContent: details[i].log,
 		}
 		for _, step := range job.Steps {
 			js.Steps = append(js.Steps, WorkflowStepSummary{
@@ -1839,26 +1893,8 @@ func (c *Client) GetWorkflowRunSummary(ctx context.Context, owner, repo string, 
 				Conclusion: step.GetConclusion(),
 			})
 		}
-
-		// Fetch actual log output for failed jobs.
-		if job.GetConclusion() == "failure" {
-			logContent, logErr := c.getJobLogs(ctx, owner, repo, job.GetID())
-			if logErr == nil {
-				js.LogContent = logContent
-			}
-		}
-
 		summary.Jobs = append(summary.Jobs, js)
-
-		checkRunID := parseCheckRunID(job.GetCheckRunURL())
-		if checkRunID == 0 {
-			continue
-		}
-		annotations, _, err := c.api.Checks.ListCheckRunAnnotations(ctx, owner, repo, checkRunID, nil)
-		if err != nil {
-			continue
-		}
-		for _, ann := range annotations {
+		for _, ann := range details[i].annotations {
 			summary.Annotations = append(summary.Annotations, WorkflowAnnotation{
 				JobName: job.GetName(),
 				Level:   ann.GetAnnotationLevel(),
@@ -1869,6 +1905,26 @@ func (c *Client) GetWorkflowRunSummary(ctx context.Context, owner, repo string, 
 	}
 
 	return summary, nil
+}
+
+type jobDetail struct {
+	log         string // failed jobs only
+	annotations []*gh.CheckRunAnnotation
+}
+
+func (c *Client) jobDetails(ctx context.Context, owner, repo string, jobs []*gh.WorkflowJob) []jobDetail {
+	details := make([]jobDetail, len(jobs))
+	safego.Each("github: workflow job annotations", len(jobs), bulkConcurrency, func(i int) {
+		if id := parseCheckRunID(jobs[i].GetCheckRunURL()); id != 0 {
+			details[i].annotations, _, _ = c.api.Checks.ListCheckRunAnnotations(ctx, owner, repo, id, nil)
+		}
+	})
+	safego.Each("github: workflow job log", len(jobs), jobLogsAtOnce, func(i int) {
+		if jobs[i].GetConclusion() == "failure" {
+			details[i].log, _ = c.getJobLogs(ctx, owner, repo, jobs[i].GetID())
+		}
+	})
+	return details
 }
 
 func parseCheckRunID(checkRunURL string) int64 {
@@ -1889,6 +1945,7 @@ func parseCheckRunID(checkRunURL string) int64 {
 const (
 	maxJobLogSize     = 16000
 	maxJobLogDownload = 32 << 20
+	jobLogsAtOnce     = 2 // each may hold maxJobLogDownload several times over in memory
 )
 
 // getJobLogs downloads the plain-text log for a specific job run.

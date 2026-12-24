@@ -102,8 +102,8 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolGetSlackUserInfo:          reads(integrationSlack),
 	ToolLookupSlackUser:           reads(integrationSlack),
 
-	ToolLookupCVE: reads(integrationNVD),
-	ToolSearchCVE: reads(integrationNVD),
+	ToolLookupCVE: reads(integrationNVD).within(chainedToolTimeout),
+	ToolSearchCVE: reads(integrationNVD).within(chainedToolTimeout),
 
 	ToolPyPIRelease: reads(integrationPyPI).within(chainedToolTimeout),
 
@@ -163,9 +163,9 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolAWSAthenaSchema:        reads(integrationAWS).within(chainedToolTimeout),
 	ToolAWSAthenaCatalogs:      reads(integrationAWS),
 
-	ToolAzureGetCostAndUsage:     reads(integrationAzure),
-	ToolAzureGetCostForecast:     reads(integrationAzure),
-	ToolAzureListDimensionValues: reads(integrationAzure),
+	ToolAzureGetCostAndUsage:     reads(integrationAzure).within(chainedToolTimeout),
+	ToolAzureGetCostForecast:     reads(integrationAzure).within(chainedToolTimeout),
+	ToolAzureListDimensionValues: reads(integrationAzure).within(chainedToolTimeout),
 
 	ToolDatabricksQuery: reads(integrationDatabricks).within(databricksToolTimeout),
 

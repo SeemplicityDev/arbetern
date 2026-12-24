@@ -70,8 +70,10 @@ what that is worth:
   folders the account *can* see but that this deployment did not authorise.
 
 Either way, the outer boundary is the same one Google enforces: **nothing is
-reachable unless someone shared it with the service account.** Verdicts are
-cached for 10 minutes so a batch write does not re-walk every target's ancestry.
+reachable unless someone shared it with the service account.** That a file is in
+scope is cached for 10 minutes so a batch write does not re-walk every target's
+ancestry. A refusal is not cached: a file shared after it works on the next try,
+a folder within the discovery window above.
 
 ### Two constraints worth stating plainly
 

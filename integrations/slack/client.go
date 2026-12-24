@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/slack-go/slack"
+
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 // Response body size limit for reading error bodies.
@@ -25,7 +27,14 @@ type Client struct {
 	api    *slack.Client
 	token  string
 	apiURL string
+	people *ttlcache.Cache[map[string][]*slack.User] // by lowercased name
 }
+
+const (
+	peopleMaxAge       = time.Hour
+	peopleRefreshAfter = 15 * time.Minute
+	peopleFetchBudget  = 2 * time.Minute
+)
 
 var userIDRe = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
 
@@ -48,7 +57,9 @@ func DisplayName(u *slack.User) string {
 // NewClient talks to Slack's own API unless apiURL names another endpoint.
 func NewClient(botToken, apiURL string) *Client {
 	apiURL = APIURL(apiURL)
-	return &Client{api: slack.New(botToken, slack.OptionHTTPClient(outboundClient), slack.OptionAPIURL(apiURL)), token: botToken, apiURL: apiURL}
+	c := &Client{api: slack.New(botToken, slack.OptionHTTPClient(outboundClient), slack.OptionAPIURL(apiURL)), token: botToken, apiURL: apiURL}
+	c.people = ttlcache.New(peopleMaxAge, c.fetchPeople, ttlcache.RefreshAfter(peopleRefreshAfter))
+	return c
 }
 
 // APIURL returns the endpoint the clients call, ending in a slash: Slack's own for an empty override.
@@ -395,6 +406,17 @@ func (c *Client) GetPermalink(channelID, messageTS string) (string, error) {
 	return permalink, nil
 }
 
+var lookupAnswers = map[string]bool{
+	"user_not_found": true, "user_not_visible": true, "users_not_found": true,
+	"channel_not_found": true, "not_in_channel": true, "is_archived": true, "missing_scope": true,
+}
+
+// IsAnswer reports whether err is Slack's final answer about an id, such as channel_not_found.
+func IsAnswer(err error) bool {
+	var apiErr slack.SlackErrorResponse
+	return errors.As(err, &apiErr) && lookupAnswers[apiErr.Err]
+}
+
 // GetUserInfo returns profile information for a Slack user by their user ID.
 func (c *Client) GetUserInfo(userID string) (*slack.User, error) {
 	user, err := c.api.GetUserInfo(userID)
@@ -432,51 +454,51 @@ func (c *Client) GetUserByEmail(email string) (*slack.User, error) {
 	return user, nil
 }
 
-// GetUserByName resolves a Slack user from a display/real name by scanning the
-// workspace directory (users.list). It returns a match ONLY when exactly one
-// non-deleted, non-bot user matches the name (case-insensitive) on their real
-// name, profile real name, or display name — so an ambiguous or absent name
-// never resolves to the wrong person. matched reports whether a unique match
-// was found; err is reserved for transport/API failures. This is a fallback
-// for when a more reliable key (email) is unavailable, e.g. because the source
-// system hides the user's email for privacy.
+// GetUserByName resolves a Slack user from a display/real name. It returns a
+// match ONLY when exactly one non-deleted, non-bot user goes by that name
+// (case-insensitive), as their real name, profile real name, or display name —
+// so an ambiguous or absent name never resolves to the wrong person. matched
+// reports whether a unique match was found; err is reserved for transport/API
+// failures. This is a fallback for when a more reliable key (email) is
+// unavailable, e.g. because the source system hides the user's email for privacy.
 func (c *Client) GetUserByName(name string) (user *slack.User, matched bool, err error) {
-	target := strings.TrimSpace(strings.ToLower(name))
+	target := personName(name)
 	if target == "" {
 		return nil, false, nil
 	}
-	users, err := c.api.GetUsers()
+	ctx, cancel := context.WithTimeout(context.Background(), peopleFetchBudget)
+	defer cancel()
+	people, err := c.people.Get(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to list users: %w", err)
 	}
-	var found *slack.User
+	if found := people[target]; len(found) == 1 {
+		return found[0], true, nil
+	}
+	return nil, false, nil
+}
+
+func personName(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+func (c *Client) fetchPeople(ctx context.Context) (map[string][]*slack.User, error) {
+	users, err := c.api.GetUsersContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	people := map[string][]*slack.User{}
 	for i := range users {
 		u := &users[i]
 		if u.Deleted || u.IsBot {
 			continue
 		}
-		candidates := []string{u.RealName, u.Profile.RealName, u.Profile.RealNameNormalized, u.Profile.DisplayName, u.Profile.DisplayNameNormalized}
-		isMatch := false
-		for _, cand := range candidates {
-			if strings.TrimSpace(strings.ToLower(cand)) == target {
-				isMatch = true
-				break
+		person := &slack.User{ID: u.ID, RealName: u.RealName, Profile: slack.UserProfile{DisplayName: u.Profile.DisplayName}}
+		for _, name := range []string{u.RealName, u.Profile.RealName, u.Profile.RealNameNormalized, u.Profile.DisplayName, u.Profile.DisplayNameNormalized} {
+			if name = personName(name); name != "" && !slices.Contains(people[name], person) {
+				people[name] = append(people[name], person)
 			}
 		}
-		if !isMatch {
-			continue
-		}
-		if found != nil && found.ID != u.ID {
-			// Ambiguous: more than one distinct user shares this name. Refuse
-			// to guess rather than risk pinging the wrong person.
-			return nil, false, nil
-		}
-		found = u
 	}
-	if found == nil {
-		return nil, false, nil
-	}
-	return found, true, nil
+	return people, nil
 }
 
 // GetTeamURL returns the Slack workspace URL (e.g. "https://myorg.slack.com/").

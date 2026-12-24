@@ -151,7 +151,7 @@ func (c *Client) CopyFile(ctx context.Context, opts CopyFileOptions) (*CopyFileR
 	}
 	// The copy landed in a folder that is in scope, so record the verdict rather
 	// than making the first write to it walk the ancestry again.
-	c.cacheScope(created.ID, true)
+	c.inScope.Set(created.ID, struct{}{})
 
 	return &CopyFileResult{
 		File:       created,

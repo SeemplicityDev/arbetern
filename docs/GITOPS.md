@@ -420,7 +420,10 @@ curl -sS -H "Authorization: Bearer $ARBETERN_API_KEY" "https://ai.example.local/
 
 ## Reconcile semantics
 
-Every poll the syncer:
+Every poll the syncer looks up the commit its branch points at and reads
+everything from that commit, so a merge that lands during a poll is picked up
+whole by the next one. While the branch has not moved, it reconciles with what
+it already read, and only files behind a cross-repo URL are fetched again. It:
 
 1. Lists `<basePath>` and its folders: see [Folders](#folders).
 2. Reads every `*.json` it found, parses it, and keys the result by
@@ -454,12 +457,13 @@ dashboard or project that names it runs without it.
 If GitHub answers 404 for the base path, the poll creates, changes and
 deletes nothing, with `prune` on or off, and fails with
 `base path "<path>" not found in <owner>/<repo>@<branch>, or the repository is not readable: nothing was pruned`,
-which the sync status shows. GitHub gives that answer for a path or a
-branch that does not exist, and also for a repository that arbetern's
-GitHub access can no longer read, for example after the GitHub App was
-removed from it, so a 404 is never taken to mean that every item left git.
-To remove every item, keep the base path with no descriptor in it, for
-example with only a README: git does not keep an empty directory.
+which the sync status shows. GitHub gives that answer for a path that does not
+exist, and also for a repository that arbetern's GitHub access can no longer
+read, for example after the GitHub App was removed from it, so a 404 is never
+taken to mean that every item left git. A branch that does not exist fails the
+poll too, with GitHub's `No commit found`. To remove every item, keep the base
+path with no descriptor in it, for example with only a README: git does not
+keep an empty directory.
 
 Items created by the syncer are tagged `source = "gitops"` and
 `source_ref = "<owner>/<repo>@<branch>:<path-in-repo>"`. The UI surfaces

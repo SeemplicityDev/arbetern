@@ -32,9 +32,10 @@ function requestInit(method, body, etag, headers) {
 }
 
 async function send(method, url, body, etag) {
+  const marked = method === 'GET' && cache.justWritten(cache.keyOf(url));
   let res;
   try {
-    res = await fetch(url, requestInit(method, body, etag));
+    res = await fetch(url, requestInit(method, body, etag, marked ? { 'X-Arbetern-After-Write': '1' } : undefined));
   } catch (e) {
     throw new ApiError(0, 'The server could not be reached.');
   }

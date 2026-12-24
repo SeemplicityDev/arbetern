@@ -315,8 +315,8 @@ func (c *Client) AthenaSchema(ctx context.Context, opts AthenaSchemaOpts) (*Athe
 	}
 }
 
-// awaitAthenaQuery polls until the execution finishes. On timeout it stops the
-// query: an abandoned scan keeps reading S3, and keeps billing.
+// awaitAthenaQuery polls until the execution finishes. When it gives up it stops
+// the query: an abandoned scan keeps reading S3, and keeps billing.
 func awaitAthenaQuery(ctx context.Context, cl *athena.Client, id string) (*atypes.QueryExecution, error) {
 	deadline := time.Now().Add(athenaMaxWait)
 	delay := athenaPollInitial
@@ -325,6 +325,7 @@ func awaitAthenaQuery(ctx context.Context, cl *athena.Client, id string) (*atype
 			QueryExecutionId: awsv2.String(id),
 		})
 		if err != nil {
+			stopAthenaQuery(cl, id)
 			return nil, fmt.Errorf("GetQueryExecution %s: %w", id, err)
 		}
 		exec := out.QueryExecution

@@ -161,7 +161,7 @@ func (b *Backend) GetChanged(ctx context.Context, key, have string) ([]byte, str
 	if b.mem != nil {
 		return b.mem.get(b.prefix+key, have)
 	}
-	ctx, cancel := withTimeout(ctx, opTimeout)
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 	in := &s3.GetObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)}
 	if have != "" {
@@ -194,7 +194,7 @@ func (b *Backend) Put(ctx context.Context, key string, body []byte, contentType 
 	if b.mem != nil {
 		return b.mem.put(b.prefix+key, body, cond)
 	}
-	ctx, cancel := withTimeout(ctx, opTimeout)
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 	in := &s3.PutObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key), Body: bytes.NewReader(body)}
 	if contentType != "" {
@@ -228,7 +228,7 @@ func (b *Backend) Delete(ctx context.Context, key, ifMatch string) error {
 	if b.mem != nil {
 		return b.mem.delete(b.prefix+key, ifMatch)
 	}
-	ctx, cancel := withTimeout(ctx, opTimeout)
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 	in := &s3.DeleteObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)}
 	if ifMatch != "" {
@@ -286,7 +286,7 @@ func (b *Backend) ListFolder(ctx context.Context, prefix, after string, limit in
 	if b.mem != nil {
 		return b.mem.folder(b.prefix, prefix, after, int(limit)), nil
 	}
-	ctx, cancel := withTimeout(ctx, opTimeout)
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 	in := &s3.ListObjectsV2Input{
 		Bucket:    awsv2.String(b.bucket),
@@ -348,7 +348,7 @@ func (b *Backend) Stat(ctx context.Context, key string) (Object, error) {
 	if b.mem != nil {
 		return b.mem.stat(b.prefix, key)
 	}
-	ctx, cancel := withTimeout(ctx, opTimeout)
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 	out, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: awsv2.String(b.bucket), Key: b.fullKey(key)})
 	if err != nil {

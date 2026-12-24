@@ -11,7 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/justmike1/arbetern/internal/safego"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 // authMode controls how API requests are authenticated.
@@ -61,24 +64,16 @@ type Client struct {
 	tokenExpiry  time.Time
 	connected    bool // true once OAuth handshake + cloud ID resolution succeeds
 	tokenMu      sync.RWMutex
+	refreshing   singleflight.Group
 
-	// Cached custom field IDs (discovered lazily, under fieldsMu).
-	extraFieldsFound bool
-	extraFieldsTried time.Time
-	teamFieldID      string // e.g. "customfield_10001"
-	sprintFieldID    string // e.g. "customfield_10020"
-
-	fieldsMu     sync.Mutex
-	catalog      *fieldCatalog
-	catalogAt    time.Time
-	catalogTried time.Time
+	fields *ttlcache.Cache[*fieldCatalog]
 }
 
 // NewClient creates an Atlassian API client using Basic Auth (email + API token).
 // Basic Auth clients are always considered connected (no OAuth handshake required).
 func NewClient(baseURL, email, apiToken, defaultProject string) *Client {
 	cleanURL := strings.TrimRight(baseURL, "/")
-	return &Client{
+	c := &Client{
 		baseURL:    cleanURL,
 		siteURL:    cleanURL,
 		email:      email,
@@ -88,6 +83,8 @@ func NewClient(baseURL, email, apiToken, defaultProject string) *Client {
 		mode:       authBasic,
 		connected:  true,
 	}
+	c.cacheFields()
+	return c
 }
 
 // NewOAuthClient creates an Atlassian API client using OAuth 2.0 client credentials.
@@ -104,6 +101,7 @@ func NewOAuthClient(baseURL, clientID, clientSecret, defaultProject string) *Cli
 		httpClient:   &http.Client{Timeout: httpTimeout},
 		mode:         authOAuth,
 	}
+	c.cacheFields()
 
 	if err := c.connectOAuth(); err != nil {
 		log.Printf("[atlassian] initial OAuth failed, will retry every 5s: %v", err)
@@ -268,26 +266,31 @@ func (c *Client) refreshToken() error {
 
 // getAccessToken returns a valid OAuth access token, refreshing if needed.
 func (c *Client) getAccessToken() (string, error) {
-	c.tokenMu.RLock()
-	if !c.connected {
-		c.tokenMu.RUnlock()
-		return "", fmt.Errorf("atlassian client not connected (OAuth pending)")
+	token, fresh, err := c.heldToken()
+	if fresh || err != nil {
+		return token, err
 	}
-	token := c.accessToken
-	expiry := c.tokenExpiry
-	c.tokenMu.RUnlock()
-
-	if time.Now().Before(expiry) {
-		return token, nil
-	}
-
-	log.Printf("[atlassian] OAuth token expired, refreshing...")
-	if err := c.refreshToken(); err != nil {
+	_, err, _ = c.refreshing.Do("token", func() (any, error) {
+		if _, fresh, _ := c.heldToken(); fresh {
+			return nil, nil
+		}
+		log.Printf("[atlassian] OAuth token expired, refreshing...")
+		return nil, c.refreshToken()
+	})
+	if err != nil {
 		return "", err
 	}
+	token, _, err = c.heldToken()
+	return token, err
+}
+
+func (c *Client) heldToken() (token string, fresh bool, err error) {
 	c.tokenMu.RLock()
 	defer c.tokenMu.RUnlock()
-	return c.accessToken, nil
+	if !c.connected {
+		return "", false, fmt.Errorf("atlassian client not connected (OAuth pending)")
+	}
+	return c.accessToken, time.Now().Before(c.tokenExpiry), nil
 }
 
 // authRequest sets the appropriate authentication headers on a request.

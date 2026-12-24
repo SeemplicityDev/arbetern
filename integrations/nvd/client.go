@@ -1,6 +1,7 @@
 package nvd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 const (
@@ -18,32 +21,42 @@ const (
 
 	// Response body size limit for io.LimitReader.
 	maxResponseBody = 5 << 20 // 5 MB
+
+	maxAttempts  = 4
+	limitWait    = 10 * time.Second // the rate limit counts a rolling 30 seconds
+	fetchTimeout = time.Minute
+	cacheTTL     = 10 * time.Minute
+	cacheEntries = 64
 )
 
 // Client talks to the NVD CVE API v2.0.
 type Client struct {
 	apiKey     string
+	base       string
 	httpClient *http.Client
+	answers    *ttlcache.Keyed[string, *cveResponse]
 }
 
 // NewClient creates an NVD API client. apiKey may be empty (unauthenticated
 // requests are rate-limited to ~5 req/30s; with a key it's ~50 req/30s).
 func NewClient(apiKey string) *Client {
-	return &Client{
+	c := &Client{
 		apiKey: apiKey,
+		base:   baseURL,
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
 	}
+	c.answers = ttlcache.NewKeyed(cacheTTL, cacheEntries, ttlcache.Detached(fetchTimeout, c.fetch))
+	return c
 }
 
 // Public methods
 
 // LookupCVE fetches a single CVE by its ID (e.g. "CVE-2025-13836").
 func (c *Client) LookupCVE(ctx context.Context, cveID string) (*CVEItem, error) {
-	params := url.Values{"cveId": {cveID}}
-	var resp cveResponse
-	if err := c.get(ctx, params, &resp); err != nil {
+	resp, err := c.answers.Get(ctx, url.Values{"cveId": {cveID}}.Encode())
+	if err != nil {
 		return nil, err
 	}
 	if len(resp.Vulnerabilities) == 0 {
@@ -62,8 +75,8 @@ func (c *Client) SearchCVE(ctx context.Context, keyword string, resultsPerPage i
 		"keywordSearch":  {keyword},
 		"resultsPerPage": {fmt.Sprintf("%d", resultsPerPage)},
 	}
-	var resp cveResponse
-	if err := c.get(ctx, params, &resp); err != nil {
+	resp, err := c.answers.Get(ctx, params.Encode())
+	if err != nil {
 		return nil, 0, err
 	}
 	items := make([]CVEItem, len(resp.Vulnerabilities))
@@ -188,13 +201,26 @@ func nvdOr(val, fallback string) string {
 
 // HTTP transport
 
-func (c *Client) get(ctx context.Context, params url.Values, target interface{}) error {
-	u, _ := url.Parse(baseURL)
-	u.RawQuery = params.Encode()
+func (c *Client) fetch(ctx context.Context, query string) (*cveResponse, error) {
+	for attempt := 1; ; attempt++ {
+		resp, retry, hint, err := c.try(ctx, query)
+		if err == nil {
+			return resp, nil
+		}
+		wait := httpx.Backoff(attempt, hint)
+		if !retry || attempt == maxAttempts || !httpx.Fits(ctx, wait) {
+			return nil, err
+		}
+		if err := httpx.SleepCtx(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+func (c *Client) try(ctx context.Context, query string) (answer *cveResponse, retry bool, hint time.Duration, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?"+query, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create NVD request: %w", err)
+		return nil, false, 0, fmt.Errorf("failed to create NVD request: %w", err)
 	}
 	if c.apiKey != "" {
 		req.Header.Set("apiKey", c.apiKey)
@@ -202,23 +228,28 @@ func (c *Client) get(ctx context.Context, params url.Values, target interface{})
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("NVD API request failed: %w", err)
+		return nil, ctx.Err() == nil, 0, fmt.Errorf("NVD API request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
 	if err != nil {
-		return fmt.Errorf("failed to read NVD response: %w", err)
+		return nil, ctx.Err() == nil, 0, fmt.Errorf("failed to read NVD response: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("NVD API returned %d: %s", resp.StatusCode, text.Truncate(string(body), 300))
+		hint := httpx.RetryAfter(resp.Header)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			hint = cmp.Or(hint, limitWait)
+		}
+		return nil, httpx.RetryableStatus(resp.StatusCode), hint, fmt.Errorf("NVD API returned %d: %s", resp.StatusCode, text.Truncate(string(body), 300))
 	}
 
-	if err := json.Unmarshal(body, target); err != nil {
-		return fmt.Errorf("failed to parse NVD response: %w", err)
+	answer = &cveResponse{}
+	if err := json.Unmarshal(body, answer); err != nil {
+		return nil, false, 0, fmt.Errorf("failed to parse NVD response: %w", err)
 	}
-	return nil
+	return answer, false, 0, nil
 }
 
 // NVD CVE API v2.0 response types

@@ -12,6 +12,7 @@ import (
 
 	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/store"
 )
 
 // RegisterRoutes mounts the dashboards API; authorize gates every request that changes state or starts a run,
@@ -31,6 +32,7 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(req *http.
 	crud.Mount(apiMux, crud.Spec{
 		Kind:       "dashboard",
 		KindPlural: "dashboards",
+		Fetch:      func(ctx context.Context, label, id string) { _, _ = r.docs.Find(ctx, store.Key(label, id)) },
 		Get: func(label, id string) (any, string, bool) {
 			d, ok := r.Get(label, id)
 			if !ok {
@@ -198,8 +200,8 @@ type renderRequest struct {
 }
 
 // handleRender renders a prompt template into an instance and returns 202 with
-// the instance's view URL. The LLM render runs in the instance's runner
-// goroutine (started by RenderInstance); the client polls the instance until
+// the instance's view URL. The LLM render runs in the background on this
+// replica (started by RenderInstance); the client polls the instance until
 // Markdown appears — the same fire-and-forget model as the workflow "run now"
 // button.
 func (r *Registry) handleRender(w http.ResponseWriter, req *http.Request, label, id string) {

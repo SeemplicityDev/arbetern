@@ -73,6 +73,8 @@ type Config struct {
 	Busy, Idle time.Duration // check cadence while a turn runs / otherwise, default 1s / 3s
 	Ping       time.Duration // default 20s
 	Instance   string        // this replica's name in presence objects, default store.InstanceID()
+	// Stop, when closed, ends inbox streams with a restart bye.
+	Stop <-chan struct{}
 
 	recheck  time.Duration // how often every viewer's access is checked again
 	drafting time.Duration // how long drafting lasts without renewal

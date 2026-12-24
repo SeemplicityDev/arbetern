@@ -3,6 +3,7 @@ package atlassian
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
 // Jira REST API v3
@@ -864,84 +867,38 @@ type TeamFieldInfo struct {
 // Results are sorted so that the actual Jira Teams field (clause "Team[Team]") comes first,
 // followed by dropdown/select variants.
 func (c *Client) FindTeamFields() ([]TeamFieldInfo, error) {
-	reqURL := fmt.Sprintf("%s/rest/api/3/field", c.baseURL)
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	cat, err := c.fields.Get(context.Background())
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if err := c.authRequest(req); err != nil {
-		return nil, fmt.Errorf("auth request: %w", err)
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("send request: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("jira API error (HTTP %d): %s", resp.StatusCode, string(respBody))
-	}
-
-	var fields []struct {
-		ID          string   `json:"id"`
-		Name        string   `json:"name"`
-		ClauseNames []string `json:"clauseNames"`
-		Schema      *struct {
-			Type   string `json:"type"`
-			Custom string `json:"custom"`
-		} `json:"schema"`
-	}
-	if err := json.Unmarshal(respBody, &fields); err != nil {
-		return nil, fmt.Errorf("unmarshal response: %w", err)
-	}
-
-	// Collect all team-like fields, partition by priority.
-	var preferred []TeamFieldInfo // fields with [Team] clause (actual Jira Teams)
-	var fallback []TeamFieldInfo  // other team-named fields (dropdown, select, etc.)
-
-	for _, f := range fields {
-		if f.Schema == nil {
-			continue
-		}
-		nameL := strings.ToLower(f.Name)
-		customL := strings.ToLower(f.Schema.Custom)
-		if nameL == "team" || strings.Contains(customL, "teams") {
-			jqlName := f.ID
-			if len(f.ClauseNames) > 0 {
-				jqlName = f.ClauseNames[0]
-			}
-			info := TeamFieldInfo{ID: f.ID, JQLName: jqlName}
-
-			// Check if any clause name contains "[Team]" — that's the real Teams integration field.
-			isTeamsField := false
-			for _, cn := range f.ClauseNames {
-				if strings.Contains(cn, "[Team]") {
-					isTeamsField = true
-					info.JQLName = cn // prefer the [Team] clause name
-					break
-				}
-			}
-			if isTeamsField || strings.Contains(customL, "teams") {
-				preferred = append(preferred, info)
-			} else {
-				fallback = append(fallback, info)
-			}
-		}
-	}
-
-	// Preferred fields first, then fallback.
-	result := append(preferred, fallback...)
-	if len(result) == 0 {
+	if len(cat.teams) == 0 {
 		return nil, fmt.Errorf("no Team custom field found")
 	}
-	return result, nil
+	return slices.Clone(cat.teams), nil
+}
+
+func teamFields(list []jiraField) []TeamFieldInfo {
+	var preferred []TeamFieldInfo // fields with [Team] clause (actual Jira Teams)
+	var fallback []TeamFieldInfo  // other team-named fields (dropdown, select, etc.)
+	for _, f := range list {
+		if !f.isTeam() {
+			continue
+		}
+		info := TeamFieldInfo{ID: f.ID, JQLName: f.ID}
+		if len(f.ClauseNames) > 0 {
+			info.JQLName = f.ClauseNames[0]
+		}
+		clause := slices.IndexFunc(f.ClauseNames, func(n string) bool { return strings.Contains(n, "[Team]") })
+		if clause >= 0 {
+			info.JQLName = f.ClauseNames[clause]
+		}
+		if clause >= 0 || strings.Contains(strings.ToLower(f.Schema.Custom), "teams") {
+			preferred = append(preferred, info)
+		} else {
+			fallback = append(fallback, info)
+		}
+	}
+	return append(preferred, fallback...)
 }
 
 type jiraField struct {
@@ -958,8 +915,12 @@ type fieldSchema struct {
 	Custom string `json:"custom"`
 }
 
-func (c *Client) fetchFields() ([]jiraField, error) {
-	req, err := http.NewRequest(http.MethodGet, c.baseURL+"/rest/api/3/field", nil)
+func (f jiraField) isTeam() bool {
+	return f.Schema != nil && (strings.EqualFold(f.Name, "team") || strings.Contains(strings.ToLower(f.Schema.Custom), "teams"))
+}
+
+func (c *Client) fetchFields(ctx context.Context) ([]jiraField, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/rest/api/3/field", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -983,40 +944,12 @@ func (c *Client) fetchFields() ([]jiraField, error) {
 	return fields, nil
 }
 
-// discoverExtraFields returns the custom field IDs for Team and Sprint, found on first use.
-// A failed discovery is retried after fieldCatalogRetry, so one bad answer does not hide the fields for the process's life.
+// discoverExtraFields returns the custom field IDs for Team and Sprint, "" while they are not known.
 func (c *Client) discoverExtraFields() (team, sprint string) {
-	c.fieldsMu.Lock()
-	defer c.fieldsMu.Unlock()
-	if c.extraFieldsFound || time.Since(c.extraFieldsTried) < fieldCatalogRetry {
-		return c.teamFieldID, c.sprintFieldID
+	if cat := c.fieldCatalog(); cat != nil {
+		return cat.team, cat.sprint
 	}
-	c.extraFieldsTried = time.Now()
-	fields, err := c.fetchFields()
-	if err != nil {
-		// Stamped again after the attempt, so callers queued behind a slow failure reuse it instead of retrying in turn.
-		c.extraFieldsTried = time.Now()
-		return c.teamFieldID, c.sprintFieldID
-	}
-	for _, f := range fields {
-		nameL := strings.ToLower(f.Name)
-		if f.Schema != nil {
-			customL := strings.ToLower(f.Schema.Custom)
-			// Team field
-			if c.teamFieldID == "" && (nameL == "team" || strings.Contains(customL, "teams")) {
-				c.teamFieldID = f.ID
-			}
-			// Sprint field
-			if c.sprintFieldID == "" && nameL == "sprint" {
-				c.sprintFieldID = f.ID
-			}
-		}
-		if c.teamFieldID != "" && c.sprintFieldID != "" {
-			break
-		}
-	}
-	c.extraFieldsFound = true
-	return c.teamFieldID, c.sprintFieldID
+	return "", ""
 }
 
 // extraFieldIDs returns the custom field IDs to append to search queries.
@@ -1934,10 +1867,10 @@ type FieldValue struct {
 }
 
 const (
-	maxExtraFields    = 10
-	maxFieldRef       = 100
-	fieldCatalogTTL   = time.Hour
-	fieldCatalogRetry = time.Minute
+	maxExtraFields      = 10
+	maxFieldRef         = 100
+	fieldCatalogTTL     = time.Hour
+	fieldCatalogRefresh = 30 * time.Minute
 )
 
 var fieldIDPattern = regexp.MustCompile(`^[a-z][A-Za-z0-9_.-]{0,63}$`)
@@ -1946,6 +1879,9 @@ type fieldCatalog struct {
 	ids    map[string]string   // lowercased id to id
 	byName map[string][]string // lowercased name or JQL clause name to ids
 	byID   map[string]jiraField
+	teams  []TeamFieldInfo
+	team   string // e.g. "customfield_10001"
+	sprint string // e.g. "customfield_10020"
 }
 
 func (cat *fieldCatalog) field(id string) (jiraField, bool) {
@@ -1956,20 +1892,21 @@ func (cat *fieldCatalog) field(id string) (jiraField, bool) {
 	return f, ok
 }
 
+func (c *Client) cacheFields() {
+	c.fields = ttlcache.New(fieldCatalogTTL, c.loadFieldCatalog, ttlcache.RefreshAfter(fieldCatalogRefresh))
+}
+
 func (c *Client) fieldCatalog() *fieldCatalog {
-	c.fieldsMu.Lock()
-	defer c.fieldsMu.Unlock()
-	now := time.Now()
-	if c.catalog != nil && now.Sub(c.catalogAt) < fieldCatalogTTL || now.Sub(c.catalogTried) < fieldCatalogRetry {
-		return c.catalog
-	}
-	c.catalogTried = now
-	list, err := c.fetchFields()
+	cat, _ := c.fields.Get(context.Background())
+	return cat
+}
+
+func (c *Client) loadFieldCatalog(ctx context.Context) (*fieldCatalog, error) {
+	list, err := c.fetchFields(ctx)
 	if err != nil {
-		c.catalogTried = time.Now()
-		return c.catalog
+		return nil, fmt.Errorf("list Jira fields: %w", err)
 	}
-	cat := &fieldCatalog{ids: make(map[string]string, len(list)), byName: map[string][]string{}, byID: make(map[string]jiraField, len(list))}
+	cat := &fieldCatalog{ids: make(map[string]string, len(list)), byName: map[string][]string{}, byID: make(map[string]jiraField, len(list)), teams: teamFields(list)}
 	for _, f := range list {
 		cat.ids[strings.ToLower(f.ID)] = f.ID
 		cat.byID[f.ID] = f
@@ -1979,9 +1916,14 @@ func (c *Client) fieldCatalog() *fieldCatalog {
 				cat.byName[k] = append(cat.byName[k], f.ID)
 			}
 		}
+		if cat.team == "" && f.isTeam() {
+			cat.team = f.ID
+		}
+		if cat.sprint == "" && f.Schema != nil && strings.EqualFold(f.Name, "sprint") {
+			cat.sprint = f.ID
+		}
 	}
-	c.catalog, c.catalogAt = cat, now
-	return cat
+	return cat, nil
 }
 
 type fieldRef struct {

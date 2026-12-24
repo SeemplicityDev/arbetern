@@ -226,7 +226,10 @@ function renderList(ctx) {
   loadOpen(ctx);
   loadEnded(ctx);
   loadModels(ctx);
-  ctx.every(POLL_LIST_MS, () => loadOpen(ctx));
+  ctx.every(POLL_LIST_MS, () => {
+    loadOpen(ctx);
+    if (list.day === utcDay()) loadEnded(ctx);
+  });
 }
 
 function shiftDay(day, by) {
@@ -675,6 +678,7 @@ async function tick() {
       delay = Math.min(30000, POLL_RUNNING_MS * 2 ** d.failures);
     }
   }
+  clearTimeout(d.timer);
   d.timer = d.ctx.later(delay, tick);
 }
 
@@ -939,7 +943,7 @@ export default {
         d.record = { ...d.record, share };
         paintRecord();
         nudge();
-      });
+      }, d.ctx.alive);
     },
 
     'open-window'() {

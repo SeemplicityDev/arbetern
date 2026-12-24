@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,7 +17,7 @@ import (
 )
 
 // Spec parameterises Mount with entity-specific behaviour. All callbacks
-// are required except Create, Custom, Authorize and Visible.
+// are required except Fetch, Create, Custom, Authorize and Visible.
 type Spec struct {
 	// Kind is the singular noun used in console URL paths and error
 	// messages (e.g. "workflow" → /<label>/workflow/<id>).
@@ -24,6 +25,8 @@ type Spec struct {
 	// KindPlural is the API base segment (e.g. "workflows" → /api/workflows).
 	KindPlural string
 
+	// Fetch, when set, runs before a request looks an item up and caches one that another replica has just stored.
+	Fetch func(ctx context.Context, label, id string)
 	// Get returns the entity (any JSON-marshalable shape) and its GitOps
 	// source marker. src == "gitops" triggers the 403 gate on DELETE.
 	Get func(label, id string) (entity any, src string, ok bool)
@@ -157,6 +160,9 @@ func handleAPIItem(spec Spec, w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	sub := parts[2:]
+	if spec.Fetch != nil {
+		spec.Fetch(req.Context(), label, id)
+	}
 	if spec.Visible != nil && !spec.Visible(req, label, id) {
 		http.Error(w, "this "+spec.Kind+" is shown only to the viewers it names", http.StatusForbidden)
 		return

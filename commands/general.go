@@ -73,7 +73,6 @@ type GeneralHandler struct {
 	workflows         *workflows.Registry
 	mcp               *mcp.Registry
 	mcpTools          map[string]mcp.ConnectorTool
-	contextProvider   *ContextProvider
 	catalog           *catalog.Index
 	mayView           ViewerCheck
 	appURL            string
@@ -2919,12 +2918,12 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		return fmt.Sprintf("Contents of %s/%s:\n%s", args.Repo, args.Path, strings.Join(entries, "\n"))
 
 	case ToolFetchChannelContext:
-		context, err := h.contextProvider.GetChannelContext(channelID)
+		msgs, err := h.slackClient.FetchChannelHistory(channelID, contextMessageLimit)
 		if err != nil {
 			return fmt.Sprintf("Error fetching channel context: %v", err)
 		}
 		log.Printf("[user=%s channel=%s] fetched channel context via tool", userID, channelID)
-		return context
+		return formatMessages(msgs)
 
 	case ToolCommitFiles:
 		return h.commitFiles(ctx, channelID, userID, argsJSON)
@@ -3885,6 +3884,11 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 			sig += "\x00" + string(b)
 		}
 		if h.guardsDuplicatePosts() {
+			release, err := h.holdPost(ctx, sig)
+			if err != nil {
+				return "Error: post_slack_message was not started: the same message of this session was still being posted. Nothing was posted; call it again."
+			}
+			defer release()
 			if prevTS, ok := h.postedTS(sig); ok {
 				log.Printf("[user=%s channel=%s] post_slack_message dedup: identical message already posted to %s (ts=%s); skipping duplicate", userID, channelID, args.ChannelID, prevTS)
 				if strings.TrimSpace(args.ThreadTS) != "" {

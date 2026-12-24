@@ -127,9 +127,9 @@ REST endpoints.
 - **The Salesforce tools are not offered** — one of `SF_CONSUMER_KEY` /
   `SF_CONSUMER_SECRET` is empty (check the pod env vars), or the person is not
   listed under `integrations.salesforce.read` in the policy.
-- **`401 INVALID_SESSION_ID`** — the cached access token expired and the
-  refresh failed. Restart the pod or wait for the next automatic retry; the
-  client retries on 401 by re-running `client_credentials` once per request.
+- **`401 INVALID_SESSION_ID`** — a rejected token is replaced once per request,
+  so the new one was rejected too: check that the Run-As user is active and that
+  the Connected App still allows it.
 - **`400 MALFORMED_QUERY`** — your SOQL has a syntax error. Quote string
   literals with single quotes, not double quotes. Date literals are bare
   (`2026-01-01T00:00:00Z`), not quoted.
