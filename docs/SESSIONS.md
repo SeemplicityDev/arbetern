@@ -28,7 +28,7 @@ A session id looks like `arb_` followed by 32 hex characters. Its Job is named `
 6. **Idle.** A live session with no request running and none waiting ends after `SESSIONS_IDLE_TIMEOUT` (30 minutes), and says so in its thread or direct message, with how to continue. When several sessions share a thread, only the last one to go idle says so. The next mention in the thread (or the next direct message) opens a new session, which is given the thread so far as context; a direct message outside a thread starts without the earlier messages.
 7. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
 8. **Stop.** The stop word (in a mention, outside a direct message) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
-9. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job. The token stops working the moment the record says the session has ended.
+9. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job and logs why, as `[sessions] ... session arb_... ended: ...`. The token stops working the moment the record says the session has ended.
 
 How a session ended is in its record:
 
@@ -40,7 +40,7 @@ How a session ended is in its record:
 | `stopped` | It was closed, for example because the thread's first message was deleted. |
 | `error` | The pod reported a failure. |
 | `interrupted:not_started` | The pod never checked in, or the session was never given one. |
-| `interrupted:pod_lost` | A live pod stopped calling in for three minutes. |
+| `interrupted:pod_lost` | A live pod stopped calling in for three minutes. The detail gives the cluster's reason when there is one, for example that the session container ran out of memory. |
 | `interrupted:terminated` | The pod was shut down from outside. |
 
 The `interrupted:` reasons are infrastructure failures. A workflow or project run that ends with one is not counted as a failure of the work.
@@ -65,6 +65,8 @@ Unattended sessions use shorter limits: a workflow or dashboard session is idle 
 In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sessions.startDeadline`, `sessions.startGrace`, `sessions.idleTimeout`, `sessions.maxLifetime`, `sessions.maxSteps` and `sessions.maxTokens`. Empty keeps the default.
 
 Session pods have their own hard caps as a ResourceQuota (`quota` in `helm-sessions`): 20 pods, 16 CPU and 32Gi of memory requested by default, and 100Gi of ephemeral storage in a separate namespace. Keep `SESSIONS_MAX_OPEN` and the quota in step: a Job the quota refuses has no pod, and its session ends as `interrupted:not_started`.
+
+The commands of a code session share the memory of its container (`sizes.code.resources` in `helm-sessions`, 4Gi by default) with the session itself. When less than a tenth of it is left (512 MiB at most), the supervisor stops the command that uses the most. The command's output and the transcript say so, and the session goes on. Left to the kernel, the whole container would be ended, and the session with it.
 
 ## Shared sessions
 
@@ -314,7 +316,7 @@ The opener, or the person a request runs for, can stop a running request from he
 
 ## A session pod's log
 
-After its check-in, a session pod writes a line when a turn starts and ends, for each tool call and its result, and for each note the session records, such as a refused permission or a model call that is tried again. The model's text is not written there; the transcript keeps it.
+After its check-in, a session pod writes a line when a turn starts and ends, for each tool call and its result, and for each note the session records, such as a refused permission, a command stopped for memory or a model call that is tried again. The model's text is not written there; the transcript keeps it.
 
 ```
 session: session arb_... checked in

@@ -137,6 +137,7 @@ func main() {
 		GitEmail:       os.Getenv("ARBETERN_GIT_EMAIL"),
 		SessionEnvFile: env("ARBETERN_SESSION_ENV_FILE", "/opt/arbetern/session.env"),
 		ContainersDir:  env(containersDirEnv, ""),
+		CgroupDir:      "/sys/fs/cgroup",
 		Logf:           func(format string, a ...any) { log.Printf("session: "+format, a...) },
 	})
 	if err != nil {

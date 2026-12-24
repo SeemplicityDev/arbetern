@@ -213,7 +213,11 @@ func (e *Entry) relayEnded(ctx context.Context, s *sessions.Session) {
 	case sessions.ReasonNotStarted:
 		e.say(s.Channel, s.ThreadTS, strings.TrimSpace(":warning: I couldn't start a session for this. "+detail)+"\nSend it again in a moment.")
 	case sessions.ReasonPodLost, sessions.ReasonTerminated, sessions.ReasonError:
-		msg := ":warning: The session behind this thread ended unexpectedly."
+		msg := ":warning: The session behind this thread ended unexpectedly"
+		if s.Reason == sessions.ReasonPodLost && detail != "" {
+			msg += ": " + strings.TrimSuffix(detail, ".")
+		}
+		msg += "."
 		if s.Turn != nil {
 			msg += " Your last request was not finished."
 		}

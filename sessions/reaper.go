@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/safego"
@@ -90,6 +91,7 @@ func (c *Controller) end(ctx context.Context, s *Session, reason, detail string,
 	if cur.State.Open() {
 		return
 	}
+	c.logf("%s session %s ended: %s", cur.Kind, cur.ID, strings.TrimSuffix(cur.Reason+": "+cur.Detail, ": "))
 	if err := c.runner.Stop(ctx, s); err != nil {
 		c.logf("reaper: stop the pod of %s: %v", s.ID, err)
 	}

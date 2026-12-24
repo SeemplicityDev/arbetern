@@ -29,6 +29,8 @@ type Config struct {
 	GitEmail  string
 	// SessionEnvFile holds the NAME=value lines the session image sets for every command of a session.
 	SessionEnvFile string
+	// CgroupDir is the control group of the session's container; empty when the supervisor has no container to itself.
+	CgroupDir string
 	// ContainersDir is shared with the container engine beside the session; empty when the pod has none.
 	ContainersDir string
 	Logf          func(string, ...any)
@@ -48,6 +50,8 @@ type tuning struct {
 	drainLimit   time.Duration
 	signInRetry  time.Duration
 	engineLimit  time.Duration
+	memoryCheck  time.Duration
+	memorySettle time.Duration
 }
 
 func (t tuning) withDefaults() tuning {
@@ -66,6 +70,8 @@ func (t tuning) withDefaults() tuning {
 	def(&t.drainLimit, 10*time.Second)
 	def(&t.signInRetry, time.Minute)
 	def(&t.engineLimit, 45*time.Second)
+	def(&t.memoryCheck, 25*time.Millisecond)
+	def(&t.memorySettle, time.Second)
 	return t
 }
 
@@ -127,6 +133,7 @@ type supervisor struct {
 	downloads  *downloadProxy
 	env        []string
 	scriptEnds chan scriptEnd
+	memStops   chan string
 }
 
 // Run serves one session until the gateway ends it, the engine dies or ctx is cancelled.
@@ -141,6 +148,7 @@ func Run(ctx context.Context, cfg Config) error {
 		events:     make(chan engineEvent, 1024),
 		fatal:      make(chan error, 2),
 		scriptEnds: make(chan scriptEnd, 1),
+		memStops:   make(chan string, 8),
 	}
 	in, err := s.checkIn(ctx)
 	if err != nil {
@@ -283,6 +291,7 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 		return err
 	}
 	s.proc, s.api = proc, newEngineAPI(base, password)
+	s.guardMemory(bg)
 	if err := s.api.waitReady(ctx, proc, cfg.tune.readyLimit); err != nil {
 		return err
 	}
@@ -357,6 +366,8 @@ func (s *supervisor) loop(ctx context.Context) error {
 			s.handle(e)
 		case end := <-s.scriptEnds:
 			s.scriptEnded(end)
+		case stop := <-s.memStops:
+			s.noteStop(stop)
 		case <-s.up.moved:
 			s.release()
 		case <-tick.C:
@@ -389,6 +400,8 @@ func (s *supervisor) awaitTurnEnd(limit time.Duration) {
 			s.handle(e)
 		case end := <-s.scriptEnds:
 			s.scriptEnded(end)
+		case stop := <-s.memStops:
+			s.noteStop(stop)
 		case <-s.proc.Done():
 			return
 		case <-timer.C:

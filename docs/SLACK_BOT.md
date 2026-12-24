@@ -157,7 +157,7 @@ Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
 | ":warning: I couldn't start a session for this." | The pod did not start. See [SESSIONS.md](SESSIONS.md#when-a-session-does-not-start). |
 | "I stopped here because this request reached its step limit. Mention me to continue." ("Reply to continue." in a direct message) | `SESSIONS_MAX_STEPS`. |
 | "This session reached its time limit." | `SESSIONS_MAX_LIFETIME`. The message says how to continue in a new session: mention the bot in a channel thread, reply in a thread of a direct message, or just write in the direct message. |
-| ":warning: The session behind this thread ended unexpectedly." | The pod was lost or failed. The message says how to continue in a new session, as above. |
+| ":warning: The session behind this thread ended unexpectedly", with the cluster's reason when the pod was lost | The pod was lost or failed. The message says how to continue in a new session, as above. |
 
 ## Checking the setup
 

@@ -35,6 +35,7 @@ type process interface {
 	Done() <-chan struct{}
 	Err() error
 	Stop(grace time.Duration)
+	Group() int
 }
 
 type launchFunc func(cfg Config, env []string) (base, password string, proc process, err error)
@@ -47,6 +48,8 @@ type osProcess struct {
 }
 
 func (p *osProcess) Done() <-chan struct{} { return p.done }
+
+func (p *osProcess) Group() int { return p.cmd.Process.Pid }
 
 func (p *osProcess) Err() error {
 	select {
