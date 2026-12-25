@@ -1334,6 +1334,7 @@ export interface ProjectsStats {
   rounds: number;
   sessions: number;
   updated_at?: string;
+  waiting?: ProjectsWaitingPR[];
 }
 
 export type ProjectsStatus = 'dispatching' | 'running' | 'pr_open' | 'merged' | 'closed' | 'no_fix' | 'failed' | 'done';
@@ -1391,6 +1392,14 @@ export interface ProjectsTicket {
 }
 
 export type ProjectsTrigger = 'checks' | 'feedback' | 'conflict';
+
+export interface ProjectsWaitingPR {
+  number: number;
+  question?: string;
+  repo?: string;
+  title: string;
+  url: string;
+}
 
 export interface PullstatsFigures {
   additions: number;

@@ -1,9 +1,11 @@
 .git
 .github
 .claude
+desktop/target
 *.local.values.yaml
 docs/
 assets/
 *.md
 !README.md
 .DS_Store
+arbetern

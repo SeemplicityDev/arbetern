@@ -209,7 +209,7 @@ are open to everyone who may use the console. Bodies are JSON of at most 64 KiB,
 
 | Method and path | Behaviour |
 |---|---|
-| `GET /api/projects` | All projects, sorted by name, without the daily series |
+| `GET /api/projects` | All projects, sorted by name, without the daily series. `stats.waiting` holds each pull request that waits for a person: its repository, number, title and address, and the question |
 | `GET /api/projects/<id>` | The project, plus `tasks` (newest first), `backlog` (up to 20 groups that could be dispatched now) and `memory` (newest first), and `state_error` when they could not be read |
 | `POST /api/projects` | Create; the fields above. 201 with the project |
 | `PATCH /api/projects/<id>` | Change only the keys sent. `repo`, `signal`, `session`, `review`, `notify`, `conventions`, `skills` and `connectors` replace the whole value; `limits` changes only the limits it names; `null` values are refused with 400. Changing what the signal finds (for a log signal its sites, query, pattern or group pattern; for a Dependabot signal its severities, ecosystems, pattern or the project's repositories; for a Jira signal its query) drops the collected candidates at the next scan. A project from git takes only `enabled`, and answers 403 to anything else |
@@ -773,8 +773,9 @@ group when it gave none), the pull request and ticket links, the question or the
 reason, and _(below threshold)_ for spare-capacity work.
 
 GitHub sends no review requests for a draft, so a question on a draft pull
-request reaches people only through this channel or the project page. Invite
-the bot to the channel. A failed post is logged and does not stop the project.
+request reaches people only through this channel, the project page and, for
+project admins, the console's Overview. Invite the bot to the channel. A failed
+post is logged and does not stop the project.
 Text from sessions is escaped, so it cannot mention people or the channel.
 
 ## Sessions and work orders
@@ -970,7 +971,7 @@ while none of those groups has a task open.
 | No fix | Sessions that reported `not_reproducible`, `cannot_fix` or `already_fixed` |
 | PRs opened / open / merged / closed | Pull requests opened by the project, open now, merged, and closed without merging |
 | Ready | Open pull requests whose checks pass and whose comments all have an answer |
-| Waiting for a person | Open pull requests that need a person's answer: a question the session asked, or a change it could not make that is not left [blocked](#rounds). The list of projects and the Overview show the count |
+| Waiting for a person | Open pull requests that need a person's answer: a question the session asked, or a change it could not make that is not left [blocked](#rounds). The list of projects shows the count. The Overview lists each one with its question under what needs the person, for project admins |
 | Merge rate | Merged ÷ (merged + closed without merging). Shown as — until one is decided |
 | Median time to merge | Pull request opened to merged, over the last 50 merges |
 | Median session | Dispatch to report, over the last 50 reports |

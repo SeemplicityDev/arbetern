@@ -294,6 +294,15 @@ type Day struct {
 	Closed   int    `json:"closed"`
 }
 
+// WaitingPR is an open pull request that needs a person's answer.
+type WaitingPR struct {
+	Repo     string `json:"repo,omitempty"` // owner/name
+	Number   int    `json:"number"`
+	URL      string `json:"url"`
+	Title    string `json:"title"`
+	Question string `json:"question,omitempty"` // the question, or the change the session could not make
+}
+
 // Stats is the quality snapshot stored on the descriptor after every tick.
 type Stats struct {
 	Sessions             int     `json:"sessions"`
@@ -318,6 +327,8 @@ type Stats struct {
 	Rounds               int     `json:"rounds"`                 // follow-up sessions on open pull requests
 	Daily                []Day   `json:"daily,omitempty"`        // last 30 UTC days, oldest first, zero days included
 	UpdatedAt            string  `json:"updated_at,omitempty"`
+
+	Waiting []WaitingPR `json:"waiting,omitempty"` // the pull requests PRsWaiting counts, newest task first
 }
 
 // Project is the stored descriptor and the console API shape.

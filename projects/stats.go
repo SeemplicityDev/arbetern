@@ -37,9 +37,12 @@ func computeStats(l *Ledger, p *Project, now time.Time) Stats {
 		case PhaseDone:
 			s.PRsDone++
 		case PhaseWaiting:
-			s.PRsWaiting++
+			if task.PR != nil {
+				s.Waiting = append(s.Waiting, waitingPR(p, &task))
+			}
 		}
 	}
+	s.PRsWaiting = len(s.Waiting)
 	s.Daily = make([]Day, 0, statsDays)
 	today := now.UTC()
 	for i := statsDays - 1; i >= 0; i-- {
@@ -52,4 +55,12 @@ func computeStats(l *Ledger, p *Project, now time.Time) Stats {
 		s.Daily = append(s.Daily, d)
 	}
 	return s
+}
+
+func waitingPR(p *Project, t *Task) WaitingPR {
+	w := WaitingPR{Number: t.PR.Number, URL: t.PR.URL, Title: t.PR.Title, Question: t.Review.Waiting}
+	if repo := p.repoFor(t); repo.Name != "" {
+		w.Repo = repo.String()
+	}
+	return w
 }

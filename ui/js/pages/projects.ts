@@ -44,7 +44,7 @@ interface Handlers {
   create: () => Promise<void>;
 }
 
-type Figure = Exclude<keyof Stats, 'daily' | 'updated_at'>;
+type Figure = Exclude<keyof Stats, 'daily' | 'updated_at' | 'waiting'>;
 
 const stat = (p: Project, key: Figure) => (p.stats && p.stats[key]) || 0;
 const decided = (p: Project) => stat(p, 'prs_merged') + stat(p, 'prs_closed');

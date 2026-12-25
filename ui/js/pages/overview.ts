@@ -68,7 +68,7 @@ interface OpenPull extends Pull {
   closed_at?: undefined;
 }
 
-/** Something the person looks after that stopped or failed, or a pull request that waits for their review. */
+/** Something the person looks after that stopped or failed, or a pull request that waits for their answer or their review. */
 interface Finding {
   key: string;
   mark: MarkKind;
@@ -122,8 +122,8 @@ const firstLine = (text: string | undefined) => String(text || '').split('\n').m
 const clip = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text);
 const sessionLink = (s: Summary) => (sessionPath(s.id) ? html`<a href=${sessionPath(s.id)}>${s.title || 'Untitled session'}</a>` : html`${s.title || 'Untitled session'}`);
 
-// Beside the questions that wait for an answer: what stopped or failed among the things the person looks after, and
-// the pull requests arbetern opened for them.
+// Beside the questions that wait for an answer: the pull requests a project needs an answer on, what stopped or failed
+// among the things the person looks after, and the pull requests arbetern opened for them.
 function findings(s: State) {
   const out: Finding[] = [];
   const stopped = <T extends Watched>(kind: 'workflow' | 'project', list: T[], path: (x: T) => string, manage: (x: T) => boolean) => list.filter(x => !x.enabled && x.disabled_reason && manage(x)).forEach(x => out.push({
@@ -137,6 +137,13 @@ function findings(s: State) {
   const workflows = s.fleet.workflows || [];
   const projects = s.fleet.projects || [];
   const mine = (w: Workflow) => mayManage('workflows') || mayStart('workflows', w);
+  if (mayManage('projects')) {
+    projects.forEach(p => ((p.stats && p.stats.waiting) || []).forEach(w => out.push({
+      key: `project-waits:${p.id}/${w.repo || ''}#${w.number}`, mark: 'waiting', title: `Answer ${w.repo ? `${w.repo} ` : ''}#${w.number}${w.title ? `, ${w.title}` : ''}`,
+      note: w.question ? `${p.name || p.id}: ${clip(firstLine(w.question), 160)}` : `${p.name || p.id} needs an answer on the pull request.`,
+      link: { href: safeExternalUrl(w.url), label: 'Open on GitHub', out: true },
+    })));
+  }
   stopped('workflow', workflows, w => itemPath('workflow', w.label, w.id), mine);
   stopped('project', projects, p => `/ui/project/${p.id}`, () => mayManage('projects'));
   failed('workflow', workflows, w => itemPath('workflow', w.label, w.id), mine);
