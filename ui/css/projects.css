@@ -27,6 +27,7 @@
 [data-page="projects"] .table tbody th .small { margin-top: 2px; font-weight: 400; }
 [data-page="projects"] .name-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 [data-page="projects"] .name-line .tag { font-weight: 400; }
+[data-page="projects"] .row-waits { margin-top: 8px; }
 
 [data-page="project"] .page > .status-block { margin-bottom: 22px; }
 [data-page="project"] .page > .status-block p { max-width: 84ch; margin-top: 2px; }

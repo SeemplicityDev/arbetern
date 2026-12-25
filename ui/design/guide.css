@@ -35,7 +35,8 @@
 .part-list > * { padding: 11px 0; border-bottom: 1px solid var(--line); }
 .part-list dt { font-weight: 600; }
 
-.theme-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 32px 28px; }
+.theme-list { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 32px 28px; }
+@media (max-width: 1119px) { .theme-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .theme-pair { display: grid; gap: 10px; margin-bottom: 12px; }
 .picker-figure { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 0 48px; align-items: start; margin-top: 36px; }
 .profile-menu.picker-demo { position: static; max-height: none; border-radius: var(--radius-control); }

@@ -143,7 +143,7 @@ Some writes wait for a person. The bot posts the call in the thread exactly as i
 
 - Only that person's click counts. Anyone else is told who can answer.
 - After the click the message is replaced by the verdict: approved by, denied by, or expired.
-- Without an answer the confirmation expires after 10 minutes and the call does not run.
+- Without an answer the confirmation expires after 10 minutes and the call does not run. A click after that changes nothing, and the message then says it expired.
 
 Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
 

@@ -74,10 +74,15 @@ function nameCell(p: Project, gitops: GitOpsAnswer | null) {
     <div class="small dim wrap">${repoLabel(p.repo)}, runs as ${p.run_as || PROJECT_RUN_AS}</div>`;
 }
 
+const waitsText = (n: number) => (n === 1 ? 'A pull request waits for a person' : `${fmtInt(n)} pull requests wait for a person`);
+
 function statusCell(p: Project) {
   const st = standing(p);
-  if (!st.mark) return html`<div class="status-block">${icon('clock', { size: 18, cls: 'dim' })}<div><span>${st.word}</span></div></div>`;
-  return statusBlock(st.mark, st.word, st.more || (hasTime(p.last_tick) ? html`Last run ${ago(p.last_tick)}` : ''));
+  const waits = stat(p, 'prs_waiting');
+  return html`${st.mark
+    ? statusBlock(st.mark, st.word, st.more || (hasTime(p.last_tick) ? html`Last run ${ago(p.last_tick)}` : ''))
+    : html`<div class="status-block">${icon('clock', { size: 18, cls: 'dim' })}<div><span>${st.word}</span></div></div>`}
+    ${waits ? html`<div class="row-waits">${statusBlock('waiting', waitsText(waits))}</div>` : nothing}`;
 }
 
 const openCell = (p: Project) => html`${fmtInt(stat(p, 'prs_open'))}${stat(p, 'prs_done') ? html`<div class="small dim">${fmtInt(stat(p, 'prs_done'))} ready</div>` : nothing}`;
@@ -117,7 +122,7 @@ function listView(s: State, on: Handlers) {
       onSort: on.sort,
       columns: [
         { name: 'Project', sort: 'name', head: true, cell: p => nameCell(p, s.gitops) },
-        { name: 'Status', width: '168px', cell: statusCell },
+        { name: 'Status', width: '190px', cell: statusCell },
         { name: 'Open', sort: 'open', width: '62px', num: true, cell: openCell },
         { name: 'Merged', sort: 'merged', width: '76px', num: true, cell: p => fmtInt(stat(p, 'prs_merged')) },
         { name: 'Merge rate', sort: 'rate', width: '98px', num: true, cell: p => sharePct(stat(p, 'merge_rate'), decided(p)) },
@@ -136,6 +141,7 @@ function summaryView(s: State, on: Handlers) {
         ['Sessions working now', total('active_sessions')],
         ['Pull requests open', total('prs_open')],
         ['Of those, ready to merge', total('prs_done')],
+        ['Of those, waiting for a person', total('prs_waiting')],
         ['Pull requests merged', total('prs_merged')],
         ['Fixes that stayed quiet', total('resolved')],
         ['Findings waiting for a session', total('backlog')],

@@ -1,6 +1,6 @@
 # Console design
 
-The console has one layout, five themes that each person chooses from, and a fixed set of parts. All of it is in this repository as plain stylesheets and TypeScript modules, with no build step. Every page of the console is built from these parts, and a guide draws each part from the same files. Open the guide to see the design, to check a change in every theme, or to copy the markup of a part.
+The console has one layout, six themes that each person chooses from, and a fixed set of parts. All of it is in this repository as plain stylesheets and TypeScript modules, with no build step. Every page of the console is built from these parts, and a guide draws each part from the same files. Open the guide to see the design, to check a change in every theme, or to copy the markup of a part.
 
 ![The Overview page in the Petrol theme](../assets/design-overview.png)
 
@@ -35,7 +35,7 @@ Three columns, built for windows 1,024 px wide and up. There is no phone layout.
 
 ## Themes
 
-Five themes are built in. Each person picks one in the profile menu, together with Light, Dark or System, which follows the computer. Petrol is the default. The pick is kept in the browser.
+Six themes are built in. Each person picks one in the profile menu, together with Light, Dark or System, which follows the computer. Petrol is the default. The server keeps the pick for the person, so it follows them to every browser and to the desktop app. The browser keeps a copy, so a page is drawn in the right theme from the start.
 
 | Theme | Menu | Signal colour |
 |---|---|---|
@@ -44,6 +44,7 @@ Five themes are built in. Each person picks one in the profile menu, together wi
 | Workwear | Navy | Yellow |
 | Copper | Dark brown | Turquoise |
 | Canary | Pale yellow | Blue |
+| House | Near black | Mint |
 
 ![The Overview page in each theme, light and dark](../assets/design-themes.png)
 
@@ -195,17 +196,7 @@ These rules keep the pages alike:
 
 Before a page is done:
 
-- Look at it in the five themes, light and dark, at window widths from 1,024 to 1,920 px.
+- Look at it in the six themes, light and dark, at window widths from 1,024 to 1,920 px.
 - Use it once with the keyboard alone.
 - Look at its loading, empty and failed states, not only at the full one.
 - Keep the type check at no findings. An editor that reads `tsconfig.json`, such as VS Code, shows the findings as you type. `npx -p typescript tsc -p tsconfig.json` lists them all, and `npx -p typescript tsc -p desktop/shell/jsconfig.json` lists those of the desktop app's scripts. The pre-commit hooks `console-types` and `desktop-types` run the two checks on a commit that changes a module, a desktop script or their settings. They need `node` on the `PATH`, and the `api-types` hook needs `go`; pre-commit keeps the compiler in its own cache, so the repository itself installs nothing.
-
-## Still open
-
-These need a change on the server, so the console works around them today:
-
-- The theme pick is kept in the browser. A pick that follows the person to another browser needs a setting kept on the server.
-- The questions that wait for a person are gathered by asking that person's six newest open sessions one by one. One list of them would make the count on the Overview exact.
-- The API does not say until when a question can be answered. The console adds the gateway's 10 minutes to the time the question was asked.
-- The list of workflows carries each workflow's last run only, so the strip of recent runs is drawn in the pane and not in the list.
-- The list of projects has no count of pull requests that wait for a person, so only a project's own page says so.

@@ -281,7 +281,12 @@ function cookiePairs(raw: string, name: string) {
   const pasted = raw.replace(/^\s*cookie:\s*/i, '').trim();
   if (!pasted) return '';
   // A sign-in proxy may split its cookie into numbered ones, which are pasted as name=value; name=value.
-  const named = new RegExp(`(^|;\\s*)${name.replace(/\./g, '\\.')}(_\\d+)?=`).test(pasted);
+  const named = pasted.split(';').some(pair => {
+    const at = pair.indexOf('=');
+    if (at < 0) return false;
+    const key = pair.slice(0, at).trimStart();
+    return key === name || (key.startsWith(`${name}_`) && /^\d+$/.test(key.slice(name.length + 1)));
+  });
   return named ? pasted : `${name}=${pasted}`;
 }
 

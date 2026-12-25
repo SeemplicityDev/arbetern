@@ -30,8 +30,14 @@ func computeStats(l *Ledger, p *Project, now time.Time) Stats {
 	open, active, rounds := l.counts()
 	s.PRsOpen, s.ActiveSessions = open, active+rounds
 	for _, task := range l.Tasks {
-		if task.Status == StatusPROpen && task.Review != nil && task.Review.Phase == PhaseDone {
+		if task.Status != StatusPROpen || task.Review == nil {
+			continue
+		}
+		switch task.Review.Phase {
+		case PhaseDone:
 			s.PRsDone++
+		case PhaseWaiting:
+			s.PRsWaiting++
 		}
 	}
 	s.Daily = make([]Day, 0, statsDays)

@@ -32,7 +32,7 @@ the access policy and the IAM role allow.
 | `sessions/<id>/events/<seq>.json` | The session's events in order (what was asked, model steps, tool calls, answers), in batches named by their first sequence number. The console's session page reads these |
 | `sessions/<id>/inference/<time>-<id>.json` | One call the [planner](PLANNER.md) made for the opening request of the session, its route or its plan: what it read, what it answered, how long it took and the text the session was given. The console's session page reads these |
 | `sessions/<id>/state/<name>` | Small values the tool calls of one session share, and the lease that makes its writes to repositories run one at a time |
-| `sessions/<id>/confirm/<id>.json` | One confirmation asked of a person: the tool, the summary shown, a hash of the arguments and the answer |
+| `sessions/<id>/confirm/<id>.json` | One confirmation asked of a person: the tool, the summary shown, a hash of the arguments, the time it can be answered until and the answer |
 | `sessions/<id>/presence/<instance>.json` | Who follows a [shared session](SESSIONS.md#shared-sessions) through one replica right now. That replica rewrites it every 10 seconds while someone is connected and deletes it when nobody is; one left behind by a replica that died is ignored after 30 seconds and removed after 5 minutes |
 | `inbox/<person>.json` | The newest 50 notices of one person: a session shared with them, a write waiting for their approval, an answer to their request. The console and the desktop app read it as a stream |
 | `desktop/devices/<id>.json` | One [desktop device](ACCESS.md#desktop-devices): the person it signs in as, its name and app version, when it was linked and last used, when its sign-in ends, and the SHA-256 of its two tokens. The tokens themselves are stored nowhere |
@@ -40,6 +40,7 @@ the access policy and the IAM role allow.
 | `session-keys/<hash>.json` | Maps a conversation key (a Slack thread, a console conversation) to its open session, so a follow-up reaches the same session from any replica. Written with a conditional write once the session's record exists, so replicas that open the same conversation at the same moment end up with one session |
 | `session-branches/<hash>.json` | The branches a conversation created, at most 200: the only ones its sessions may push to or commit onto. Without it a later session of the conversation opens pull requests into them instead |
 | `session-index/open.json`, `session-index/done/<YYYY-MM-DD>.json` | Summaries of the open sessions, and of the sessions that ended on each UTC day. The Sessions page lists from these |
+| `session-asked/<person>/<session>/<id>.json` | One marker for each confirmation that waits for a person, holding the time it can be answered until. The console reads a person's folder to list everything they are asked, across their sessions. Removed when the confirmation is answered or its time runs out; one left behind by a replica that stopped is removed the next time the folder is read |
 | `workflows/<label>/<id>.json` | Workflow descriptors including run history, and the items a workflow with `items.once` has started on |
 | `dashboards/<label>/<id>.json` | Dashboard descriptors including the latest data or markdown |
 | `projects/<id>.json` | [Project](PROJECTS.md) descriptors: goal, skills, repository (or owner and repository patterns), signal, session settings, limits, status and the latest statistics |
@@ -49,6 +50,7 @@ the access policy and the IAM role allow.
 | `mcp/<id>.json` | [MCP connectors](MCP.md), including literal header values |
 | `user-context/assistant/<user>.json` | Per-person memory: the turns a person had with the assistant (`{"entries":[{id,at,c,q,a}]}`, `c` = channel), keyed by Slack user id |
 | `user-profiles/<identity>.json` | The same person's turns merged across the identities they are recorded under, the counts taken from them and the profile the planner writes about the person. Safe to delete, rebuilt on the hour |
+| `preferences/<person>.json` | What one person picked for the console: the theme, and light, dark or system. Written when they change the pick, read when the console opens, in a browser or in the desktop app |
 | `billing/usage-YYYY-MM.json`, `billing/recent.json` | Usage ledger: tokens and cost by label, source, person, model and workflow, for the month and for each of its days |
 | `metrics/perf-YYYY-MM.json`, `metrics/recent.json` | Performance series: latency histograms and outcome counts, for the month and for each of its days. Carries no identity |
 | `pulls/YYYY-MM.json`, `pulls/sync.json` | The pull requests arbetern opened, by the month they were opened in: title, repository, whom or what each was opened for, its size and when it was merged or closed. `sync.json` says how far they follow GitHub. Safe to delete as a whole, read from GitHub again within minutes |

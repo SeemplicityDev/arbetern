@@ -27,6 +27,7 @@ import (
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
 	"github.com/justmike1/arbetern/metrics"
+	"github.com/justmike1/arbetern/preferences"
 	"github.com/justmike1/arbetern/projects"
 	"github.com/justmike1/arbetern/pullstats"
 	"github.com/justmike1/arbetern/sessions"
@@ -212,6 +213,12 @@ func apiOps() []apidoc.Op {
 			Notes: "Slack user groups by name; a person by email address or Slack id.", Query: []apidoc.Param{{Name: "q", Doc: "A group name, an email address or a Slack user id.", Required: true}}, Answer: directoryAnswer{}},
 		{Method: http.MethodGet, Path: "/api/directory/names", Tag: consoleTag, Summary: "The names the console shows for Slack users and user groups",
 			Notes: "Ids the directory cannot name are left out.", Query: []apidoc.Param{{Name: "ids", Doc: fmt.Sprintf("Up to %d Slack user or user group ids, separated by commas.", maxDirectoryNames), Required: true}}, Answer: namesAnswer{}},
+		{Method: http.MethodGet, Path: "/api/me/preferences", Tag: consoleTag, Summary: "The theme and mode you picked for the console",
+			Notes: "A field you never picked is left out.", Answer: preferences.Console{}},
+		{Method: http.MethodPatch, Path: "/api/me/preferences", Tag: consoleTag, Summary: "Pick the console's theme or mode, for every browser you sign in from",
+			Notes: "Send only the field you change. The modes are light, dark and system.", Body: preferences.Change{}, Answer: preferences.Console{}},
+		{Method: http.MethodGet, Path: "/api/me/confirmations", Tag: consoleTag, Summary: "The writes that wait for your answer, from every session, oldest first",
+			Notes: "Each says until when it can be answered. The session's title and kind are given when you may open the session.", Answer: askedOfMeAnswer{}},
 		{Method: http.MethodGet, Path: "/api/me/stream", Tag: consoleTag, Summary: "Your notices as Server-Sent Events: a session shared with you, a write to approve, an answer to your request",
 			Notes: "Frames: ready, notice, bye; the answer says what each one carries. The stream ends after a few minutes; reconnect with Last-Event-ID.", Query: []apidoc.Param{afterParam}, Answer: inboxFrames{}},
 		{Method: http.MethodGet, Path: "/api/integrations", Tag: consoleTag, Summary: "What arbetern is connected to, with each integration's permissions and tools", Answer: []integrationView{}},

@@ -10,7 +10,7 @@ import { isRecord, own } from '../data.js';
 import { html, nothing, repeat } from '../view.js';
 import { state, hasRole, policyCards } from '../state.js';
 import type { PolicyCard } from '../state.js';
-import { sessionPath, safeId, fmtInt, money, tok, plural, hasTime, fmtTime, fmtDateTime, fmtDuration, personLabel, errorText, capital } from '../format.js';
+import { sessionPath, safeId, fmtInt, money, tok, plural, hasTime, millisOf, fmtTime, fmtDateTime, fmtDuration, personLabel, errorText, capital } from '../format.js';
 import * as questions from '../lib/questions.js';
 import { openStream } from '../lib/live.js';
 import type { Frame, StreamStatus } from '../lib/live.js';
@@ -139,7 +139,7 @@ const isMe = (p: { id?: string } | null | undefined) => !!(p && p.id && state.me
 const isOpener = (s: Held) => s.role === 'opener' || isMe(s.opener);
 const mayInspect = (s: Held) => !!state.me && (isMe(s.opener) || hasRole('state_viewer'));
 const clock = (ms: number) => `${fmtTime(new Date(ms).toISOString())} UTC`;
-const deadlineOf = (c: Confirmation) => questions.deadlineOf(c.asked_at);
+const deadlineOf = (c: Confirmation) => millisOf(c.answer_by);
 const backLink = () => (sessionWindow() ? undefined : { href: '/ui/sessions', label: 'All sessions' });
 const openAsks = (d: State) => d.confirmations.filter(c => !d.answered.has(c.id));
 
@@ -208,7 +208,7 @@ function headActions(d: State, on: Handlers, confirm: Confirmer) {
 }
 
 function gateView(d: State, c: Confirmation, on: Handlers) {
-  return questionBand({ id: c.id, tool: c.tool || '', summary: c.summary || '', askedAt: c.asked_at },
+  return questionBand({ id: c.id, tool: c.tool || '', summary: c.summary || '', askedAt: c.asked_at, answerBy: c.answer_by },
     { named: d.namer(c.tool || ''), busy: d.answering === c.id, onAnswer: approve => on.answer(c, approve) });
 }
 
@@ -805,12 +805,11 @@ export default {
       async answer(c, approve) {
         d.answering = c.id;
         draw();
-        let gone = false;
+        let settled = '';
         try {
-          await questions.answer({ session: id, id: c.id }, approve);
+          settled = await questions.answer({ session: id, id: c.id }, approve);
         } catch (err) {
           if (!(err instanceof api.ApiError) || err.status !== 404) throw err;
-          gone = true;
           questions.refresh().catch(() => {});
         } finally {
           d.answering = '';
@@ -818,7 +817,7 @@ export default {
         }
         if (!ctx.alive()) return;
         d.answered.add(c.id);
-        toast(gone ? 'That question was already answered, or its time had run out.' : approve ? 'Approved. arbetern goes ahead with it.' : 'Denied. arbetern carries on without it.');
+        toast(settled ? questions.settledText(settled, approve) : 'That question is no longer open.');
         draw();
         if (d.polling) pollNow();
         else refreshConfirmations().catch(() => {});

@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/justmike1/arbetern/internal/apidoc"
@@ -11,7 +12,8 @@ func APIOps(writeRole string) []apidoc.Op {
 	const tag = "Workflows"
 	const item = "/api/workflows/{label}/{id}"
 	return []apidoc.Op{
-		{Method: http.MethodGet, Path: "/api/workflows", Tag: tag, Summary: "List the workflows, without their run history",
+		{Method: http.MethodGet, Path: "/api/workflows", Tag: tag, Summary: "List the workflows, each with how its newest runs ended",
+			Notes: fmt.Sprintf("recent tells whether each of the newest %d runs ended done or failed, newest first. The run history itself comes with a single workflow.", RecentRuns),
 			Query: []apidoc.Param{{Name: "label", Doc: "Only the workflows under this label."}}, Answer: []Workflow{}},
 		{Method: http.MethodPost, Path: "/api/workflows", Tag: tag, Summary: "Create a workflow",
 			Notes: "Needs label, name and either prompt or tasks, and cron unless the trigger is another one than schedule. It is enabled unless enabled is false, and creating it starts no run.",

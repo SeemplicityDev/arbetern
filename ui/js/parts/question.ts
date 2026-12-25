@@ -1,7 +1,6 @@
 import { html, nothing } from '../view.js';
-import { fmtTime } from '../format.js';
+import { fmtTime, millisOf } from '../format.js';
 import { act } from '../lib/toast.js';
-import { deadlineOf } from '../lib/questions.js';
 import type { NamedTool } from '../lib/tools.js';
 import { mark } from './marks.js';
 import { ago } from './people.js';
@@ -9,8 +8,8 @@ import { ago } from './people.js';
 const clock = (ms: number) => `${fmtTime(new Date(ms).toISOString())} UTC`;
 
 /** A write that waits for the person's answer: what is asked, whole and in the server's words, and the two answers. */
-export function questionBand(asked: { id: string; tool: string; summary: string; askedAt: string }, { named, from, busy = false, onAnswer }: { named: NamedTool; from?: unknown; busy?: boolean; onAnswer: (approve: boolean) => unknown }) {
-  const until = deadlineOf(asked.askedAt);
+export function questionBand(asked: { id: string; tool: string; summary: string; askedAt: string; answerBy: string }, { named, from, busy = false, onAnswer }: { named: NamedTool; from?: unknown; busy?: boolean; onAnswer: (approve: boolean) => unknown }) {
+  const until = millisOf(asked.answerBy);
   const time = !until ? ''
     : until > Date.now() ? ` Without an answer by ${clock(until)}, arbetern goes on without it.`
       : ` The time to answer ended at ${clock(until)}, so arbetern may have gone on without it.`;

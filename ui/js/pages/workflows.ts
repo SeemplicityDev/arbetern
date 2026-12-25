@@ -1,7 +1,7 @@
 import * as api from '../api.js';
 import { to } from '../api.js';
 import type { ApiError } from '../api.js';
-import type { GitOpsAnswer, SkillsSkill, WorkflowsItems, WorkflowsTask, WorkflowsTrigger, WorkflowsWorkflow as Workflow } from '../api.gen.js';
+import type { GitOpsAnswer, SkillsSkill, WorkflowsItems, WorkflowsRunOutcome as RunOutcome, WorkflowsTask, WorkflowsTrigger, WorkflowsWorkflow as Workflow } from '../api.gen.js';
 import type { PageContext } from '../router.js';
 import { checkedOf, valueOf } from '../dom.js';
 import { html, nothing, repeat } from '../view.js';
@@ -112,8 +112,9 @@ function pattern(w: Workflow) {
 const lastRunCell = (w: Workflow) => {
   const st = standing(w);
   const when = hasTime(w.last_run) && st.is !== 'working' ? ago(w.last_run) : '';
-  if (!st.mark) return html`<div class="status-block">${icon('clock', { size: 18, cls: 'dim' })}<div><span>${st.word}</span></div></div>`;
-  return statusBlock(st.mark, st.word, st.more || when);
+  const status = st.mark ? statusBlock(st.mark, st.word, st.more || when)
+    : html`<div class="status-block">${icon('clock', { size: 18, cls: 'dim' })}<div><span>${st.word}</span></div></div>`;
+  return html`${status}${runStrip(w)}`;
 };
 
 const inputsText = (values: Record<string, string>) => Object.entries(values || {}).map(([k, v]) => `${k} ${v}`).join(', ');
@@ -173,12 +174,15 @@ function listView(s: State, on: Handlers) {
     }) : noMatch({ title: 'No workflow matches', note: 'Try another name, or look in all teams.', clear: on.clear })}`;
 }
 
+// The list answers with how the newest runs ended; a single workflow comes with its run history instead.
+const outcomesOf = (w: Workflow): RunOutcome[] => w.recent || (w.runs || []).slice(0, RUNS_IN_STRIP).map(r => (r.error ? 'failed' : 'done'));
+
 function runStrip(w: Workflow) {
-  const runs = (w.runs || []).slice(0, RUNS_IN_STRIP).reverse();
+  const runs = outcomesOf(w).slice().reverse();
   if (!runs.length && !w.running) return nothing;
-  const failed = runs.filter(r => r.error).length;
-  const said = `Last ${plural(runs.length, 'run')}: ${runs.length - failed} done, ${failed} failed${w.running ? ', one working now' : ''}`;
-  return html`<div class="runs" role="img" aria-label=${said}>${runs.map(r => html`<i class=${r.error ? 'failed' : nothing}></i>`)}${w.running ? html`<i class="working"></i>` : nothing}</div>`;
+  const failed = runs.filter(r => r === 'failed').length;
+  const said = runs.length ? `Last ${plural(runs.length, 'run')}: ${runs.length - failed} done, ${failed} failed${w.running ? ', one working now' : ''}` : 'Its first run is working now';
+  return html`<div class="runs" role="img" aria-label=${said} title=${said}>${runs.map(r => html`<i class=${r === 'failed' ? 'failed' : nothing}></i>`)}${w.running ? html`<i class="working"></i>` : nothing}</div>`;
 }
 
 function runRows(w: Workflow, s: State, on: Handlers) {

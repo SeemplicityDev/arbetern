@@ -258,7 +258,7 @@ Unlike a person `use` lists, a key reads nothing it was not granted. The areas:
 | `usage` | `/api/billing`, `/api/metrics` | Estimated spend and response times. | |
 | `state` | `/api/backend` | What `state_viewer` allows: the state view and, together with `sessions`, every session rather than only its own. | |
 
-Every enabled key may call `/api/me`, which answers with what the key resolves to, `/api/settings` and `/api/openapi.json`. Everything under `/api/access` is closed to keys, and so are `/api/me/context`, since a key has no memory, and any path that belongs to no area. The API reference in the console says what a key needs for each endpoint.
+Every enabled key may call `/api/me`, which answers with what the key resolves to, `/api/settings` and `/api/openapi.json`. Everything under `/api/access` is closed to keys, and so are the paths under `/api/me/`, which hold what belongs to a person (their memory, their notices, the questions that wait for their answer, their console theme), and any path that belongs to no area. The API reference in the console says what a key needs for each endpoint.
 
 ### Sessions a key opens
 
@@ -340,9 +340,9 @@ Tools that always ask a person: `rerun_workflow`, `close_pull_request`, `delete_
 How it works:
 
 - The call is shown whole: the tool name and every argument, one per line, exactly as it will run. The model cannot word the request. A call too large to show whole is not asked about and does not run.
-- In Slack the question is a message in the thread with **Approve** and **Deny** buttons. In the console it is shown on the Overview and on the session's page, with the same two buttons.
+- In Slack the question is a message in the thread with **Approve** and **Deny** buttons. In the console it is shown on the Overview, which lists every question that waits for the person across their sessions, and on the session's page, with the same two buttons.
 - Only the person the request runs for can answer. Anyone else who clicks is told so.
-- The answer is bound to that one call with those exact arguments. It expires after 10 minutes without an answer, and the call does not run.
+- The answer is bound to that one call with those exact arguments. The question carries the time it can be answered until, 10 minutes after it was asked, and the console shows that time. Without an answer by then it expires and the call does not run. An answer given later changes nothing, and the person is told so.
 - After an approval the access check runs again before the call is made.
 
 ## Audit log

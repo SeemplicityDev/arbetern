@@ -110,6 +110,7 @@ func (rt *runtime) registerAPI(mux httpx.Router) {
 		return rt.audit.Read(ctx, day, auditPageSize)
 	})
 	mux.HandleFunc("GET /api/me", rt.handleMe)
+	mux.HandleFunc("GET /api/me/confirmations", rt.handleAskedOfMe)
 	mux.HandleFunc("GET /api/sessions", rt.handleSessions)
 	mux.HandleFunc("POST /api/sessions", rt.handleCompose)
 	mux.HandleFunc("GET /api/models", rt.handleModels)
@@ -132,6 +133,7 @@ func (rt *runtime) registerAPI(mux httpx.Router) {
 	mux.HandleFunc("GET /api/access/audit", rt.handleAudit)
 	rt.registerKeyAPI(mux)
 	rt.registerLiveAPI(mux)
+	rt.registerPreferencesAPI(mux)
 }
 
 func (rt *runtime) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -364,6 +366,52 @@ func (rt *runtime) handleConfirmations(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"confirmations": pending})
+}
+
+// askedOfMe is a write that waits for the caller's answer; the session's title and kind are given only to a caller who may open it.
+type askedOfMe struct {
+	sessions.Confirmation
+	SessionTitle string        `json:"session_title,omitempty"`
+	SessionKind  sessions.Kind `json:"session_kind,omitempty"`
+}
+
+type askedOfMeAnswer struct {
+	Confirmations []askedOfMe `json:"confirmations"`
+}
+
+func (rt *runtime) handleAskedOfMe(w http.ResponseWriter, r *http.Request) {
+	p, ok := rt.caller(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	waiting, err := rt.ctrl.Waiting(ctx, p.ID)
+	if err != nil {
+		log.Printf("[api] confirmations waiting for %s: %v", p.ID, err)
+		apiError(w, http.StatusBadGateway, "could not read the writes that wait for your answer")
+		return
+	}
+	out := askedOfMeAnswer{Confirmations: []askedOfMe{}}
+	for _, q := range waiting {
+		s, err := rt.ctrl.Get(ctx, q.Session)
+		if err != nil {
+			if !errors.Is(err, sessions.ErrNotFound) {
+				log.Printf("[api] session %s of a waiting confirmation: %v", q.Session, err)
+			}
+			continue
+		}
+		st := rt.standingOf(ctx, p, s)
+		if s.Kind == sessions.KindConsole && !st.mayAsk {
+			continue
+		}
+		asked := askedOfMe{Confirmation: q}
+		if st.see {
+			asked.SessionTitle, asked.SessionKind = s.Title, s.Kind
+		}
+		out.Confirmations = append(out.Confirmations, asked)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (rt *runtime) handleConfirmation(w http.ResponseWriter, r *http.Request) {

@@ -970,6 +970,7 @@ while none of those groups has a task open.
 | No fix | Sessions that reported `not_reproducible`, `cannot_fix` or `already_fixed` |
 | PRs opened / open / merged / closed | Pull requests opened by the project, open now, merged, and closed without merging |
 | Ready | Open pull requests whose checks pass and whose comments all have an answer |
+| Waiting for a person | Open pull requests that need a person's answer: a question the session asked, or a change it could not make that is not left [blocked](#rounds). The list of projects and the Overview show the count |
 | Merge rate | Merged ÷ (merged + closed without merging). Shown as — until one is decided |
 | Median time to merge | Pull request opened to merged, over the last 50 merges |
 | Median session | Dispatch to report, over the last 50 reports |

@@ -31,6 +31,7 @@ import (
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/planner"
+	"github.com/justmike1/arbetern/preferences"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/sessions/kuberun"
 	"github.com/justmike1/arbetern/sessions/supervisor"
@@ -76,6 +77,9 @@ type runtime struct {
 	rooms *live.Rooms
 	inbox *inbox.Store
 	joins joinLog
+
+	preferences *preferences.Store
+
 	// shareDM tells a person in Slack that a session was shared with them; nil when that is off.
 	shareDM func(slackID string, s *sessions.Session, by access.Principal)
 	desktop struct {
@@ -223,6 +227,7 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		Memory: d.memory, Person: rt.person, CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
 	})
 	rt.inbox = inbox.New(d.backend)
+	rt.preferences = preferences.New(d.backend)
 	rt.rooms = live.NewRooms(rt.ctrl, d.backend, live.Config{})
 	rt.watchConsole()
 	if appURL := strings.TrimRight(d.cfg.AppURL, "/"); cfg.SessionsShareDM && appURL != "" {

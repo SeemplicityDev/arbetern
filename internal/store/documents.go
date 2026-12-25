@@ -40,6 +40,9 @@ type Documents[T any] struct {
 	// unreported holds the value Refresh last reported for every key that has
 	// since been cached in a version of another replica.
 	unreported map[string]*T
+	// written holds what this replica last wrote to a key of unreported, so
+	// the end of a document Refresh never reported can still be reported.
+	written map[string]*T
 
 	// turn admits one CatchUp at a time and guards the fields below it.
 	turn     chan struct{}
@@ -70,7 +73,8 @@ func NewDocuments[T any](b *Backend, prefix string, keyRe *regexp.Regexp, valida
 	return &Documents[T]{
 		b: b, prefix: prefix, keyRe: keyRe, validate: validate,
 		items: map[string]*entry[T]{}, rejected: map[string]string{}, unreported: map[string]*T{},
-		turn: make(chan struct{}, 1),
+		written: map[string]*T{},
+		turn:    make(chan struct{}, 1),
 	}
 }
 
@@ -308,11 +312,15 @@ func (d *Documents[T]) takeChanges() []Change[T] {
 		if e, ok := d.items[key]; ok {
 			c.New = e.val
 		}
+		if c.Old == nil && c.New == nil {
+			c.Old = d.written[key]
+		}
 		if c.Old != nil || c.New != nil {
 			changes = append(changes, c)
 		}
 	}
 	clear(d.unreported)
+	clear(d.written)
 	return changes
 }
 
@@ -437,12 +445,16 @@ func (d *Documents[T]) set(key string, e *entry[T]) {
 	defer d.mu.Unlock()
 	d.items[key] = e
 	delete(d.rejected, key)
+	if _, waiting := d.unreported[key]; waiting {
+		d.written[key] = e.val
+	}
 }
 
 func (d *Documents[T]) remove(key string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.items, key)
+	delete(d.written, key)
 }
 
 func clone[T any](v *T) (*T, error) {

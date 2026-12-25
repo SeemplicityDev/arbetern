@@ -18,11 +18,13 @@ import (
 )
 
 // State layout: one record per session, its events in batches and its inference records beside it, an index of thread
-// keys, one index of open sessions and one of ended sessions per day, and the branches each conversation created.
+// keys, one index of open sessions and one of ended sessions per day, the branches each conversation created, and a
+// marker under each person for every confirmation that waits for them.
 const (
 	Prefix         = "sessions/"
 	KeyPrefix      = "session-keys/"
 	branchesPrefix = "session-branches/"
+	askedPrefix    = "session-asked/"
 	openIndex      = "session-index/open.json"
 	donePrefix     = "session-index/done/"
 	seenKept       = 64

@@ -427,12 +427,12 @@ func (g *gateway) confirm(ctx context.Context, s *sessions.Session, speaker acce
 	if !ok {
 		return tooLargeToAskText
 	}
-	q, err := g.c.Ask(ctx, s, speaker, spec.Name, summary, args)
+	q, err := g.c.Ask(ctx, s, speaker, spec.Name, summary, args, g.o.ConfirmWait)
 	if err != nil {
 		log.Printf("[gateway] %s: asking to confirm %s: %v", s.ID, spec.Name, err)
 		return "A person has to confirm this call and this session has no way to ask them, so it was not made."
 	}
-	wctx, cancel := context.WithTimeout(ctx, g.o.ConfirmWait)
+	wctx, cancel := context.WithDeadline(ctx, q.AnswerBy)
 	approved, err := g.c.AwaitAnswer(wctx, q, args)
 	cancel()
 	if err != nil {

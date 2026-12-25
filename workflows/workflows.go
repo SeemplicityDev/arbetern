@@ -214,6 +214,17 @@ type RunLog struct {
 	Inputs map[string]string `json:"inputs,omitempty"`
 }
 
+// RunOutcome says how a run ended.
+type RunOutcome string
+
+const (
+	RunDone   RunOutcome = "done"
+	RunFailed RunOutcome = "failed"
+)
+
+// RecentRuns is how many of its newest runs a workflow's summary tells the outcome of.
+const RecentRuns = 14
+
 // Workflow is the on-disk descriptor.
 type Workflow struct {
 	ID          string `json:"id"`
@@ -269,6 +280,8 @@ type Workflow struct {
 	// for non-ui sources (e.g. "<owner>/<repo>@<branch>:<path>").
 	SourceRef string   `json:"source_ref,omitempty"`
 	Runs      []RunLog `json:"runs,omitempty"`
+	// Recent holds the outcomes of the newest runs, newest first. Only a Summary carries it; it is never stored.
+	Recent []RunOutcome `json:"recent,omitempty"`
 	// ItemRuns maps each item a run started on, under Items.Once, to when it started.
 	ItemRuns map[string]string `json:"item_runs,omitempty"`
 	// Running is a transient, never-persisted flag populated by Get/List
@@ -284,9 +297,17 @@ func (w *Workflow) ViewURL() string {
 	return crud.ViewPath("workflow", w.Label, w.ID)
 }
 
-// Summary returns a copy without the run history and last result, for lists.
+// Summary returns a copy for lists: the outcomes of the newest runs stand in for the run history, and the last result is left out.
 func (w *Workflow) Summary() *Workflow {
 	cp := *w
+	newest := w.Runs[:min(len(w.Runs), RecentRuns)]
+	cp.Recent = make([]RunOutcome, len(newest))
+	for i, run := range newest {
+		cp.Recent[i] = RunDone
+		if run.Error != "" {
+			cp.Recent[i] = RunFailed
+		}
+	}
 	cp.Runs = nil
 	cp.ItemRuns = nil
 	cp.LastResult = ""
@@ -776,7 +797,7 @@ func (r *Registry) List(label string) []*Workflow {
 	return out
 }
 
-// ListSummaries is List without run histories and last results.
+// ListSummaries is List with each workflow as its Summary.
 func (r *Registry) ListSummaries(label string) []*Workflow {
 	list := r.List(label)
 	for i, w := range list {

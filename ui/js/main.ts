@@ -8,6 +8,7 @@ import { initShell, redrawShell, setCurrent, setGated, setWaiting } from './shel
 import { gate } from './shell/gate.js';
 import { initSheet } from './lib/sheet.js';
 import { initDesktop } from './lib/desktop.js';
+import * as keptTheme from './lib/kept-theme.js';
 import * as questions from './lib/questions.js';
 import { couldNotLoad } from './parts/states.js';
 
@@ -69,6 +70,7 @@ async function boot() {
   }
   if (!adoptMe(me.data)) return;
   if (me.data.kind === 'person') {
+    keptTheme.start();
     questions.onChange(() => setWaiting(questions.list().length));
     questions.start();
   }

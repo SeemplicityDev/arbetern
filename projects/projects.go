@@ -302,7 +302,8 @@ type Stats struct {
 	NoFix                int     `json:"no_fix"`
 	PRsOpened            int     `json:"prs_opened"`
 	PRsOpen              int     `json:"prs_open"`
-	PRsDone              int     `json:"prs_done"` // open, with passing checks and every review comment answered
+	PRsDone              int     `json:"prs_done"`    // open, with passing checks and every review comment answered
+	PRsWaiting           int     `json:"prs_waiting"` // open, with a question or a blocker that needs a person
 	PRsMerged            int     `json:"prs_merged"`
 	PRsClosed            int     `json:"prs_closed"`
 	MergeRate            float64 `json:"merge_rate"`             // merged / (merged + closed); 0 until one is decided

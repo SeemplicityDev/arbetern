@@ -168,7 +168,7 @@ Routes:
 
 | Method and path | Behaviour |
 |---|---|
-| `GET /api/workflows` | List; `?label=` narrows it. |
+| `GET /api/workflows` | List; `?label=` narrows it. Each workflow comes without its run history and its last result, and with `recent`: how its 14 newest runs ended, newest first, each `done` or `failed`. |
 | `POST /api/workflows` | Create one from the fields above; `id` and `short_name` are generated. Answers 201 with the workflow. |
 | `GET /api/workflows/<label>/<id>` | One workflow with its run history. |
 | `PATCH /api/workflows/<label>/<id>` | Change fields; a new `label` moves it, and `"items": null` removes `items`. |

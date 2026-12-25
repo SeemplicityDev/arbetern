@@ -95,6 +95,26 @@ export interface AccessServiceRule {
   write?: string[];
 }
 
+export interface AskedOfMe {
+  answer_by: string;
+  answered_at?: string;
+  answered_by?: string;
+  args_hash: string;
+  asked_at: string;
+  id: string;
+  session: string;
+  session_kind?: SessionsKind;
+  session_title?: string;
+  speaker: string;
+  state: string;
+  summary: string;
+  tool: string;
+}
+
+export interface AskedOfMeAnswer {
+  confirmations: AskedOfMe[] | null;
+}
+
 export interface AtlassianOwnIssue {
   assigned: boolean;
   assignee?: string;
@@ -868,6 +888,16 @@ export interface PolicyCatalogAnswer {
   tools: CatalogTool[] | null;
 }
 
+export interface PreferencesChange {
+  mode?: string;
+  theme?: string;
+}
+
+export interface PreferencesConsole {
+  mode?: string;
+  theme?: string;
+}
+
 export interface PresenceRequest {
   state: string;
 }
@@ -1297,6 +1327,7 @@ export interface ProjectsStats {
   prs_merged: number;
   prs_open: number;
   prs_opened: number;
+  prs_waiting: number;
   recurred: number;
   resolution_rate: number;
   resolved: number;
@@ -1526,6 +1557,7 @@ export interface SessionsBlock {
 }
 
 export interface SessionsConfirmation {
+  answer_by: string;
   answered_at?: string;
   answered_by?: string;
   args_hash: string;
@@ -1809,6 +1841,8 @@ export interface WorkflowsRunLog {
   triggered_by?: string;
 }
 
+export type WorkflowsRunOutcome = 'done' | 'failed';
+
 export interface WorkflowsRunRequest {
   inputs: Record<string, string> | null;
 }
@@ -1856,6 +1890,7 @@ export interface WorkflowsWorkflow {
   name: string;
   paused?: boolean;
   prompt?: string;
+  recent?: WorkflowsRunOutcome[];
   run_as?: string;
   running?: boolean;
   runs?: WorkflowsRunLog[];
@@ -1905,7 +1940,9 @@ export interface Operations {
   "GET /api/mcp": { answer: McpConnector[] | null };
   "GET /api/mcp/{id}": { path: { id: string }; answer: McpConnector };
   "GET /api/me": { answer: MeAnswer };
+  "GET /api/me/confirmations": { answer: AskedOfMeAnswer };
   "GET /api/me/context": { answer: MeContextAnswer };
+  "GET /api/me/preferences": { answer: PreferencesConsole };
   "GET /api/me/stream": { query: { after?: number }; answer: InboxFrames };
   "GET /api/metrics/summary": { query: { days?: number }; answer: PerformanceSummary };
   "GET /api/models": { answer: ModelsAnswer };
@@ -1934,6 +1971,7 @@ export interface Operations {
   "PATCH /api/access/keys/{id}": { path: { id: string }; body: AccessKeyPatch; answer: AccessAPIKey };
   "PATCH /api/dashboards/{label}/{id}": { path: { label: string; id: string }; body: DashboardsUpdateRequest; answer: DashboardsDashboard };
   "PATCH /api/mcp/{id}": { path: { id: string }; body: McpPatch; answer: McpConnector };
+  "PATCH /api/me/preferences": { body: PreferencesChange; answer: PreferencesConsole };
   "PATCH /api/projects/{id}": { path: { id: string }; body: ProjectsCreateRequest; answer: ProjectsProject };
   "PATCH /api/skills/{id}": { path: { id: string }; body: SkillsPatch; answer: SkillsSkill };
   "PATCH /api/workflows/{label}/{id}": { path: { label: string; id: string }; body: WorkflowsCreateRequest; answer: WorkflowsWorkflow };

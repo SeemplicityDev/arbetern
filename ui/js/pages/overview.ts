@@ -154,7 +154,7 @@ function findings(s: State) {
 function questionRow(q: Question, on: Handlers, busy: boolean, named: NamedTool) {
   return questionBand(q, {
     named, busy, onAnswer: approve => on.answer(q, approve),
-    from: html`<a href=${sessionPath(q.session) || '/ui/sessions'}>${q.sessionTitle}</a>`,
+    from: q.sessionTitle ? html`<a href=${sessionPath(q.session) || '/ui/sessions'}>${q.sessionTitle}</a>` : undefined,
   });
 }
 
@@ -412,7 +412,8 @@ function fleetView(s: State) {
     const failing = d.projects.filter(p => p.last_error || (!p.enabled && p.disabled_reason)).length;
     const working = d.projects.filter(p => p.stats && p.stats.active_sessions > 0).length;
     const open = d.projects.reduce((n, p) => n + ((p.stats && p.stats.prs_open) || 0), 0);
-    const note = d.projects.length ? list([working ? `${working} working` : '', open ? plural(open, 'open pull request') : '', failing ? `${failing} failing` : '']) || 'all quiet' : 'none yet';
+    const waits = d.projects.reduce((n, p) => n + ((p.stats && p.stats.prs_waiting) || 0), 0);
+    const note = d.projects.length ? list([working ? `${working} working` : '', open ? plural(open, 'open pull request') : '', waits ? `${waits} waiting for a person` : '', failing ? `${failing} failing` : '']) || 'all quiet' : 'none yet';
     rows.push(fleetRow('/ui/projects', 'Projects', `${on} of ${d.projects.length}`, note, failing > 0));
   }
   if (d.pulls) {
@@ -501,8 +502,8 @@ export default {
         s.answering = q.id;
         draw();
         try {
-          await questions.answer(q, approve);
-          toast(approve ? 'Approved. arbetern goes ahead with it.' : 'Denied. arbetern carries on without it.', { action: { label: 'Open session', run: () => ctx.go(sessionPath(q.session) || '/ui/sessions') } });
+          const settled = await questions.answer(q, approve);
+          toast(questions.settledText(settled, approve), q.sessionTitle ? { action: { label: 'Open session', run: () => ctx.go(sessionPath(q.session) || '/ui/sessions') } } : undefined);
         } finally {
           s.answering = '';
           if (ctx.alive()) draw();
