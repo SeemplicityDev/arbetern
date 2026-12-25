@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/justmike1/arbetern/internal/sqlguard"
@@ -78,9 +79,10 @@ func RecordArgs(name, argsJSON string) string {
 	if err := json.Unmarshal([]byte(argsJSON), &raw); err != nil {
 		return fmt.Sprintf("<%d bytes, unparsed>", len(argsJSON))
 	}
-	for _, k := range keys {
-		if v, ok := raw[k]; ok {
-			raw[k] = argShape(k, v)
+	// encoding/json reads a field under its name in any letter case, so a record has to find it the same way.
+	for k, v := range raw {
+		if i := slices.IndexFunc(keys, func(name string) bool { return strings.EqualFold(name, k) }); i >= 0 {
+			raw[k] = argShape(keys[i], v)
 		}
 	}
 	var buf strings.Builder
@@ -121,8 +123,10 @@ func recordSQL(argsJSON string, fingerprint func(string) string) string {
 	if err := json.Unmarshal([]byte(argsJSON), &raw); err != nil {
 		return fmt.Sprintf("<%d bytes, unparsed>", len(argsJSON))
 	}
-	if sql, ok := raw["sql"].(string); ok {
-		raw["sql"] = fmt.Sprintf("<fingerprint %s, %d chars>", fingerprint(sql), len(sql))
+	for k, v := range raw {
+		if sql, ok := v.(string); ok && strings.EqualFold(k, "sql") {
+			raw[k] = fmt.Sprintf("<fingerprint %s, %d chars>", fingerprint(sql), len(sql))
+		}
 	}
 	b, err := json.Marshal(raw)
 	if err != nil {

@@ -1,0 +1,16 @@
+[data-page="sessions"] .page-head { margin-top: 30px; }
+[data-page="sessions"] .page > section + section { margin-top: 36px; }
+[data-page="sessions"] .filters { margin-bottom: 26px; }
+
+[data-page="sessions"] .table th,
+[data-page="sessions"] .table td { vertical-align: top; }
+[data-page="sessions"] .table .title a { overflow-wrap: anywhere; }
+[data-page="sessions"] .col-status { width: 190px; }
+[data-page="sessions"] .col-shared { width: 112px; }
+[data-page="sessions"] .col-time { width: 104px; }
+[data-page="sessions"] .table tbody th .dim { font-weight: 400; }
+[data-page="sessions"] .ended .day th { padding: 22px 0 7px; border-bottom-color: var(--edge); font-weight: 700; }
+[data-page="sessions"] .ended .day .dim { margin-left: 12px; font-weight: 400; }
+[data-page="sessions"] .day-pick { display: inline-flex; align-items: center; gap: 8px; }
+[data-page="sessions"] .day-pick .field { width: auto; min-height: 30px; padding: 3px 8px; }
+[data-page="sessions"] .more-days { margin-top: 16px; }

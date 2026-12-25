@@ -13,6 +13,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2
 	github.com/aws/aws-sdk-go-v2/service/s3vectors v1.21.2
 	github.com/aws/smithy-go v1.31.2
+	github.com/evanw/esbuild v0.28.2
 	github.com/google/go-github/v93 v93.0.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.13.0

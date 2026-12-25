@@ -1,0 +1,28 @@
+[data-page="skills"] .page > section + section { margin-top: 40px; }
+[data-page="skills"] .table th,
+[data-page="skills"] .table td { vertical-align: top; }
+[data-page="skills"] .table tbody th .dim { margin-top: 2px; font-weight: 400; }
+[data-page="skills"] .git-line { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 6px; }
+[data-page="skills"] .git-line .icon { margin-top: 2px; }
+[data-page="skills"] .first-use { margin-top: 18px; }
+[data-page="skills"] .lead { max-width: 72ch; margin-bottom: 26px; }
+
+[data-page="skills"] .blocks li { border-bottom: 1px solid var(--line); }
+[data-page="skills"] .block-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; }
+[data-page="skills"] .blocks .prose { padding: 4px 0 22px 22px; }
+
+[data-page="skill"] .page > .status-block { margin-bottom: 22px; }
+[data-page="skill"] .status-block p { margin-top: 2px; }
+[data-page="skill"] .instructions { margin-top: 30px; }
+[data-page="skill"] .instructions .prose { margin-top: 18px; }
+[data-page="skill"] .instructions .fold { margin-top: 22px; }
+[data-page="skill"] .source-text { margin-top: 6px; }
+
+[data-page="skill"] .pane section + section { margin-top: 34px; }
+[data-page="skill"] .pane section > p { margin-top: 10px; }
+[data-page="skill"] .pane .lead { font-weight: 600; }
+[data-page="skill"] .pane .lead + p { margin-top: 2px; }
+[data-page="skill"] .needs li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+[data-page="skill"] .needs a { display: inline-block; padding: 2px 0; }
+[data-page="skill"] .pane .actions.end,
+[data-page="skill"] .pane .confirm-delete { margin-top: 34px; }

@@ -1,0 +1,146 @@
+/* --top is the height of anything pinned above the shell; the menu and the find panel stay below it. */
+.shell { position: relative; display: flex; align-items: stretch; min-width: 960px; min-height: calc(100vh - var(--top, 0px)); }
+
+.menu { flex: 0 0 var(--menu-width); background: var(--frame); color: var(--frame-text); }
+.menu :focus-visible,
+.find :focus-visible { outline-color: var(--frame-text); outline-offset: -2px; }
+.menu [aria-current]:focus-visible,
+.find-hit.first:focus-visible { outline-color: var(--focus); }
+.menu-inner { position: sticky; top: var(--top, 0px); display: flex; flex-direction: column; height: calc(100vh - var(--top, 0px)); padding: 18px 0 14px 14px; }
+.menu-brand { display: flex; align-items: center; gap: 9px; flex: none; margin: 0 14px 18px 6px; color: var(--frame-text); font-size: 19px; font-weight: 700; letter-spacing: -.005em; text-decoration: none; }
+.menu-find { display: flex; align-items: center; gap: 10px; flex: none; height: 38px; margin: 0 14px 14px 0; padding: 0 10px; border: 1px solid var(--frame-line); border-radius: var(--radius-control); background: var(--frame-2); color: var(--frame-text); font-size: 14px; text-align: left; white-space: nowrap; cursor: pointer; }
+.menu-find:hover { border-color: var(--frame-dim); }
+.menu-find.on { margin-right: 0; border-color: var(--frame-2); border-radius: var(--radius-control) 0 0 var(--radius-control); }
+.menu-key { margin-left: auto; color: var(--frame-dim); font-size: 13px; }
+.menu-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--frame-line) transparent; }
+.menu-group { margin: 18px 0 4px 10px; color: var(--frame-dim); font-size: 13px; line-height: 1.4; }
+.menu-item { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 14px 0 10px; border-radius: var(--radius-control) 0 0 var(--radius-control); color: var(--frame-text); font-size: 15px; text-decoration: none; }
+.menu-item svg { color: var(--frame-dim); }
+.menu-item:hover { background: var(--frame-2); }
+.menu-item[aria-current] { background: var(--page); color: var(--ink); font-weight: 700; }
+.menu-item[aria-current] svg { color: var(--ink); }
+.menu-count { min-width: 22px; margin-left: auto; padding: 1px 6px; border-radius: var(--radius-mark); background: var(--signal); color: var(--signal-ink); font-size: 13px; line-height: 1.45; font-weight: 700; text-align: center; }
+
+.profile { position: relative; flex: none; margin-right: 14px; padding-top: 12px; outline: 0; }
+.profile-button { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 8px 0 6px; border: 0; border-radius: var(--radius-control); background: none; color: var(--frame-text); font-size: 14px; text-align: left; cursor: pointer; }
+.profile-button svg { margin-left: auto; color: var(--frame-dim); }
+.profile-button .avatar { background: var(--frame-2); color: var(--frame-text); }
+.profile-button:hover { background: var(--frame-2); }
+.profile-button:hover .avatar,
+.profile-button[aria-expanded="true"] .avatar { background: var(--frame); }
+.profile-button[aria-expanded="true"] { border-radius: 0 0 var(--radius-control) var(--radius-control); background: var(--frame-2); }
+.profile-menu { position: absolute; z-index: 7; left: 0; right: 0; bottom: 44px; max-height: calc(100vh - 76px - var(--top, 0px)); overflow-y: auto; padding: 6px; border-radius: var(--radius-control) var(--radius-control) 0 0; background: var(--frame-2); color: var(--frame-text); font-size: 14px; }
+.profile-menu a,
+.profile-menu .sign-out { display: flex; align-items: center; width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: var(--radius-mark); background: none; color: var(--frame-text); text-align: left; text-decoration: none; cursor: pointer; }
+.profile-menu a:hover,
+.profile-menu .sign-out:hover { background: var(--frame); }
+.profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-version { padding: 4px 8px 2px; color: var(--frame-dim); font-size: 13px; }
+
+.theme-picker { margin: 6px -6px; padding: 12px 6px 8px; border: solid var(--frame-line); border-width: 1px 0; }
+.theme-picker fieldset { min-width: 0; border: 0; }
+.theme-picker legend:not(.visually-hidden) { width: 100%; padding: 0; }
+.theme-picker-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 0 8px 7px; }
+.theme-picker-head span { color: var(--frame-dim); font-size: 13px; }
+.theme-option,
+.mode-option { position: relative; display: flex; align-items: center; border-radius: var(--radius-mark); color: var(--frame-text); cursor: pointer; }
+.theme-option { gap: 10px; min-height: 42px; padding: 0 10px 0 6px; }
+.mode-options { display: flex; gap: 2px; margin-top: 8px; }
+.mode-option { flex: 1 1 auto; justify-content: center; min-height: 32px; padding: 0 6px; }
+.theme-option input,
+.mode-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.theme-option:hover,
+.mode-option:hover { background: var(--frame); }
+.theme-option:has(:checked),
+.mode-option:has(:checked) { background: var(--page); color: var(--ink); font-weight: 600; }
+.theme-option:has(:focus-visible),
+.mode-option:has(:focus-visible) { outline: 2px solid var(--frame-text); outline-offset: -2px; }
+.theme-option:has(:checked:focus-visible),
+.mode-option:has(:checked:focus-visible) { outline-color: var(--focus); }
+.theme-tick { margin-left: auto; visibility: hidden; }
+.theme-option:has(:checked) .theme-tick { visibility: visible; }
+
+/* The layout in miniature. It carries its own data-theme and data-mode, so it shows that theme whatever the page uses. */
+.theme-preview { box-sizing: content-box; border: 1px solid var(--edge); border-radius: var(--radius-mark); }
+.fill-page { fill: var(--page); }
+.fill-pane { fill: var(--pane); }
+.fill-frame { fill: var(--frame); }
+.fill-frame-dim { fill: var(--frame-dim); }
+.fill-edge { fill: var(--edge); }
+.fill-signal { fill: var(--signal); }
+.fill-bar { fill: var(--bar); }
+.fill-bar-now { fill: var(--bar-now); }
+
+.find { position: absolute; z-index: 5; top: 0; bottom: 0; left: var(--menu-width); width: 648px; padding: 0 28px 0 14px; background: var(--frame-2); color: var(--frame-text); }
+.find-inner { position: sticky; top: var(--top, 0px); padding: 66px 0 28px; }
+.find-bar { display: flex; align-items: center; gap: 10px; }
+.find-bar input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--frame-dim); border-radius: var(--radius-control); background: var(--frame); color: var(--frame-text); font-size: 16px; }
+.find-bar input::placeholder { color: var(--frame-dim); opacity: 1; }
+.find-bar button { height: 38px; padding: 0 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--frame-text); font-size: 14px; cursor: pointer; }
+.find-bar button:hover { background: var(--frame); }
+.find-hit { display: flex; align-items: center; gap: 14px; min-height: 46px; padding: 6px 12px; border-radius: var(--radius-control); color: var(--frame-text); text-decoration: none; }
+.find-hit:hover { background: var(--frame); }
+.find-kind { flex: 0 0 88px; color: var(--frame-dim); font-size: 14px; }
+.find-name { flex: 1; min-width: 0; }
+.find-note { color: var(--frame-dim); font-size: 14px; text-align: right; }
+.find-hit.first { margin: 14px 0 18px; background: var(--page); color: var(--ink); font-weight: 600; }
+.find-hit.first .find-note { color: var(--dim); font-weight: 400; }
+.find-empty { padding: 0 12px; color: var(--frame-dim); font-size: 14px; }
+
+.workspace { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: stretch; min-width: 0; }
+.page { flex: 999 1 560px; min-width: 0; padding: 28px max(44px, calc(100% - 1784px)) 56px 44px; }
+.page:focus { outline: 0; }
+.pane { flex: 1 1 clamp(328px, 22.7vw, 460px); min-width: 0; padding: 28px 28px 56px; background: var(--pane); }
+.page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 22px; }
+.page-head-text { flex: 1 1 380px; min-width: 0; }
+.page-head-text p { margin-top: 4px; }
+.page > .back-link { margin-bottom: 6px; }
+/* A page with a list and a pane shows one of them when the window is too narrow for both. */
+.to-list { display: none; }
+@media (max-width: 1119px) {
+  .pane { padding-left: 44px; padding-right: 44px; }
+  .workspace.show-list > .pane.picks,
+  .workspace.show-details > .page.has-picks { display: none; }
+  .to-list { display: inline-flex; }
+}
+
+.gate-page { max-width: 760px; padding-top: 12vh; }
+.gate-page > .icon { margin-bottom: 18px; color: var(--dim); }
+.gate-page p { max-width: 62ch; margin-top: 12px; }
+.gate-page .actions { margin-top: 24px; }
+.gate-reason { max-width: 62ch; margin: 16px 0 0; padding: 12px 16px; border-left: 1.5px solid var(--ink); background: var(--pane); }
+
+.toasts { position: fixed; z-index: 20; left: calc(var(--menu-width) + 44px); bottom: 24px; width: min(520px, calc(100vw - var(--menu-width) - 88px)); }
+.toasts:empty { display: none; }
+
+/* The sheet holds a form over the page. It is a pane that came forward: a flat surface with a ruled edge. */
+.sheet { position: fixed; inset: 0 0 0 auto; width: min(680px, calc(100vw - 96px)); max-width: none; height: 100vh; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1.5px solid var(--ink); background: var(--page); color: var(--ink); }
+.sheet.wide { width: min(960px, calc(100vw - 96px)); }
+.sheet::backdrop { background: rgb(8 16 20 / .5); }
+.sheet-form { display: flex; flex-direction: column; height: 100%; }
+.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex: none; padding: 24px 20px 16px 32px; }
+.sheet-head p { margin-top: 4px; }
+.sheet-close { min-height: 36px; padding: 0 8px; border-color: transparent; }
+.sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 32px 32px; }
+.sheet-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; flex: none; padding: 14px 20px 14px 32px; border-top: 1.5px solid var(--ink); background: var(--pane); }
+.sheet-foot .field-error { flex: 1 1 260px; margin: 0; }
+.sheet-foot .button:not(.primary):hover { background: var(--page); }
+
+/* The desktop app draws its window buttons over the top left corner and drags the window by anything of class topbar. */
+.window-bar { display: none; }
+html[data-shell="desktop"] .menu .window-bar { display: block; flex: none; height: 58px; margin: -18px 0 0 -14px; }
+html[data-shell="desktop"] .find-inner { padding-top: 106px; }
+html[data-window="session"] .shell { display: block; min-width: 0; }
+html[data-window="session"] .menu,
+html[data-window="session"] .find { display: none; }
+html[data-shell="desktop"][data-window="session"] .shell > .window-bar { display: block; position: sticky; z-index: 6; top: 0; height: 58px; background: var(--frame); }
+html[data-window="session"] .page { padding: 20px 24px 40px; }
+html[data-window="session"] .pane { padding: 20px 24px 40px; }
+html[data-window="session"] .toasts { left: 24px; width: min(520px, calc(100vw - 48px)); }
+@media (max-height: 780px) {
+  .menu-inner { padding-top: 12px; padding-bottom: 10px; }
+  .menu-brand { margin-bottom: 12px; }
+  .menu-find { margin-bottom: 10px; }
+  .menu-group { margin-top: 12px; }
+  .menu-item { height: 30px; }
+}

@@ -1,0 +1,14 @@
+[data-page="workflows"] .runs { display: flex; align-items: flex-end; justify-content: flex-start; gap: 2px; height: 22px; margin: 12px 0 6px; }
+[data-page="workflows"] .runs i { display: block; width: 7px; height: 11px; background: var(--bar); }
+[data-page="workflows"] .runs .failed { height: 20px; background: var(--failure); }
+[data-page="workflows"] .runs .working { border: 1.5px solid var(--link); background: none; }
+
+[data-page="workflows"] .run-open { min-height: 24px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+[data-page="workflows"] .run-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+[data-page="workflows"] .run-open[aria-expanded="true"] { font-weight: 600; }
+[data-page="workflows"] .pane-rows .run-more { display: block; padding: 10px 0 14px 30px; }
+[data-page="workflows"] .run-more > * + * { margin-top: 8px; }
+[data-page="workflows"] .run-tasks li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 3px 0; }
+[data-page="workflows"] .body-text { margin-top: 10px; }
+[data-page="workflows"] .task-list li + li { margin-top: 18px; }
+[data-page="workflows"] .task-list .tags { margin-top: 6px; }

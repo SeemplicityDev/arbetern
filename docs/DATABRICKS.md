@@ -194,7 +194,7 @@ For both:
 |---|---|
 | Name | `id` is the model's name without the prefix: `example-model` is sent as `system.ai.example-model`. Write a serving endpoint as it is named, `databricks-…`; a name in that form or with the prefix is always called as written. |
 | Effort | Set only when the entry sets `effort`; without it the model runs at its own default. |
-| Cost | A model the price table does not know shows as unpriced on the billing page and is picked after every priced model: give it a price in `LLM_PRICE_OVERRIDES`. A family's new release that the table does not list yet is ranked at the price of the release before it. |
+| Cost | A model the price table does not know shows as unpriced on the Usage page and is picked after every priced model: give it a price in `LLM_PRICE_OVERRIDES`. A family's new release that the table does not list yet is ranked at the price of the release before it. |
 | Token limits | Taken from the price table's entry for the model on Databricks. Where it has none, or one that cannot be right, the session engine uses its own figures, which are small for a model it does not know: set `context` and `output` on the entry. |
 | When it runs | Like every model of the list: when the [planner's route](PLANNER.md#the-route-model-and-pod-size) asks for its level and kind of work and it is the cheapest that takes them, or when a person or a descriptor names it. An entry without a `level`, like the first one above, runs only when named. |
 

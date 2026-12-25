@@ -1,0 +1,31 @@
+[data-page="overview"] .ask-start { margin-bottom: 32px; }
+[data-page="overview"] .page > section,
+[data-page="overview"] .pane > section { margin-top: 36px; }
+
+[data-page="overview"] .needs-title { margin-bottom: 16px; }
+[data-page="overview"] .need { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }
+[data-page="overview"] .need-mark { align-self: start; padding-top: 1px; }
+[data-page="overview"] .need-note { grid-column: 2; }
+[data-page="overview"] .need .actions { grid-row: 1 / span 2; grid-column: 3; }
+[data-page="overview"] .needs > :first-child,
+[data-page="overview"] .band + .need { border-top: 0; }
+
+[data-page="overview"] .log li { display: grid; grid-template-columns: 42px minmax(0, 1fr) minmax(0, 212px) minmax(58px, auto); gap: 0 14px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+[data-page="overview"] .log-lead { padding-top: 2px; }
+
+[data-page="overview"] .next-run { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+[data-page="overview"] .next-run a { display: inline-block; padding: 2px 0; }
+[data-page="overview"] .next-run > :last-child { flex: none; white-space: nowrap; }
+[data-page="overview"] .next-run .status { gap: 6px; }
+
+[data-page="overview"] .needs-more { margin-top: 10px; }
+[data-page="overview"] .estimated { margin-top: 10px; }
+[data-page="overview"] .section-head + .figure,
+[data-page="overview"] .section-head + .split-columns,
+[data-page="overview"] .estimated + .split-columns { margin-top: 16px; }
+[data-page="overview"] .split-columns h3 { margin-bottom: 8px; }
+[data-page="overview"] .split-columns .plot { margin-top: 12px; }
+[data-page="overview"] .split-columns .facts { margin-top: 14px; }
+[data-page="overview"] .pane .plot { margin-top: 12px; }
+[data-page="overview"] .change-text { margin-top: 12px; font-weight: 600; overflow-wrap: anywhere; }
+[data-page="overview"] .pane-date { line-height: 1.45; }

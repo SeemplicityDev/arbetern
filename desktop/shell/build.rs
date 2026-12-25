@@ -12,7 +12,8 @@ const COMMANDS: &[&str] = &[
     "forget_connection",
 ];
 
-const FONT_PREFIX: &str = "/ui/vendor/fonts/";
+const FONT_PREFIX: &str = "../vendor/fonts/";
+const TOKENS: &str = "ui/css/tokens.css";
 
 fn main() {
     let shell = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -29,21 +30,25 @@ fn main() {
     tauri_build::try_build(attributes).expect("tauri build script");
 }
 
+// The connect window wears the console's default theme, light or dark as the system is.
 fn console_theme(ui: &Path, out: &Path) {
-    let sheet = ui.join("app.css");
+    let sheet = ui.join("css/tokens.css");
     println!("cargo:rerun-if-changed={}", sheet.display());
-    let css = fs::read_to_string(&sheet).expect("ui/app.css");
+    let css = fs::read_to_string(&sheet).expect(TOKENS);
 
-    let mut theme = String::from("/* Generated from ui/app.css by build.rs. */\n");
-    for line in css.lines().filter(|line| line.starts_with("@font-face")) {
-        theme.push_str(&line.replace(FONT_PREFIX, "fonts/"));
-        theme.push('\n');
+    let mut theme = format!("/* Generated from {TOKENS} by build.rs. */\n");
+    for face in blocks(&css, "@font-face {") {
+        theme.push_str(&format!(
+            "@font-face {{{}}}\n",
+            face.replace(FONT_PREFIX, "fonts/")
+        ));
     }
-    let dark = block(&css, ":root {");
-    let light = block(&css, "html[data-theme=\"light\"] {");
-    theme.push_str(&format!(":root {{{dark}}}\n"));
+    let base = block(&css, ":root {");
+    let light = block(&css, "[data-theme=\"petrol\"] {");
+    let dark = block(&css, "[data-theme=\"petrol\"][data-mode=\"dark\"] {");
+    theme.push_str(&format!(":root {{{base}{light}}}\n"));
     theme.push_str(&format!(
-        "@media (prefers-color-scheme: light) {{\n:root {{{light}}}\n}}\n"
+        "@media (prefers-color-scheme: dark) {{\n:root {{{dark}}}\n}}\n"
     ));
 
     let fonts = out.join("fonts");
@@ -74,11 +79,25 @@ fn block(css: &str, opening: &str) -> String {
         })
         .find(|(_, line)| line.trim_end() == opening)
         .map(|(at, _)| at + opening.len())
-        .unwrap_or_else(|| panic!("ui/app.css has no `{opening}` block"));
-    let end = css[start..]
-        .find("\n}")
-        .unwrap_or_else(|| panic!("the `{opening}` block of ui/app.css is not closed"));
-    format!("{}\n", &css[start..start + end])
+        .unwrap_or_else(|| panic!("{TOKENS} has no `{opening}` block"));
+    format!("{}\n", &css[start..start + closing(&css[start..], opening)])
+}
+
+fn blocks(css: &str, opening: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = css;
+    while let Some(at) = rest.find(opening) {
+        let body = &rest[at + opening.len()..];
+        let end = closing(body, opening);
+        found.push(format!("{}\n", &body[..end]));
+        rest = &body[end..];
+    }
+    found
+}
+
+fn closing(body: &str, opening: &str) -> usize {
+    body.find("\n}")
+        .unwrap_or_else(|| panic!("a `{opening}` block of {TOKENS} is not closed"))
 }
 
 fn copy_if_changed(from: &Path, to: &Path) {

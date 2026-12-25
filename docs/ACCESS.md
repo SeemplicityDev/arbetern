@@ -18,7 +18,7 @@ Profiles and group memberships are cached for five minutes, so a change in Slack
 
 The policy is one JSON object stored in the state bucket at `policy/guardrail.json`. Unknown fields are rejected.
 
-Access admins edit it in the console under **Admin → Access policy**, without writing JSON:
+Access admins edit it in the console under **Access → Policy**, without writing JSON:
 
 - **People and groups** is a grid of checkboxes with one column per audience (everyone, a domain, a Slack group picked by name, an email address or a Slack user): whether it may use the assistant, its console roles, the services whose runs it may start, and read (R) or write (W) on each integration.
 - **Service principals** has one column per service, with the Slack channels it may post in, how many workflows, dashboards and projects run as it, and read or write on each integration. Services that runs name but the policy does not declare are listed with an **Add** button.
@@ -111,7 +111,7 @@ For `github`, a session may read a repository when the person has `github` read,
 | `access_admin` | Reading and saving the policy, managing API keys, reading the audit log. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
 | `project_admin` | Creating, changing, running, pausing and deleting projects, and starting their GitOps sync. A project from git is changed in git. |
 | `connector_admin` | Creating and changing MCP connectors. |
-| `state_viewer` | The state view under Admin, and reading every session and every dashboard, not only one's own or those whose `viewers` include them. |
+| `state_viewer` | The **Stored state** page, and reading every session and every dashboard, not only one's own or those whose `viewers` include them. |
 | `workflow_admin` | Creating, changing, pausing, deleting and running workflows, and starting their GitOps sync. A workflow from git is changed in git. |
 | `dashboard_admin` | Changing, deleting, rendering and refreshing dashboards, and starting their GitOps sync. Dashboards are created from git or by a session's `create_dashboard` tool. A dashboard that names its `viewers` is shown only to them, whatever the role. |
 | `skill_admin` | Creating, changing and deleting stored skills, and starting their GitOps sync. A skill from git is changed in git. |
@@ -191,13 +191,13 @@ A service is never asked to confirm anything, because nobody is present to answe
 
 `channels` limits where a service with `slack` write may post: a Slack write that names no channel, or a channel the list does not hold, is refused. Each entry is a channel id (`C…`, `G…` or `D…`), not a name. Without `channels` the service may post wherever the Slack app is a member. Reading is not limited by it.
 
-`trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `workflow_admin` or `dashboard_admin` role: **Run now** on a workflow, **Render** on a prompt dashboard and **Refresh now** on a dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with those roles. Projects do not read it: who may change or run a project is the `project_admin` role.
+`trigger` lists the people who may start runs of the service's workflows and dashboards from the console without the `workflow_admin` or `dashboard_admin` role: **Run now** on a workflow, **Render a report** on a prompt dashboard and **Refresh now** on a dashboard. It lets them start a run and nothing else; changing, pausing and deleting stay with those roles. Projects do not read it: who may change or run a project is the `project_admin` role.
 
 ## API keys
 
 An API key lets a script call the console API without a person's sign-in. It is a principal of its own: it does what its permission set lists and nothing else, and what it does is recorded under its name.
 
-Only a signed-in access admin manages keys, in the console under **Admin → API keys** or over `/api/access/keys`. A key can never do that itself, whatever it is granted: the policy, the audit log and the keys are closed to every key.
+Only a signed-in access admin manages keys, in the console under **Access → API keys** or over `/api/access/keys`. A key can never do that itself, whatever it is granted: the policy, the audit log and the keys are closed to every key.
 
 ### Creating and sending one
 
@@ -311,7 +311,7 @@ The [desktop app](DESKTOP.md) calls the console API as the person who linked it.
 
 **Attempts.** `POST /api/desktop/token` and `POST /api/desktop/revoke` answer without a sign-in, so each replica allows one client address 30 of them a minute. The address is the one `TRUSTED_PROXY_CIDRS` lets arbetern believe, else the connection's own, and an IPv6 client counts as its /64. Past 4,096 addresses in a minute the rest are not counted, and the server log says so once: codes and refresh tokens cannot be guessed, so the limit only spares the server work and must not let one flood shut every app out.
 
-**Removing one.** A person removes their own devices under **Profile → Devices**, or the app's Sign out does it. Access admins see and remove everyone's under **Admin**. A removed device stops at once on the replica that removed it and within 30 seconds on the others. `DESKTOP_ENABLED=false` refuses new sign-ins and every token already issued. At most 10 devices are linked per person.
+**Removing one.** A person removes their own devices on the **Profile** page under **Your devices**, or the app's Sign out does it. Access admins see and remove everyone's under **Access → Devices**. A removed device stops at once on the replica that removed it and within 30 seconds on the others. `DESKTOP_ENABLED=false` refuses new sign-ins and every token already issued. At most 10 devices are linked per person.
 
 **The auth proxy.** Like API keys, device tokens reach arbetern through the proxy's `^/api/` skip route ([Keys and the auth proxy](#keys-and-the-auth-proxy)). The console's own files are served to a device under `/api/desktop/ui/`, because the proxy guards `/ui/` and does not know device tokens.
 
@@ -340,7 +340,7 @@ Tools that always ask a person: `rerun_workflow`, `close_pull_request`, `delete_
 How it works:
 
 - The call is shown whole: the tool name and every argument, one per line, exactly as it will run. The model cannot word the request. A call too large to show whole is not asked about and does not run.
-- In Slack the question is a message in the thread with **Approve** and **Deny** buttons. In the console it is listed on the session's page.
+- In Slack the question is a message in the thread with **Approve** and **Deny** buttons. In the console it is shown on the Overview and on the session's page, with the same two buttons.
 - Only the person the request runs for can answer. Anyone else who clicks is told so.
 - The answer is bound to that one call with those exact arguments. It expires after 10 minutes without an answer, and the call does not run.
 - After an approval the access check runs again before the call is made.
@@ -363,7 +363,7 @@ Every tool call a session makes is recorded, and so is every refusal, every conf
 
 An entry whose principal is an API key carries the key's name in `key`, next to its id in `principal`, as the key was called at that moment. The console shows it as "ci-deploy API key". A call a key was refused at the API is written to the server log, not to the audit log.
 
-Entries are buffered in memory and written to the state bucket every 10 seconds as JSON-lines objects under `audit/<YYYY-MM-DD>/`. Access admins read them in the console under **Admin → Audit log**, one UTC day at a time, or from `GET /api/access/audit?day=YYYY-MM-DD`, which returns up to 500 entries.
+Entries are buffered in memory and written to the state bucket every 10 seconds as JSON-lines objects under `audit/<YYYY-MM-DD>/`. Access admins read them in the console under **Access → Audit**, one UTC day at a time, or from `GET /api/access/audit?day=YYYY-MM-DD`, which returns up to 500 entries.
 
 The log is flushed on shutdown. If the bucket cannot be written for long enough that 4,096 entries pile up, the oldest are dropped and the next entry written carries the count in `dropped`.
 
@@ -371,7 +371,7 @@ The log is flushed on shutdown. If the bucket cannot be written for long enough 
 
 A state bucket without `policy/guardrail.json` denies everything, and the server logs `no policy at policy/guardrail.json: everything is denied until one is saved`.
 
-Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Admin → Access policy**, add your audiences and services, tick what each may do and save. Start small: your own domain allowed to use the assistant, the integrations you have configured, and the service principals your workflows and projects need. A prepared document can be installed with `PUT /api/access/policy` instead.
+Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Access → Policy**, add your audiences and services, tick what each may do and save. Start small: your own domain allowed to use the assistant, the integrations you have configured, and the service principals your workflows and projects need. A prepared document can be installed with `PUT /api/access/policy` instead.
 
 ## Changing the policy
 

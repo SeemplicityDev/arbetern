@@ -7,7 +7,7 @@ Every request runs as a session: one record in the state bucket, one opencode pr
 | Kind | Opened by | Runs as |
 |---|---|---|
 | `thread` | A mention, in a channel or a thread, or a direct message | The person who wrote |
-| `console` | The composer on the console's Sessions page | The signed-in person |
+| `console` | The box that starts a session, on the console's Overview and Sessions pages | The signed-in person |
 | `workflow` | A workflow tick | The workflow's service principal |
 | `dashboard` | A prompt dashboard render | The dashboard's service principal |
 | `project` | A project task or review round | The project's service principal |
@@ -302,17 +302,25 @@ Also:
 
 A session's page shows:
 
-- **Pod**: the state, the end reason, and the detail the cluster gave when something went wrong.
-- **Runner**: the Job name. Empty means no Job was created.
-- **Opened by**, **Speaking now** or **Last spoke**, and where the session comes from (a thread, a workflow, a project).
-- **Turns** and the step limit, **Model use**: calls, tokens in, out and cached, and their cost, and **Tool calls**.
-- **May reach** (the ceiling) and **Has used** (the integrations it actually called).
-- **The harness**: whether the planner, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets. The model is shown by name with how it was chosen: picked by the planner, chosen by the person, named by the run's descriptor, or the default.
-- **The transcript**: every turn with its text and tool calls, and any confirmation waiting for an answer. Under the opening request of a thread or console session, the console calls the planner the inference model and shows its two calls, the one that picked the model and the pod size and the one that prepared the request: how each went, how long it took, what it read, what it answered and the text the session was given. Only the opener and a `state_viewer` see this part, since it carries the opener's earlier requests from other conversations.
+- **Under the title**: the state in words, such as starting, working on a request, waiting for an approval or ready for the next request, and for an ended session when and why it ended. The detail the cluster gave when something went wrong is shown below it.
+- **This session**: who opened it and when, where it comes from (a thread, a workflow, a project), who sent the request in progress or the last one, when it closes, the requests and steps so far and the step limit, **Model use** (calls, tokens in, out and cached) and their cost, and the **Pod**, which is the Job name. No pod means no Job was created.
+- **People**: the opener, who has the session open now and, on a shared session, everyone it is shared with and what they are doing.
+- **What it can reach**: each integration with **Read** or **Read and write** (the ceiling), and under it whether the session has read or written there.
+- **How it was set up**: whether the planner, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets. The model is shown by name with how it was chosen: picked by the planner, chosen by the person, named by the run's descriptor, or the default.
+- **The transcript**: every request with its steps and answers, and any write waiting for an approval. Under the opening request of a thread or console session, the console calls the planner the inference model and shows its two calls, the one that picked the model and the pod size and the one that prepared the request: how each went, how long it took, what it read, what it answered and the text the session was given. Only the opener and a `state_viewer` see this part, since it carries the opener's earlier requests from other conversations.
 
-The composer on the **Sessions** page has a model picker. **Auto**, the default, leaves the choice to the planner; any other entry starts the session on that model. Inside a session the composer names the model the session runs on, which cannot be changed. In Slack the model is named in small print under each answer.
+A step of the transcript opens to what it ran: the arguments the tool was called with, and for a shell command its exit status, next to the tool's name and its times. The line of a tool that runs in the session's workspace says the command, search pattern, file or address without being opened. What is kept of a call:
 
-The opener, or the person a request runs for, can stop a running request from here. On a shared session the page also lists everyone it is shared with, those who have it open first with what they are doing, shows the requests waiting for their turn, names who must approve a call that waits for a confirmation, and offers the composer to the opener and collaborators.
+- At most 16 arguments, each as text cut at 2,000 characters. Credentials and personal data in them are replaced by placeholders, as in the [audit log](ACCESS.md#audit-log).
+- The arguments of a tool the gateway serves are kept by the rules of the audit log: content by its shape, SQL by its fingerprint. A value of that kind longer than 2,000 characters reaches the gateway shortened, so it shows as `<over 2000 chars redacted>` in place of a shape or fingerprint that would not be its own. These are the arguments the session's pod reported: the audit log stays the record of what the gateway served.
+- A [sensitive](SENSITIVE.md) tool's arguments are not kept, and neither is any argument once the session has read sensitive data.
+- What a tool returned is not kept, apart from the error of a call that failed.
+
+A session whose pod runs an older session image shows only the tool and its times.
+
+The box that starts a session, on the **Overview** and **Sessions** pages, has a model picker. **Auto model**, the default, leaves the choice to the planner; any other entry starts the session on that model. Inside a session the box you write in names the model the session runs on, which cannot be changed. In Slack the model is named in small print under each answer.
+
+The opener, or the person a request runs for, can stop a running request from here. On a shared session the page also lists everyone it is shared with, those who have it open first with what they are doing, shows the requests waiting for their turn, names who must approve a write that waits for an answer, and offers the box to write in to the opener and collaborators.
 
 ## A session pod's log
 

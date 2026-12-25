@@ -1,0 +1,91 @@
+[data-page="access"] .tab-text { max-width: 84ch; margin-bottom: 20px; }
+[data-page="access"] .page > .notice { margin-bottom: 20px; }
+[data-page="access"] .show-all { width: fit-content; font-size: 14px; }
+[data-page="access"] .policy-section { margin-top: 32px; }
+[data-page="access"] .section-text { max-width: 96ch; margin: 10px 0 12px; }
+[data-page="access"] .table-scroll + .small { margin-top: 12px; }
+[data-page="access"] .row-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+[data-page="access"] .row-title .tag { font-weight: 400; }
+
+/* A grid of boxes scrolls inside its own region, so its column heads stay in view above it and its row names beside it. */
+[data-page="access"] .grid-scroll { position: relative; max-height: calc(100vh - var(--top, 0px) - 200px); min-height: 240px; overflow: auto; border-bottom: 1px solid var(--line); }
+[data-page="access"] .grid { border-collapse: separate; border-spacing: 0; table-layout: fixed; text-align: left; font-size: 14px; }
+[data-page="access"] .grid th,
+[data-page="access"] .grid td { padding: 9px 10px; border-bottom: 1px solid var(--line); background: var(--page); font-weight: 400; vertical-align: top; }
+[data-page="access"] .grid tbody:last-child tr:last-child > * { border-bottom: 0; }
+[data-page="access"] .grid thead tr > * { position: sticky; z-index: 2; top: 0; border-bottom: 1.5px solid var(--ink); vertical-align: bottom; }
+[data-page="access"] .grid thead th > span { display: block; }
+[data-page="access"] .grid thead th > .link { margin-top: 2px; }
+[data-page="access"] .grid .column-title { font-weight: 600; }
+[data-page="access"] .grid th.asking { vertical-align: top; }
+[data-page="access"] .grid th.asking .confirm-delete { padding-top: 8px; }
+[data-page="access"] .grid th.asking .actions { margin-top: 10px; }
+[data-page="access"] .grid tbody th { position: sticky; z-index: 1; left: 0; padding-left: 0; }
+[data-page="access"] .grid .grid-corner { z-index: 3; left: 0; }
+[data-page="access"] .grid tbody tr:not(.grid-group):hover > *,
+[data-page="access"] .grid tbody tr:not(.grid-group):focus-within > * { background: var(--pane); }
+[data-page="access"] .grid .grid-group th { padding: 24px 0 6px; border-bottom-color: var(--edge); }
+[data-page="access"] .grid tbody:first-of-type .grid-group th { padding-top: 14px; }
+[data-page="access"] .grid .grid-group th > span { position: sticky; left: 0; display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 15px; font-weight: 700; }
+[data-page="access"] .grid .grid-group .dim { font-weight: 400; }
+[data-page="access"] .grid .row-title { font-weight: 600; }
+[data-page="access"] .row-sub { display: block; margin-top: 2px; }
+[data-page="access"] .row-more { margin-top: 3px; }
+[data-page="access"] .row-more summary { width: fit-content; padding: 2px 0; color: var(--link); cursor: pointer; }
+[data-page="access"] .row-more p,
+[data-page="access"] .row-more > .code { display: block; margin-top: 4px; color: var(--dim); }
+[data-page="access"] .cell-box { display: inline-flex; margin: -5px; padding: 5px; cursor: pointer; }
+[data-page="access"] .cell-box input,
+[data-page="access"] .cell-levels input { display: block; width: 18px; height: 18px; margin: 0; accent-color: var(--action); }
+[data-page="access"] .cell-levels { display: grid; gap: 5px; }
+[data-page="access"] .cell-levels .check { align-items: center; gap: 8px; width: fit-content; }
+[data-page="access"] .cell-input { display: block; min-height: 32px; padding: 4px 8px; overflow: hidden; resize: none; }
+/* A box that takes the focus scrolls clear of what is pinned over it: the column heads, the row names and the bar of unsaved changes. */
+[data-page="access"] .grid :is(input, button, summary) { scroll-margin: 130px 12px 12px 280px; }
+[data-page="access"] .policy-section :is(input, select, button, summary) { scroll-margin-bottom: 180px; }
+
+[data-page="access"] .undeclared,
+[data-page="access"] .skipped { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; margin-bottom: 16px; padding: 12px 0; border-top: 1.5px solid var(--failure); border-bottom: 1px solid var(--line); }
+[data-page="access"] .undeclared > .icon,
+[data-page="access"] .skipped > .icon { margin-top: 1px; color: var(--failure); }
+[data-page="access"] .undeclared li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-top: 8px; }
+
+[data-page="access"] .change-list { max-height: 30vh; margin-top: 8px; overflow-y: auto; }
+[data-page="access"] .change-list li { position: relative; padding: 1px 0 1px 14px; }
+[data-page="access"] .change-list li::before { content: ""; position: absolute; left: 0; top: 11px; width: 6px; border-top: 1.5px solid var(--dim); }
+[data-page="access"] .change-list strong { font-weight: 600; }
+[data-page="access"] .save-bar { position: sticky; z-index: 4; bottom: 0; align-items: start; margin-top: 32px; }
+[data-page="access"] .save-bar .link { margin-top: 4px; }
+[data-page="access"] .save-bar > .confirm-delete { max-width: 320px; padding-top: 10px; }
+[data-page="access"] .save-bar > .confirm-delete .actions { margin-top: 10px; }
+[data-page="access"] .save-bar > .message { grid-column: 1 / -1; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+[data-page="access"] .asks { display: grid; grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); font-size: 14px; }
+[data-page="access"] .asks > * { padding: 12px 0; border-bottom: 1px solid var(--line); }
+[data-page="access"] .asks dt { display: flex; align-items: flex-start; gap: 8px; padding-right: 18px; font-weight: 600; }
+[data-page="access"] .asks dd { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 28px; align-content: start; }
+[data-page="access"] .asks dd > p { grid-column: 1 / -1; }
+[data-page="access"] .ask-about { display: block; margin-top: 1px; }
+[data-page="access"] .derived { max-width: 760px; }
+[data-page="access"] .derived > * { display: flex; align-items: center; }
+[data-page="access"] .derived dd { justify-content: flex-end; }
+
+[data-page="access"] .pane .row-title { font-weight: 400; }
+[data-page="access"] .day-field { width: 164px; }
+[data-page="access"] .audit-table .table { min-width: 940px; }
+[data-page="access"] .audit-table summary.data { word-break: break-all; }
+[data-page="access"] .audit-table .table td { vertical-align: top; }
+[data-page="access"] .clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+[data-page="access"] .who-id .code { display: block; margin-top: 4px; }
+
+.sheet-body[data-page="access"] > * + * { margin-top: 18px; }
+[data-page="access"] .level-rows { border-top: 1px solid var(--line); }
+[data-page="access"] .level-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 72px; gap: 0 14px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+[data-page="access"] .level-what { min-width: 0; font-weight: 600; }
+[data-page="access"] .level-what > .small { display: block; font-weight: 400; }
+[data-page="access"] .pick-list { max-height: 264px; margin-top: 6px; overflow-y: auto; }
+[data-page="access"] .pick-about { display: block; }
+[data-page="access"] .suggestions li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 0; }
+[data-page="access"] .token-row { display: flex; gap: 8px; }
+[data-page="access"] .token-row .field { flex: 1 1 auto; min-width: 0; }
+[data-page="access"] .copy-said { min-height: 20px; margin-top: 6px; }

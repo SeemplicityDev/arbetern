@@ -11,7 +11,7 @@ import (
 )
 
 // Lifetimes of the server-side copies behind the console's reads. The console keeps copies of its own
-// (ui/js/cache.js); these spare the bucket the same read for every viewer and every poll.
+// (ui/js/cache.ts); these spare the bucket the same read for every viewer and every poll.
 const (
 	sessionListTTL     = 3 * time.Second
 	auditTodayTTL      = 5 * time.Second
@@ -21,7 +21,7 @@ const (
 	catchUpTimeout     = 5 * time.Second
 )
 
-// afterWriteHeader is what ui/js/api.js puts on reads that follow the console's own change.
+// afterWriteHeader is what ui/js/api.ts puts on reads that follow the console's own change.
 const afterWriteHeader = "X-Arbetern-After-Write"
 
 func catchUp(next http.Handler, kinds map[string]func(context.Context) error) http.Handler {

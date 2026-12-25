@@ -107,7 +107,7 @@ func (e *Entry) showProgress(ctx context.Context, s *sessions.Session, ev sessio
 	if st.started.IsZero() || now.Sub(st.started) < progressAfter || now.Sub(st.updated) < progressEvery {
 		return
 	}
-	line := fmt.Sprintf("_:hourglass_flowing_sand: Still working, %s so far (last step: %s)_", elapsed(now.Sub(st.started)), strings.TrimPrefix(ev.Tool, "arbetern_"))
+	line := fmt.Sprintf("_:hourglass_flowing_sand: Still working, %s so far (last step: %s)_", elapsed(now.Sub(st.started)), strings.TrimPrefix(ev.Tool, sessions.GatewayToolPrefix))
 	blocks := progressBlocks(s.ID, line)
 	st.updated = now
 	if st.ts == "" {

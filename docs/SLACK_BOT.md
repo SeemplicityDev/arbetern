@@ -16,7 +16,7 @@ arbetern is one Slack app with one bot user. People mention it; it answers in a 
 
 ### Bot token scopes
 
-These are the scopes the console's **Integrations** page checks against the installed token. A missing one is shown there.
+These are the scopes the console's **Connections** page checks against the installed token. A missing one is shown there.
 
 | Scope | Why |
 |---|---|
@@ -161,7 +161,7 @@ Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
 
 ## Checking the setup
 
-- The console's **Integrations** page lists every scope above with whether the installed token has it.
+- The console's **Connections** page lists every scope above with whether the installed token has it.
 - `SOCKET_MODE_DEBUG=1` logs the Socket Mode connection at wire level.
 - No reaction on a mention: the bot is not in the channel, the `app_mention` event is not subscribed, or no replica is connected (look for `[slack] listener connected`).
 - A reply in a thread gets no answer: it does not mention the bot. Only direct messages need no mention.

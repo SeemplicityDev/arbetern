@@ -1468,6 +1468,19 @@ func openState(ctx context.Context, target string) (*store.Backend, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "api-types" {
+		if err := writeAPITypes(os.Args[2:]); err != nil {
+			log.Fatalf("api-types: %v", err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "design" {
+		if err := serveDesign(os.Args[2:]); err != nil {
+			log.Fatalf("design: %v", err)
+		}
+		return
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("configuration error: %v", err)
@@ -1903,7 +1916,10 @@ func main() {
 
 	// The shell is public; what it shows comes from the API, which is where access is decided.
 	uiContent, _ := fs.Sub(uiFS, "ui")
-	assets := newConsoleAssets(uiContent)
+	assets, err := newConsoleAssets(uiContent)
+	if err != nil {
+		log.Fatalf("console: %v", err)
+	}
 	uiStatic := http.StripPrefix("/ui/", assets)
 	// One mux holds everything the console is made of, so the desktop app can be served the same files under /api/desktop.
 	consoleUI := http.NewServeMux()

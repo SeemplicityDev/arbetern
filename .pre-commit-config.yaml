@@ -25,3 +25,28 @@ repos:
           - ci
           - chore
           - revert
+  - repo: local
+    hooks:
+      - id: api-types
+        name: console API types are current
+        entry: go run . api-types -check ui/js/api.gen.ts
+        language: system
+        pass_filenames: false
+        files: \.go$|^ui/js/api\.gen\.ts$
+        stages: [pre-commit]
+      - id: console-types
+        name: console type check
+        entry: tsc -p tsconfig.json
+        language: node
+        additional_dependencies: [typescript@7.1.2]
+        pass_filenames: false
+        files: ^(ui/(js|design)/.*\.ts|tsconfig\.json)$
+        stages: [pre-commit]
+      - id: desktop-types
+        name: desktop scripts type check
+        entry: tsc -p desktop/shell/jsconfig.json
+        language: node
+        additional_dependencies: [typescript@7.1.2]
+        pass_filenames: false
+        files: ^(desktop/shell/((src|local)/.*\.js|contract\.d\.ts|jsconfig\.json)|ui/js/.*\.ts)$
+        stages: [pre-commit]

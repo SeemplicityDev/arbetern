@@ -1,0 +1,108 @@
+/* The list. Its five columns need more room than a pane beside them leaves in a narrow window, so the pane goes under the list sooner than on other pages. */
+[data-page="dashboards"] > .page { flex-basis: 790px; }
+[data-page="dashboards"] .table th,
+[data-page="dashboards"] .table td { padding-top: 12px; padding-bottom: 12px; vertical-align: top; }
+[data-page="dashboards"] .table thead th { padding-top: 0; padding-bottom: 5px; }
+[data-page="dashboards"] .row-note { margin-top: 2px; font-weight: 400; }
+[data-page="dashboards"] .shown-to { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; }
+[data-page="dashboards"] .shown-to svg { margin-top: 2px; }
+[data-page="dashboards"] .table .tags { margin-top: 8px; font-weight: 400; }
+@media (max-width: 1349px) {
+  [data-page="dashboards"] > .pane { padding-left: 44px; padding-right: 44px; }
+}
+
+[data-page="dashboards"] > .pane > *,
+[data-page="dashboard"] > .pane > * { max-width: 460px; }
+[data-page="dashboards"] .pane h2 + p { margin-top: 2px; }
+[data-page="dashboard"] .pane .status-block,
+[data-page="dashboard"] .pane .message { margin-top: 20px; }
+[data-page="dashboard"] .pane .status-block p { margin-top: 2px; }
+[data-page="dashboards"] .pane .facts,
+[data-page="dashboard"] .pane .facts { margin-top: 26px; border-top: 1.5px solid var(--ink); }
+[data-page="dashboards"] .pane .subhead,
+[data-page="dashboard"] .pane .subhead { margin-top: 26px; padding-bottom: 6px; border-bottom: 1.5px solid var(--ink); }
+[data-page="dashboards"] .pane .subhead + .facts,
+[data-page="dashboard"] .pane .subhead + .facts { margin-top: 0; border-top: 0; }
+[data-page="dashboards"] .pane .actions,
+[data-page="dashboard"] .pane .actions { margin-top: 16px; }
+[data-page="dashboard"] .pane .actions.end,
+[data-page="dashboard"] .pane .confirm-delete { margin-top: 30px; }
+
+[data-page="dashboard"] .page > .notice { margin-bottom: 18px; }
+[data-page="dashboard"] .source + .source { margin-top: 38px; }
+[data-page="dashboard"] .source > .section-head { margin-bottom: 12px; }
+[data-page="dashboard"] .source > .facts { max-width: 460px; }
+[data-page="dashboard"] .source > .message { margin-top: 16px; }
+[data-page="dashboard"] .source > .table-scroll > .table { table-layout: auto; }
+[data-page="dashboard"] .source > .table-scroll > .table th,
+[data-page="dashboard"] .source > .table-scroll > .table td { max-width: 46ch; vertical-align: top; overflow-wrap: break-word; }
+[data-page="dashboard"] .source > .table-scroll > .table thead th { white-space: nowrap; }
+[data-page="dashboard"] .table-more { margin-top: 8px; }
+[data-page="dashboard"] .rich-text { max-width: 110ch; font-size: 14px; line-height: 1.55; }
+[data-page="dashboard"] .rich-text code { padding: 1px 5px; border-radius: var(--radius-mark); background: var(--pane); font-family: var(--font-code); font-size: 13px; }
+[data-page="dashboard"] .plain-text { max-height: 460px; overflow: auto; }
+
+[data-page="dashboard"] .metric-site + .metric-site { margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--line); }
+[data-page="dashboard"] .metric-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+[data-page="dashboard"] .metric-query { display: flex; flex: 1 1 320px; align-items: baseline; gap: 8px; min-width: 0; }
+[data-page="dashboard"] .metric-site > .message,
+[data-page="dashboard"] .metric-group { margin-top: 14px; }
+[data-page="dashboard"] .metric-group + .metric-group { margin-top: 32px; }
+[data-page="dashboard"] .metric-group > .message { margin-bottom: 12px; }
+[data-page="dashboard"] .metric-group .plot,
+[data-page="dashboard"] .metric-group .table-scroll { margin-top: 12px; }
+[data-page="dashboard"] .metric-site > .small { margin-top: 10px; }
+[data-page="dashboard"] .series-name { display: flex; align-items: center; font-weight: 400; }
+
+[data-page="dashboard"] .report-inputs { display: flex; flex-wrap: wrap; gap: 2px 28px; margin-bottom: 20px; font-size: 14px; }
+[data-page="dashboard"] .report-inputs div { display: flex; gap: 8px; }
+[data-page="dashboard"] .report-inputs dt { color: var(--dim); }
+[data-page="dashboard"] .report table { display: block; max-width: 100%; overflow-x: auto; }
+[data-page="dashboard"] .page > .status-block p { margin-top: 2px; }
+[data-page="dashboard"] .section-note { max-width: 72ch; margin: 10px 0 4px; }
+[data-page="dashboard"] .prompt { margin-top: 38px; padding-top: 6px; border-top: 1px solid var(--line); }
+[data-page="dashboard"] .prompt-text { max-width: 110ch; margin-top: 8px; }
+[data-page="dashboard"] .page-foot { margin-top: 30px; }
+[data-page="dashboard"] .print-only { display: none; }
+
+/* On paper: the dashboard alone, without the console around it or anything to press. These rules reach the shell,
+   which nothing under the page can name; :has() keeps them to this page. */
+@media print {
+  /* Paper is light in every theme, so the colours the page is written in become the system's light ones. */
+  body:has([data-page="dashboard"]) {
+    color-scheme: light;
+    --page: Canvas; --pane: color-mix(in srgb, CanvasText 6%, Canvas); --line: color-mix(in srgb, CanvasText 22%, Canvas); --edge: color-mix(in srgb, CanvasText 55%, Canvas);
+    --ink: CanvasText; --dim: color-mix(in srgb, CanvasText 72%, Canvas); --link: CanvasText; --failure: CanvasText;
+  }
+  body:has([data-page="dashboard"]) > :not(.shell),
+  .shell:has(> [data-page="dashboard"]) > :not([data-page]) { display: none; }
+  .shell:has(> [data-page="dashboard"]) { display: block; min-width: 0; min-height: 0; }
+  [data-page="dashboard"] { display: block; }
+  [data-page="dashboard"] > .page { padding: 0; }
+  [data-page="dashboard"] > .pane,
+  [data-page="dashboard"] .back-link,
+  [data-page="dashboard"] .page-head .actions,
+  [data-page="dashboard"] .notice,
+  [data-page="dashboard"] .section-tools,
+  [data-page="dashboard"] .plot-switch,
+  [data-page="dashboard"] .table-more button,
+  [data-page="dashboard"] .prompt,
+  [data-page="dashboard"] .page-foot { display: none; }
+  [data-page="dashboard"] .print-only { display: block; margin-bottom: 14px; }
+  [data-page="dashboard"] .prose,
+  [data-page="dashboard"] .rich-text { max-width: none; }
+  [data-page="dashboard"] .report table { display: table; }
+  [data-page="dashboard"] .table-scroll,
+  [data-page="dashboard"] .plain-text { max-height: none; overflow: visible; }
+  [data-page="dashboard"] .prose pre,
+  [data-page="dashboard"] .output { white-space: pre-wrap; overflow-wrap: anywhere; }
+  [data-page="dashboard"] .prose h1,
+  [data-page="dashboard"] .prose h2,
+  [data-page="dashboard"] .prose h3,
+  [data-page="dashboard"] .section-head { break-after: avoid; }
+  [data-page="dashboard"] .prose pre,
+  [data-page="dashboard"] .prose tr,
+  [data-page="dashboard"] .prose blockquote,
+  [data-page="dashboard"] .table tr,
+  [data-page="dashboard"] .plot { break-inside: avoid; }
+}

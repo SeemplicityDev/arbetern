@@ -63,9 +63,16 @@ func newTurn(key string) *turn {
 func (s *supervisor) running() bool { return s.turn != nil && s.turn.endedSeq == 0 }
 
 func (s *supervisor) emit(e sessions.Event) int64 {
-	e.Text = strings.ReplaceAll(e.Text, s.cfg.Token, "[session token]")
+	e.Text = s.withoutToken(e.Text)
+	for name, value := range e.Args {
+		e.Args[name] = s.withoutToken(value)
+	}
 	s.logEvent(e)
 	return s.up.add(e)
+}
+
+func (s *supervisor) withoutToken(value string) string {
+	return strings.ReplaceAll(value, s.cfg.Token, "[session token]")
 }
 
 func (s *supervisor) logEvent(e sessions.Event) {
@@ -166,14 +173,14 @@ func (s *supervisor) handle(e engineEvent) {
 		}
 		t.called[d.ID] = true
 		s.flushText()
-		s.emit(sessions.Event{Type: sessions.EventToolCalled, Turn: t.key, Tool: t.tools[d.ID], CallID: d.ID})
+		s.emit(sessions.Event{Type: sessions.EventToolCalled, Turn: t.key, Tool: t.tools[d.ID], CallID: d.ID, Args: d.args()})
 	case "session.tool.success", "session.tool.failed":
 		if t.finished[d.ID] {
 			return
 		}
 		t.finished[d.ID] = true
 		s.flushText()
-		done := sessions.Event{Type: sessions.EventToolDone, Turn: t.key, Tool: t.tools[d.ID], CallID: d.ID}
+		done := sessions.Event{Type: sessions.EventToolDone, Turn: t.key, Tool: t.tools[d.ID], CallID: d.ID, Exit: d.exit()}
 		if e.Type == "session.tool.failed" {
 			done.Failed, done.Text = true, clip(d.errorText(), 500)
 		}

@@ -291,6 +291,16 @@ func (s *Session) turnStart() time.Time {
 	return s.Turn.At
 }
 
+// GatewayToolPrefix opens the name an event gives a tool the gateway serves.
+const GatewayToolPrefix = "arbetern_"
+
+// Limits on the arguments an event keeps of a tool call.
+const (
+	MaxArgs     = 16
+	MaxArgName  = 64
+	MaxArgValue = 2000
+)
+
 // Event types a supervisor reports.
 const (
 	EventTurnStarted = "turn.started"
@@ -324,16 +334,20 @@ type Event struct {
 	// By and ByID name who a turn runs for, on the event that starts it.
 	By   string `json:"by,omitempty"`
 	ByID string `json:"by_id,omitempty"`
-	// Withheld marks an event stored without its text because its session had read sensitive data.
+	// Args is what a tool was called with, each value as text; Exit is the exit status of a command that ran.
+	Args map[string]string `json:"args,omitempty"`
+	Exit *int              `json:"exit,omitempty"`
+	// Withheld marks an event stored without its text or arguments because its session had read sensitive data.
 	Withheld bool `json:"withheld,omitempty"`
 }
 
-// Withhold returns copies of events without their text; a turn keeps the prompt it started with, which is the person's own.
+// Withhold returns copies of events without their text and arguments; a turn keeps the prompt it started with, which is the person's own.
 func Withhold(events []Event) []Event {
 	out := slices.Clone(events)
 	for i := range out {
-		if out[i].Type != EventTurnStarted && out[i].Text != "" {
-			out[i].Text, out[i].Withheld = "", true
+		e := &out[i]
+		if e.Type != EventTurnStarted && (e.Text != "" || len(e.Args) > 0) {
+			e.Text, e.Args, e.Withheld = "", nil, true
 		}
 	}
 	return out

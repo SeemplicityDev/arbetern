@@ -2,12 +2,16 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/redact"
@@ -160,6 +164,7 @@ func (g *gateway) handleEvents(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, "events need consecutive sequence numbers")
 		return
 	}
+	g.recordArgs(c.s, runs)
 	for _, run := range runs {
 		if err := g.c.Record(req.Context(), c.s.ID, run); err != nil {
 			log.Printf("[gateway] events of %s: %v", c.s.ID, err)
@@ -261,6 +266,10 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 	e.CallID = clean(e.CallID, maxEventField)
 	e.Steps = max(e.Steps, 0)
 	e.Withheld = false
+	e.Args = cleanArgs(e)
+	if e.Type != sessions.EventToolDone {
+		e.Exit = nil
+	}
 	if !outcomes[e.Outcome] {
 		e.Outcome = ""
 		if e.Type == sessions.EventTurnEnded {
@@ -268,6 +277,74 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 		}
 	}
 	return e
+}
+
+func cleanArgs(e sessions.Event) map[string]string {
+	if e.Type != sessions.EventToolCalled || len(e.Args) == 0 {
+		return nil
+	}
+	names := slices.Sorted(maps.Keys(e.Args))
+	args := make(map[string]string, min(len(names), sessions.MaxArgs))
+	for _, name := range names[:min(len(names), sessions.MaxArgs)] {
+		if key := clean(name, sessions.MaxArgName); key != "" {
+			args[key] = text.Truncate(strings.ToValidUTF8(e.Args[name], ""), sessions.MaxArgValue)
+		}
+	}
+	return args
+}
+
+// What a step ran is a record of the call: a gateway tool's arguments are kept as the audit log keeps them, a sensitive
+// tool's not at all, and credentials are redacted in all of them.
+func (g *gateway) recordArgs(s *sessions.Session, runs [][]sessions.Event) {
+	var tools *toolset
+	for _, run := range runs {
+		for i := range run {
+			e := &run[i]
+			if len(e.Args) == 0 {
+				continue
+			}
+			if name, ours := strings.CutPrefix(e.Tool, sessions.GatewayToolPrefix); ours {
+				if tools == nil {
+					set := g.toolset(s)
+					tools = &set
+				}
+				if spec, ok := tools.spec(name); ok && spec.Sensitive {
+					e.Args, e.Withheld = nil, true
+					continue
+				}
+				e.Args = g.shapedArgs(name, e.Args)
+			}
+			for name, value := range e.Args {
+				e.Args[name] = text.Truncate(redact.Text(value), sessions.MaxArgValue)
+			}
+		}
+	}
+}
+
+func (g *gateway) shapedArgs(tool string, args map[string]string) map[string]string {
+	recorder, ok := g.o.Toolbox.(sessions.ArgRecorder)
+	if !ok {
+		return args
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil
+	}
+	var shaped map[string]string
+	if json.Unmarshal([]byte(recorder.RecordArgs(tool, raw)), &shaped) != nil {
+		return nil
+	}
+	// A shape taken of a value that arrived shortened is not the value's own: its fingerprint would differ from the audit log's.
+	for name, value := range shaped {
+		if was := args[name]; value != was && shortened(was) {
+			shaped[name] = fmt.Sprintf("<over %d chars redacted>", sessions.MaxArgValue)
+		}
+	}
+	return shaped
+}
+
+func shortened(value string) bool {
+	return strings.HasSuffix(value, text.Ellipsis) && len(value) > sessions.MaxArgValue-len(text.Ellipsis)-utf8.UTFMax
 }
 
 func endReason(in sessions.EndedRequest) (reason, detail string) {

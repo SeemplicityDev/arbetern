@@ -1,0 +1,26 @@
+[data-page="connections"] .logos .pick { display: inline-flex; align-items: center; gap: 9px; }
+[data-page="connections"] .logos tbody th > .dim { padding-left: 29px; }
+[data-page="connections"] .pick-table tbody th > .dim { overflow-wrap: anywhere; }
+[data-page="connections"] .pick-table tbody th .tag { margin-left: 8px; }
+[data-page="connections"] .pick-table tbody th .tag:first-child { margin-left: 0; }
+[data-page="connections"] .mark-off { stroke: var(--dim); stroke-width: 1.6; stroke-dasharray: 2.4 2.7; }
+
+[data-page="connections"] .with-logo { display: flex; align-items: center; gap: 10px; }
+[data-page="connections"] .with-logo .service-logo { width: 24px; height: 24px; }
+[data-page="connections"] .address { margin-top: 6px; }
+[data-page="connections"] .status-block .said { margin-top: 8px; padding-left: 10px; border-left: 1.5px solid var(--edge); }
+
+[data-page="connections"] .two-lines li { align-items: start; }
+[data-page="connections"] .two-lines li > svg { margin-top: 1px; }
+[data-page="connections"] .row-end { text-align: right; }
+
+[data-page="connections"] .subhead .fold { width: 100%; min-height: 24px; font-weight: inherit; }
+[data-page="connections"] .tool-list li { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+[data-page="connections"] .tool-list li:first-child { border-top: 1px solid var(--line); }
+[data-page="connections"] .tool-list p { margin-top: 2px; }
+[data-page="connections"] .tool-name { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+
+/* The list is longer than a window, so the pane follows the scroll: what was picked far down shows next to it. */
+@media (min-width: 1120px) {
+  [data-page="connections"] .in-view { position: sticky; top: calc(var(--top, 0px) + 28px); }
+}

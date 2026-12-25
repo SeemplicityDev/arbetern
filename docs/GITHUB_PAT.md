@@ -110,7 +110,7 @@ Start arbetern, mention the bot in Slack and ask it to list repositories:
 @Arbetern list repos
 ```
 
-The console's **Integrations** page shows GitHub with the auth mode **Personal Access Token**.
+The console's **Connections** page shows that GitHub signs in with **Personal Access Token**.
 
 ---
 

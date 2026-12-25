@@ -315,7 +315,7 @@ Dashboard files have the dashboards-registry shape, with runtime fields
 `{{VAR}}` placeholder in the `prompt` (e.g. `{{TENANT}}`) becomes a declared
 **input**. The GitOps descriptor is a *template*: it is not rendered itself.
 From the dashboard's page in the console a person fills in the inputs and
-presses **Render**, which substitutes the values, runs the prompt as a session
+presses **Render a report**, which substitutes the values, runs the prompt as a session
 of the dashboard's service principal, and stores the Markdown output as a
 per-input **instance** under `/ui/<label>/dashboard/<id>-<slug>`. Instances (and
 placeholder-free prompt dashboards) **auto-refresh** on their `sync_interval`.

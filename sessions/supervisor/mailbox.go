@@ -136,6 +136,9 @@ func (u *uploader) batch() []sessions.Event {
 	size, n := 0, 0
 	for n < len(u.queue) && n < maxBatchEvents {
 		size += len(u.queue[n].Text)
+		for name, value := range u.queue[n].Args {
+			size += len(name) + len(value)
+		}
 		if n > 0 && size > maxBatchBytes {
 			break
 		}

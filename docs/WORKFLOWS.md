@@ -22,7 +22,7 @@ A run whose principal is not declared fails with `no service principal "<name>" 
 
 Each run is one session of kind `workflow` or `dashboard`, visible on the console's Sessions page with its harness, transcript and tool calls. It is idle after 10 minutes, lives at most 90 minutes, and does not use the planner. See [SESSIONS.md](SESSIONS.md).
 
-The `workflow_admin` role creates, changes, pauses and deletes workflows in the console and over the API, and the `dashboard_admin` role changes and deletes dashboards. Starting a run (**Run now**, **Render**, **Refresh now**) is also open to the people the item's service principal lists under `trigger` in the access policy. Everyone who may use the console can read them, except a dashboard that names its [viewers](#viewers).
+The `workflow_admin` role creates, changes, pauses and deletes workflows in the console and over the API, and the `dashboard_admin` role changes and deletes dashboards. Starting a run (**Run now**, **Render a report**, **Refresh now**) is also open to the people the item's service principal lists under `trigger` in the access policy. Everyone who may use the console can read them, except a dashboard that names its [viewers](#viewers).
 
 ## Workflows
 
@@ -187,7 +187,7 @@ There are two kinds.
 
 **A prompt dashboard** (`kind: "prompt"`) is defined like a workflow: a prompt that describes how a report is put together. Each render is a session of the dashboard's service principal, and its answer is stored as Markdown.
 
-- Every `{{VAR}}` placeholder in the prompt is an input. A dashboard with inputs is a template: from its page a person fills in the inputs and presses **Render**, and the result is stored as an instance at `/ui/<label>/dashboard/<id>-<slug>`.
+- Every `{{VAR}}` placeholder in the prompt is an input. A dashboard with inputs is a template: from its page a person presses **Render a report** and fills in the inputs, and the result is stored as an instance at `/ui/<label>/dashboard/<id>-<slug>`.
 - An instance, and a prompt dashboard without placeholders, renders again on its `sync_interval`.
 
 **Refresh now** on a dashboard's page runs its usual sync at once, in the background, and leaves its schedule as it is. It is refused (409) while a sync of that dashboard runs on any replica, so a second click does not start a second session. A template with inputs has no such button: its instances have it.
@@ -230,7 +230,7 @@ Each dashboard has a page at `/ui/<label>/dashboard/<id>`.
 A label is part of an item's address, so changing it moves the item to a new address. Everything else goes along: its run history, its enabled or paused state, its last run and result, its data or report, its creation fields, its source and, for a prompt dashboard, every instance rendered from it. Nothing is left under the old label.
 
 - **An item from git.** Change `label` in its descriptor and merge. The next sync moves it. See [GITOPS.md](GITOPS.md#changing-a-label). The console and the API refuse to change the label of an item from git, and say so.
-- **An item made in the console.** Open it, press **Edit**, change **Label** and save: the page then opens the item at its new address. Over the API, send `PATCH /api/workflows/<label>/<id>` or `PATCH /api/dashboards/<label>/<id>` with `{"label": "<new label>"}`, alone or with other changes; it takes the `workflow_admin` or `dashboard_admin` role. An instance of a prompt dashboard moves with its template, and on its own only once its template is gone.
+- **An item made in the console.** Open it, press **Edit**, change **Team** and save: the page then opens the item at its new address. Over the API, send `PATCH /api/workflows/<label>/<id>` or `PATCH /api/dashboards/<label>/<id>` with `{"label": "<new label>"}`, alone or with other changes; it takes the `workflow_admin` or `dashboard_admin` role. An instance of a prompt dashboard moves with its template, and on its own only once its template is gone.
 
 A move is refused:
 

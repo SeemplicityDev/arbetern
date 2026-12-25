@@ -1,12 +1,26 @@
 (() => {
+  /** @typedef {import('../../../ui/js/lib/desktop.js').BridgeFrame} BridgeFrame */
+  /** @typedef {import('../../../ui/js/lib/desktop.js').DesktopBridge} DesktopBridge */
+  /** @typedef {import('../contract').AppCalls} AppCalls */
+  /** @typedef {{ topic: string, id: number, fn: (frame: BridgeFrame) => void }} Seat */
+
   if (window.__arbeternDesktop || location.protocol !== 'arbetern-console:') return;
 
+  /** @type {Map<string, Set<Seat>>} */
   const handlers = new Map();
   let subscriptions = 0;
+  /** @type {((path: string) => void) | null} */
   let onNavigate = null;
+  /** @type {string | null} */
   let waitingPath = null;
 
+  /**
+   * @param {string} name
+   * @param {unknown} [body]
+   * @returns {Promise<unknown>}
+   */
   async function call(name, body) {
+    /** @type {RequestInit} */
     const init = body === undefined
       ? { cache: 'no-store' }
       : { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
@@ -14,9 +28,14 @@
     if (!response.ok) throw new Error('The desktop app refused "' + name + '" (' + response.status + ').');
     return response.status === 204 ? undefined : response.json();
   }
+  /**
+   * @param {string} name
+   * @param {unknown} body
+   */
   const send = (name, body) => { call(name, body).catch(() => {}); };
 
-  const desktop = Object.freeze({
+  /** @type {DesktopBridge} */
+  const bridge = {
     version: 1,
     info: () => call('info'),
     subscribe(topic, after, onFrame) {
@@ -45,16 +64,19 @@
         onNavigate(path);
       }
     },
-  });
+  };
+  const desktop = Object.freeze(bridge);
 
   window.arbetern = Object.assign(window.arbetern || {}, { desktop });
 
+  /** @param {unknown} path */
   function navigate(path) {
     if (typeof path !== 'string') return;
     if (onNavigate) onNavigate(path); else waitingPath = path;
   }
 
-  window.__arbeternDesktop = Object.freeze({
+  /** @type {AppCalls} */
+  const calls = {
     emit(topic, frame) {
       const seats = handlers.get(topic);
       if (!seats) return;
@@ -74,7 +96,8 @@
         if (box || ++tries > 200) clearInterval(timer);
       }, 75);
     },
-  });
+  };
+  window.__arbeternDesktop = Object.freeze(calls);
 
   const mark = () => {
     if (!document.documentElement) return false;
@@ -88,6 +111,7 @@
 
   // The console's top bar is the window's title bar: it drags the window and a double click zooms it.
   const CONTROLS = 'a, button, input, textarea, select, label, [data-action], [contenteditable]';
+  /** @param {MouseEvent} e */
   const onBar = e => e.button === 0 && e.target instanceof Element && e.target.closest('.topbar') && !e.target.closest(CONTROLS);
   window.addEventListener('mousedown', e => { if (onBar(e) && e.detail < 2) send('drag', {}); }, true);
   window.addEventListener('dblclick', e => { if (onBar(e)) send('zoom', {}); }, true);

@@ -131,10 +131,10 @@ the token.
 ## Verifying the App
 
 - The startup log shows `GitHub: authenticating as GitHub App <id>`.
-- The console's **Integrations** panel shows GitHub with the auth mode
+- The console's **Connections** page shows that GitHub signs in with
   **GitHub App** and checks every permission above against what the
   installation grants. A permission the App has but arbetern does not use is
-  flagged as extra.
+  marked **Extra**.
 - Mention the bot and ask it to list repositories, for example `@Arbetern list repos`.
 
 ## What Shows the App's Name

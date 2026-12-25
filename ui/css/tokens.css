@@ -1,0 +1,150 @@
+@font-face {
+  font-family: 'Atkinson Hyperlegible Next';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('../vendor/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Atkinson Hyperlegible Next';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('../vendor/fonts/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Atkinson Hyperlegible Mono';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('../vendor/fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Atkinson Hyperlegible Mono';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('../vendor/fonts/atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --font-ui: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+  --font-code: 'Atkinson Hyperlegible Mono', ui-monospace, Menlo, monospace;
+  --radius-band: 8px;
+  --radius-control: 6px;
+  --radius-mark: 4px;
+  --menu-width: 232px;
+}
+
+/* The colours of chart series are the same in every theme: eight hues whose order keeps neighbours apart for
+   colour-blind readers. A chart gives them out in this order and never makes a ninth. */
+:root {
+  --series-1: #257DE0; --series-2: #F47230; --series-3: #00B894; --series-4: #F2A600;
+  --series-5: #EE7FAC; --series-6: #008A17; --series-7: #6A4CE2; --series-8: #EC4647;
+}
+[data-mode="dark"] {
+  --series-1: #338CED; --series-2: #E76624; --series-3: #00A888; --series-4: #D28E05;
+  --series-5: #E24D8B; --series-6: #0AAC23; --series-7: #9887EF; --series-8: #EB6263;
+}
+
+/* A theme sets these 23 colours, for light and for dark, and nothing else. */
+
+:root,
+[data-theme="petrol"] {
+  --frame: #12363F; --frame-2: #1E4752; --frame-line: #3A616B; --frame-text: #FFFFFF; --frame-dim: #B9CFD4; --frill: #BFE8EC;
+  --page: #FFFFFF; --pane: #F1F5F6; --line: #D5E0E3; --edge: #6F878D;
+  --ink: #0E2A32; --dim: #4C636A; --link: #0B6275; --focus: #0B7A90; --failure: #B3261E;
+  --action: #12363F; --action-hover: #265866; --action-ink: #FFFFFF;
+  --signal: #FFC233; --signal-ink: #0E2A32; --signal-action-ink: #FFFFFF;
+  --bar: #9DB8BE; --bar-now: #12363F;
+  color-scheme: light;
+}
+[data-theme="petrol"][data-mode="dark"] {
+  --frame: #081619; --frame-2: #17323B; --frame-line: #31525C; --frame-text: #F2F7F8; --frame-dim: #A3BBC1; --frill: #BFE8EC;
+  --page: #132A31; --pane: #1B363E; --line: #2E4B53; --edge: #7F9CA3;
+  --ink: #EDF4F5; --dim: #AFC4C9; --link: #8EDAE3; --focus: #8EDAE3; --failure: #FF9D91;
+  --action: #BFE8EC; --action-hover: #DDF6F8; --action-ink: #0E2A32;
+  --signal: #FFC233; --signal-ink: #0E2A32; --signal-action-ink: #FFFFFF;
+  --bar: #557781; --bar-now: #BFE8EC;
+  color-scheme: dark;
+}
+
+[data-theme="chalk"] {
+  --frame: #E1E6E4; --frame-2: #CFD7D4; --frame-line: #A9B5B1; --frame-text: #1B2221; --frame-dim: #4A5552; --frill: #1B2221;
+  --page: #FFFFFF; --pane: #F3F5F4; --line: #D8DEDC; --edge: #737F7C;
+  --ink: #1B2221; --dim: #55605E; --link: #14604F; --focus: #14604F; --failure: #A61B2B;
+  --action: #1B2221; --action-hover: #3C4745; --action-ink: #FFFFFF;
+  --signal: #FF9E45; --signal-ink: #1B2221; --signal-action-ink: #FFFFFF;
+  --bar: #AAB5B2; --bar-now: #1B2221;
+  color-scheme: light;
+}
+[data-theme="chalk"][data-mode="dark"] {
+  --frame: #0E1110; --frame-2: #2A3130; --frame-line: #46504E; --frame-text: #F1F4F3; --frame-dim: #ABB5B3; --frill: #F1F4F3;
+  --page: #1C2120; --pane: #272E2C; --line: #3A4341; --edge: #87928F;
+  --ink: #EEF1F0; --dim: #B1BBB8; --link: #8FD6C2; --focus: #8FD6C2; --failure: #FF9BA1;
+  --action: #EEF1F0; --action-hover: #FFFFFF; --action-ink: #1B2221;
+  --signal: #FF9E45; --signal-ink: #1B2221; --signal-action-ink: #FFFFFF;
+  --bar: #65706D; --bar-now: #EEF1F0;
+  color-scheme: dark;
+}
+
+[data-theme="workwear"] {
+  --frame: #1B2F66; --frame-2: #2A4080; --frame-line: #4A5F9E; --frame-text: #FFFFFF; --frame-dim: #C3CDE8; --frill: #CFE0FF;
+  --page: #FFFFFF; --pane: #F2F4F9; --line: #D8DEEB; --edge: #71809F;
+  --ink: #141F3D; --dim: #505C7A; --link: #1F3F9E; --focus: #1F3F9E; --failure: #B3261E;
+  --action: #1F3F9E; --action-hover: #17317E; --action-ink: #FFFFFF;
+  --signal: #FFD02E; --signal-ink: #141F3D; --signal-action-ink: #FFFFFF;
+  --bar: #A3B2D6; --bar-now: #1F3F9E;
+  color-scheme: light;
+}
+[data-theme="workwear"][data-mode="dark"] {
+  --frame: #0A1126; --frame-2: #1F2D59; --frame-line: #3B4B80; --frame-text: #F3F5FB; --frame-dim: #AEB9D8; --frill: #CFE0FF;
+  --page: #161F3B; --pane: #1F2A4B; --line: #334066; --edge: #8896BC;
+  --ink: #EEF1F9; --dim: #B4BDD6; --link: #A9C4FF; --focus: #A9C4FF; --failure: #FF9D91;
+  --action: #CFE0FF; --action-hover: #E6EFFF; --action-ink: #141F3D;
+  --signal: #FFD02E; --signal-ink: #141F3D; --signal-action-ink: #FFFFFF;
+  --bar: #5B6DA0; --bar-now: #CFE0FF;
+  color-scheme: dark;
+}
+
+[data-theme="copper"] {
+  --frame: #4B2A1C; --frame-2: #613A2A; --frame-line: #8A6353; --frame-text: #FFFFFF; --frame-dim: #E3CDC0; --frill: #8FE3DC;
+  --page: #FFFFFF; --pane: #F7F3F1; --line: #E6DCD6; --edge: #8C776C;
+  --ink: #2B1A12; --dim: #6A564C; --link: #7C4A14; --focus: #7C4A14; --failure: #B3261E;
+  --action: #4B2A1C; --action-hover: #6E4533; --action-ink: #FFFFFF;
+  --signal: #6FDDD6; --signal-ink: #2B1A12; --signal-action-ink: #FFFFFF;
+  --bar: #D0B5A7; --bar-now: #4B2A1C;
+  color-scheme: light;
+}
+[data-theme="copper"][data-mode="dark"] {
+  --frame: #170D09; --frame-2: #3A241A; --frame-line: #5F4436; --frame-text: #FAF5F2; --frame-dim: #CFB9AD; --frill: #8FE3DC;
+  --page: #281A14; --pane: #35251D; --line: #4C392F; --edge: #A28C80;
+  --ink: #F7F1ED; --dim: #CDBBB0; --link: #F0C08E; --focus: #F0C08E; --failure: #FF938A;
+  --action: #F2D8C7; --action-hover: #FBEADF; --action-ink: #2B1A12;
+  --signal: #6FDDD6; --signal-ink: #2B1A12; --signal-action-ink: #FFFFFF;
+  --bar: #7D6052; --bar-now: #F2D8C7;
+  color-scheme: dark;
+}
+
+[data-theme="canary"] {
+  --frame: #F8E38C; --frame-2: #EED468; --frame-line: #C9AE45; --frame-text: #24210F; --frame-dim: #5A511F; --frill: #24210F;
+  --page: #FFFFFF; --pane: #F6F5EF; --line: #E2DFD0; --edge: #827D62;
+  --ink: #24210F; --dim: #5F5B45; --link: #6A5500; --focus: #6A5500; --failure: #B3261E;
+  --action: #24210F; --action-hover: #48442B; --action-ink: #FFFFFF;
+  --signal: #2456E6; --signal-ink: #FFFFFF; --signal-action-ink: #1A3DA6;
+  --bar: #D6CC98; --bar-now: #24210F;
+  color-scheme: light;
+}
+[data-theme="canary"][data-mode="dark"] {
+  --frame: #14130A; --frame-2: #383518; --frame-line: #5E592C; --frame-text: #FBF8E6; --frame-dim: #CDC69F; --frill: #F8E38C;
+  --page: #23221A; --pane: #302F25; --line: #464434; --edge: #97926F;
+  --ink: #F6F5EA; --dim: #C7C3AB; --link: #F0DC80; --focus: #F0DC80; --failure: #FF9D91;
+  --action: #F8E38C; --action-hover: #FFF0AE; --action-ink: #24210F;
+  --signal: #3463EE; --signal-ink: #FFFFFF; --signal-action-ink: #1A3DA6;
+  --bar: #716C48; --bar-now: #F8E38C;
+  color-scheme: dark;
+}

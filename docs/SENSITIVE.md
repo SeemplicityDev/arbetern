@@ -16,12 +16,12 @@ the answer.
   ```
 
   The server logs the list at startup and warns about an id that matches no
-  configured integration. The **Integrations** page shows a `sensitive` badge
-  on the integration's card. A capability counts as its integration: marking
+  configured integration. The **Connections** page marks the integration
+  **Sensitive**. A capability counts as its integration: marking
   `postgres` covers `postgres-lookup` and `postgres-config`, and marking
   `clickhouse` covers `clickhouse-lookup` and `clickhouse-diagnose` (see
   [DATABASES.md](DATABASES.md#capabilities)).
-- **A connector**: tick **Sensitive** in its form on the **Connectors** page
+- **A connector**: tick **Sensitive** in its form under **Connections → Connectors**
   (`"sensitive": true` in `POST /api/mcp` or `PATCH /api/mcp/<id>`). It takes
   effect without a restart: at once on the replica that saved it, and within
   30 seconds on the others, when they next reload connectors.
@@ -45,11 +45,13 @@ If that record cannot be written, the call is not made. The list only grows
 for the rest of the session.
 
 **From then on, the session stores no text.**
-- What is no longer stored: the model's text, notes, tool error messages and
-  the turn's final answer. The events in `sessions/<id>/events/` record that
-  they were withheld.
+- What is no longer stored: the model's text, notes, what each tool was called
+  with, tool error messages and the turn's final answer. The events in
+  `sessions/<id>/events/` record that they were withheld. The arguments of a
+  call to a sensitive tool are never stored, whether its event arrives before
+  or after the session is marked.
 - What stays: the prompt each turn started with (the person's own words), tool
-  names, outcomes, step counts and times.
+  names, outcomes, the exit status of a command, step counts and times.
 - The console's transcript says "Not stored" in place of the withheld text, and
   the session page lists the sensitive integrations it read.
 

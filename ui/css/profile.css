@@ -1,0 +1,60 @@
+[data-page="profile"] .page > * { max-width: 1120px; }
+[data-page="profile"] .page > section { margin-top: 40px; }
+[data-page="profile"] .section-head .dim { font-weight: 400; }
+
+[data-page="profile"] .about { gap: 32px 44px; }
+[data-page="profile"] .who { display: flex; align-items: center; gap: 12px; padding: 14px 0 12px; border-bottom: 1px solid var(--line); }
+[data-page="profile"] .who .avatar { width: 40px; height: 40px; font-size: 15px; }
+[data-page="profile"] .about .message { margin-top: 14px; }
+[data-page="profile"] .about p.small { margin-top: 12px; }
+[data-page="profile"] .roles { display: grid; grid-template-columns: minmax(130px, auto) minmax(0, 1fr); }
+[data-page="profile"] .roles > * { padding: 9px 0; border-bottom: 1px solid var(--line); }
+[data-page="profile"] .roles dt { padding-right: 18px; font-size: 14px; font-weight: 600; }
+
+[data-page="profile"] .lead { margin-top: 10px; }
+[data-page="profile"] .reach { max-width: 640px; margin-top: 4px; }
+[data-page="profile"] .reach-name { display: flex; align-items: center; gap: 10px; }
+[data-page="profile"] .rest { max-width: 84ch; margin-top: 12px; }
+
+/* The question before a device is removed gets the width of the row, not of the cell it is asked in. */
+
+[data-page="profile"] .memory .tabs { margin: 6px 0 22px; }
+[data-page="profile"] .memory .section-head + .message,
+[data-page="profile"] .memory .section-head + .first-use { margin-top: 18px; }
+[data-page="profile"] .summary p { white-space: pre-line; }
+[data-page="profile"] .written { margin-top: 14px; }
+[data-page="profile"] .memory-counts { margin-top: 36px; }
+[data-page="profile"] .memory-counts > section { flex: 1 1 300px; }
+
+[data-page="profile"] .turns { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+[data-page="profile"] .turn { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(90px, auto); gap: 0 18px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); }
+[data-page="profile"] .turn .fold { align-items: flex-start; width: 100%; padding: 8px 0; font-weight: 400; text-align: left; }
+[data-page="profile"] .turn .fold .icon { flex: none; margin-top: 3px; }
+[data-page="profile"] .turn .fold[aria-expanded="true"] { font-weight: 600; }
+[data-page="profile"] .turn-asked { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-page="profile"] .turn-where { text-align: right; }
+[data-page="profile"] .turn-more { padding: 2px 0 18px 22px; }
+[data-page="profile"] .turn-more > .small { margin-top: 12px; }
+[data-page="profile"] .turn-more > .small:first-child { margin-top: 0; }
+[data-page="profile"] .turn-question { max-width: 72ch; margin-top: 4px; }
+[data-page="profile"] .turn-more .prose { margin-top: 4px; }
+[data-page="profile"] .prose.slack { white-space: pre-wrap; }
+
+[data-page="changelog"] .page > * { max-width: 1120px; }
+[data-page="changelog"] .table th,
+[data-page="changelog"] .table td { vertical-align: top; }
+[data-page="changelog"] .table tbody th { padding-right: 28px; font-weight: 400; }
+[data-page="changelog"] .shown { margin-top: 12px; }
+
+[data-page="desktop-link"] .page-head { margin-bottom: 26px; }
+[data-page="desktop-link"] .ask { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 0 16px; max-width: 800px; padding: 22px 24px 24px 20px; }
+[data-page="desktop-link"] .ask-mark { padding-top: 2px; }
+[data-page="desktop-link"] .ask p { max-width: 62ch; margin-top: 8px; }
+[data-page="desktop-link"] .ask .facts { max-width: 600px; margin: 18px 0; border-top: 1px solid var(--signal-ink); font-size: 15px; }
+[data-page="desktop-link"] .ask .facts > * { padding: 10px 0; border-bottom-color: var(--signal-ink); }
+[data-page="desktop-link"] .ask .facts dt { padding-right: 32px; color: inherit; font-weight: 600; }
+[data-page="desktop-link"] .ask .facts dd { text-align: left; }
+[data-page="desktop-link"] .ask .more { display: block; font-size: 14px; }
+[data-page="desktop-link"] .ask .actions { margin-top: 20px; }
+[data-page="desktop-link"] .page > .field-error { max-width: 760px; margin-top: 16px; }
+[data-page="desktop-link"] .message { max-width: 760px; }

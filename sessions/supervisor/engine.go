@@ -23,6 +23,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 const (
@@ -206,6 +209,37 @@ type eventData struct {
 	Action    string          `json:"action"`
 	Resources []string        `json:"resources"`
 	Error     json.RawMessage `json:"error"`
+	Input     json.RawMessage `json:"input"`
+	Metadata  json.RawMessage `json:"metadata"`
+}
+
+func (d eventData) args() map[string]string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(d.Input, &fields) != nil || len(fields) == 0 {
+		return nil
+	}
+	names := slices.Sorted(maps.Keys(fields))
+	names = names[:min(len(names), sessions.MaxArgs)]
+	args := make(map[string]string, len(names))
+	for _, name := range names {
+		value := string(fields[name])
+		var s string
+		if json.Unmarshal(fields[name], &s) == nil {
+			value = s
+		}
+		args[text.Truncate(name, sessions.MaxArgName)] = text.Truncate(value, sessions.MaxArgValue)
+	}
+	return args
+}
+
+func (d eventData) exit() *int {
+	var m struct {
+		Exit *int `json:"exit"`
+	}
+	if json.Unmarshal(d.Metadata, &m) != nil {
+		return nil
+	}
+	return m.Exit
 }
 
 func (d eventData) errorText() string {

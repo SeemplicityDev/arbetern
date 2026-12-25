@@ -16,7 +16,7 @@ brew install --cask justmike1/arbetern/arbetern
 - The app needs macOS 14 or later. It is a universal build for Apple silicon and Intel.
 - A release built without an Apple Developer ID is signed ad hoc, and Gatekeeper does not open such an app from a download. The cask therefore clears the quarantine of `Arbetern.app` once it is installed; the cask's `sha256` is what vouches for the file.
 
-Update it with `brew upgrade --cask arbetern` (see [Updates](#updates)). To remove it: `brew uninstall --cask arbetern`, or with `--zap` to also remove its settings. Sign out in the app first, or remove the device under **Profile → Devices** in the console, so that no sign-in outlives the app.
+Update it with `brew upgrade --cask arbetern` (see [Updates](#updates)). To remove it: `brew uninstall --cask arbetern`, or with `--zap` to also remove its settings. Sign out in the app first, or remove the device under **Your devices** on the console's **Profile** page, so that no sign-in outlives the app.
 
 ## Connect and sign in
 
@@ -53,7 +53,7 @@ Settings, in the menu bar item under **Settings**:
 | Setting | Default | |
 |---|---|---|
 | Open at login | off | Starts the app in the menu bar when you log in. If the deployment cannot be reached yet, as before the network or a VPN is up, the app keeps trying, from every 5 seconds to every 5 minutes, until it connects or you open something yourself. |
-| Quick ask with ⌥Space | off | A system-wide shortcut that brings the app to the front on the Sessions page with the composer focused. |
+| Quick ask with ⌥Space | off | A system-wide shortcut that brings the app to the front on the Sessions page, with the cursor in the box that starts a session. |
 | Update automatically | on | Only in a release built with the updater key. See [Updates](#updates). |
 
 **Sign out** removes the device on the server and the token from the Keychain.
@@ -69,7 +69,8 @@ desktop/
 - **The page handler.** A console window loads `arbetern-console://<host>/ui/…`. The app answers every request for that address itself: `/ui/…` is fetched from `https://<host>/api/desktop/ui/…`, where the server serves the console's own files to a signed-in device, and `/api/…` is forwarded to `https://<host>/api/…`. The app adds the device token and drops cookies. Anything else is refused, and a link to another site opens in the default browser. The page therefore holds no credential and reaches nothing but its own deployment.
 - **The bridge.** The app injects `window.arbetern.desktop` into console pages: `info`, `subscribe`, `viewing`, `theme`, `openWindow`, `openExternal`, `copy`, and `onNavigate` for links and notifications. These are requests to reserved paths of the page's own address (`/__desktop/…`), which the page handler answers; console windows get no other access to the machine. The console works without the bridge, which is what a browser gives it.
 - **Streams.** The core holds the connection for live updates (`/api/me/stream` always, `/api/sessions/{id}/stream` for the sessions that are open in a window) and passes frames to the pages, so notifications keep arriving with every window closed. When a stream drops, the core tells the session's page, reconnects by itself and resumes after the last event it passed on.
-- **The theme.** There is one: the console's. The top bar of the console is the window's title bar. The two screens the app shows before a deployment is connected are built from the token block of `ui/app.css` and the fonts in `ui/vendor/fonts` when the app is compiled.
+- **The theme.** A console window wears the theme the person picked in the console's profile menu. The app keeps that pick in its own page storage, apart from the person's browser. The top of the console's menu is where the window is dragged; a window with a single session has a bar of its own for that. The two screens the app shows before a deployment is connected wear the default theme, light or dark as the Mac is. They are built from `ui/css/tokens.css` and the fonts in `ui/vendor/fonts` when the app is compiled.
+- **The scripts.** Three scripts are part of the app as they are written, with no build step: `shell/src/bridge.js` (the bridge), `shell/local/connect.js` (the screens before a deployment is connected) and `shell/src/smoke.js` (the self-test of debug builds). They are JavaScript with their types in JSDoc, and `shell/jsconfig.json` checks them as strictly as the console's TypeScript: `npx -p typescript tsc -p desktop/shell/jsconfig.json` from the repository's root lists the findings. The bridge has to give what `DesktopBridge` in `ui/js/lib/desktop.ts` declares. `shell/contract.d.ts` describes what the connect screens and the app's commands in `shell/src/commands.rs` exchange; it is kept in step with the Rust types by hand.
 
 Nothing of a session is kept on the Mac. The console's static files are held in memory to make reloads fast; transcripts are not stored.
 

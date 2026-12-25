@@ -11,7 +11,7 @@ model request that names a remote MCP server of its own.
 
 ## Registering a connector
 
-Open **Connectors** in the console (or `POST /api/mcp`) and provide:
+Open **Connections → Connectors** in the console and press **Add connector** (or send `POST /api/mcp`), and provide:
 
 | Field | Meaning |
 |---|---|

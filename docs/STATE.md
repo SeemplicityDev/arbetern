@@ -65,6 +65,7 @@ want them to expire.
 ## What is sensitive in the bucket
 
 - `sessions/<id>/events/` holds what people asked, the model's text and answers,
+  what each tool was called with ([shortened and redacted](SESSIONS.md#reading-a-session-in-the-console))
   and the error text of failed tool calls. Tool results themselves are not
   stored there.
 - `sessions/<id>/inference/` holds what the planner read for the opening
@@ -92,7 +93,7 @@ them, are not in it.
 
 ## Browsing the state
 
-The console's **Admin** page has a read-only state view (API `/api/backend`):
+The console's **Stored state** page is a read-only view of the state (API `/api/backend`):
 the objects laid out as folders, an object viewer that masks secret-looking
 values, and a sample of the vector index. It takes the `state_viewer` role
 (access admins hold it too); everyone else gets 403. Reads are capped at 1 MiB

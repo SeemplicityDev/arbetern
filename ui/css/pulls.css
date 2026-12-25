@@ -1,0 +1,15 @@
+[data-page="pulls"] .page-head-text p,
+[data-page="tickets"] .page-head-text p { max-width: 84ch; }
+
+[data-page="pulls"] .table th,
+[data-page="pulls"] .table td,
+[data-page="tickets"] .table th,
+[data-page="tickets"] .table td { vertical-align: top; }
+[data-page="pulls"] .table tbody th .small,
+[data-page="tickets"] .table tbody th .small { font-weight: 400; }
+[data-page="pulls"] .table .status-block,
+[data-page="tickets"] .table .status-block { overflow-wrap: break-word; }
+
+[data-page="tickets"] .ticket-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
+/* A ticket in progress is not something this console runs, so its mark stands still. */
+[data-page="tickets"] .mark-working { animation: none; }

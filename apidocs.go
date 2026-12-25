@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +23,8 @@ import (
 	"github.com/justmike1/arbetern/internal/apidoc"
 	"github.com/justmike1/arbetern/internal/gitopssync"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/queue"
+	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/projects"
@@ -48,6 +53,11 @@ type meAnswer struct {
 	Start     []string     `json:"start"`
 	// API is the level an API key holds on each area of this API; a person has none.
 	API map[string]access.Action `json:"api,omitempty"`
+}
+
+type meContextAnswer struct {
+	commands.UserContextProfile
+	Anonymous bool `json:"anonymous,omitempty"`
 }
 
 type settingsAnswer struct {
@@ -94,6 +104,34 @@ type confirmationsAnswer struct {
 	Confirmations []sessions.Confirmation `json:"confirmations"`
 }
 
+// sessionFrames is what each frame of a session's stream carries, by the name of its event.
+type sessionFrames struct {
+	Session       liveSession         `json:"session"`
+	Events        eventsFrame         `json:"events"`
+	Confirmations confirmationsAnswer `json:"confirmations"`
+	Presence      rosterAnswer        `json:"presence"`
+	Bye           byeFrame            `json:"bye"`
+}
+
+// inboxFrames is the same for the stream of a person's notices.
+type inboxFrames struct {
+	Ready  readyFrame   `json:"ready"`
+	Notice inbox.Notice `json:"notice"`
+	Bye    byeFrame     `json:"bye"`
+}
+
+type eventsFrame struct {
+	Events []sessions.Event `json:"events"`
+}
+
+type byeFrame struct {
+	Reason string `json:"reason"`
+}
+
+type readyFrame struct {
+	Latest int64 `json:"latest"`
+}
+
 type inferenceAnswer struct {
 	Inference []sessions.Inference `json:"inference"`
 }
@@ -114,8 +152,8 @@ type auditAnswer struct {
 }
 
 type gitOpsAnswer struct {
-	Enabled bool              `json:"enabled"`
-	Status  gitopssync.Status `json:"status"`
+	Enabled bool               `json:"enabled"`
+	Status  *gitopssync.Status `json:"status,omitempty"`
 }
 
 type gitOpsSyncAnswer struct {
@@ -128,6 +166,13 @@ type searchAnswer struct {
 	Query string        `json:"query"`
 	Kind  string        `json:"kind"`
 	Hits  []catalog.Hit `json:"hits"`
+}
+
+// performanceSummary is metrics.Summary as it is served: the store holds Queue and Deps untyped, and main fills them with these lists.
+type performanceSummary struct {
+	metrics.Summary
+	Queue []queue.TopicStat `json:"queue,omitempty"`
+	Deps  []llm.Health      `json:"deps,omitempty"`
 }
 
 var dayParam = apidoc.Param{Name: "day", Doc: "A UTC day as YYYY-MM-DD."}
@@ -159,7 +204,8 @@ func apiOps() []apidoc.Op {
 	ops := []apidoc.Op{
 		{Method: http.MethodGet, Path: "/api/me", Tag: consoleTag, Summary: "Who you are signed in as, your roles and what the access policy grants you",
 			Notes: "Answers without a sign-in too, as {\"anonymous\": true}. Called with an API key, it describes the key.", Answer: meAnswer{}},
-		{Method: http.MethodGet, Path: "/api/me/context", Tag: consoleTag, Summary: "What the assistant remembers about you", Answer: commands.UserContextProfile{}},
+		{Method: http.MethodGet, Path: "/api/me/context", Tag: consoleTag, Summary: "What the assistant remembers about you",
+			Notes: "Answers without a sign-in too, as {\"anonymous\": true}.", Answer: meContextAnswer{}},
 		{Method: http.MethodGet, Path: "/api/settings", Tag: consoleTag, Summary: "The console's title, the server's build, which optional pages are on and whether the desktop app may connect",
 			Notes: "Answers without a sign-in.", Answer: settingsAnswer{}},
 		{Method: http.MethodGet, Path: "/api/directory", Tag: consoleTag, Summary: "Find who a session can be shared with",
@@ -167,7 +213,7 @@ func apiOps() []apidoc.Op {
 		{Method: http.MethodGet, Path: "/api/directory/names", Tag: consoleTag, Summary: "The names the console shows for Slack users and user groups",
 			Notes: "Ids the directory cannot name are left out.", Query: []apidoc.Param{{Name: "ids", Doc: fmt.Sprintf("Up to %d Slack user or user group ids, separated by commas.", maxDirectoryNames), Required: true}}, Answer: namesAnswer{}},
 		{Method: http.MethodGet, Path: "/api/me/stream", Tag: consoleTag, Summary: "Your notices as Server-Sent Events: a session shared with you, a write to approve, an answer to your request",
-			Notes: "Frames: ready, notice, bye. The stream ends after a few minutes; reconnect with Last-Event-ID.", Query: []apidoc.Param{afterParam}, Answer: inbox.Notice{}},
+			Notes: "Frames: ready, notice, bye; the answer says what each one carries. The stream ends after a few minutes; reconnect with Last-Event-ID.", Query: []apidoc.Param{afterParam}, Answer: inboxFrames{}},
 		{Method: http.MethodGet, Path: "/api/integrations", Tag: consoleTag, Summary: "What arbetern is connected to, with each integration's permissions and tools", Answer: []integrationView{}},
 		{Method: http.MethodGet, Path: "/api/instructions", Tag: consoleTag, Summary: "The global instructions every session runs under", Answer: instructionsAnswer{}},
 		{Method: http.MethodGet, Path: "/api/changes", Tag: consoleTag, Summary: "The latest commits to arbetern", Answer: []github.CommitSummary{}},
@@ -195,8 +241,8 @@ func apiOps() []apidoc.Op {
 				"A viewer must be able to read everything the session has used; a collaborator must cover all of it.",
 			Body: shareRequest{}, Answer: shareAnswer{}},
 		{Method: http.MethodGet, Path: session + "/stream", Tag: sessionsTag, Summary: "Follow a session as Server-Sent Events",
-			Notes: "Frames: session, events, confirmations, presence, bye. The stream ends after a few minutes; reconnect with Last-Event-ID.",
-			Query: []apidoc.Param{afterParam}, Answer: eventsAnswer{}},
+			Notes: "Frames: session, events, confirmations, presence, bye; the answer says what each one carries. The stream ends after a few minutes; reconnect with Last-Event-ID.",
+			Query: []apidoc.Param{afterParam}, Answer: sessionFrames{}},
 		{Method: http.MethodPost, Path: session + "/presence", Tag: sessionsTag, Summary: "Say whether you are here, away or drafting in a session you follow",
 			Body: presenceRequest{}, Status: http.StatusNoContent},
 		{Method: http.MethodPost, Path: session + "/stop", Tag: sessionsTag, Summary: "Stop the turn in progress",
@@ -252,7 +298,7 @@ func apiOps() []apidoc.Op {
 		projects.APIOps(access.RoleProjectAdmin), gitOpsOps("projects", "Projects", access.RoleProjectAdmin),
 		skills.APIOps(access.RoleSkillAdmin), gitOpsOps("skills", "Skills", access.RoleSkillAdmin),
 		mcp.APIOps(access.RoleConnectorAdmin),
-		pullstats.APIOps(), billing.APIOps(), metrics.APIOps(),
+		pullstats.APIOps(), billing.APIOps(), metrics.APIOps(performanceSummary{}),
 	)
 	for i := range ops {
 		ops[i].Key = keyNeed(keyRouteOf(ops[i].Method, ops[i].Path))
@@ -298,6 +344,30 @@ func apiInfo(projectsOn bool) apidoc.Info {
 			{Name: "State", Doc: "A read-only view of the state bucket and the vector index."},
 		},
 	}
+}
+
+//go:generate go run . api-types ui/js/api.gen.ts
+
+func writeAPITypes(args []string) error {
+	module := apidoc.TypeScript(apiOps(), apidoc.SourceConstants("."), "go generate .")
+	if len(args) == 0 {
+		_, err := os.Stdout.Write(module)
+		return err
+	}
+	if args[0] != "-check" {
+		return os.WriteFile(args[0], module, 0o644)
+	}
+	if len(args) < 2 {
+		return errors.New("-check needs the file to compare with")
+	}
+	have, err := os.ReadFile(args[1])
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(have, module) {
+		return fmt.Errorf("%s is out of date: run \"go generate .\" to rewrite it", args[1])
+	}
+	return nil
 }
 
 func serveOpenAPI(mux *apidoc.Mux, projectsOn bool) http.HandlerFunc {

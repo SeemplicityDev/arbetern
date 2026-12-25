@@ -1,0 +1,7 @@
+Vendored browser modules, copied from the npm packages named here. Update by copying the same files from a newer release.
+
+lit-html/                       lit-html@3.3.3: lit-html.js, directive.js, directive-helpers.js, async-directive.js,
+                                directives/{class-map,if-defined,keyed,live,ref,repeat,unsafe-html}.js and their .d.ts files,
+                                with the trailing sourceMappingURL comment removed from each .js
+uplot/uPlot.js                  uplot@1.6.32: dist/uPlot.iife.min.js followed by the line `export default uPlot;`
+uplot/uPlot.d.ts, uPlot.min.css uplot@1.6.32: dist/uPlot.d.ts, dist/uPlot.min.css

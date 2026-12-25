@@ -79,11 +79,11 @@ The server chart's NOTES print the values the other two releases must agree on a
 
 ## The first access policy
 
-Until a policy is saved, everyone is denied. Set `ACCESS_ADMINS` (chart value `access.admins`) to the people who may edit it, sign in to the console as one of them, open **Admin → Access policy**, add your audiences and services, tick what each may do and save. Start small: your own domain allowed to use the assistant, the integrations you have configured, and the service principals your workflows and projects need. [ACCESS.md](ACCESS.md#installing-the-first-policy) has the details and an example.
+Until a policy is saved, everyone is denied. Set `ACCESS_ADMINS` (chart value `access.admins`) to the people who may edit it, sign in to the console as one of them, open **Access → Policy**, add your audiences and services, tick what each may do and save. Start small: your own domain allowed to use the assistant, the integrations you have configured, and the service principals your workflows and projects need. [ACCESS.md](ACCESS.md#installing-the-first-policy) has the details and an example.
 
 ## The console and its auth proxy
 
-The console is served on `PORT` and shows Overview, Sessions, Profile, Integrations, Skills and instructions, Connectors, Workflows, Dashboards, Projects, Pull requests, Tickets, Usage, Changelog and Admin. It is served with a strict Content-Security-Policy and makes no third-party request.
+The console is served on `PORT`. Its menu holds Overview, Sessions, Pull requests, Tickets, Workflows, Projects, Dashboards, Skills, Connections, Usage, Access and Stored state, and its profile menu opens Profile, What's new and the API reference. It is served with a strict Content-Security-Policy and makes no third-party request.
 
 arbetern has no login of its own. An auth proxy in front signs people in and sets `X-Auth-Request-Email`; arbetern believes that header only from the address ranges in `TRUSTED_PROXY_CIDRS`, and only from requests that also carry the proxy secret `TRUSTED_PROXY_SECRET` in `X-Arbetern-Proxy-Secret`. Without the ranges every console request is anonymous and the console API answers 401. Without the secret any pod in those ranges can claim any identity, so startup warns.
 
@@ -91,7 +91,7 @@ The server chart can run oauth2-proxy for you (`oauth2-proxy.enabled`, with `con
 
 ### The console API
 
-The **API** button next to the theme switch opens a reference of every endpoint behind the console, served as OpenAPI 3.1 at `/api/openapi.json`, with a form to try each one with your own session. A script calls the same API with an [API key](ACCESS.md#api-keys), which an access admin creates under **Admin → API keys** and which does only what its own permission set lists:
+**API reference** in the profile menu opens a reference of every endpoint behind the console, served as OpenAPI 3.1 at `/api/openapi.json`, with a form to try each one with your own session. A script calls the same API with an [API key](ACCESS.md#api-keys), which an access admin creates under **Access → API keys** and which does only what its own permission set lists:
 
 ```sh
 curl -H "Authorization: Bearer $ARBETERN_API_KEY" https://ai.example.local/api/me
@@ -105,7 +105,7 @@ curl -b "_oauth2_proxy=$ARBETERN_COOKIE" https://ai.example.local/api/me
 
 Startup logs a warning for any route the reference does not describe, and for any route outside access management that no API key could be granted.
 
-The console keeps what it reads in memory, per tab: [`ui/js/cache.js`](../ui/js/cache.js) says how long each answer is served without asking, and which writes make which answers stale (in every open tab). An older answer is shown at once while it is asked for again with `If-None-Match`; the server tags each answer to a GET with an `ETag` and answers 304 when it has not changed. Nothing is written to the browser's disk cache: API answers stay `Cache-Control: no-store`.
+The console keeps what it reads in memory, per tab: [`ui/js/cache.ts`](../ui/js/cache.ts) says how long each answer is served without asking, and which writes make which answers stale (in every open tab). An older answer is shown at once while it is asked for again with `If-None-Match`; the server tags each answer to a GET with an `ETag` and answers 304 when it has not changed. Nothing is written to the browser's disk cache: API answers stay `Cache-Control: no-store`.
 
 The console's own files are the exception. The shell maps every module to a URL carrying a hash of its content (an import map, admitted by its hash in the shell's `Content-Security-Policy`), and a file asked for by its current hash is served `immutable`, so a browser loads each one once per deploy. The shell itself is never cached. Answers to GET requests and the console's files are gzip-compressed for clients that accept it; the desktop app does not ask for it and gets them as before.
 

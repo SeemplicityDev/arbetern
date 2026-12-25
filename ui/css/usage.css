@@ -1,0 +1,13 @@
+[data-page="usage"] .page > div > * + * { margin-top: 40px; }
+[data-page="usage"] .usage-top .facts { margin-top: 16px; }
+[data-page="usage"] .usage-source { margin-top: 14px; }
+[data-page="usage"] .usage-source .status { color: var(--ink); }
+[data-page="usage"] .page > div > .usage-estimated { margin-bottom: -16px; }
+[data-page="usage"] .section-head + .plot,
+[data-page="usage"] .section-head + .split,
+[data-page="usage"] .section-head + .rank { margin-top: 14px; }
+[data-page="usage"] .table-note { margin-top: 10px; }
+[data-page="usage"] .usage-wide { min-width: 1100px; }
+[data-page="usage"] .table .spark { margin-left: auto; }
+[data-page="usage"] .table .status { gap: 6px; }
+[data-page="usage"] .table .num .status { justify-content: flex-end; }

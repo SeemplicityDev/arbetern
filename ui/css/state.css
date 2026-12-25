@@ -1,0 +1,12 @@
+[data-page="state"] .crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 14px; }
+[data-page="state"] .crumbs [aria-current] { font-weight: 600; }
+[data-page="state"] .crumbs [aria-hidden] { color: var(--dim); }
+[data-page="state"] .entry { display: inline-flex; align-items: flex-start; gap: 8px; max-width: 100%; padding: 2px 0; color: var(--ink); font-weight: 600; text-decoration-color: transparent; }
+[data-page="state"] .entry:hover { text-decoration-color: currentColor; }
+[data-page="state"] .entry .icon { margin-top: 1px; color: var(--dim); }
+[data-page="state"] .table tbody th .code { font-weight: 400; }
+[data-page="state"] .more { margin-top: 16px; }
+[data-page="state"] .table-note { margin-top: 10px; }
+[data-page="state"] .pane > section + section { margin-top: 36px; }
+[data-page="state"] .pane .facts dd { overflow-wrap: anywhere; }
+[data-page="state"] .pane-note { margin-top: 10px; }
