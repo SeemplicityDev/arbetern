@@ -96,9 +96,15 @@ export const sheetOpen = () => !!open;
 /** Wires the dialog element once. Escape closes the sheet; a press outside it only does when there is nothing typed to lose. */
 export function initSheet() {
   const el = dialog();
+  // WebKit cancels the dialog on the same Escape that closes a dropdown's open list, so that press leaves the sheet open.
+  let listEscape = false;
+  el.addEventListener('keydown', event => {
+    listEscape = event.key === 'Escape' && event.target instanceof HTMLOptionElement;
+  }, true);
   el.addEventListener('cancel', event => {
     event.preventDefault();
-    closeSheet();
+    if (!listEscape) closeSheet();
+    listEscape = false;
   });
   el.addEventListener('pointerdown', event => {
     if (event.target === el && open && !open.options.save) closeSheet();

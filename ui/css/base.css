@@ -86,7 +86,35 @@ button.back-link:hover { text-decoration-thickness: 2px; }
 .field-error svg { margin-top: 1px; }
 .select { position: relative; display: inline-block; }
 .select select { appearance: none; padding-right: 32px; cursor: pointer; }
+.select select:disabled { cursor: default; }
 .select svg { position: absolute; right: 10px; top: 50%; margin-top: -8px; pointer-events: none; }
+.select:has(:disabled) svg { color: var(--dim); }
+.select-sizer { display: none; }
+/* Where a browser draws the list of a select from the page's styles, the list takes the theme; elsewhere the browser's
+   own list opens. Such a select is only as wide as the choice it shows, so a sizer under it holds every choice and
+   keeps the control as wide as the longest. The list's paddings make it exactly as wide as that control.
+   The list opens below its control, or above when it only fits there. A list too long for either side takes the room
+   there is and scrolls: below, unless fewer than five choices would show. */
+@supports (appearance: base-select) {
+  @position-try --select-below { max-height: calc(100% - 8px); min-height: 170px; }
+  @position-try --select-above { position-area: block-start span-inline-end; max-height: calc(100% - 8px); }
+  .select { display: inline-grid; }
+  .select select,
+  .select-sizer { grid-area: 1 / 1; }
+  .select-sizer { display: block; height: 0; padding: 0 33px 0 13px; overflow: clip; visibility: hidden; white-space: nowrap; }
+  .select-sizer span { display: block; }
+  .select select,
+  .select ::picker(select) { appearance: base-select; }
+  .select select { width: 100%; overflow: clip; overflow-clip-margin: content-box; white-space: nowrap; }
+  .select select::picker-icon { display: none; }
+  .select select:open { border-color: var(--ink); }
+  .select ::picker(select) { max-height: 346px; margin: 4px 0; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --select-below, --select-above; position-try-order: normal; padding: 4px; border: 1px solid var(--ink); border-radius: var(--radius-control); background: var(--page); box-shadow: none; color: var(--ink); scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+  .select option { min-height: 32px; padding: 0 5px 0 8px; border-radius: var(--radius-mark); gap: 7px; cursor: pointer; }
+  .select option:hover,
+  .select option:focus-visible { background: var(--pane); }
+  .select option:focus-visible { outline-offset: -2px; }
+  .select option::checkmark { content: ""; order: 1; width: 16px; height: 16px; margin-left: auto; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5 10 17.5 19 7'/%3E%3C/svg%3E") center / contain no-repeat; }
+}
 
 .ask-box { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; padding: 7px 8px 7px 20px; border: 1.5px solid var(--edge); border-radius: var(--radius-band); }
 .ask-box:focus-within { border-color: var(--ink); outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -97,6 +125,10 @@ button.back-link:hover { text-decoration-thickness: 2px; }
 .ask-start > .field-error { margin-top: 8px; }
 .ask-box .select { color: var(--dim); }
 .ask-box select { min-height: 36px; padding-left: 8px; border: 0; border-radius: var(--radius-control); background: none; color: var(--dim); font-size: 14px; }
+.ask-box .select-sizer { padding: 0 32px 0 8px; font-size: 14px; }
+/* This control has no border and less padding, so its list moves left to keep the choices under the chosen one and the tick under the arrow. */
+.ask-box ::picker(select) { margin-left: -5px; }
+.ask-box option { gap: 6px; }
 .ask-box select:hover { background: var(--pane); color: var(--ink); }
 
 .band { border-radius: var(--radius-band); background: var(--signal); color: var(--signal-ink); }

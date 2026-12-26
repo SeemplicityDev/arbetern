@@ -13,7 +13,7 @@ The console has one layout, six themes that each person chooses from, and a fixe
 
 From a checkout, a changed stylesheet or page shows on the next load. A changed `.ts` module shows after the command is started again, because the types are removed once, at the start.
 
-The guide has a section for each of these: layout, themes, colours, type, status marks, icons, buttons, fields, states and messages, charts, and the rules. Its samples hold made-up data. On a deployment its menu also opens the console's own Overview, Sessions and Workflows pages.
+The guide has a section for each of these: layout, themes, colours, type, status marks, icons, buttons, fields with the dropdown, states and messages, charts, and the rules. Its samples hold made-up data. On a deployment its menu also opens the console's own Overview, Sessions and Workflows pages.
 
 The theme switch at the bottom of the guide's menu repaints the whole guide, so every part can be checked in every theme, light and dark. The guide and the console share the pick.
 
@@ -162,7 +162,8 @@ The desktop app's three scripts stay JavaScript, because the app compiles them i
 | Page head, section head, a list of facts, tabs | `pageHead`, `sectionHead`, `facts`, `tabs` in `parts/layout.ts` |
 | A button that opens and closes a part of the page | `fold` in `parts/layout.ts` |
 | A table, with sorting or with a row to pick | `table`, `pickTable` in `parts/table.ts` |
-| Form fields, and the fields a person changed | `textField`, `select`, `checkField`, `changedFields` in `parts/fields.ts` |
+| Form fields, and the fields a person changed | `textField`, `textArea`, `checkField`, `changedFields` in `parts/fields.ts` |
+| A dropdown, for every choice from a list | `select` in a row of filters, `selectField` in a form, both in `parts/fields.ts` |
 | A form | `openSheet` in `lib/sheet.ts` |
 | A question before a step that cannot be undone | `confirmer` in `parts/confirm.ts`; in a table, the row's `across` |
 | The box that starts a session | `asker` in `parts/ask.ts` |
@@ -176,6 +177,7 @@ These rules keep the pages alike:
 
 - Text from the server goes into a template as a value, which escapes it. `trusted()` is only for markup the console made itself, such as rendered Markdown.
 - The `Content-Security-Policy` allows no `style` attributes and no inline scripts. A size that comes from data is set as a class, an SVG attribute or a `.style` property.
+- A choice from a list is the `select` part, never a `<select>` written by hand. The part keeps the control as wide as its longest choice and gives the open list the theme. Chrome and Edge from version 135 and Safari from 27 draw that list; any other browser opens its own.
 - A form opens in the sheet at the right and sends only the fields that changed. A step that cannot be undone is asked about where its button was. What an action did is told in a toast.
 - A write that waits for a person's approval shows the server's description of it whole, never shortened.
 - A page's own styles are in `ui/css/<page>.css`, and each selector starts with `[data-page="<page>"]`. A sheet opened with `page: '<page>'` gets the same styles.

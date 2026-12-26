@@ -68,8 +68,9 @@
 .field.demo-focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 .field-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 28px; }
 .field-grid .span-2 { grid-column: span 2; }
+.field-part { margin-top: 40px; }
+.field-part .filters { margin-bottom: 0; }
 .guide .confirm-delete { padding-top: 0; border-top: 0; }
-.select.wide { display: block; }
 
 .page-list li { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 0 20px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .page-list a { display: inline-flex; align-items: center; min-height: 24px; }

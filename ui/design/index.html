@@ -257,16 +257,24 @@
           <div><label class="field-label" for="field-typing">Typing</label><input id="field-typing" class="field demo-focus" type="text" value="cert"></div>
           <div><label class="field-label" for="field-wrong">Wrong</label><input id="field-wrong" class="field invalid" type="text" value="every monday at 7ish" aria-invalid="true"></div>
           <div><label class="field-label" for="field-off">Off</label><input id="field-off" class="field" type="text" value="Kept in git" disabled></div>
-          <div><label class="field-label" for="field-choice">Choice</label><span class="select wide"><select id="field-choice" class="field"><option>All teams</option><option>Platform</option></select><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"></path></svg></span></div>
           <div class="span-2">
             <label class="field-label" for="field-ask">A request</label>
             <div class="ask-box">
               <textarea id="field-ask" rows="1" placeholder="What should arbetern do?" autocomplete="off"></textarea>
-              <span class="select"><select aria-label="Model"><option>Auto model</option><option>Opus</option><option>Sonnet</option><option>Haiku</option></select><svg class="icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"></path></svg></span>
+              <span class="select"><select class="field" aria-label="Model"><option>Auto model</option><option>Opus</option><option>Sonnet</option><option>Haiku</option></select><span class="select-sizer" aria-hidden="true"><span>Auto model</span><span>Opus</span><span>Sonnet</span><span>Haiku</span></span><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"></path></svg></span>
               <button type="button" class="button primary">Start session</button>
             </div>
           </div>
         </div>
+        <section class="field-part" aria-labelledby="dropdown-title">
+          <div class="section-head"><h3 id="dropdown-title">Dropdown</h3><span class="dim small">One part for every choice from a list. Open one to see its list.</span></div>
+          <div class="field-grid">
+            <div><label class="field-label" for="dropdown-form">In a form</label><span class="select wide"><select id="dropdown-form" class="field"><option>On a schedule</option><option>After another workflow succeeds</option><option>After another workflow fails</option><option>Only by hand</option></select><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"></path></svg></span></div>
+            <div><span class="field-label">In a row of filters</span><div class="filters"><span class="select"><select class="field" aria-label="Team"><option>All teams</option><option>application</option><option>data</option><option>platform</option></select><span class="select-sizer" aria-hidden="true"><span>All teams</span><span>application</span><span>data</span><span>platform</span></span><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"></path></svg></span><span class="select"><select class="field" aria-label="Status"><option>Any status</option><option>On</option><option>Paused</option><option>Paused itself</option><option>Failed on its last run</option></select><span class="select-sizer" aria-hidden="true"><span>Any status</span><span>On</span><span>Paused</span><span>Paused itself</span><span>Failed on its last run</span></span><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"></path></svg></span></div></div>
+            <div><label class="field-label" for="dropdown-off">Off</label><span class="select wide"><select id="dropdown-off" class="field" disabled><option>Kept in git</option></select><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"></path></svg></span></div>
+          </div>
+          <p class="small dim table-note">A dropdown is as wide as its longest choice and keeps that width. Its list takes the theme and marks the chosen one with a tick. It opens below the control, or above when it only fits there, and scrolls after ten choices. Arrow keys move through it, a letter jumps to a choice, Enter picks and Escape closes. A browser that cannot style the list opens its own instead.</p>
+        </section>
       </section>
 
       <section id="states" aria-labelledby="states-title">

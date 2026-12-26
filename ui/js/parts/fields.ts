@@ -52,14 +52,16 @@ export function textArea(options: FieldOptions & { rows?: number; maxlength?: nu
     aria-invalid=${error ? 'true' : nothing} aria-describedby=${describedBy(options)} @input=${onInput ? (e: Event) => onInput(valueOf(e), e) : nothing}></textarea>`);
 }
 
-/** A choice without its label and frame, for a row of filters. An option is a value, or a value and the text shown for it. */
+/** A dropdown without its label and frame, for a row of filters. An option is a value, or a value and the text shown for it. */
 export function select({ label, value, options, onChange, name, id, disabled, wide }: { label: string; value: string; options: (string[] | string)[]; onChange?: (value: string) => void; name?: string; id?: string; disabled?: boolean; wide?: boolean }) {
+  const choices = options.map(o => (Array.isArray(o) ? o : [o, o]));
+  // The sizer holds every choice, so the control stays as wide as the longest one; a wide control fills its row instead.
+  const sizer = wide ? nothing : html`<span class="select-sizer" aria-hidden="true">${choices.map(([, text]) => html`<span>${text}</span>`)}</span>`;
   return html`<span class="select ${wide ? 'wide' : ''}"><select class="field" id=${id || nothing} name=${name || nothing} aria-label=${id ? nothing : label} ?disabled=${disabled}
-    @change=${onChange ? (e: Event) => onChange(valueOf(e)) : nothing}>${options.map(o => {
-      const [v, text] = Array.isArray(o) ? o : [o, o];
+    @change=${onChange ? (e: Event) => onChange(valueOf(e)) : nothing}>${choices.map(([v, text]) => {
       const on = String(v) === String(value);
       return onChange ? html`<option value=${v} .selected=${live(on)}>${text}</option>` : html`<option value=${v} ?selected=${on}>${text}</option>`;
-    })}</select>${icon('down', { size: 16 })}</span>`;
+    })}</select>${sizer}${icon('down', { size: 16 })}</span>`;
 }
 
 export function selectField(options: { name: string; label: string; value: string; options: (string[] | string)[]; hint?: unknown; error?: string; disabled?: boolean; onChange?: (value: string) => void }) {
