@@ -2,7 +2,7 @@ import { html, svg, nothing, live } from '../view.js';
 import { state, hasRole } from '../state.js';
 import { theme, THEME_NAMES, MODE_NAMES } from '../theme.js';
 import type { ThemeName } from '../theme.js';
-import { initialsOf, personLabel } from '../format.js';
+import { GUIDE_PATH, initialsOf, personLabel } from '../format.js';
 import { icon, logo } from '../parts/icons.js';
 
 interface MenuItem {
@@ -77,7 +77,8 @@ export const FIND_KEY = isMac ? '⌘K' : 'Ctrl K';
 // The layout in miniature; it carries its own data-theme, so it shows that theme whatever the page uses.
 const preview = (name: ThemeName) => html`<svg class="theme-preview" data-theme=${name} data-mode=${theme.shown} width="46" height="30" viewBox="0 0 46 30" aria-hidden="true">${svg`<path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path>`}</svg>`;
 
-function themePicker() {
+/** The themes and the modes to pick from, with the way to the design guide; the profile menu holds it. */
+export function themePicker() {
   return html`<div class="theme-picker">
     <fieldset>
       <legend><span class="theme-picker-head"><strong>Theme</strong><span>Only you see it</span></span></legend>
@@ -92,6 +93,7 @@ function themePicker() {
         <input type="radio" name="mode" value=${name} .checked=${live(theme.mode === name)} @change=${() => theme.setMode(name)}><span>${MODE_NAMES[name]}</span>
       </label>`)}
     </fieldset>
+    <a class="theme-guide" href=${GUIDE_PATH}>Design guide${icon('opens', { size: 16 })}</a>
   </div>`;
 }
 

@@ -195,8 +195,6 @@ button.back-link:hover { text-decoration-thickness: 2px; }
 .placeholder .w-70 { width: 70%; }
 .placeholder .w-80 { width: 80%; }
 
-.loading-note { margin-top: 14px; color: var(--dim); font-size: 14px; }
-
 .first-use > p { margin-top: 4px; color: var(--dim); }
 .first-use .actions { margin-top: 16px; }
 .first-use .starter-label { margin-top: 18px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 14px; }

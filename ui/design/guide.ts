@@ -56,6 +56,21 @@
   theme.onChange(showColours);
   showColours();
 
+  // A size is read from the element that has it, or from the stylesheet's own name for it, so the table cannot fall behind.
+  const px = (values: string[]) => values.map(value => value.replace(/px$/, '')).join(' / ') + ' px';
+  const showSizes = () => {
+    const root = getComputedStyle(document.documentElement);
+    document.querySelectorAll<HTMLElement>('#size-table tbody tr').forEach(row => {
+      const sized = row.dataset.of ? document.querySelector(row.dataset.of) : null;
+      const style = sized ? getComputedStyle(sized) : null;
+      const values = row.dataset.size ? [root.getPropertyValue(row.dataset.size).trim()] : (row.dataset.read ?? '').split(' ').map(name => style?.getPropertyValue(name) ?? '');
+      const cell = row.querySelector('[data-part="size"]');
+      if (cell) cell.textContent = values.every(Boolean) ? px(values) : '';
+    });
+  };
+  window.addEventListener('resize', showSizes);
+  showSizes();
+
   const links = [...document.querySelectorAll<HTMLAnchorElement>('#guide-sections a')];
   const sections = links.map(link => byId(link.hash.slice(1)));
   let queued = false;
@@ -86,11 +101,13 @@
   window.addEventListener('hashchange', queue);
   showPlace();
 
-  // The chart examples are modules, which a browser refuses to load for a page opened from a file.
+  // The page parts, the charts and the pages are modules, which a browser refuses to load for a page opened from a file.
   if (window.location.protocol !== 'file:') {
-    const charts = document.createElement('script');
-    charts.type = 'module';
-    charts.src = 'charts.js';
-    document.head.append(charts);
+    for (const src of ['parts.js', 'charts.js', 'pages.js']) {
+      const examples = document.createElement('script');
+      examples.type = 'module';
+      examples.src = src;
+      document.head.append(examples);
+    }
   }
 })();

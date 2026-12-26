@@ -22,6 +22,9 @@ const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 /** The id when it matches the alphabet the server validates ids against, else null. */
 export function safeId(id: unknown) { return typeof id === 'string' && SAFE_ID_RE.test(id) ? id : null }
 
+/** The design guide's address. It is a document of its own beside the console, so a link to it loads that document. */
+export const GUIDE_PATH = '/ui/design/';
+
 export function sessionPath(id: unknown) {
   return typeof id === 'string' && SESSION_ID_RE.test(id) ? '/ui/session/' + id : '';
 }

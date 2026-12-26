@@ -8,12 +8,12 @@ The console has one layout, six themes that each person chooses from, and a fixe
 
 | Where | How |
 |---|---|
-| A deployment | `https://<console address>/ui/design/`, behind the same sign-in as the console |
+| A deployment | **Design guide** in the profile menu, under the themes, or `https://<console address>/ui/design/`. It is behind the same sign-in as the console |
 | A checkout | `go run . design`, then `http://127.0.0.1:8790/ui/design/`. It serves the console's files without the API and needs no configuration. `go run . design 127.0.0.1:9000` picks another address |
 
 From a checkout, a changed stylesheet or page shows on the next load. A changed `.ts` module shows after the command is started again, because the types are removed once, at the start.
 
-The guide has a section for each of these: layout, themes, colours, type, status marks, icons, buttons, fields with the dropdown, states and messages, charts, and the rules. Its samples hold made-up data. On a deployment its menu also opens the console's own Overview, Sessions and Workflows pages.
+The guide has a section for each of these: layout with the menu and the sizes, themes, colours, type, status marks, icons, buttons, fields with the dropdown, page parts, states and messages, charts, the rules, and every page of the console. Its samples hold made-up data. The menu, the theme picker, the page parts, the charts and the pages are drawn by the console's own templates and modules, so they work as they do there: a table sorts, a row can be picked, the sheet opens, a link leads on. The samples of buttons, fields, states and messages are markup in the guide's own page, written to match what the templates draw. On a deployment its menu also opens the console's own Overview, Sessions and Workflows pages.
 
 The theme switch at the bottom of the guide's menu repaints the whole guide, so every part can be checked in every theme, light and dark. The guide and the console share the pick.
 
@@ -25,7 +25,7 @@ Three columns, built for windows 1,024 px wide and up. There is no phone layout.
 
 | Part | What it holds |
 |---|---|
-| Menu | Every page, **Ask or find**, and the profile button with the theme picker. It is 232 px wide and stays in view while the page scrolls. In a window under 780 px high its rows sit closer, so every page still fits. |
+| Menu | Every page, **Ask or find**, and the profile button with the theme picker and the way to the design guide. It is 232 px wide and stays in view while the page scrolls. In a window under 780 px high its rows sit closer, so every page still fits. |
 | Page | What you work on. It never gets narrower than 560 px. |
 | Pane | Details of what you picked, or what comes next. It is 328 to 460 px wide. In a window narrower than 1,120 px it moves below the page, and on a list such as Workflows it takes the page's place, with a button back to the list. |
 | Sheet | Opens at the right, over the page, for a form or for a long text. It closes when you move to another page. |
@@ -71,11 +71,40 @@ To add a theme, add two blocks to `ui/css/tokens.css` with the same 23 names, an
 | `ui/css/<page>.css` | What only that page needs, such as `overview.css` or `session.css` |
 | `ui/js/` | The console's modules; [How a page is built](#how-a-page-is-built) names its folders |
 | `ui/design/index.html` | The guide |
-| `ui/design/guide.css`, `ui/design/*.ts` | Used by the guide only: its own layout, the made-up data of the samples, and the theme switch |
+| `ui/design/guide.css`, `ui/design/*.ts` | Used by the guide only: its own layout, the theme switch, and the modules that draw its samples. `part-samples.ts` draws the page parts and the theme picker, `chart-samples.ts` the charts, `shell-sample.ts` the menu and `page-samples.ts` the pages |
+| `ui/design/sample-api.ts`, `ui/design/samples/` | The made-up answers the guide's pages are drawn from; [Pages in the guide](#pages-in-the-guide) has how |
 | `ui/vendor/fonts/` | Atkinson Hyperlegible Next and Mono, served by the console itself |
-| `tsconfig.json` | The rules of the type check for `ui/js/` and `ui/design/` |
+| `tsconfig.json` | The rules of the type check for `ui/js/`, `ui/design/` and `docs/design-system/` |
+| `docs/design-system/` | What the design system page adds to the console's own files: its brand book, the guidelines of each part and the list of what it shows |
+| `cmd/design-system`, `internal/designsystem/` | The command that writes the design system's files |
 
 Everything under `ui/` is embedded in the server binary and served under `/ui/`, which is how the guide reaches a deployment. The server adds a version to each stylesheet and module address in `ui/index.html`, so a browser never mixes files of two releases.
+
+## Share it as a design system
+
+The same design can be published as a Design System artifact in Claude: one page with the brand book, every colour of every theme, the type styles, a live preview of each part with its guidelines, and the icons, the logo and pictures of pages to download. It is for people who do not run the console, and Claude reads it when it builds something that should look like arbetern.
+
+Nothing is written by hand twice. One command writes every file of it from what the console itself loads:
+
+```sh
+go run ./cmd/design-system <new folder>
+```
+
+| It reads | It writes, under `<new folder>/project/` |
+|---|---|
+| `ui/css/tokens.css` | `tokens.json`, with each colour of the six themes for light and for dark, the sizes and the typefaces; `themes.md`, with every value and the contrast it reaches; `fonts/` |
+| The colour table and the theme list of `ui/design/index.html` | The note on each colour and the name of each theme |
+| The samples of `ui/design/index.html`, the page parts of `ui/design/part-samples.ts` and the chart examples of `ui/design/chart-samples.ts` | `components/<Name>/preview.html` |
+| The stylesheets the guide loads | `components/bundle.css` |
+| The console's templates and chart modules, through `docs/design-system/preview.ts` | `components/bundle.js` |
+| `ui/js/parts/icons.ts` and the logo in the guide's menu | `assets/Icons/`, `assets/Logo/` |
+| `docs/design-system/` | The brand book, the guidelines of each part, the notes on each group of assets and the cover |
+
+`docs/design-system/catalogue.json` lists what the page shows, in order: each part with the sample it comes from, each text style with the rule it is read from, and the groups of assets. To add a part, add its sample to the guide, an entry to the catalogue and its guidelines as `docs/design-system/components/<Name>.md`. A sample is markup in `ui/design/index.html`, which the entry names by `id` or `labelledBy`, or it is drawn by a template: then it goes into `ui/design/part-samples.ts`, and the entry names it by `part`. A drawn sample must not load a module that calls the API, because the previews have no server to ask. That is also why the pages are not in it as previews: the design system has pictures of them, and the guide has the pages themselves. The command stops when a sample, a rule, the note on a colour or a guidelines file is missing, and it prints each colour that falls short of the contrast the guide asks of it.
+
+The command only writes files. To publish them, ask Claude Code to publish the folder as a Design System artifact, and it answers with the link. For a later version, give Claude Code that link. It reads the artifact's `design-system.json`, runs the command with `-index <that file>`, which keeps what the page wrote into it, and publishes over the same artifact. The link is not kept in this repository.
+
+A change made on the artifact's page is lost at the next publish. Change the code or `docs/design-system/` instead.
 
 ## Rules
 
@@ -96,7 +125,7 @@ The console is written in TypeScript and has no build step. When the server star
 
 | Folder or file | What is in it |
 |---|---|
-| `ui/js/main.ts`, `router.ts` | The start of the console, and the list of pages with their addresses |
+| `ui/js/main.ts`, `router.ts`, `routes.ts` | The start of the console, the moves between its pages, and the list of pages with their addresses |
 | `ui/js/pages/` | One module for each page |
 | `ui/js/parts/` | Templates that pages share: page head, tables, fields, states, status marks, people, figures, the question asked in place |
 | `ui/js/elements/` | Custom elements that keep themselves up to date: `arb-person`, `arb-time`, `arb-plot` |
@@ -129,7 +158,7 @@ A page module exports `{ mount(ctx) }` and nothing else. `ui/js/pages/workflows.
 | A view that two families use | `ui/js/parts/` |
 | Logic that two families use | `ui/js/lib/` |
 
-To add a page, write its module, add it to `PAGES` and its address to `ROUTES` in `ui/js/router.ts`, and add the address to `uiPages` in `main.go`, so the server answers it with `ui/index.html`. Styles of its own go into `ui/css/<page>.css`, which `ui/index.html` has to load.
+To add a page, write its module, add it to `PAGES` and its address to `ROUTES` in `ui/js/routes.ts`, and add the address to `uiPages` in `main.go`, so the server answers it with `ui/index.html`. Styles of its own go into `ui/css/<page>.css`, which `ui/index.html` and `ui/design/index.html` have to load. Then add the page to the guide, as [Pages in the guide](#pages-in-the-guide) says.
 
 ### Types
 
@@ -161,8 +190,9 @@ The desktop app's three scripts stay JavaScript, because the app compiles them i
 |---|---|
 | Page head, section head, a list of facts, tabs | `pageHead`, `sectionHead`, `facts`, `tabs` in `parts/layout.ts` |
 | A button that opens and closes a part of the page | `fold` in `parts/layout.ts` |
+| A short word for a kind, a link that leaves the console | `tag`, `outLink` in `parts/layout.ts` |
 | A table, with sorting or with a row to pick | `table`, `pickTable` in `parts/table.ts` |
-| Form fields, and the fields a person changed | `textField`, `textArea`, `checkField`, `changedFields` in `parts/fields.ts` |
+| Form fields, a list's search box, and the fields a person changed | `textField`, `textArea`, `checkField`, `search`, `changedFields` in `parts/fields.ts` |
 | A dropdown, for every choice from a list | `select` in a row of filters, `selectField` in a form, both in `parts/fields.ts` |
 | A form | `openSheet` in `lib/sheet.ts` |
 | A question before a step that cannot be undone | `confirmer` in `parts/confirm.ts`; in a table, the row's `across` |
@@ -194,6 +224,29 @@ These rules keep the pages alike:
 - The order of the eight colours keeps neighbours apart for colour-blind readers. Check a change to them with a palette validator before it ships.
 - Words and numbers are never drawn in a series colour.
 
+### Pages in the guide
+
+The guide's Pages section shows every page of the console, drawn by the page's own module, so a page cannot look one way in the console and another in the guide. Two modules of the guide stand in for what a page needs around it:
+
+- `ui/design/page-samples.ts` stands in for the router. It gives a page the same `ctx`, and leaves the browser's address, title and scroll position alone. The list at its top names the pages it shows.
+- `ui/design/sample-api.ts` stands in for the server. Once it has started, every request of the guide's page to `/api/` is answered from `ui/design/samples/`, and none of them reaches a server, also on a deployment. A request that would change something is refused, so a page shows there what it says when a save, a run or a delete fails.
+
+| File in `ui/design/samples/` | What it answers |
+|---|---|
+| `account.ts` | Who is signed in, the settings, what waits for the person, their memory, their devices and the directory |
+| `sessions.ts` | The lists of sessions, and each session with its steps, questions, people and live stream |
+| `activity.ts` | Pull requests, tickets and the latest commits |
+| `automation.ts` | Workflows, projects and dashboards |
+| `setup.ts` | Skills, the instructions, integrations and connectors |
+| `usage.ts` | The figures for cost, performance and pull requests |
+| `access.ts` | The access policy, its catalogue, API keys and the audit log |
+| `state.ts` | The stored state |
+| `api-doc.ts` | A short description of the API |
+
+An answer has the type `Made<…>` of the API's own type from `api.gen.ts`, which means any part of what the server sends. The type check reports a sample that names a field the API no longer has. It stays quiet when the API gains a field, so a change to the server never has to touch the samples. Times are written from now, `at(-90)` for ninety minutes ago, so the samples do not age.
+
+When a page reads a new address, add the answer to the file of that area, and its path to `reads` there. An address that no file answers is "nothing at this address", which the page shows as a failure to load. A new page goes into the list in `page-samples.ts`.
+
 ### Check a page
 
 Before a page is done:
@@ -201,4 +254,6 @@ Before a page is done:
 - Look at it in the six themes, light and dark, at window widths from 1,024 to 1,920 px.
 - Use it once with the keyboard alone.
 - Look at its loading, empty and failed states, not only at the full one.
+- Open it in the guide, under Pages. It is drawn there from made-up answers, and a new address it reads needs one.
+- When a shared template changes what it draws, change its sample in `ui/design/index.html` too. The menu, the theme picker, the page parts, the charts and the pages follow by themselves; the samples of buttons, fields, states and messages are written out.
 - Keep the type check at no findings. An editor that reads `tsconfig.json`, such as VS Code, shows the findings as you type. `npx -p typescript tsc -p tsconfig.json` lists them all, and `npx -p typescript tsc -p desktop/shell/jsconfig.json` lists those of the desktop app's scripts. The pre-commit hooks `console-types` and `desktop-types` run the two checks on a commit that changes a module, a desktop script or their settings. They need `node` on the `PATH`, and the `api-types` hook needs `go`; pre-commit keeps the compiler in its own cache, so the repository itself installs nothing.

@@ -40,7 +40,7 @@ repos:
         language: node
         additional_dependencies: [typescript@7.1.2]
         pass_filenames: false
-        files: ^(ui/(js|design)/.*\.ts|tsconfig\.json)$
+        files: ^(ui/(js|design)/.*\.ts|docs/design-system/.*\.ts|tsconfig\.json)$
         stages: [pre-commit]
       - id: desktop-types
         name: desktop scripts type check

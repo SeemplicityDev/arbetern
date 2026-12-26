@@ -20,5 +20,5 @@
 
     "skipLibCheck": true
   },
-  "include": ["ui/js/**/*.ts", "ui/design/*.ts"]
+  "include": ["ui/js/**/*.ts", "ui/design/*.ts", "docs/design-system/*.ts"]
 }

@@ -30,10 +30,8 @@
 .profile-button[aria-expanded="true"] .avatar { background: var(--frame); }
 .profile-button[aria-expanded="true"] { border-radius: 0 0 var(--radius-control) var(--radius-control); background: var(--frame-2); }
 .profile-menu { position: absolute; z-index: 7; left: 0; right: 0; bottom: 44px; max-height: calc(100vh - 76px - var(--top, 0px)); overflow-y: auto; padding: 6px; border-radius: var(--radius-control) var(--radius-control) 0 0; background: var(--frame-2); color: var(--frame-text); font-size: 14px; }
-.profile-menu a,
-.profile-menu .sign-out { display: flex; align-items: center; width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: var(--radius-mark); background: none; color: var(--frame-text); text-align: left; text-decoration: none; cursor: pointer; }
-.profile-menu a:hover,
-.profile-menu .sign-out:hover { background: var(--frame); }
+.profile-menu a { display: flex; align-items: center; min-height: 34px; padding: 0 8px; border-radius: var(--radius-mark); color: var(--frame-text); text-decoration: none; }
+.profile-menu a:hover { background: var(--frame); }
 .profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-version { padding: 4px 8px 2px; color: var(--frame-dim); font-size: 13px; }
 
@@ -59,6 +57,8 @@
 .mode-option:has(:checked:focus-visible) { outline-color: var(--focus); }
 .theme-tick { margin-left: auto; visibility: hidden; }
 .theme-option:has(:checked) .theme-tick { visibility: visible; }
+.theme-guide { justify-content: space-between; margin-top: 6px; }
+.theme-guide svg { color: var(--frame-dim); }
 
 /* The layout in miniature. It carries its own data-theme and data-mode, so it shows that theme whatever the page uses. */
 .theme-preview { box-sizing: content-box; border: 1px solid var(--edge); border-radius: var(--radius-mark); }

@@ -11,6 +11,20 @@
   <link rel="stylesheet" href="../css/parts.css">
   <link rel="stylesheet" href="../js/vendor/uplot/uPlot.min.css">
   <link rel="stylesheet" href="../css/chart.css">
+  <link rel="stylesheet" href="../css/overview.css">
+  <link rel="stylesheet" href="../css/sessions.css">
+  <link rel="stylesheet" href="../css/session.css">
+  <link rel="stylesheet" href="../css/pulls.css">
+  <link rel="stylesheet" href="../css/workflows.css">
+  <link rel="stylesheet" href="../css/projects.css">
+  <link rel="stylesheet" href="../css/dashboards.css">
+  <link rel="stylesheet" href="../css/skills.css">
+  <link rel="stylesheet" href="../css/connections.css">
+  <link rel="stylesheet" href="../css/usage.css">
+  <link rel="stylesheet" href="../css/access.css">
+  <link rel="stylesheet" href="../css/state.css">
+  <link rel="stylesheet" href="../css/profile.css">
+  <link rel="stylesheet" href="../css/api.css">
   <link rel="stylesheet" href="guide.css">
   <script src="../js/theme-boot.js"></script>
   <script src="theme-picker.js" defer></script>
@@ -20,6 +34,7 @@
 <div class="shell">
   <nav class="menu guide-menu" aria-label="Design guide">
     <div class="menu-inner">
+      <div class="window-bar topbar" aria-hidden="true"></div>
       <a class="menu-brand" href="index.html"><svg class="logo" width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><path class="logo-frill" d="M17 18L24.75 4.58Q19.45 6.46 15.38 2.58Q12.2 7.23 6.63 6.48Q6.79 12.1 1.84 14.78Q5.27 19.23 2.84 24.3Q8.24 25.89 9.25 31.42z"></path><path class="logo-cut" d="M17 18L15.17 0.6M17 18L5.29 4.99M17 18L-0.12 14.36M17 18L1.01 25.12"></path><path class="logo-head" d="M13.4 14.7 20.5 11.4l9 2.7 2.2 1.9-.7 2-10.4 3.2-5.9 7.9-3.1-6.5z"></path><circle class="logo-eye" cx="21" cy="15.5" r="1.35"></circle></svg><span>arbetern</span></a>
       <div class="menu-list">
         <p class="menu-group" id="menu-guide">Design guide</p>
@@ -32,6 +47,7 @@
           <li><a class="menu-item" href="#icons">Icons</a></li>
           <li><a class="menu-item" href="#buttons">Buttons</a></li>
           <li><a class="menu-item" href="#fields">Fields</a></li>
+          <li><a class="menu-item" href="#parts">Page parts</a></li>
           <li><a class="menu-item" href="#states">States and messages</a></li>
           <li><a class="menu-item" href="#charts">Charts</a></li>
           <li><a class="menu-item" href="#rules">Rules</a></li>
@@ -75,7 +91,7 @@
 
       <section id="layout" aria-labelledby="layout-title">
         <div class="section-head"><h2 id="layout-title">Layout</h2><span class="dim small">Side menu, page, pane</span></div>
-        <div class="layout-figure">
+        <div class="layout-figure" id="layout-parts">
           <svg class="theme-preview" width="460" height="300" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg>
           <dl class="part-list">
             <dt>Menu</dt><dd>Every page, Ask or find, and your profile with the theme. It is 232 px wide and stays in view while the page scrolls. In a window under 780 px high its rows sit closer, so every page still fits.</dd>
@@ -84,11 +100,34 @@
             <dt>Ask or find</dt><dd>Opens from the menu over the page, also with ⌘K or Ctrl K. It starts a session, or jumps to a session, pull request, workflow or page.</dd>
           </dl>
         </div>
+        <section class="layout-menu" aria-labelledby="menu-sample-title">
+          <div class="section-head"><h3 id="menu-sample-title">Menu</h3><span class="dim small">The console’s own menu, drawn here by its templates</span></div>
+          <div id="shell-sample"><p class="guide-text">The menu is drawn by the console’s own templates, and a browser loads modules only from a server. Open this guide on a deployment, or serve the <span class="mono">ui</span> folder, to see it.</p></div>
+        </section>
+        <section class="layout-sizes" aria-labelledby="sizes-title">
+          <div class="section-head"><h3 id="sizes-title">Sizes</h3><span class="dim small">Read from the stylesheets as this page is drawn</span></div>
+          <table class="table size-table" id="size-table">
+            <thead><tr><th scope="col">What</th><th scope="col">Size</th><th scope="col">Set in</th></tr></thead>
+            <tbody>
+              <tr data-size="--menu-width"><th scope="row">Menu, width</th><td class="mono" data-part="size"></td><td class="mono">--menu-width</td></tr>
+              <tr data-of="main.page" data-read="padding-top padding-left padding-bottom"><th scope="row">Page: space above, at the sides and below</th><td class="mono" data-part="size"></td><td class="mono">.page</td></tr>
+              <tr data-of="#pane-probe" data-read="padding-top padding-left padding-bottom"><th scope="row">Pane: space above, at the sides and below</th><td class="mono" data-part="size"></td><td class="mono">.pane</td></tr>
+              <tr data-size="--radius-band"><th scope="row">Corners of a band or a box</th><td class="mono" data-part="size"></td><td class="mono">--radius-band</td></tr>
+              <tr data-size="--radius-control"><th scope="row">Corners of a button, a field or a menu row</th><td class="mono" data-part="size"></td><td class="mono">--radius-control</td></tr>
+              <tr data-size="--radius-mark"><th scope="row">Corners of a mark or a tag</th><td class="mono" data-part="size"></td><td class="mono">--radius-mark</td></tr>
+              <tr data-of=".guide-actions .button" data-read="min-height"><th scope="row">Button, height</th><td class="mono" data-part="size"></td><td class="mono">.button</td></tr>
+              <tr data-of="#field-rest" data-read="min-height"><th scope="row">Field, height</th><td class="mono" data-part="size"></td><td class="mono">.field</td></tr>
+              <tr data-of=".guide-menu .menu-item" data-read="height"><th scope="row">Menu row, height in this window</th><td class="mono" data-part="size"></td><td class="mono">.menu-item</td></tr>
+              <tr data-of="#size-table td" data-read="padding-top"><th scope="row">Table row: space above and below the text</th><td class="mono" data-part="size"></td><td class="mono">.table td</td></tr>
+            </tbody>
+          </table>
+          <div class="pane" id="pane-probe" hidden></div>
+        </section>
       </section>
 
       <section id="themes" aria-labelledby="themes-title">
         <div class="section-head"><h2 id="themes-title">Themes</h2><span class="dim small">Each person picks one in the profile menu</span></div>
-        <ul class="theme-list">
+        <ul class="theme-list" id="theme-list">
           <li><div class="theme-pair"><svg class="theme-preview" data-theme="petrol" data-mode="light" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><svg class="theme-preview" data-theme="petrol" data-mode="dark" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg></div><h3>Petrol</h3><p class="small dim">The default. Dark teal menu, yellow signal.</p></li>
           <li><div class="theme-pair"><svg class="theme-preview" data-theme="chalk" data-mode="light" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><svg class="theme-preview" data-theme="chalk" data-mode="dark" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg></div><h3>Chalk</h3><p class="small dim">Pale grey menu, orange signal.</p></li>
           <li><div class="theme-pair"><svg class="theme-preview" data-theme="workwear" data-mode="light" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><svg class="theme-preview" data-theme="workwear" data-mode="dark" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg></div><h3>Workwear</h3><p class="small dim">Navy menu, yellow signal.</p></li>
@@ -96,35 +135,14 @@
           <li><div class="theme-pair"><svg class="theme-preview" data-theme="canary" data-mode="light" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><svg class="theme-preview" data-theme="canary" data-mode="dark" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg></div><h3>Canary</h3><p class="small dim">Pale yellow menu, blue signal.</p></li>
           <li><div class="theme-pair"><svg class="theme-preview" data-theme="house" data-mode="light" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><svg class="theme-preview" data-theme="house" data-mode="dark" width="240" height="156" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg></div><h3>House</h3><p class="small dim">Near-black menu, mint signal.</p></li>
         </ul>
-        <div class="picker-figure">
-          <div class="profile-menu picker-demo">
-            <a href="#themes">Profile</a>
-            <a href="#themes">What’s new</a>
-            <a href="#themes">API reference</a>
-            <div class="theme-picker">
-              <fieldset>
-                <legend><span class="theme-picker-head"><strong>Theme</strong><span>Only you see it</span></span></legend>
-                <label class="theme-option"><input type="radio" name="theme" value="petrol" data-pick="theme" checked><svg class="theme-preview" data-theme="petrol" data-mode="light" width="46" height="30" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><span>Petrol</span><svg class="icon heavy theme-tick" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"></path></svg></label>
-                <label class="theme-option"><input type="radio" name="theme" value="chalk" data-pick="theme"><svg class="theme-preview" data-theme="chalk" data-mode="light" width="46" height="30" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><span>Chalk</span><svg class="icon heavy theme-tick" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"></path></svg></label>
-                <label class="theme-option"><input type="radio" name="theme" value="workwear" data-pick="theme"><svg class="theme-preview" data-theme="workwear" data-mode="light" width="46" height="30" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><span>Workwear</span><svg class="icon heavy theme-tick" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"></path></svg></label>
-                <label class="theme-option"><input type="radio" name="theme" value="copper" data-pick="theme"><svg class="theme-preview" data-theme="copper" data-mode="light" width="46" height="30" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><span>Copper</span><svg class="icon heavy theme-tick" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"></path></svg></label>
-                <label class="theme-option"><input type="radio" name="theme" value="canary" data-pick="theme"><svg class="theme-preview" data-theme="canary" data-mode="light" width="46" height="30" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><span>Canary</span><svg class="icon heavy theme-tick" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"></path></svg></label>
-                <label class="theme-option"><input type="radio" name="theme" value="house" data-pick="theme"><svg class="theme-preview" data-theme="house" data-mode="light" width="46" height="30" viewBox="0 0 46 30" aria-hidden="true"><path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path></svg><span>House</span><svg class="icon heavy theme-tick" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"></path></svg></label>
-              </fieldset>
-              <fieldset class="mode-options">
-                <legend class="visually-hidden">Light or dark</legend>
-                <label class="mode-option"><input type="radio" name="mode" value="light" data-pick="mode"><span>Light</span></label>
-                <label class="mode-option"><input type="radio" name="mode" value="dark" data-pick="mode"><span>Dark</span></label>
-                <label class="mode-option"><input type="radio" name="mode" value="system" data-pick="mode" checked><span>System</span></label>
-              </fieldset>
-            </div>
-            <button type="button" class="sign-out">Sign out</button>
-          </div>
+        <div class="picker-figure" id="theme-picker">
+          <div id="theme-picker-sample"><p class="guide-text">The picker is drawn by the console’s own template, and a browser loads modules only from a server. Open this guide on a deployment, or serve the <span class="mono">ui</span> folder, to see it.</p></div>
           <ul class="rule-list">
-            <li>The picker sits in the profile menu, at the bottom of the side menu. It is shown open here, and it works.</li>
+            <li>The picker sits in the profile menu, at the bottom of the side menu. It is shown here by itself, and it works. The menu under Layout has it in its place.</li>
             <li>A pick applies at once, for that person only.</li>
             <li>A theme changes colours and nothing else: each one sets the same 23 colours for light and for dark.</li>
             <li>Light, Dark and System sit under the themes. System follows the computer.</li>
+            <li>Design guide, under them, opens this page.</li>
             <li>The small switch at the bottom of this page’s menu is the guide’s own, so every part can be checked in every theme.</li>
           </ul>
         </div>
@@ -194,7 +212,7 @@
         </section>
         <section id="status" aria-labelledby="status-title">
           <div class="section-head"><h2 id="status-title">Status</h2><span class="dim small">Always a shape and a word</span></div>
-          <ul class="mark-list">
+          <ul class="mark-list" id="status-marks">
             <li><svg class="mark mark-waiting" width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><rect width="18" height="18" rx="4"></rect><path d="M6.7 6.9A2.4 2.4 0 1 1 9 9.4v1.1M9 13.2h.01"></path></svg><strong>Waiting on you</strong><span class="dim small">Waits 10 minutes for your answer</span></li>
             <li><svg class="mark mark-working" width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.5"></circle><path d="M9 2.5A6.5 6.5 0 0 1 15.5 9"></path></svg><strong>Working</strong><span class="dim small">Runs now</span></li>
             <li><svg class="mark mark-done" width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9.5 7.5 13 14 5.5"></path></svg><strong>Done</strong><span class="dim small">Finished, nothing to do</span></li>
@@ -203,19 +221,20 @@
             <li><svg class="mark mark-stopped" width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.5"></circle><path d="M7 6.6v4.8M11 6.6v4.8"></path></svg><strong>Paused itself</strong><span class="dim small">Failed 3 times in a row</span></li>
             <li><svg class="mark mark-review" width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><circle cx="4.6" cy="4.2" r="1.9"></circle><circle cx="4.6" cy="13.8" r="1.9"></circle><circle cx="13.4" cy="13.8" r="1.9"></circle><path d="M4.6 6.1v5.8M13.4 11.9V7.6A2.4 2.4 0 0 0 11 5.2H8.6"></path></svg><strong>Pull request</strong><span class="dim small">One that arbetern opened</span></li>
           </ul>
-          <div class="logo-sizes"><svg class="logo on-page" width="64" height="64" viewBox="0 0 34 34" aria-hidden="true"><path class="logo-frill" d="M17 18L24.75 4.58Q19.45 6.46 15.38 2.58Q12.2 7.23 6.63 6.48Q6.79 12.1 1.84 14.78Q5.27 19.23 2.84 24.3Q8.24 25.89 9.25 31.42z"></path><path class="logo-cut" d="M17 18L15.17 0.6M17 18L5.29 4.99M17 18L-0.12 14.36M17 18L1.01 25.12"></path><path class="logo-head" d="M13.4 14.7 20.5 11.4l9 2.7 2.2 1.9-.7 2-10.4 3.2-5.9 7.9-3.1-6.5z"></path><circle class="logo-eye" cx="21" cy="15.5" r="1.35"></circle></svg><svg class="logo on-page" width="40" height="40" viewBox="0 0 34 34" aria-hidden="true"><path class="logo-frill" d="M17 18L24.75 4.58Q19.45 6.46 15.38 2.58Q12.2 7.23 6.63 6.48Q6.79 12.1 1.84 14.78Q5.27 19.23 2.84 24.3Q8.24 25.89 9.25 31.42z"></path><path class="logo-cut" d="M17 18L15.17 0.6M17 18L5.29 4.99M17 18L-0.12 14.36M17 18L1.01 25.12"></path><path class="logo-head" d="M13.4 14.7 20.5 11.4l9 2.7 2.2 1.9-.7 2-10.4 3.2-5.9 7.9-3.1-6.5z"></path><circle class="logo-eye" cx="21" cy="15.5" r="1.35"></circle></svg><svg class="logo on-page" width="28" height="28" viewBox="0 0 34 34" aria-hidden="true"><path class="logo-frill" d="M17 18L24.75 4.58Q19.45 6.46 15.38 2.58Q12.2 7.23 6.63 6.48Q6.79 12.1 1.84 14.78Q5.27 19.23 2.84 24.3Q8.24 25.89 9.25 31.42z"></path><path class="logo-cut" d="M17 18L15.17 0.6M17 18L5.29 4.99M17 18L-0.12 14.36M17 18L1.01 25.12"></path><path class="logo-head" d="M13.4 14.7 20.5 11.4l9 2.7 2.2 1.9-.7 2-10.4 3.2-5.9 7.9-3.1-6.5z"></path><circle class="logo-eye" cx="21" cy="15.5" r="1.35"></circle></svg><span class="dim small">The logo’s frill, drawn flat for small sizes</span></div>
+          <div class="logo-sizes" id="logo-sizes"><svg class="logo on-page" width="64" height="64" viewBox="0 0 34 34" aria-hidden="true"><path class="logo-frill" d="M17 18L24.75 4.58Q19.45 6.46 15.38 2.58Q12.2 7.23 6.63 6.48Q6.79 12.1 1.84 14.78Q5.27 19.23 2.84 24.3Q8.24 25.89 9.25 31.42z"></path><path class="logo-cut" d="M17 18L15.17 0.6M17 18L5.29 4.99M17 18L-0.12 14.36M17 18L1.01 25.12"></path><path class="logo-head" d="M13.4 14.7 20.5 11.4l9 2.7 2.2 1.9-.7 2-10.4 3.2-5.9 7.9-3.1-6.5z"></path><circle class="logo-eye" cx="21" cy="15.5" r="1.35"></circle></svg><svg class="logo on-page" width="40" height="40" viewBox="0 0 34 34" aria-hidden="true"><path class="logo-frill" d="M17 18L24.75 4.58Q19.45 6.46 15.38 2.58Q12.2 7.23 6.63 6.48Q6.79 12.1 1.84 14.78Q5.27 19.23 2.84 24.3Q8.24 25.89 9.25 31.42z"></path><path class="logo-cut" d="M17 18L15.17 0.6M17 18L5.29 4.99M17 18L-0.12 14.36M17 18L1.01 25.12"></path><path class="logo-head" d="M13.4 14.7 20.5 11.4l9 2.7 2.2 1.9-.7 2-10.4 3.2-5.9 7.9-3.1-6.5z"></path><circle class="logo-eye" cx="21" cy="15.5" r="1.35"></circle></svg><svg class="logo on-page" width="28" height="28" viewBox="0 0 34 34" aria-hidden="true"><path class="logo-frill" d="M17 18L24.75 4.58Q19.45 6.46 15.38 2.58Q12.2 7.23 6.63 6.48Q6.79 12.1 1.84 14.78Q5.27 19.23 2.84 24.3Q8.24 25.89 9.25 31.42z"></path><path class="logo-cut" d="M17 18L15.17 0.6M17 18L5.29 4.99M17 18L-0.12 14.36M17 18L1.01 25.12"></path><path class="logo-head" d="M13.4 14.7 20.5 11.4l9 2.7 2.2 1.9-.7 2-10.4 3.2-5.9 7.9-3.1-6.5z"></path><circle class="logo-eye" cx="21" cy="15.5" r="1.35"></circle></svg><span class="dim small">The logo’s frill, drawn flat for small sizes</span></div>
         </section>
       </div>
 
       <section id="icons" aria-labelledby="icons-title">
         <div class="section-head"><h2 id="icons-title">Icons</h2><span class="dim small">One line weight, round ends, drawn on a 24 px grid</span></div>
-        <ul class="icon-list">
+        <ul class="icon-list" id="icon-list">
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4l8 7.2V20h-5.5v-5.5h-5V20H4z"></path></svg><span class="small">Overview</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11.5H10L5.5 20v-3.5H4z"></path></svg><span class="small">Sessions</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 8.5v7M17.5 15.5V10a3 3 0 0 0-3-3H11M13.5 4.5 11 7l2.5 2.5M6.5 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6.5 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17.5 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"></path></svg><span class="small">Pull requests</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7h17v3.2a2 2 0 0 0 0 3.6V17h-17v-3.2a2 2 0 0 0 0-3.6zM14 7v2.2M14 11v2M14 14.8V17"></path></svg><span class="small">Tickets</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 14h6v6h-6zM10 7h5a2 2 0 0 1 2 2v5"></path></svg><span class="small">Workflows</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6h6l2 2.5h9V19h-17z"></path></svg><span class="small">Projects</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5"></path></svg><span class="small">File</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16.5V11M12 16.5V5M17 16.5V8.5"></path></svg><span class="small">Dashboards</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h11.5A1.5 1.5 0 0 1 18 6v13.5H6.5A1.5 1.5 0 0 1 5 18zM5 17a1.5 1.5 0 0 1 1.5-1.5H18M9 8.5h5"></path></svg><span class="small">Skills</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5V8M15 3.5V8M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5v4"></path></svg><span class="small">Connections</span></li>
@@ -229,15 +248,25 @@
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h14v-5M13.5 4.5h6v6M19 5l-8.5 8.5"></path></svg><span class="small">Leaves the console</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"></path></svg><span class="small">Picked</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"></path></svg><span class="small">Choice</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 14.5 12 9l5.5 5.5"></path></svg><span class="small">Up</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5 15 12l-5.5 5.5"></path></svg><span class="small">Opens</span></li>
           <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9.5 12 5.5l4 4M8 14.5l4 4 4-4"></path></svg><span class="small">Profile menu</span></li>
-          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 7.8V12l3 2"></path></svg><span class="small">Ran out of time</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 7.8V12l3 2"></path></svg><span class="small">Waits, or ran out of time</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.5M12 15.8h.01"></path></svg><span class="small">Went wrong</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 11v5M12 8h.01"></path></svg><span class="small">To know</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 11h11v8.5h-11zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"></path></svg><span class="small">Out of reach</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9"></path></svg><span class="small">Copy</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"></path></svg><span class="small">Refresh</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM4 10h16M4 14.2h16M10 10v8.5"></path></svg><span class="small">As a table</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M5 15l4.5-5 4 3L19 6.5"></path></svg><span class="small">As a chart</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM4 9.5h16"></path></svg><span class="small">Window</span></li>
+          <li><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.5v9M12 3.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 16.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"></path></svg><span class="small">Kept in git</span></li>
         </ul>
       </section>
 
       <section id="buttons" aria-labelledby="buttons-title">
         <div class="section-head"><h2 id="buttons-title">Buttons</h2><span class="dim small">One main button for each page or pane</span></div>
-        <table class="table button-table">
+        <table class="table button-table" id="button-states">
           <thead>
             <tr><th scope="col"><span class="visually-hidden">Kind</span></th><th scope="col">At rest</th><th scope="col">Pointer on it</th><th scope="col">Keyboard</th><th scope="col">Busy</th><th scope="col">Off</th></tr>
           </thead>
@@ -252,12 +281,12 @@
 
       <section id="fields" aria-labelledby="fields-title">
         <div class="section-head"><h2 id="fields-title">Fields</h2></div>
-        <div class="field-grid">
+        <div class="field-grid" id="text-fields">
           <div><label class="field-label" for="field-rest">At rest</label><input id="field-rest" class="field" type="text" placeholder="Find a workflow"></div>
           <div><label class="field-label" for="field-typing">Typing</label><input id="field-typing" class="field demo-focus" type="text" value="cert"></div>
           <div><label class="field-label" for="field-wrong">Wrong</label><input id="field-wrong" class="field invalid" type="text" value="every monday at 7ish" aria-invalid="true"></div>
           <div><label class="field-label" for="field-off">Off</label><input id="field-off" class="field" type="text" value="Kept in git" disabled></div>
-          <div class="span-2">
+          <div class="span-2" id="request-box">
             <label class="field-label" for="field-ask">A request</label>
             <div class="ask-box">
               <textarea id="field-ask" rows="1" placeholder="What should arbetern do?" autocomplete="off"></textarea>
@@ -277,9 +306,32 @@
         </section>
       </section>
 
+      <section id="parts" aria-labelledby="parts-title">
+        <div class="section-head"><h2 id="parts-title">Page parts</h2><span class="dim small">What every page is put together from, drawn here by the templates the pages call</span></div>
+        <div id="part-samples"><p class="guide-text">These examples are drawn by the console’s own templates, and a browser loads modules only from a server. Open this guide on a deployment, or serve the <span class="mono">ui</span> folder, to see them.</p></div>
+      </section>
+
       <section id="states" aria-labelledby="states-title">
         <div class="section-head"><h2 id="states-title">States and messages</h2><span class="dim small">What a page shows when there is nothing, something went wrong, or it needs an answer</span></div>
         <div class="guide-grid">
+          <section class="span-all" aria-labelledby="state-asked">
+            <div class="section-head"><h3 id="state-asked">A question for you</h3><span class="dim small">The one place the signal colour fills a band. The write waits for your answer.</span></div>
+            <section class="gate band" aria-labelledby="state-asked-title">
+              <span><svg class="mark mark-asks" width="22" height="22" viewBox="0 0 18 18" aria-hidden="true"><rect width="18" height="18" rx="4"></rect><path d="M6.7 6.9A2.4 2.4 0 1 1 9 9.4v1.1M9 13.2h.01"></path></svg></span>
+              <div>
+                <h2 id="state-asked-title">Close pull request?</h2>
+                <p class="small"><a href="#states">Add retry with backoff to the uploader</a> asked 3 min ago. The write to GitHub is made only if you approve it. Without an answer by 09:55 UTC, arbetern goes on without it.</p>
+              </div>
+              <pre class="gate-ask mono" tabindex="0" aria-label="What is asked">close_pull_request
+comment = &quot;Replaced by acme/payments-api#5912.&quot;
+number = 5880
+repo = &quot;acme/checkout&quot;</pre>
+              <div class="gate-foot">
+                <div class="actions"><button type="button" class="button">Deny</button><button type="button" class="button primary">Approve</button></div>
+                <p class="small">Only you can answer: this request runs with your access.</p>
+              </div>
+            </section>
+          </section>
           <section aria-labelledby="state-loading">
             <div class="section-head"><h3 id="state-loading">Loading</h3><span class="dim small">The page keeps its shape. Nothing flashes or moves.</span></div>
             <div role="status" aria-label="Loading workflows">
@@ -288,7 +340,6 @@
               <div class="placeholder" aria-hidden="true"><div><i class="w-70"></i><i></i></div><div><i class="w-70"></i></div><div><i class="w-80"></i></div></div>
               <div class="placeholder" aria-hidden="true"><div><i class="w-50"></i><i></i></div><div><i class="w-70"></i></div><div><i class="w-60"></i></div></div>
             </div>
-            <p class="loading-note">Still loading. This is taking longer than usual.</p>
           </section>
           <section aria-labelledby="state-first">
             <div class="section-head"><h3 id="state-first">First use</h3><span class="dim small">An empty page offers a first step.</span></div>
@@ -306,25 +357,31 @@
           <section aria-labelledby="state-failed">
             <div class="section-head"><h3 id="state-failed">Could not load</h3><span class="dim small">Says what still works, and what to do.</span></div>
             <div class="message">
-              <svg class="mark mark-failed" width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8.5"></circle><path d="M6.2 6.2l5.6 5.6M11.8 6.2l-5.6 5.6"></path></svg><div><h4 class="type-row">The workflows could not be listed</h4><p class="small dim">The server did not answer in time. Your workflows still run.</p></div><button type="button" class="button">Try again</button>
+              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.5M12 15.8h.01"></path></svg><div><h4 class="type-row">The workflows could not be listed</h4><p class="small dim">The server did not answer in time. Your workflows still run.</p></div><button type="button" class="button">Try again</button>
             </div>
           </section>
           <section aria-labelledby="state-none">
             <div class="section-head"><h3 id="state-none">No match</h3><span class="dim small">One button undoes the search and the filters.</span></div>
-            <div class="message">
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5"></path></svg><div><h4 class="type-row">No workflow matches “cert renewal”</h4><p class="small dim">Try another name, or look in all teams.</p></div><button type="button" class="button">Clear search and filters</button>
+            <div class="no-match">
+              <h4 class="type-section">No workflow matches</h4>
+              <p class="dim">Try another name, or look in all teams.</p>
+              <button type="button" class="button">Clear search and filters</button>
             </div>
+          </section>
+          <section aria-labelledby="state-nothing">
+            <div class="section-head"><h3 id="state-nothing">Nothing here</h3><span class="dim small">One line, where a first step would be too much.</span></div>
+            <p class="none dim small">No runs yet.</p>
           </section>
           <section aria-labelledby="state-offline">
             <div class="section-head"><h3 id="state-offline">Connection lost</h3><span class="dim small">A strip above the page. What is on screen stays.</span></div>
             <div class="notice" role="status">
-              <svg class="mark mark-paused" width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 5v8M11.5 5v8"></path></svg><p class="small">Live updates stopped at 09:44. Trying again in 5 s.</p><button type="button" class="button">Try now</button>
+              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.5M12 15.8h.01"></path></svg><p class="small">Live updates stopped at 09:44 UTC. The connection was lost. Trying again.</p><button type="button" class="button">Try now</button>
             </div>
           </section>
           <section aria-labelledby="state-access">
             <div class="section-head"><h3 id="state-access">No access</h3><span class="dim small">Names what is missing and who can give it.</span></div>
             <div class="message">
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 6v5.5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6z"></path></svg><div><h4 class="type-row">You can watch this session, but not send requests</h4><p class="small dim">It needs Datadog, which you do not have. An access admin can give it to you.</p></div><button type="button" class="button">Ask for access</button>
+              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 11h11v8.5h-11zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"></path></svg><div><h4 class="type-row">This session was shared with you, but it is out of your reach</h4><p class="small dim">It has used datadog (read), which your access does not include. An access admin can give you these; the person who shared the session cannot.</p></div>
             </div>
           </section>
           <section aria-labelledby="state-capacity">
@@ -334,13 +391,13 @@
               <textarea id="state-ask" rows="1" aria-describedby="state-ask-why" autocomplete="off">Why did the checkout deploy fail?</textarea>
               <button type="button" class="button primary">Start session</button>
             </div>
-            <p class="field-error" id="state-ask-why"><svg class="mark mark-failed" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8.5"></circle><path d="M6.2 6.2l5.6 5.6M11.8 6.2l-5.6 5.6"></path></svg><span>All 8 sessions are in use. Try again in a few minutes.</span></p>
+            <p class="field-error" id="state-ask-why"><svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.5M12 15.8h.01"></path></svg><span>No capacity right now. All 8 sessions are in use.</span></p>
           </section>
           <section aria-labelledby="state-wrong">
             <div class="section-head"><h3 id="state-wrong">Wrong input</h3><span class="dim small">Shown under the field, with a correct example.</span></div>
             <label class="field-label" for="state-starts">Starts</label>
             <input id="state-starts" class="field invalid" type="text" value="every monday at 7ish" aria-invalid="true" aria-describedby="state-starts-why" autocomplete="off">
-            <p class="field-error" id="state-starts-why"><svg class="mark mark-failed" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8.5"></circle><path d="M6.2 6.2l5.6 5.6M11.8 6.2l-5.6 5.6"></path></svg><span>arbetern cannot read this time. Write it like “Mondays 07:00”.</span></p>
+            <p class="field-error" id="state-starts-why"><svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.5M12 15.8h.01"></path></svg><span>arbetern cannot read this time. Write it like “Mondays 07:00”.</span></p>
           </section>
           <section aria-labelledby="state-delete">
             <div class="section-head"><h3 id="state-delete">Delete</h3><span class="dim small">Asked where the button was, not in a window on top.</span></div>
@@ -359,16 +416,23 @@
           </section>
           <section aria-labelledby="state-after">
             <div class="section-head"><h3 id="state-after">After an action</h3><span class="dim small">Says what happened, with the next step.</span></div>
-            <div class="toast" role="status"><span>Certificate check started</span><button type="button">Watch</button><button type="button" class="toast-close" aria-label="Close"><svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
-            <div class="toast" role="alert"><span>Certificate check is still running. It could not be paused.</span><button type="button">Try again</button><button type="button" class="toast-close" aria-label="Close"><svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+            <div class="toast" role="status"><span>Certificate check started</span><button type="button">Watch</button><button type="button" class="toast-close" aria-label="Close"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+            <div class="toast" role="alert"><span>Certificate check is still running. It could not be paused.</span><button type="button">Try again</button><button type="button" class="toast-close" aria-label="Close"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
           </section>
           <section aria-labelledby="state-question">
             <div class="section-head"><h3 id="state-question">A question you cannot answer</h3><span class="dim small">It is not yours, or it ran out. Both stay quiet.</span></div>
-            <div class="message">
-              <svg class="mark mark-paused" width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 5v8M11.5 5v8"></path></svg><div><h4 class="type-row">Waiting for Lin Chen to approve</h4><p class="small dim">Close pull request #5880 in acme/checkout. The request runs with Lin’s access, so only Lin can answer.</p></div>
-            </div>
-            <div class="message">
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 7.8V12l3 2"></path></svg><div><h4 class="type-row">Pull request #5880 was not closed</h4><p class="small dim">You had until 09:55 to answer. arbetern went on without closing it.</p></div><button type="button" class="button">Ask again</button>
+            <section class="waits" aria-label="A write waits for approval">
+              <div class="message">
+                <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 7.8V12l3 2"></path></svg><div><h4 class="type-row">Waiting for Lin Chen to approve a write</h4><p class="small dim">arbetern asked 3 min ago. Only they can answer: this request runs with their access.</p></div>
+              </div>
+              <pre class="output mono" tabindex="0" aria-label="What is asked">close_pull_request
+number = 5880
+repo = &quot;acme/checkout&quot;</pre>
+            </section>
+            <div class="watch">
+              <div class="message">
+                <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 7.8V12l3 2"></path></svg><div><h4 class="type-row">You had until 09:55 UTC to answer</h4><p class="small dim">arbetern went on without the write it asked about, <span class="code">close_pull_request</span>.</p></div>
+              </div>
             </div>
           </section>
         </div>
@@ -377,7 +441,7 @@
       <section id="charts" aria-labelledby="charts-title">
         <div class="section-head"><h2 id="charts-title">Charts</h2><span class="dim small">Drawn here by the parts the pages use, with made-up numbers</span></div>
         <div id="chart-samples"><p class="guide-text">The examples are drawn by the console’s own chart modules, and a browser loads modules only from a server. Open this guide on a deployment, or serve the <span class="mono">ui</span> folder, to see them.</p></div>
-        <div class="guide-grid chart-rules">
+        <div class="guide-grid chart-rules" id="chart-rules">
           <ul class="rule-list">
             <li>One axis for the numbers. Two measures of different size get two charts.</li>
             <li>A series keeps its colour wherever it is drawn. A filter never repaints the series that stay.</li>
@@ -425,15 +489,10 @@
       </section>
 
       <section id="pages" aria-labelledby="pages-title">
-        <div class="section-head"><h2 id="pages-title">Pages</h2><span class="dim small">Every page of the console is built from the parts above</span></div>
-        <ul class="page-list">
-          <li><a class="title" href="../overview">Overview</a><span>What needs you, what is working now and what finished today. The pane has the next runs and the cost.</span></li>
-          <li><a class="title" href="../sessions">Sessions</a><span>The open sessions and the ended ones by day. A session shows its requests, steps with their output, answers, and the question it waits on.</span></li>
-          <li><a class="title" href="../workflows">Workflows</a><span>A list to search, filter and sort. The pane has the workflow you picked, with its runs.</span></li>
-          <li><a class="title" href="../billing">Usage</a><span>Cost, performance and pull requests over a window of days, as charts with a table behind each.</span></li>
-          <li><a class="title" href="../access">Access</a><span>The access policy as a grid of boxes, staged until it is saved, with API keys, devices and the audit log.</span></li>
-        </ul>
-        <p class="guide-text">Pull requests, Tickets, Projects, Dashboards, Skills, Connections, Stored state, the profile and the API reference follow the same pattern: a list or a page of sections, a pane for what is picked, forms in the sheet at the right.</p>
+        <div class="section-head"><h2 id="pages-title">Pages</h2><span class="dim small">Every page of the console, drawn here by its own module over made-up answers</span></div>
+        <p class="guide-text">Pick a page, then use it as in the console: rows, tabs, links and forms work. The answers are made up and held in this guide, so nothing here reaches a server. A save, a run or a delete is turned down, and the page says so in its own way.</p>
+        <div class="page-bar" id="page-bar"><p class="guide-text dim">The pages are drawn by the console’s own modules, and a browser loads modules only from a server. Open this guide on a deployment, or serve the <span class="mono">ui</span> folder, to see them.</p></div>
+        <div class="workspace show-list sample-window" id="page-sample"></div>
       </section>
 
       <section id="build" aria-labelledby="build-title">
@@ -472,5 +531,7 @@
     </main>
   </div>
 </div>
+<div class="toasts" id="toasts"></div>
+<dialog class="sheet" id="sheet" aria-labelledby="sheet-title"></dialog>
 </body>
 </html>

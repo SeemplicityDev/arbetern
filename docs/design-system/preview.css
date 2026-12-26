@@ -1,0 +1,15 @@
+/* Only the design system's previews load this file: the ground a sample stands on, and the switch above it. */
+
+.ds-stage { min-height: 100vh; padding: 20px 28px 28px; background: var(--page); color: var(--ink); }
+.ds-sample > section,
+.ds-sample > .guide-grid { margin-top: 0; }
+.ds-sample .series-list { margin-top: 0; padding-top: 0; border-top: 0; }
+.ds-sample > .logo-sizes { margin-top: 0; }
+
+.ds-modes { display: flex; justify-content: flex-end; margin: 0 0 16px; padding: 0; border: 0; }
+.ds-modes label { position: relative; padding: 2px 12px; border: 1px solid var(--line); color: var(--dim); font-size: 13px; cursor: pointer; }
+.ds-modes label:first-of-type { border-radius: var(--radius-control) 0 0 var(--radius-control); }
+.ds-modes label:last-of-type { margin-left: -1px; border-radius: 0 var(--radius-control) var(--radius-control) 0; }
+.ds-modes input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ds-modes label:has(:checked) { z-index: 1; border-color: var(--edge); background: var(--pane); color: var(--ink); }
+.ds-modes label:has(:focus-visible) { z-index: 2; outline: 2px solid var(--focus); outline-offset: 2px; }

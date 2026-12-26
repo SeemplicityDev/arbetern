@@ -1,0 +1,39 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>arbetern</title>
+<style>
+  .ds-cover { position: relative; width: 960px; height: 288px; overflow: hidden; background: var(--page); }
+  .ds-cover svg { position: absolute; inset: 0; }
+  .ds-cover .slab { fill: var(--frame); }
+  .ds-cover .picked { fill: var(--page); rx: var(--radius-control); }
+  .ds-cover .band { fill: var(--signal); rx: var(--radius-band); }
+  .ds-cover .tint { fill: var(--pane); rx: var(--radius-band); }
+  .ds-cover .rule { stroke: var(--line); stroke-width: 1; }
+  .ds-cover-words { position: absolute; left: 40px; bottom: 30px; max-width: 440px; }
+  .ds-cover-name { color: var(--ink); font: 700 104px/.95 var(--font-ui); letter-spacing: -.01em; }
+  .ds-cover-line { margin-top: 12px; color: var(--dim); font: 400 14px/1.4 var(--font-ui); }
+</style>
+</head>
+<body>
+<div class="ds-cover">
+  <!-- blocks: frame 232 by 288, as wide as menu-width and as tall as the cover; signal 208 by 96; pane 128 by 120
+       arrangement: one tall slab with two satellites that leave by the right edge, as the console composes: menu, question band, pane
+       pattern: four hairline rules in line at its own strength, the rows of a list; the system says that surfaces and lines give depth
+       scales: menu-width for the slab; radius-band on the band and the pane; radius-control on the picked row; every side a multiple of 8 px -->
+  <svg width="960" height="288" viewBox="0 0 960 288" aria-hidden="true">
+    <rect class="slab" x="496" y="0" width="232" height="288"></rect>
+    <rect class="picked" x="520" y="112" width="216" height="40"></rect>
+    <rect class="band" x="760" y="40" width="216" height="96"></rect>
+    <rect class="tint" x="840" y="168" width="136" height="136"></rect>
+    <path class="rule" d="M760 184.5H960M760 216.5H960M760 248.5H960M760 280.5H960"></path>
+  </svg>
+  <div class="ds-cover-words">
+    <p class="ds-cover-name">arbetern</p>
+    <p class="ds-cover-line">One colour for one thing: arbetern waits for your answer.</p>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,111 @@
+{
+  "title": "arbetern",
+  "namespace": "Arbetern",
+  "components": [
+    { "name": "Layout", "group": "Foundations", "id": "layout-parts", "width": 1000, "height": 464 },
+    { "name": "Themes", "group": "Foundations", "id": "theme-list", "width": 1180, "height": 388 },
+    { "name": "ThemePicker", "group": "Foundations", "part": "picker", "width": 640, "height": 428, "ownModes": true },
+    { "name": "Type", "group": "Foundations", "labelledBy": "type-title", "width": 640, "height": 548 },
+    { "name": "Status", "group": "Foundations", "id": "status-marks", "width": 640, "height": 392 },
+    { "name": "Logo", "group": "Foundations", "id": "logo-sizes", "width": 640, "height": 156 },
+    { "name": "Icons", "group": "Foundations", "id": "icon-list", "width": 1000, "height": 464 },
+
+    { "name": "Buttons", "group": "Controls", "id": "button-states", "width": 920, "height": 296 },
+    { "name": "TextFields", "group": "Controls", "id": "text-fields", "without": ["request-box"], "width": 920, "height": 236 },
+    { "name": "RequestBox", "group": "Controls", "id": "request-box", "width": 720, "height": 312 },
+    { "name": "Dropdown", "group": "Controls", "labelledBy": "dropdown-title", "width": 1100, "height": 420 },
+
+    { "name": "ListAndPane", "group": "Page parts", "part": "list", "width": 1180, "height": 780 },
+    { "name": "PageHead", "group": "Page parts", "part": "head", "width": 1000, "height": 348 },
+    { "name": "Tabs", "group": "Page parts", "part": "tabs", "width": 640, "height": 176 },
+    { "name": "Table", "group": "Page parts", "part": "table", "width": 640, "height": 332 },
+    { "name": "Facts", "group": "Page parts", "part": "facts", "width": 640, "height": 300 },
+    { "name": "Form", "group": "Page parts", "part": "form", "width": 640, "height": 612 },
+    { "name": "Sheet", "group": "Page parts", "part": "sheet", "width": 900, "height": 492 },
+    { "name": "Tags", "group": "Page parts", "part": "tags", "width": 640, "height": 144 },
+    { "name": "Links", "group": "Page parts", "part": "links", "width": 640, "height": 216 },
+    { "name": "Fold", "group": "Page parts", "part": "fold", "width": 640, "height": 208 },
+    { "name": "People", "group": "Page parts", "part": "people", "width": 640, "height": 344 },
+
+    { "name": "Question", "group": "States and messages", "labelledBy": "state-asked", "width": 820, "height": 356 },
+    { "name": "Loading", "group": "States and messages", "labelledBy": "state-loading", "width": 640, "height": 328 },
+    { "name": "FirstUse", "group": "States and messages", "labelledBy": "state-first", "width": 640, "height": 320 },
+    { "name": "CouldNotLoad", "group": "States and messages", "labelledBy": "state-failed", "width": 640, "height": 136 },
+    { "name": "NoMatch", "group": "States and messages", "labelledBy": "state-none", "width": 640, "height": 240 },
+    { "name": "NothingHere", "group": "States and messages", "labelledBy": "state-nothing", "width": 640, "height": 140 },
+    { "name": "ConnectionLost", "group": "States and messages", "labelledBy": "state-offline", "width": 640, "height": 152 },
+    { "name": "NoAccess", "group": "States and messages", "labelledBy": "state-access", "width": 640, "height": 156 },
+    { "name": "NoCapacity", "group": "States and messages", "labelledBy": "state-capacity", "width": 640, "height": 172 },
+    { "name": "WrongInput", "group": "States and messages", "labelledBy": "state-wrong", "width": 640, "height": 184 },
+    { "name": "ConfirmDelete", "group": "States and messages", "labelledBy": "state-delete", "width": 640, "height": 204 },
+    { "name": "UnsavedChanges", "group": "States and messages", "labelledBy": "state-unsaved", "width": 640, "height": 160 },
+    { "name": "AfterAnAction", "group": "States and messages", "labelledBy": "state-after", "width": 640, "height": 200 },
+    { "name": "QuestionNotYours", "group": "States and messages", "labelledBy": "state-question", "width": 640, "height": 324 },
+
+    { "name": "LineChart", "group": "Charts", "chart": "lines", "width": 640, "height": 344 },
+    { "name": "BarChart", "group": "Charts", "chart": "bars", "width": 640, "height": 344 },
+    { "name": "StackedBars", "group": "Charts", "chart": "stacked", "width": 640, "height": 344 },
+    { "name": "SplitBar", "group": "Charts", "chart": "parts", "width": 640, "height": 192 },
+    { "name": "RankBars", "group": "Charts", "chart": "ranked", "width": 640, "height": 268 },
+    { "name": "Spark", "group": "Charts", "chart": "spark", "width": 640, "height": 220 },
+    { "name": "SeriesColours", "group": "Charts", "chart": "series", "width": 640, "height": 152 }
+  ],
+  "type": [
+    {
+      "name": "Titles",
+      "family": "ui",
+      "styles": [
+        { "name": "type-page", "file": "ui/css/base.css", "rule": ".type-page", "sample": "3 things need you", "usage": "The title of a page. One on each page." },
+        { "name": "type-details", "file": "ui/css/base.css", "rule": ".type-details", "sample": "Certificate check", "usage": "The title of what is picked, in the pane, and of an empty page." },
+        { "name": "type-section", "file": "ui/css/base.css", "rule": ".type-section", "sample": "Finished today", "usage": "A section heading in a page or a pane." },
+        { "name": "type-row", "file": "ui/css/base.css", "rule": ".type-row", "sample": "The workflows could not be listed", "usage": "The title of a row, of a message and of a group of fields." }
+      ]
+    },
+    {
+      "name": "Text",
+      "family": "ui",
+      "styles": [
+        { "name": "text-body", "file": "ui/css/base.css", "rule": "body", "sample": "The uploader now retries three times with backoff.", "usage": "Text. Everything that has no other style here." },
+        { "name": "text-answer", "file": "ui/css/session.css", "rule": "[data-page=\"session\"] .say", "sample": "The last checkout deploy failed in its smoke test, not in the build.", "usage": "What arbetern answers in a session, set a little larger for long reading." },
+        { "name": "text-small", "file": "ui/css/base.css", "rule": ".small", "sample": "Opened 2 hours ago by the project Payments error fixes.", "usage": "Second lines, labels and notes. Often in the dim colour." },
+        { "name": "text-figure", "file": "ui/css/parts.css", "rule": ".figure", "sample": "$16.77", "usage": "The one number a section is about, such as a cost." }
+      ]
+    },
+    {
+      "name": "Code",
+      "family": "code",
+      "styles": [
+        { "name": "text-code", "file": "ui/css/base.css", "rule": ".mono", "sample": "go test ./uploader/... arb_39eacbff0O1lI", "usage": "Code, commands, IDs and file paths." }
+      ]
+    }
+  ],
+  "notes": {
+    "radius-band": "Bands and boxes: the question band, a box of code, a chart's frame.",
+    "radius-control": "Controls: buttons, fields, dropdowns and menus.",
+    "radius-mark": "Small marks: status marks, tags, swatches and the theme miniatures.",
+    "menu-width": "The width of the side menu. The page and the pane share the rest."
+  },
+  "assets": [
+    {
+      "name": "Logo",
+      "tile": "l",
+      "draw": "marks",
+      "files": [
+        { "from": "assets/logo-head.png", "as": "arbetern-logo.png" },
+        { "from": "assets/logo-full-text.png", "as": "arbetern-logo-with-name.png" }
+      ]
+    },
+    { "name": "Icons", "tile": "s", "draw": "icons", "files": [] },
+    {
+      "name": "Pages",
+      "tile": "l",
+      "files": [
+        { "from": "assets/design-overview.png", "as": "overview.png" },
+        { "from": "assets/design-workflows.png", "as": "workflows.png" },
+        { "from": "assets/design-session.png", "as": "session-dark.png" },
+        { "from": "assets/design-themes.png", "as": "themes.png" },
+        { "from": "assets/design-guide.png", "as": "guide.png" }
+      ]
+    }
+  ]
+}
