@@ -1,7 +1,7 @@
 import { html, render, nothing } from './view.js';
 import { state } from './state.js';
 import { loading, couldNotLoad } from './parts/states.js';
-import { GUIDE_PATH } from './format.js';
+import { isGuide } from './format.js';
 import { PAGES, match, noSuchPage } from './routes.js';
 import type { PageName } from './routes.js';
 import { closeSheet } from './lib/sheet.js';
@@ -218,7 +218,7 @@ export function start() {
     if (event.defaultPrevented || !isPlainClick(event) || !(event.target instanceof Element)) return;
     const a = event.target.closest<HTMLAnchorElement>('a[href]');
     if (!a || a.target || a.hasAttribute('download')) return;
-    if (a.origin !== location.origin || !a.pathname.startsWith('/ui/') || /\.[a-z0-9]+$/i.test(a.pathname) || a.pathname.startsWith(GUIDE_PATH)) return;
+    if (a.origin !== location.origin || !a.pathname.startsWith('/ui/') || /\.[a-z0-9]+$/i.test(a.pathname) || isGuide(a.pathname)) return;
     event.preventDefault();
     go(a.pathname + a.search);
   });

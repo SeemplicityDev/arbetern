@@ -5,6 +5,7 @@ import type { MenuHandlers, ShellState } from '../js/shell/menu.js';
 import { findPanel, hitsFor, loadPlaces } from '../js/shell/find.js';
 import type { FindHandlers, FindState } from '../js/shell/find.js';
 import { startSession, startError } from '../js/lib/sessions.js';
+import { isGuide } from '../js/format.js';
 
 /** Draws the console's menu, profile menu and Ask or find in host; open gets the address of what was pressed, and the answer marks the page on screen. */
 export function showShellSample(host: HTMLElement, open: (address: string) => void) {
@@ -70,7 +71,7 @@ export function showShellSample(host: HTMLElement, open: (address: string) => vo
   // In the console these links are addresses. Here the page they name is shown further down, in Pages.
   const follow = (event: MouseEvent) => {
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
-    if (!link || link.id === 'find-start' || event.defaultPrevented || link.classList.contains('theme-guide')) return;
+    if (!link || link.id === 'find-start' || event.defaultPrevented || isGuide(link.pathname)) return;
     event.preventDefault();
     shell.profileOpen = false;
     shell.findOpen = false;

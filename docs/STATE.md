@@ -58,6 +58,7 @@ the access policy and the IAM role allow.
 | `journal/<kind>/<target>.json` | Work that is running right now, one object per in-flight item, removed when it ends (see below) |
 | `gitops/<kind>.json` | Status of the last GitOps reconcile, shared with every replica |
 | `catalog/manifest.json` | What the catalog search index currently holds |
+| `budgets/lookup-rows/<caller>/<hour>.json` | How many database rows one caller looked up in that hour, for the [lookup budget](DATABASES.md#lookup-budget). The caller is a hash, and the object holds a count only |
 | `locks/scheduler`, `locks/workflows/…`, `locks/dashboards/…`, `locks/projects/…` | Leases (see below) |
 
 arbetern never deletes session records, session events or audit objects. Add an

@@ -1,0 +1,84 @@
+import { html, render } from '../../js/view.js';
+import { secondsText } from '../../js/lib/schedule.js';
+import { table } from '../../js/parts/table.js';
+import { DEFAULTS, DOCS, PATHS } from '../facts.gen.js';
+import { code, inShort, more, readMore } from '../parts.js';
+
+const names = (list: readonly string[], between = ' ') => list.map((name, i) => html`${i ? between : ''}${code(name)}`);
+
+const PARTS: [part: string, what: string, where: unknown][] = [
+  ['Server', 'Takes requests from Slack and the console, opens sessions, and runs the gateway, the schedules and the reading from git. It holds no state; replicas share scheduled work through leases in the bucket.', names(PATHS.server)],
+  ['Planner', 'The small model, served by llama.cpp.', names(PATHS.planner)],
+  ['Session pods', 'opencode with its supervisor, one Job for each session, light or code.', names(PATHS.pods)],
+  ['Instructions and skills', 'The rule blocks every session follows, and the skills it can be offered.', names(PATHS.instructions)],
+  ['Integrations', 'A client for each outside system, the tools sessions call, and connectors to MCP servers.', names(PATHS.integrations)],
+  ['Unattended work', 'Workflows, dashboards and projects.', names(PATHS.unattended)],
+  ['State', 'One S3 bucket, and an optional S3 Vectors index for search by meaning.', names(PATHS.state)],
+  ['Console', 'The pages, the design guide and this guide.', names(PATHS.console)],
+  ['Desktop app', 'A macOS app that shows the console in a window of its own and tells you when something waits for you.', names(PATHS.desktop)],
+];
+
+const TOPICS: [topic: string, files: string[]][] = [
+  ['Setting up, and every setting', [DOCS.setup, DOCS.configuration]],
+  ['Sessions, their limits, the gateway and the Kubernetes side', [DOCS.sessions]],
+  ['Slack', [DOCS.slack]],
+  ['Access: the policy, roles, API keys, the audit log', [DOCS.access, DOCS.sensitive]],
+  ['The planner', [DOCS.planner]],
+  ['Workflows and dashboards', [DOCS.workflows]],
+  ['Projects', [DOCS.projects]],
+  ['Definitions from git', [DOCS.gitops]],
+  ['Stored state', [DOCS.state]],
+  ['The console’s design', [DOCS.design]],
+  ['The desktop app', [DOCS.desktop]],
+  ['This guide, and how to keep it true', [DOCS.architecture]],
+];
+
+const STATE: [prefix: string, holds: string][] = [
+  ['policy/guardrail.json', 'The access policy'],
+  ['audit/<day>/', `The audit log, written by each replica every ${secondsText(DEFAULTS.audit.flushSeconds)}`],
+  ['api-keys/, desktop/', 'API keys, each with the hash of its token and never the token, and linked desktop devices'],
+  ['sessions/<id>.json, sessions/<id>/', 'A session’s record with its harness and usage; under it the transcript, the planner’s calls and the confirmations'],
+  ['session-keys/, session-branches/, session-index/, session-asked/', 'Which conversation has which open session, the branches a conversation may push, the lists of open and ended sessions, and the confirmations that wait for a person'],
+  ['workflows/, dashboards/, projects/, project-state/', 'Definitions, run history, the latest data of a dashboard, and a project’s ledger and notes'],
+  ['skills/, mcp/', 'Stored skills and connectors'],
+  ['user-context/, user-profiles/, preferences/, inbox/', 'What is kept of a person’s requests, the profile the planner wrote, their theme and their notices'],
+  ['billing/, metrics/, pulls/, budgets/', 'The ledgers behind the Usage page, and how many database rows each person looked up this hour'],
+  ['queue/, journal/, locks/', 'Work that waits, work that is running, and the leases replicas share it by'],
+  ['gitops/, catalog/', 'How the last reading from git went, and what the search index holds'],
+];
+
+export function drawCode(host: HTMLElement) {
+  const open = new Set<string>();
+  const draw = () => render(html`
+    ${inShort('A Go server (Slack, the console and its API, the gateway, the scheduler), an optional planner, a chart of Job templates with the fence around them, one S3 bucket, this console and a desktop app.')}
+    ${table({
+      label: 'The parts and where they live',
+      rows: PARTS,
+      columns: [
+        { name: 'Part', head: true, width: '17%', cell: ([part]) => part },
+        { name: 'What it is', cell: ([, what]) => what },
+        { name: 'In the repository', width: '34%', cell: ([, , where]) => where },
+      ],
+    })}
+    ${more(open, 'docs', 'Where each topic is written down', () => table({
+      label: 'Where each topic is written down',
+      rows: TOPICS,
+      columns: [
+        { name: 'Topic', head: true, width: '50%', cell: ([topic]) => topic },
+        { name: 'File', cell: ([, files]) => names(files, ', ') },
+      ],
+    }), draw)}
+    ${more(open, 'integrations', 'Integrations', () => html`<p class="guide-text">Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost Management, Chorus, ClickHouse, Databricks SQL, Datadog, Document360, Figma, Freshdesk with Freshchat and Freshworks CRM, Google Drive and Sheets, Grafana, PostgreSQL, Salesforce, NVD, PyPI, public web pages, arbetern itself, and any MCP server that is added as a connector. ${code(DOCS.setup)} gives the name each one has in the access policy.</p>`, draw)}
+    ${more(open, 'state', 'What is in the state bucket', () => html`
+      ${table({
+        label: 'What is in the state bucket',
+        rows: STATE,
+        columns: [
+          { name: 'Under', head: true, width: '44%', cell: ([prefix]) => code(prefix) },
+          { name: 'Is', cell: ([, holds]) => holds },
+        ],
+      })}
+      <p class="guide-text">arbetern never deletes session records, their events or the audit log: add a lifecycle rule to the bucket if they should expire. The results of a sensitive integration, and what a session wrote after it read them, are not stored.</p>`, draw)}
+    ${readMore(DOCS.readme, DOCS.state)}`, host);
+  draw();
+}

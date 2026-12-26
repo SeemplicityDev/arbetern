@@ -499,14 +499,14 @@ address the other syncers.
 | `workflows.gitops.branch`                 | `WORKFLOWS_GITOPS_BRANCH`        | repo default branch     | Branch to read.                                                      |
 | `workflows.gitops.basePath`               | `WORKFLOWS_GITOPS_BASE_PATH`     | `arbetern/workflows`    | Top-level path inside the repo.                                      |
 | `workflows.gitops.interval`               | `WORKFLOWS_GITOPS_INTERVAL`      | `5m`                    | Go duration. Minimum 30 s.                                           |
-| `workflows.gitops.prune`                  | `WORKFLOWS_GITOPS_PRUNE`         | chart `true`, variable unset `false` | Delete locally-managed workflows that disappear from git. |
+| `workflows.gitops.prune`                  | `WORKFLOWS_GITOPS_PRUNE`         | chart `true`, variable unset `false` | Delete synced workflows that disappear from git. |
 | `dashboards.gitops.enabled`               | (implicit)                       | `false`                 | Enables the dashboards syncer when `repo` is also set.               |
 | `dashboards.gitops.owner`                 | `DASHBOARDS_GITOPS_OWNER`        | bot's resolved owner    |                                                                      |
 | `dashboards.gitops.repo`                  | `DASHBOARDS_GITOPS_REPO`         | (required)              |                                                                      |
 | `dashboards.gitops.branch`                | `DASHBOARDS_GITOPS_BRANCH`       | repo default branch     |                                                                      |
 | `dashboards.gitops.basePath`              | `DASHBOARDS_GITOPS_BASE_PATH`    | `arbetern/dashboards`   |                                                                      |
 | `dashboards.gitops.interval`              | `DASHBOARDS_GITOPS_INTERVAL`     | `5m`                    | Go duration. Minimum 30 s.                                           |
-| `dashboards.gitops.prune`                 | `DASHBOARDS_GITOPS_PRUNE`        | chart `true`, variable unset `false` | Delete locally-managed dashboards that disappear from git. |
+| `dashboards.gitops.prune`                 | `DASHBOARDS_GITOPS_PRUNE`        | chart `true`, variable unset `false` | Delete synced dashboards that disappear from git. |
 | `projects.gitops.enabled`                 | (implicit)                       | `false`                 | Enables the projects syncer when `repo` is also set. Needs `projects.enabled`. |
 | `projects.gitops.owner`                   | `PROJECTS_GITOPS_OWNER`          | bot's resolved owner    |                                                                      |
 | `projects.gitops.repo`                    | `PROJECTS_GITOPS_REPO`           | (required)              |                                                                      |

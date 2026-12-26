@@ -1474,6 +1474,16 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "guide-facts" {
+		module, err := guideFacts(".")
+		if err == nil {
+			err = writeGenerated(os.Args[2:], module)
+		}
+		if err != nil {
+			log.Fatalf("guide-facts: %v", err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "design" {
 		if err := serveDesign(os.Args[2:]); err != nil {
 			log.Fatalf("design: %v", err)

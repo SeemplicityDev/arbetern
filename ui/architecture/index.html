@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" data-theme="petrol" data-mode="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1024">
+  <title>arbetern architecture guide</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../css/tokens.css">
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/shell.css">
+  <link rel="stylesheet" href="../css/parts.css">
+  <link rel="stylesheet" href="../design/guide.css">
+  <link rel="stylesheet" href="architecture.css">
+  <script src="../js/theme-boot.js"></script>
+  <script src="../design/place.js" defer></script>
+  <script type="module" src="guide.js"></script>
+</head>
+<body>
+<div class="shell">
+  <nav class="menu guide-menu" aria-label="Architecture guide">
+    <div class="menu-inner">
+      <div class="window-bar topbar" aria-hidden="true"></div>
+      <a class="menu-brand" href="index.html"><span id="menu-logo"></span><span>arbetern</span></a>
+      <div class="menu-list">
+        <p class="menu-group" id="menu-guide">Architecture guide</p>
+        <ul id="guide-sections" aria-labelledby="menu-guide">
+          <li><a class="menu-item" href="#tour">The tour</a></li>
+          <li><a class="menu-item" href="#request">A request, end to end</a></li>
+          <li><a class="menu-item" href="#context">Context</a></li>
+          <li><a class="menu-item" href="#planner">The planner</a></li>
+          <li><a class="menu-item" href="#access">Access and safety</a></li>
+          <li><a class="menu-item" href="#sessions">Sessions and limits</a></li>
+          <li><a class="menu-item" href="#unattended">Unattended work</a></li>
+          <li><a class="menu-item" href="#parts">Parts and code</a></li>
+          <li><a class="menu-item" href="#glossary">Glossary</a></li>
+        </ul>
+        <div id="menu-more"></div>
+      </div>
+      <div class="theme-picker quick-theme" id="quick-theme"></div>
+    </div>
+  </nav>
+  <div class="workspace">
+    <main class="page guide">
+      <h1>arbetern architecture guide</h1>
+      <p class="guide-lead">arbetern keeps no standing agent. For each conversation it puts one together for that person and that request, runs it in a pod of its own, and removes it when the conversation is over.</p>
+      <p class="guide-text dim">One assistant in Slack and in this console, with no commands to learn. A session never reaches further than the person who opened it.</p>
+      <p class="guide-text dim" id="guide-waits">This guide is drawn by the console’s own modules, and a browser loads modules only from a server. Open it on a deployment, or serve the <span class="mono">ui</span> folder, to see it.</p>
+
+      <section id="ideas" aria-labelledby="ideas-title">
+        <div class="section-head"><h2 id="ideas-title">Six ideas</h2><span class="dim small">What the rest of this guide comes back to</span></div>
+        <div data-section="ideas"></div>
+      </section>
+
+      <section id="tour" aria-labelledby="tour-title">
+        <div class="section-head"><h2 id="tour-title">The tour</h2><span class="dim small">One request, followed from a mention to its answer</span></div>
+        <div data-section="tour"></div>
+      </section>
+
+      <section id="request" aria-labelledby="request-title">
+        <div class="section-head"><h2 id="request-title">A request, end to end</h2><span class="dim small">The same path, step by step</span></div>
+        <div data-section="request"></div>
+      </section>
+
+      <section id="context" aria-labelledby="context-title">
+        <div class="section-head"><h2 id="context-title">Context</h2><span class="dim small">What carries a conversation, since no agent remembers</span></div>
+        <div data-section="context"></div>
+      </section>
+
+      <section id="planner" aria-labelledby="planner-title">
+        <div class="section-head"><h2 id="planner-title">The planner</h2><span class="dim small">A small model that never answers</span></div>
+        <div data-section="planner"></div>
+      </section>
+
+      <section id="access" aria-labelledby="access-title">
+        <div class="section-head"><h2 id="access-title">Access and safety</h2><span class="dim small">The opener is the ceiling</span></div>
+        <div data-section="access"></div>
+      </section>
+
+      <section id="sessions" aria-labelledby="sessions-title">
+        <div class="section-head"><h2 id="sessions-title">Sessions and limits</h2><span class="dim small">Short lives, on purpose</span></div>
+        <div data-section="sessions"></div>
+      </section>
+
+      <section id="unattended" aria-labelledby="unattended-title">
+        <div class="section-head"><h2 id="unattended-title">Unattended work</h2><span class="dim small">Workflows, dashboards and projects</span></div>
+        <div data-section="unattended"></div>
+      </section>
+
+      <section id="parts" aria-labelledby="parts-title">
+        <div class="section-head"><h2 id="parts-title">Parts and code</h2><span class="dim small">What runs, and where it lives in the repository</span></div>
+        <div data-section="parts"></div>
+      </section>
+
+      <section id="glossary" aria-labelledby="glossary-title">
+        <div class="section-head"><h2 id="glossary-title">Glossary</h2></div>
+        <div data-section="glossary"></div>
+      </section>
+    </main>
+  </div>
+</div>
+</body>
+</html>

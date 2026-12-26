@@ -347,12 +347,12 @@ How it works:
 
 ## Audit log
 
-Every tool call a session makes is recorded, and so is every refusal, every confirmation, every policy save, every change to an API key and every change a key makes through the API.
+Every tool call a session makes is recorded, and so is every call that was refused, every confirmation, every policy save, every change to an API key and every change a key makes through the API.
 
 | Kind | Recorded when |
 |---|---|
 | `tool` | A tool call ran. Carries the session, the principal, the tool, the integration, read or write, the arguments and how long it took. Credentials in the arguments are redacted, the text is cut at 2,000 characters, and arguments that carry content rather than control data (sheet rows and ranges, Drive file names, knowledge-base search terms) are recorded as their shape only. SQL is recorded as its fingerprint, and a [sensitive](SENSITIVE.md) call, or any call after one in the same session, keeps none of its arguments. |
-| `deny` | A call was refused, with the reason. |
+| `deny` | A tool call, a download, a browser sign-in or a host the browser asked for was refused, with the reason. A push the git proxy refused and a model request the gateway did not forward are written to the server log, not to the audit log. |
 | `confirm` | A confirmation was answered or expired. |
 | `policy` | The policy was saved. |
 | `key` | An API key was created, changed, enabled, disabled or deleted. Carries the admin, the key's name and id, and the permission set before and after a change. Never the token. |

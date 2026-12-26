@@ -83,7 +83,7 @@ Until a policy is saved, everyone is denied. Set `ACCESS_ADMINS` (chart value `a
 
 ## The console and its auth proxy
 
-The console is served on `PORT`. Its menu holds Overview, Sessions, Pull requests, Tickets, Workflows, Projects, Dashboards, Skills, Connections, Usage, Access and Stored state, and its profile menu opens Profile, What's new and the API reference. It is served with a strict Content-Security-Policy and makes no third-party request.
+The console is served on `PORT`. Its menu holds Overview, Sessions, Pull requests, Tickets, Workflows, Projects, Dashboards, Skills, Connections, Usage, Access and Stored state, and its profile menu opens Profile, What's new, the API reference, the [architecture guide](ARCHITECTURE.md) and, under the themes, the [design guide](DESIGN.md). It is served with a strict Content-Security-Policy and makes no third-party request.
 
 arbetern has no login of its own. An auth proxy in front signs people in and sets `X-Auth-Request-Email`; arbetern believes that header only from the address ranges in `TRUSTED_PROXY_CIDRS`, and only from requests that also carry the proxy secret `TRUSTED_PROXY_SECRET` in `X-Arbetern-Proxy-Secret`. Without the ranges every console request is anonymous and the console API answers 401. Without the secret any pod in those ranges can claim any identity, so startup warns.
 

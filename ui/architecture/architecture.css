@@ -1,0 +1,59 @@
+/* Only the architecture guide loads this file. Its layout comes from the design guide's guide.css. */
+
+.guide .part-list { grid-template-columns: 256px minmax(0, 1fr); }
+.guide .part-list dt { padding-right: 20px; }
+[data-section] > .guide-lead { margin: 0 0 18px; }
+.guide .subhead { margin: 34px 0 10px; }
+.guide .table + .guide-text,
+.guide .table-bleed + .guide-text { margin-top: 14px; }
+.read-more { margin-top: 22px; }
+#menu-more .menu-group:first-child { margin-top: 18px; }
+.plain-list li + li { margin-top: 7px; }
+
+.step-list { counter-reset: step; }
+.step-list li { display: grid; grid-template-columns: 22px 168px minmax(0, 1fr); gap: 0 16px; padding: 11px 0; border-bottom: 1px solid var(--line); counter-increment: step; }
+.step-list li::before { content: counter(step); color: var(--dim); font-family: var(--font-code); font-size: 13px; line-height: 1.7; }
+
+.more { margin-top: 14px; }
+.more-body { margin-bottom: 8px; padding-left: 22px; }
+.more-body > .table:first-child { margin-top: 2px; }
+
+.example { margin: 0; }
+.example-ask { max-width: 720px; margin: 0 0 16px; padding: 12px 16px; border-radius: var(--radius-band); background: var(--pane); }
+.example-ask p + p { margin-top: 2px; font-size: 16px; }
+.example figcaption { max-width: 76ch; margin-top: 12px; }
+
+.tour-screen { position: relative; border: 1px solid var(--line); border-radius: var(--radius-band); overflow: clip; }
+.tour-screen svg { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; font-family: var(--font-ui); }
+.tour-frame rect { fill: none; stroke: var(--edge); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.tour-frame text { fill: var(--dim); font-size: 12px; font-weight: 600; }
+.tour-box,
+.tour-edge { transition: opacity .5s; }
+.tour-box rect { fill: var(--pane); stroke: var(--edge); stroke-width: 1.5; }
+.tour-box.on rect { fill: var(--page); stroke: var(--ink); stroke-width: 3; }
+.tour-box-title { fill: var(--ink); font-size: 14px; font-weight: 700; }
+.tour-box-line { fill: var(--dim); font-size: 11px; }
+.tour-edge path { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.tour-edge text { fill: var(--dim); font-size: 11px; paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; }
+.tour-edge.on path { stroke: var(--ink); stroke-width: 2.5; }
+.tour-edge.on text { fill: var(--ink); font-weight: 700; }
+.tour .faint { opacity: .2; }
+.tour-box.absent { opacity: .07; }
+#tour-arrow path { fill: var(--edge); }
+#tour-arrow-on path { fill: var(--ink); }
+.tour-dot { fill: var(--ink); stroke: var(--page); stroke-width: 2; }
+.tour-where { position: absolute; right: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 4px 10px; border-radius: var(--radius-mark); background: var(--ink); color: var(--page); font-size: 14px; font-weight: 700; }
+.tour-chapters { display: flex; gap: 3px; margin-top: 10px; }
+.tour-chapters button { position: relative; flex: 1 1 0; min-width: 0; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.tour-chapters button::after { content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 6px; border-radius: 3px; background: var(--line); }
+.tour-chapters button.done::after { background: var(--edge); }
+.tour-chapters button[aria-current]::after { top: 7px; height: 10px; border-radius: 5px; background: var(--ink); }
+.tour-says { max-width: 96ch; min-height: 4.6em; margin-top: 10px; font-size: 17px; line-height: 1.5; }
+.tour .actions { margin-top: 12px; }
+.tour .fold { margin-top: 10px; }
+.tour-script { max-width: 96ch; margin-top: 6px; padding-left: 22px; font-size: 14px; }
+.tour-script li + li { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .tour-box,
+  .tour-edge { transition: none; }
+}

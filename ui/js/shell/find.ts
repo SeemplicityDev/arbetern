@@ -3,7 +3,7 @@ import * as api from '../api.js';
 import type { Address, Answer, PathOf } from '../api.js';
 import type { SessionsState } from '../api.gen.js';
 import { state } from '../state.js';
-import { safeId, sessionPath } from '../format.js';
+import { GUIDE_PATH, safeId, sessionPath } from '../format.js';
 import { fieldError } from '../parts/states.js';
 import { shownMenu, PROFILE_LINKS } from './menu.js';
 
@@ -48,6 +48,7 @@ function pagePlaces(): Place[] {
     { kind: 'Page', name: 'Performance', note: 'Usage', href: '/ui/performance' },
     { kind: 'Page', name: 'Git', note: 'Usage', href: '/ui/git' },
     { kind: 'Page', name: 'Connectors', note: 'Connections', href: '/ui/mcp' },
+    { kind: 'Page', name: 'Design guide', note: '', href: GUIDE_PATH },
   ];
   return [...pages, ...more];
 }

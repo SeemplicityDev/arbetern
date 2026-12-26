@@ -11,6 +11,8 @@ The console has one layout, six themes that each person chooses from, and a fixe
 | A deployment | **Design guide** in the profile menu, under the themes, or `https://<console address>/ui/design/`. It is behind the same sign-in as the console |
 | A checkout | `go run . design`, then `http://127.0.0.1:8790/ui/design/`. It serves the console's files without the API and needs no configuration. `go run . design 127.0.0.1:9000` picks another address |
 
+The same command serves the [architecture guide](ARCHITECTURE.md) at `/ui/architecture/`, and the two guides link to each other in their menus.
+
 From a checkout, a changed stylesheet or page shows on the next load. A changed `.ts` module shows after the command is started again, because the types are removed once, at the start.
 
 The guide has a section for each of these: layout with the menu and the sizes, themes, colours, type, status marks, icons, buttons, fields with the dropdown, page parts, states and messages, charts, the rules, and every page of the console. Its samples hold made-up data. The menu, the theme picker, the page parts, the charts and the pages are drawn by the console's own templates and modules, so they work as they do there: a table sorts, a row can be picked, the sheet opens, a link leads on. The samples of buttons, fields, states and messages are markup in the guide's own page, written to match what the templates draw. On a deployment its menu also opens the console's own Overview, Sessions and Workflows pages.
@@ -25,7 +27,7 @@ Three columns, built for windows 1,024 px wide and up. There is no phone layout.
 
 | Part | What it holds |
 |---|---|
-| Menu | Every page, **Ask or find**, and the profile button with the theme picker and the way to the design guide. It is 232 px wide and stays in view while the page scrolls. In a window under 780 px high its rows sit closer, so every page still fits. |
+| Menu | Every page, **Ask or find**, and the profile button with the theme picker and the ways to the design guide and the architecture guide. It is 232 px wide and stays in view while the page scrolls. In a window under 780 px high its rows sit closer, so every page still fits. |
 | Page | What you work on. It never gets narrower than 560 px. |
 | Pane | Details of what you picked, or what comes next. It is 328 to 460 px wide. In a window narrower than 1,120 px it moves below the page, and on a list such as Workflows it takes the page's place, with a button back to the list. |
 | Sheet | Opens at the right, over the page, for a form or for a long text. It closes when you move to another page. |
@@ -71,10 +73,11 @@ To add a theme, add two blocks to `ui/css/tokens.css` with the same 23 names, an
 | `ui/css/<page>.css` | What only that page needs, such as `overview.css` or `session.css` |
 | `ui/js/` | The console's modules; [How a page is built](#how-a-page-is-built) names its folders |
 | `ui/design/index.html` | The guide |
-| `ui/design/guide.css`, `ui/design/*.ts` | Used by the guide only: its own layout, the theme switch, and the modules that draw its samples. `part-samples.ts` draws the page parts and the theme picker, `chart-samples.ts` the charts, `shell-sample.ts` the menu and `page-samples.ts` the pages |
+| `ui/design/guide.css`, `ui/design/*.ts` | Used by the guides only. `guide.css` is their layout and `place.ts` marks the menu entry of the section in view; the architecture guide uses these two as well. `theme-picker.ts` is behind this guide's theme switch, and the other modules draw its samples: `part-samples.ts` the page parts and the theme picker, `chart-samples.ts` the charts, `shell-sample.ts` the menu and `page-samples.ts` the pages |
+| `ui/architecture/` | The architecture guide; [ARCHITECTURE.md](ARCHITECTURE.md) names its files |
 | `ui/design/sample-api.ts`, `ui/design/samples/` | The made-up answers the guide's pages are drawn from; [Pages in the guide](#pages-in-the-guide) has how |
 | `ui/vendor/fonts/` | Atkinson Hyperlegible Next and Mono, served by the console itself |
-| `tsconfig.json` | The rules of the type check for `ui/js/`, `ui/design/` and `docs/design-system/` |
+| `tsconfig.json` | The rules of the type check for `ui/js/`, `ui/design/`, `ui/architecture/` and `docs/design-system/` |
 | `docs/design-system/` | What the design system page adds to the console's own files: its brand book, the guidelines of each part and the list of what it shows |
 | `cmd/design-system`, `internal/designsystem/` | The command that writes the design system's files |
 
@@ -164,7 +167,7 @@ To add a page, write its module, add it to `PAGES` and its address to `ROUTES` i
 
 The server describes every endpoint from its own Go types, and `go generate .` writes those into `ui/js/api.gen.ts`. The console takes every record of the API from that file. A field that changes in Go then fails the console's type check until the page that reads it has changed too.
 
-- Run `go generate .` after a change to a Go type that the API reads or answers with, or to an operation in an `APIOps` list, and commit `ui/js/api.gen.ts` with it. `go run . api-types -check ui/js/api.gen.ts` fails when that file is out of date, and the `api-types` pre-commit hook runs it on every commit that changes a Go file. Never declare an API record by hand: import it, as in `import type { WorkflowsWorkflow } from '../api.gen.js'`.
+- Run `go generate .` after a change to a Go type that the API reads or answers with, or to an operation in an `APIOps` list, and commit `ui/js/api.gen.ts` with it. The same command writes `ui/architecture/facts.gen.ts`, which changes when a default limit does ([ARCHITECTURE.md](ARCHITECTURE.md#keep-it-true)). `go run . api-types -check ui/js/api.gen.ts` fails when that file is out of date, and the `api-types` pre-commit hook runs it on every commit that changes a Go file. Never declare an API record by hand: import it, as in `import type { WorkflowsWorkflow } from '../api.gen.js'`.
 - Call the API through `ui/js/api.ts`. `api.get('/api/me')` and `api.patch(to('/api/workflows/{label}/{id}', w), changes)` check the path, the parts it names, the query and the body against the server's operations, and give the answer its Go type. `to()` fills in the parts and escapes them. An address put together from strings is refused.
 - When a page needs a field, a query or a body that the generated type lacks, read the handler. Some handlers write their answer as a map, and the types in `apidocs.go` and in each package's `apidoc.go` only describe it. If the handler does send or read the field, correct that declaration and run `go generate .`. If it does not, the page was wrong.
 - A table with one entry for each value the server names is a `Record` over the generated type, such as `Record<SessionsState, string>`. A new constant in Go then fails the check until the table has a word for it.
@@ -256,4 +259,4 @@ Before a page is done:
 - Look at its loading, empty and failed states, not only at the full one.
 - Open it in the guide, under Pages. It is drawn there from made-up answers, and a new address it reads needs one.
 - When a shared template changes what it draws, change its sample in `ui/design/index.html` too. The menu, the theme picker, the page parts, the charts and the pages follow by themselves; the samples of buttons, fields, states and messages are written out.
-- Keep the type check at no findings. An editor that reads `tsconfig.json`, such as VS Code, shows the findings as you type. `npx -p typescript tsc -p tsconfig.json` lists them all, and `npx -p typescript tsc -p desktop/shell/jsconfig.json` lists those of the desktop app's scripts. The pre-commit hooks `console-types` and `desktop-types` run the two checks on a commit that changes a module, a desktop script or their settings. They need `node` on the `PATH`, and the `api-types` hook needs `go`; pre-commit keeps the compiler in its own cache, so the repository itself installs nothing.
+- Keep the type check at no findings. An editor that reads `tsconfig.json`, such as VS Code, shows the findings as you type. `npx -p typescript tsc -p tsconfig.json` lists them all, and `npx -p typescript tsc -p desktop/shell/jsconfig.json` lists those of the desktop app's scripts. The pre-commit hooks `console-types` and `desktop-types` run the two checks on a commit that changes a module, a desktop script or their settings. They need `node` on the `PATH`, and the `api-types` and `guide-facts` hooks need `go`; pre-commit keeps the compiler in its own cache, so the repository itself installs nothing.

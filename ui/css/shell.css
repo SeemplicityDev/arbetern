@@ -57,8 +57,9 @@
 .mode-option:has(:checked:focus-visible) { outline-color: var(--focus); }
 .theme-tick { margin-left: auto; visibility: hidden; }
 .theme-option:has(:checked) .theme-tick { visibility: visible; }
-.theme-guide { justify-content: space-between; margin-top: 6px; }
-.theme-guide svg { color: var(--frame-dim); }
+.guide-link { justify-content: space-between; }
+.guide-link svg { color: var(--frame-dim); }
+.theme-guide { margin-top: 6px; }
 
 /* The layout in miniature. It carries its own data-theme and data-mode, so it shows that theme whatever the page uses. */
 .theme-preview { box-sizing: content-box; border: 1px solid var(--edge); border-radius: var(--radius-mark); }

@@ -92,7 +92,7 @@ func newConsoleAssets(root fs.FS) (*consoleAssets, error) {
 	return a, nil
 }
 
-// serveDesign serves the console's files without the API, which is all the design guide needs. In a checkout it reads
+// serveDesign serves the console's files without the API, which is all the two guides need. In a checkout it reads
 // them from the ui folder, so a changed stylesheet shows on the next load.
 func serveDesign(args []string) error {
 	addr := "127.0.0.1:8790"
@@ -113,6 +113,7 @@ func serveDesign(args []string) error {
 	mux := http.NewServeMux()
 	mux.Handle(consoleRoot+"/", http.StripPrefix(consoleRoot+"/", assets))
 	fmt.Printf("The design guide is at http://%s%s/design/\n", addr, consoleRoot)
+	fmt.Printf("The architecture guide is at http://%s%s/architecture/\n", addr, consoleRoot)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	return srv.ListenAndServe()
 }

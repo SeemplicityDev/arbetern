@@ -13,7 +13,7 @@
 
 arbetern is an engineering assistant for a Slack workspace. There is one bot and no commands: people mention it in a channel or a thread, write to it directly, or use the composer in its console. Each conversation gets an agent assembled for the person who started it and what they asked, running in a pod of its own, and that agent never reaches further than its opener may.
 
-To install it, see [docs/SETUP.md](docs/SETUP.md). Every setting is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+To install it, see [docs/SETUP.md](docs/SETUP.md). Every setting is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md). A running console tells what follows as a guide to walk through, under **Architecture guide** in the profile menu ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ## Agentless, with ephemeral agents
 
@@ -96,7 +96,7 @@ When context disagrees, the order is fixed: the rules first, then the person's r
 - **Shared sessions.** The opener of a console session can share it with people and Slack user groups. A turn runs for whoever sent the request, each call must be allowed for that person and for the opener, and nobody joins a session whose history their own access does not cover. See [docs/SESSIONS.md](docs/SESSIONS.md#shared-sessions).
 - **Desktop devices.** The desktop app is linked from a signed-in browser and then acts as that person, with a token for the one device that only a hash is stored of.
 - **API keys.** A script calls the console API with a key an access admin created. A key is a principal of its own with its own permission set, only a hash of it is stored, and it can never change the policy or manage keys.
-- **Audit.** Every tool call, every refusal and every confirmation is logged with who it ran for, and what an API key did is logged under the key's name.
+- **Audit.** Every tool call, every refused call and every confirmation is logged with who it ran for, and what an API key did is logged under the key's name.
 - **Git.** Repositories are reached through the gateway with the GitHub identity arbetern is given, and only those the person may read or write. A conversation updates only branches it created itself. Work on any other branch goes on a new branch with a pull request into it. A project pushes only to the branch of its work order.
 - **The fence.** Session pods run under admission rules, network policies and a quota that the sessions chart installs. A pod's only routes are cluster DNS and the gateway, which it reaches with a token valid for its one session. The network policies need a cluster that enforces them.
 
@@ -136,6 +136,7 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | Sessions, their limits, sharing, live updates, the gateway and the Kubernetes side | [docs/SESSIONS.md](docs/SESSIONS.md) |
 | The desktop app: installing it, signing in, releasing it | [docs/DESKTOP.md](docs/DESKTOP.md) |
 | The console's design: layout, themes, parts, and the guide served at `/ui/design/` | [docs/DESIGN.md](docs/DESIGN.md) |
+| How arbetern is built, as a guide to walk through at `/ui/architecture/`, and how that guide is kept true | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | The planner model | [docs/PLANNER.md](docs/PLANNER.md) |
 | Workflows and dashboards | [docs/WORKFLOWS.md](docs/WORKFLOWS.md) |
 | Workflows, dashboards, projects and skills from a git repository | [docs/GITOPS.md](docs/GITOPS.md) |

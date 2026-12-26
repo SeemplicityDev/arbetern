@@ -1,0 +1,60 @@
+import { html, render } from '../../js/view.js';
+import { fmtInt } from '../../js/format.js';
+import { secondsText } from '../../js/lib/schedule.js';
+import { table } from '../../js/parts/table.js';
+import { DEFAULTS, DOCS } from '../facts.gen.js';
+import { code, inShort, more, readMore } from '../parts.js';
+
+const { sessions, unattended } = DEFAULTS;
+
+const LIMITS: [limit: string, value: string, set: string][] = [
+  ['Open sessions, in all', fmtInt(sessions.maxOpen), 'SESSIONS_MAX_OPEN'],
+  ['Open sessions for one person', fmtInt(sessions.maxPerPerson), 'SESSIONS_MAX_PER_PERSON'],
+  ['Time without a request before it ends', secondsText(sessions.idleSeconds), 'SESSIONS_IDLE_TIMEOUT'],
+  ['Longest life', secondsText(sessions.lifetimeSeconds), 'SESSIONS_MAX_LIFETIME'],
+  ['Time for its pod to check in', `${secondsText(sessions.startDeadlineSeconds)}, and ${secondsText(sessions.startGraceSeconds)} more while the pod is on its way`, 'SESSIONS_START_DEADLINE, SESSIONS_START_GRACE'],
+  ['Steps in one request', fmtInt(sessions.maxSteps), 'SESSIONS_MAX_STEPS'],
+  ['Tokens in one session', fmtInt(sessions.maxTokens), 'SESSIONS_MAX_TOKENS'],
+  ['Time without a request, for a workflow or a dashboard', secondsText(unattended.idleSeconds), ''],
+  ['Longest life, for a workflow or a dashboard', secondsText(unattended.lifetimeSeconds), ''],
+];
+
+const ENDINGS: [reason: string, meaning: string][] = [
+  ['completed', 'An unattended run finished its work.'],
+  ['idle', 'Nothing was asked of it for the time above.'],
+  ['lifetime', 'It reached its longest life.'],
+  ['stopped', 'It was closed, for example because the first message of its thread was deleted.'],
+  ['error', 'The pod reported a failure.'],
+  ['interrupted:not_started', 'The pod never checked in.'],
+  ['interrupted:pod_lost', 'A live pod went silent for three minutes.'],
+  ['interrupted:terminated', 'The pod was shut down from outside.'],
+];
+
+export function drawSessions(host: HTMLElement) {
+  const open = new Set<string>();
+  const draw = () => render(html`
+    ${inShort(`A session is starting, then live, then done or failed. Sessions are cheap and short: ${secondsText(sessions.idleSeconds)} without a request ends one, and none lives longer than ${secondsText(sessions.lifetimeSeconds)}. Unattended ones are shorter still. A session that the infrastructure lost is marked interrupted, and that is never counted against the work.`)}
+    ${table({
+      label: 'The limits of a session, as shipped',
+      rows: LIMITS,
+      columns: [
+        { name: 'Limit', head: true, width: '40%', cell: ([limit]) => limit },
+        { name: 'As shipped', cell: ([, value]) => value },
+        { name: 'Set with', width: '30%', cell: ([, , set]) => (set ? code(set) : html`<span class="dim">Fixed</span>`) },
+      ],
+    })}
+    <p class="guide-text">These are the values arbetern ships with; a deployment can set others. A project sets the life and the steps of its own sessions. The model and the pod size of a session stay the same for its whole life.</p>
+    <h3 class="subhead">How a session ends</h3>
+    ${table({
+      label: 'How a session ends',
+      rows: ENDINGS,
+      columns: [
+        { name: 'Reason', head: true, width: '30%', cell: ([reason]) => code(reason) },
+        { name: 'Meaning', cell: ([, meaning]) => meaning },
+      ],
+    })}
+    <p class="guide-text">A session that ends with ${code('error')} or an ${code('interrupted:')} reason is failed; every other one is done. The interrupted ones are failures of the infrastructure: a workflow or a project does not count them against itself.</p>
+    ${more(open, 'shared', 'Sharing a console session', () => html`<p class="guide-text">The opener of a console session can share it with people or Slack groups, as collaborators, who may send requests, or as viewers. A request runs for whoever sent it, inside what the opener may do, and only its sender answers its confirmations. One request runs at a time, and everyone sees the queue. To watch, a person must be able to read everything the session has used; to send, to write it as well. The people it is shared with do not see what the planner noted about the opener.</p>`, draw)}
+    ${readMore(DOCS.sessions, DOCS.configuration)}`, host);
+  draw();
+}

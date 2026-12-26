@@ -23,7 +23,22 @@ const (
 // MemoryBackend as S3_BACKEND_ARN keeps all state in process memory, for local runs only.
 const MemoryBackend = "memory"
 
-const defaultSessionTokens = 60_000_000
+// What a deployment gets where it sets nothing; the architecture guide quotes them.
+const (
+	DefaultSessionsIdleTimeout   = 30 * time.Minute
+	DefaultSessionsMaxLifetime   = 8 * time.Hour
+	DefaultSessionsStartDeadline = 2 * time.Minute
+	DefaultSessionsStartGrace    = 8 * time.Minute
+	DefaultSessionsMaxOpen       = 40
+	DefaultSessionsMaxPerPerson  = 4
+	DefaultSessionsMaxSteps      = 200
+	DefaultSessionsMaxTokens     = 60_000_000
+
+	DefaultPlannerRouteTimeout    = 15 * time.Second
+	DefaultPlannerPlanTimeout     = 30 * time.Second
+	DefaultPlannerSlots           = 2
+	DefaultPlannerProfilesPerHour = 6
+)
 
 var desktopVersionRe = regexp.MustCompile(`^\d{1,4}(?:\.\d{1,4}){1,2}$`)
 
@@ -173,12 +188,12 @@ func loadRuntime() (Runtime, error) {
 		into     *time.Duration
 		fallback time.Duration
 	}{
-		{"SESSIONS_IDLE_TIMEOUT", &r.SessionsIdleTimeout, 30 * time.Minute},
-		{"SESSIONS_MAX_LIFETIME", &r.SessionsMaxLifetime, 8 * time.Hour},
-		{"SESSIONS_START_DEADLINE", &r.SessionsStartDeadline, 2 * time.Minute},
-		{"SESSIONS_START_GRACE", &r.SessionsStartGrace, 8 * time.Minute},
-		{"PLANNER_ROUTE_TIMEOUT", &r.PlannerRouteTimeout, 15 * time.Second},
-		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, 30 * time.Second},
+		{"SESSIONS_IDLE_TIMEOUT", &r.SessionsIdleTimeout, DefaultSessionsIdleTimeout},
+		{"SESSIONS_MAX_LIFETIME", &r.SessionsMaxLifetime, DefaultSessionsMaxLifetime},
+		{"SESSIONS_START_DEADLINE", &r.SessionsStartDeadline, DefaultSessionsStartDeadline},
+		{"SESSIONS_START_GRACE", &r.SessionsStartGrace, DefaultSessionsStartGrace},
+		{"PLANNER_ROUTE_TIMEOUT", &r.PlannerRouteTimeout, DefaultPlannerRouteTimeout},
+		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, DefaultPlannerPlanTimeout},
 		{"DESKTOP_REFRESH_IDLE", &r.DesktopRefreshIdle, 30 * 24 * time.Hour},
 		{"DESKTOP_REFRESH_MAX", &r.DesktopRefreshMax, 90 * 24 * time.Hour},
 	}
@@ -192,18 +207,18 @@ func loadRuntime() (Runtime, error) {
 		into     *int
 		fallback int
 	}{
-		{"SESSIONS_MAX_OPEN", &r.SessionsMaxOpen, 40},
-		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, 4},
-		{"SESSIONS_MAX_STEPS", &r.SessionsMaxSteps, 200},
-		{"PLANNER_SLOTS", &r.PlannerSlots, 2},
-		{"PLANNER_PROFILES_PER_HOUR", &r.PlannerProfilesPerHour, 6},
+		{"SESSIONS_MAX_OPEN", &r.SessionsMaxOpen, DefaultSessionsMaxOpen},
+		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, DefaultSessionsMaxPerPerson},
+		{"SESSIONS_MAX_STEPS", &r.SessionsMaxSteps, DefaultSessionsMaxSteps},
+		{"PLANNER_SLOTS", &r.PlannerSlots, DefaultPlannerSlots},
+		{"PLANNER_PROFILES_PER_HOUR", &r.PlannerProfilesPerHour, DefaultPlannerProfilesPerHour},
 	}
 	for _, i := range ints {
 		if *i.into, err = envInt(i.name, i.fallback); err != nil {
 			return r, err
 		}
 	}
-	maxTokens, err := envInt("SESSIONS_MAX_TOKENS", defaultSessionTokens)
+	maxTokens, err := envInt("SESSIONS_MAX_TOKENS", DefaultSessionsMaxTokens)
 	if err != nil {
 		return r, err
 	}

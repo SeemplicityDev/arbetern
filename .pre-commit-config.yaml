@@ -34,13 +34,20 @@ repos:
         pass_filenames: false
         files: \.go$|^ui/js/api\.gen\.ts$
         stages: [pre-commit]
+      - id: guide-facts
+        name: architecture guide matches the code
+        entry: go run . guide-facts -check ui/architecture/facts.gen.ts
+        language: system
+        pass_filenames: false
+        files: \.go$|^ui/architecture/|^docs/.*\.md$|^README\.md$
+        stages: [pre-commit]
       - id: console-types
         name: console type check
         entry: tsc -p tsconfig.json
         language: node
         additional_dependencies: [typescript@7.1.2]
         pass_filenames: false
-        files: ^(ui/(js|design)/.*\.ts|docs/design-system/.*\.ts|tsconfig\.json)$
+        files: ^(ui/(js|design|architecture)/.*\.ts|docs/design-system/.*\.ts|tsconfig\.json)$
         stages: [pre-commit]
       - id: desktop-types
         name: desktop scripts type check

@@ -356,7 +356,10 @@ func apiInfo(projectsOn bool) apidoc.Info {
 //go:generate go run . api-types ui/js/api.gen.ts
 
 func writeAPITypes(args []string) error {
-	module := apidoc.TypeScript(apiOps(), apidoc.SourceConstants("."), "go generate .")
+	return writeGenerated(args, apidoc.TypeScript(apiOps(), apidoc.SourceConstants("."), "go generate ."))
+}
+
+func writeGenerated(args []string, module []byte) error {
 	if len(args) == 0 {
 		_, err := os.Stdout.Write(module)
 		return err

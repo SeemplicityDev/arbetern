@@ -7,6 +7,7 @@ import { loading, couldNotLoad } from '../js/parts/states.js';
 import { select } from '../js/parts/fields.js';
 import { icon } from '../js/parts/icons.js';
 import { gate } from '../js/shell/gate.js';
+import { isGuide } from '../js/format.js';
 import { readySheet } from './overlays.js';
 
 interface PageSample {
@@ -165,7 +166,7 @@ export function showPageSamples(bar: HTMLElement, view: HTMLElement, shown: (men
   document.addEventListener('click', event => {
     if (event.defaultPrevented || !isPlainClick(event) || !(event.target instanceof Element)) return;
     const a = event.target.closest<HTMLAnchorElement>('a[href]');
-    if (!a || !(view.contains(a) || a.closest('#sheet, #toasts')) || a.origin !== location.origin || a.pathname === location.pathname) return;
+    if (!a || !(view.contains(a) || a.closest('#sheet, #toasts')) || a.origin !== location.origin || a.pathname === location.pathname || isGuide(a.pathname)) return;
     event.preventDefault();
     if (a.pathname.startsWith('/ui/') && !a.hasAttribute('download')) open(a.pathname + a.search);
     else toast('This link leads to the server, and the examples here have none behind them.');

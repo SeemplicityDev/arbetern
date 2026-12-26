@@ -2,7 +2,7 @@ import { html, svg, nothing, live } from '../view.js';
 import { state, hasRole } from '../state.js';
 import { theme, THEME_NAMES, MODE_NAMES } from '../theme.js';
 import type { ThemeName } from '../theme.js';
-import { GUIDE_PATH, initialsOf, personLabel } from '../format.js';
+import { ARCHITECTURE_PATH, GUIDE_PATH, initialsOf, isGuide, personLabel } from '../format.js';
 import { icon, logo } from '../parts/icons.js';
 
 interface MenuItem {
@@ -66,6 +66,7 @@ export const PROFILE_LINKS = [
   { name: 'Profile', href: '/ui/context' },
   { name: 'What’s new', href: '/ui/changelog' },
   { name: 'API reference', href: '/ui/api' },
+  { name: 'Architecture guide', href: ARCHITECTURE_PATH },
 ];
 
 /** The menu items the person may open, group by group. */
@@ -74,8 +75,10 @@ export const shownMenu = () => MENU.map(g => ({ ...g, items: g.items.filter(i =>
 const isMac = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || '');
 export const FIND_KEY = isMac ? '⌘K' : 'Ctrl K';
 
-// The layout in miniature; it carries its own data-theme, so it shows that theme whatever the page uses.
-const preview = (name: ThemeName) => html`<svg class="theme-preview" data-theme=${name} data-mode=${theme.shown} width="46" height="30" viewBox="0 0 46 30" aria-hidden="true">${svg`<path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path>`}</svg>`;
+const guideMark = icon('opens', { size: 16 });
+
+/** The layout in miniature; it carries its own data-theme, so it shows that theme whatever the page uses. */
+export const themeMiniature = (name: ThemeName) => html`<svg class="theme-preview" data-theme=${name} data-mode=${theme.shown} width="46" height="30" viewBox="0 0 46 30" aria-hidden="true">${svg`<path class="fill-page" d="M0 0h46v30h-46z"></path><path class="fill-frame" d="M0 0h13v30h-13z"></path><path class="fill-pane" d="M34 0h12v30h-12z"></path><path class="fill-page" d="M4 10h9v5h-9z"></path><path class="fill-frame-dim" d="M4 5h6v2h-6zM4 18h5v2h-5zM4 23h6v2h-6z"></path><path class="fill-signal" d="M16 5h15v7h-15z"></path><path class="fill-edge" d="M16 15h12v2h-12zM16 19h15v2h-15zM16 23h10v2h-10z"></path><path class="fill-bar" d="M36 19h2v6h-2zM39 15h2v10h-2z"></path><path class="fill-bar-now" d="M42 21h2v4h-2z"></path>`}</svg>`;
 
 /** The themes and the modes to pick from, with the way to the design guide; the profile menu holds it. */
 export function themePicker() {
@@ -84,7 +87,7 @@ export function themePicker() {
       <legend><span class="theme-picker-head"><strong>Theme</strong><span>Only you see it</span></span></legend>
       ${theme.themes.map(name => html`<label class="theme-option">
         <input type="radio" name="theme" value=${name} .checked=${live(theme.theme === name)} @change=${() => theme.setTheme(name)}>
-        ${preview(name)}<span>${THEME_NAMES[name]}</span>${icon('check', { size: 16, weight: 'heavy', cls: 'theme-tick' })}
+        ${themeMiniature(name)}<span>${THEME_NAMES[name]}</span>${icon('check', { size: 16, weight: 'heavy', cls: 'theme-tick' })}
       </label>`)}
     </fieldset>
     <fieldset class="mode-options">
@@ -93,7 +96,7 @@ export function themePicker() {
         <input type="radio" name="mode" value=${name} .checked=${live(theme.mode === name)} @change=${() => theme.setMode(name)}><span>${MODE_NAMES[name]}</span>
       </label>`)}
     </fieldset>
-    <a class="theme-guide" href=${GUIDE_PATH}>Design guide${icon('opens', { size: 16 })}</a>
+    <a class="guide-link theme-guide" href=${GUIDE_PATH}>Design guide${guideMark}</a>
   </div>`;
 }
 
@@ -108,7 +111,7 @@ function profile(shell: ShellState, on: MenuHandlers) {
       ${icon('updown', { size: 16 })}
     </button>
     <div class="profile-menu" id="profile-menu" ?hidden=${!shell.profileOpen}>
-      ${signedIn && !shell.gated ? PROFILE_LINKS.map(l => html`<a href=${l.href} @click=${on.closeProfile}>${l.name}</a>`) : nothing}
+      ${signedIn && !shell.gated ? PROFILE_LINKS.map(l => html`<a class=${isGuide(l.href) ? 'guide-link' : nothing} href=${l.href} @click=${on.closeProfile}>${l.name}${isGuide(l.href) ? guideMark : nothing}</a>`) : nothing}
       ${themePicker()}
       ${state.settings.version ? html`<p class="profile-version">Version ${state.settings.version}</p>` : nothing}
     </div>
