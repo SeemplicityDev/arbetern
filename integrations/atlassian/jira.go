@@ -2109,8 +2109,9 @@ func adfToPlainText(data json.RawMessage) string {
 // extractText recursively extracts text from ADF nodes.
 func extractText(data json.RawMessage, sb *strings.Builder) {
 	var node struct {
-		Type  string `json:"type"`
-		Text  string `json:"text"`
+		Type  string    `json:"type"`
+		Text  string    `json:"text"`
+		Marks []adfMark `json:"marks"`
 		Attrs struct {
 			Text      string `json:"text"`
 			URL       string `json:"url"`
@@ -2136,7 +2137,7 @@ func extractText(data json.RawMessage, sb *strings.Builder) {
 	case node.Type == "date":
 		sb.WriteString(adfDate(node.Attrs.Timestamp))
 	case node.Text != "":
-		sb.WriteString(node.Text)
+		sb.WriteString(linkedText(node.Text, node.Marks))
 	}
 	for _, child := range node.Content {
 		extractText(child, sb)
@@ -2144,6 +2145,18 @@ func extractText(data json.RawMessage, sb *strings.Builder) {
 	if node.Type == "paragraph" || node.Type == "heading" || node.Type == "bulletList" || node.Type == "orderedList" || node.Type == "listItem" || node.Type == "blockCard" || node.Type == "embedCard" {
 		sb.WriteString("\n")
 	}
+}
+
+func linkedText(text string, marks []adfMark) string {
+	for _, m := range marks {
+		if m.Type != "link" || m.Attrs == nil || m.Attrs.Href == "" || m.Attrs.Href == text {
+			continue
+		}
+		// parseInlineMarkdown ends a link at the first ")", so parentheses in the URL are encoded.
+		href := strings.NewReplacer("(", "%28", ")", "%29").Replace(m.Attrs.Href)
+		return "[" + text + "](" + href + ")"
+	}
+	return text
 }
 
 // adfDate renders an ADF date node's timestamp, documented as milliseconds; smaller values are read as seconds.
