@@ -4,6 +4,7 @@ import type { GithubAutomatedPR, GithubOrigin, OriginSource } from '../api.gen.j
 import type { PageContext } from '../router.js';
 import { html, nothing } from '../view.js';
 import { fmtInt, plural, errorSentence } from '../format.js';
+import { finder } from '../lib/search.js';
 import { own } from '../data.js';
 import { nameOf } from '../lib/people.js';
 import { origin, pullTitle, pullStanding } from '../lib/pulls.js';
@@ -50,15 +51,19 @@ function kindOf(p: Pull) {
   return o && KINDS.some(([kind]) => kind === o.kind) ? o.kind : 'none';
 }
 
-function haystack(p: Pull) {
+function openedFor(p: Pull) {
   const o: Partial<GithubOrigin> = p.origin || {};
-  return [p.title, p.repo, '#' + p.number, o.kind === 'user' ? nameOf(o.id, o.name) : o.name, o.id, p.label, p.source, sourceWord(p.source), pullStanding(p).word].join('\n').toLowerCase();
+  return [o.kind === 'user' ? nameOf(o.id, o.name) : o.name, o.id];
 }
 
+const find = finder<Pull>([
+  { text: p => p.title },
+  { text: p => [p.repo, '#' + p.number], weight: 0.8 },
+  { text: p => [...openedFor(p), p.label, p.source, sourceWord(p.source), pullStanding(p).word], weight: 0.5 },
+]);
+
 function shownRows(s: State, list: Pull[]) {
-  const words = s.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = list.filter(p => (!s.standing || pullStanding(p).is === s.standing) && (!s.kind || kindOf(p) === s.kind)
-    && (!words.length || words.every(w => haystack(p).includes(w))));
+  const rows = find(list.filter(p => (!s.standing || pullStanding(p).is === s.standing) && (!s.kind || kindOf(p) === s.kind)), s.query);
   return sortRows(rows, s.sort, { title: p => p.title || '', updated: p => Date.parse(p.updated_at) || 0 });
 }
 

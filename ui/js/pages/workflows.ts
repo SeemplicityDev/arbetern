@@ -4,9 +4,9 @@ import type { GitOpsAnswer, WorkflowsWorkflow as Workflow } from '../api.gen.js'
 import type { PageContext } from '../router.js';
 import { html, nothing } from '../view.js';
 import { mayManage } from '../state.js';
-import { plural, debounce, hasTime, millisOf } from '../format.js';
-import { itemPath, gitopsApi, syncGitops, newSearch, searchRank, runSearch, labelsOf } from '../lib/automation.js';
-import type { Search } from '../lib/automation.js';
+import { plural, hasTime, millisOf } from '../format.js';
+import { itemPath, gitopsApi, syncGitops, labelsOf } from '../lib/automation.js';
+import { BEST_FIRST, finder, hasWords } from '../lib/search.js';
 import { toast } from '../lib/toast.js';
 import { icon } from '../parts/icons.js';
 import { statusBlock } from '../parts/marks.js';
@@ -17,7 +17,7 @@ import type { Sort } from '../parts/table.js';
 import { search as searchBox, select } from '../parts/fields.js';
 import { gitopsFacts, gitopsProblems } from '../parts/gitops.js';
 import { ago } from '../parts/people.js';
-import { keyOf, nameOf, standing, startsText, triggerOf } from './workflow/model.js';
+import { keyOf, nameOf, standing, startsText, tasksOf, triggerOf } from './workflow/model.js';
 import { openWorkflowForm } from './workflow/form.js';
 import { runStrip } from './workflow/runs.js';
 
@@ -29,9 +29,7 @@ interface State {
   listError: ApiError | null;
   gitops: GitOpsAnswer | null;
   syncing: boolean;
-  /** What is typed in the search box; search holds what was made of it. */
   query: string;
-  search: Search;
   label: string;
   status: string;
   sort: Sort | null;
@@ -47,6 +45,14 @@ interface Handlers {
   sync: () => Promise<void>;
   create: () => Promise<void>;
 }
+
+const find = finder<Workflow>([
+  { text: nameOf },
+  { text: w => [w.id, w.short_name], weight: 0.8 },
+  { text: w => [w.description, w.label, w.run_as], weight: 0.6 },
+  { text: w => [startsText(w), ...tasksOf(w).map(t => t.name)], weight: 0.5 },
+  { text: w => [w.cron, w.prompt, ...tasksOf(w).map(t => t.run || t.prompt)], weight: 0.3, prose: true },
+]);
 
 function nameCell(w: Workflow) {
   const url = itemPath('workflow', w.label, w.id);
@@ -80,19 +86,21 @@ function listView(s: State, on: Handlers) {
     })}`;
   }
   const labels = labelsOf(s.list);
+  const searching = hasWords(s.query);
+  const ranked = searching && !s.sort;
   const rows = sortRows(
-    searchRank(s.search, s.list.filter(w => (!s.label || w.label === s.label) && (!s.status || standing(w).is === s.status))),
-    s.search.q && !s.sort ? null : s.sort || { key: 'team', down: false },
+    find(s.list.filter(w => (!s.label || w.label === s.label) && (!s.status || standing(w).is === s.status)), s.query),
+    ranked ? null : s.sort || { key: 'team', down: false },
     { name: w => nameOf(w).toLowerCase(), ran: w => millisOf(w.last_run), team: w => `${w.label} ${nameOf(w).toLowerCase()}` },
   );
-  const filtered = !!(s.search.q || s.label || s.status);
+  const filtered = !!(searching || s.label || s.status);
   return html`${pageHead({ title: 'Workflows', note, actions: newButton })}
     ${gitopsProblems(s.gitops)}
     <form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
       ${searchBox({ label: 'Find a workflow, by name or by what it does', placeholder: 'Find a workflow', value: s.query, onInput: on.search })}
       ${labels.length > 1 ? select({ label: 'Team', value: s.label, options: [['', 'All teams'], ...labels.map(l => [l, l || 'No team'])], onChange: on.label }) : nothing}
       ${select({ label: 'Status', value: s.status, options: STATUSES, onChange: on.status })}
-      <p class="count small dim" aria-live="polite">${filtered ? `${rows.length} of ${s.list.length}` : plural(rows.length, 'workflow')}${s.search.q && s.search.semantic ? ', closest in meaning first' : ''}</p>
+      <p class="count small dim" aria-live="polite">${filtered ? `${rows.length} of ${s.list.length}` : plural(rows.length, 'workflow')}${ranked && rows.length > 1 ? BEST_FIRST : ''}</p>
     </form>
     ${rows.length ? table({
       label: 'Workflows',
@@ -135,7 +143,7 @@ export default {
   mount(ctx: PageContext) {
     const s: State = {
       list: null, listError: null, gitops: null, syncing: false,
-      query: '', search: newSearch(), label: ctx.query.get('label') || '', status: '', sort: null,
+      query: '', label: ctx.query.get('label') || '', status: '', sort: null,
     };
 
     const draw = () => ctx.render(html`<main class="page">${listView(s, on)}</main>
@@ -150,26 +158,14 @@ export default {
       draw();
     });
 
-    const semantic = debounce(async (q: string) => {
-      await runSearch('workflows', s.search, q);
-      if (ctx.alive()) draw();
-    }, 300);
-
     const on: Handlers = {
       reload: () => loadList(),
       sort: key => { s.sort = nextSort(s.sort, key); draw() },
-      search(value) {
-        s.query = value;
-        // The text match shows at once; the ranking by meaning replaces it when the server answers.
-        s.search = { q: value.trim(), order: null, semantic: false };
-        draw();
-        semantic(value);
-      },
+      search: value => { s.query = value; draw() },
       label: value => { s.label = value; draw() },
       status: value => { s.status = value; draw() },
       clear() {
         s.query = '';
-        s.search = newSearch();
         s.label = '';
         s.status = '';
         draw();

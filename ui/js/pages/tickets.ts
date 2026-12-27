@@ -4,6 +4,7 @@ import type { AtlassianOwnIssue as Ticket } from '../api.gen.js';
 import type { PageContext } from '../router.js';
 import { html, nothing } from '../view.js';
 import { fmtInt, plural, errorSentence, safeExternalUrl } from '../format.js';
+import { finder, hasWords } from '../lib/search.js';
 import { pageHead, outLink, tag } from '../parts/layout.js';
 import { table, sortRows, nextSort } from '../parts/table.js';
 import type { Column, Sort } from '../parts/table.js';
@@ -59,7 +60,10 @@ function priorityRank(priority: string | undefined) {
   return at < 0 ? PRIORITIES.length : at;
 }
 
-const haystack = (i: Ticket) => [i.key, i.summary, i.status, i.priority, i.issue_type, i.assignee, i.reporter, i.project, i.team, i.sprint, ...(i.labels || [])].join('\n').toLowerCase();
+const find = finder<Ticket>([
+  { text: i => [i.key, i.summary] },
+  { text: i => [i.status, i.priority, i.issue_type, i.assignee, i.reporter, i.project, i.team, i.sprint, ...(i.labels || [])], weight: 0.6 },
+]);
 
 const SORTS: Record<string, (i: Ticket) => string | number> = {
   summary: i => i.summary || '',
@@ -69,9 +73,8 @@ const SORTS: Record<string, (i: Ticket) => string | number> = {
 };
 
 function shownRows(s: State, list: Ticket[]) {
-  const words = s.query.toLowerCase().split(/\s+/).filter(Boolean);
   const { role } = s;
-  const rows = list.filter(i => (!role || i[role]) && (!s.project || i.project === s.project) && (!words.length || words.every(w => haystack(i).includes(w))));
+  const rows = find(list.filter(i => (!role || i[role]) && (!s.project || i.project === s.project)), s.query);
   return sortRows(rows, s.sort, SORTS);
 }
 
@@ -132,7 +135,7 @@ function listView(s: State, on: Handlers) {
   return html`${filtersView(s, on, list, rows)}
     ${rows.length
       ? html`<div class="table-scroll">${table({ label: 'Tickets', columns: COLUMNS, rows, key: i => i.key, sort: s.sort, onSort: on.sort })}</div>`
-      : noMatch(s.query.trim()
+      : noMatch(hasWords(s.query)
         ? { title: 'No ticket matches', note: 'Try another word, or look at all tickets of all projects.', clear: on.clear }
         : { title: 'No open ticket in this selection', note: 'Other projects, or the other side of assigned and reported, may have some.', clear: on.clear, clearLabel: 'Show all tickets' })}`;
 }

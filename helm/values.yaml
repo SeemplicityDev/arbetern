@@ -202,7 +202,7 @@ planner:
   slots: ""           # 2         helm-planner's parallel
   routeTimeout: ""    # 15s       the session waits this long at most for its model and pod size
   planTimeout: ""     # 30s
-  narrowTools: false  # let the plan narrow the tools a session is offered
+  narrowTools: false  # let the plan narrow the tools a session is offered; it looks up the others when it needs one
   profilesPerHour: "" # 6         profiles the hourly pass writes, only while nothing else needs the planner; 0 turns it off
   rules: []           # your own cases of how a request is routed; see docs/PLANNER.md#rules-of-your-own
   # - {when: changes the code or configuration of payments, level: 3}

@@ -277,6 +277,7 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 		e.At = now
 	}
 	e.At = e.At.UTC()
+	e = reachedTool(e)
 	e.Text = text.Truncate(strings.ToValidUTF8(e.Text, ""), maxEventText)
 	e.Turn = clean(e.Turn, maxEventField)
 	e.Tool = clean(e.Tool, maxEventField)
@@ -325,7 +326,7 @@ func (g *gateway) recordArgs(s *sessions.Session, runs [][]sessions.Event) {
 					set := g.toolset(s)
 					tools = &set
 				}
-				if spec, ok := tools.spec(name); ok && spec.Sensitive {
+				if spec, ok := tools.reachable(name); ok && spec.Sensitive {
 					e.Args, e.Withheld = nil, true
 					continue
 				}

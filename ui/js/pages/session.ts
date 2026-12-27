@@ -131,7 +131,7 @@ interface Handlers {
   copyId: () => Promise<void>;
   skill: (k: Skill) => void;
   text: (title: string, note: string, body: string) => void;
-  tools: () => void;
+  tools: (onRequest: boolean) => void;
 }
 
 const isOpen = (s: SessionsState) => s === 'starting' || s === 'live';
@@ -432,7 +432,7 @@ function setupSource(s: Held, plan: Inference | null) {
   const seen = !s.inferences ? ''
     : mayInspect(s) ? ' What it read and answered is under each request in the transcript.'
       : ' Only the person who opened the session and state viewers see what it read and answered.';
-  if (h.source === 'planner') return `The inference model read the opening request and chose the skills below.${seen}`;
+  if (h.source === 'planner') return `The inference model read the opening request and chose the skills${(h.on_request || []).length ? ' and the tools' : ''} below.${seen}`;
   if (h.source !== 'default') return 'The record does not say how this was chosen.';
   if (isOpen(s.state) && hasTime(s.harness_by)) return 'The inference model is still preparing the opening request; until it answers, the session holds the default setup.';
   const why = (h.notes || []).length ? ' The notes say why.' : plan && plan.outcome === 'used' && !plan.applied ? ' It answered after the session had already started.' : '';
@@ -451,6 +451,7 @@ function setupView(d: State, on: Handlers) {
   const { route, plan } = d.inference;
   const skills = h.skills || [];
   const tools = h.tools || [];
+  const onRequest = h.on_request || [];
   const call = (rec: Inference) => html`<button type="button" class="link" aria-haspopup="dialog" @click=${() => openInference(rec)}>${inferenceStatus(rec)}</button>`;
   const text = (title: string, note: string, body: string) => html`<button type="button" class="link" aria-haspopup="dialog" @click=${() => on.text(title, note, body)}>Read it</button>`;
   return html`<p class="pane-text">${setupSource(s, plan)}</p>
@@ -461,7 +462,8 @@ function setupView(d: State, on: Handlers) {
       ['Model', h.model ? html`${h.model_name || h.model}<div class="dim">${own(MODEL_SOURCES, h.model_source) || ''}</div>` : ''],
       ['Skills', skills.length
         ? skills.map(k => html`<div><button type="button" class="link" aria-haspopup="dialog" @click=${() => on.skill(k)}>${k.name || k.id}</button></div>`) : 'None'],
-      ['Tools', tools.length ? html`<button type="button" class="link" aria-haspopup="dialog" @click=${on.tools}>${plural(tools.length, 'tool')}</button>` : 'None: it can only talk'],
+      ['Tools', tools.length ? html`<button type="button" class="link" aria-haspopup="dialog" @click=${() => on.tools(false)}>${plural(tools.length, 'tool')}</button>` : 'None: it can only talk'],
+      ['Tools on request', onRequest.length ? html`<button type="button" class="link" aria-haspopup="dialog" @click=${() => on.tools(true)}>${plural(onRequest.length, 'tool')}</button>` : ''],
       ['Context given', h.context ? text('Context given', 'About the asker and the place.', h.context) : ''],
       ['Brief', h.brief ? text('Brief', 'Inferred from the person\'s earlier requests.', h.brief) : ''],
       ['Built-in instructions', h.instructions ? text('Built-in instructions', 'The same for every session of this kind.', h.instructions) : ''],
@@ -923,12 +925,16 @@ export default {
       text(title, note, body) {
         openSheet({ title, note, wide: true, view: () => longText(body) });
       },
-      tools() {
-        const tools = (d.record && d.record.harness && d.record.harness.tools) || [];
+      tools(onRequest) {
+        const h = d.record && d.record.harness;
+        const tools = (h && (onRequest ? h.on_request : h.tools)) || [];
         openSheet({
-          title: 'Tools offered', note: `${plural(tools.length, 'tool')}, each within what the person may reach.`, wide: true,
+          title: onRequest ? 'Tools on request' : 'Tools offered', wide: true,
+          note: onRequest
+            ? `${plural(tools.length, 'tool')} the opening request did not seem to need. The session looks one up and calls it when it does.`
+            : `${plural(tools.length, 'tool')}, each within what the person may reach.`,
           view: () => table({
-            label: 'Tools offered to the session', rows: tools, key: t => t,
+            label: onRequest ? 'Tools the session has on request' : 'Tools offered to the session', rows: tools, key: t => t,
             columns: [
               { name: 'Tool', head: true, cell: t => html`<span class="code">${t}</span>` },
               { name: 'What it does', cell: t => d.namer(GATEWAY + t).name },

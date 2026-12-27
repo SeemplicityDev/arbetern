@@ -6,6 +6,7 @@ import { html, nothing } from '../view.js';
 import { state, mayManage } from '../state.js';
 import { fmtInt, plural, sharePct, hasTime, safeId } from '../format.js';
 import { gitopsApi, syncGitops, gitopsWarningFor, PROJECT_RUN_AS } from '../lib/automation.js';
+import { BEST_FIRST, finder, hasWords } from '../lib/search.js';
 import { toast } from '../lib/toast.js';
 import { icon } from '../parts/icons.js';
 import { statusBlock } from '../parts/marks.js';
@@ -49,15 +50,21 @@ type Figure = Exclude<keyof Stats, 'daily' | 'updated_at' | 'waiting'>;
 const stat = (p: Project, key: Figure) => (p.stats && p.stats[key]) || 0;
 const decided = (p: Project) => stat(p, 'prs_merged') + stat(p, 'prs_closed');
 
-function haystack(p: Project) {
-  const r: Partial<Repo> = p.repo || {}, sig: Partial<Signal> = p.signal || {};
-  return [p.name, p.id, p.description, repoLabel(r), sig.type, signalOf(p).option, sig.query, p.run_as || PROJECT_RUN_AS, standing(p).word].join('\n').toLowerCase();
-}
+const repoOf = (p: Project): Partial<Repo> => p.repo || {};
+const signalPart = (p: Project): Partial<Signal> => p.signal || {};
+const isRanked = (s: State) => hasWords(s.query) && !s.sort;
+
+const find = finder<Project>([
+  { text: p => p.name || p.id },
+  { text: p => [p.id, repoLabel(repoOf(p))], weight: 0.8 },
+  { text: p => p.description, weight: 0.6 },
+  { text: p => [signalOf(p).option, signalPart(p).type, p.run_as || PROJECT_RUN_AS, standing(p).word], weight: 0.5 },
+  { text: p => signalPart(p).query, weight: 0.3, prose: true },
+]);
 
 function shownRows(list: Project[], s: State) {
-  const words = s.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = list.filter(p => (!s.status || standing(p).is === s.status) && words.every(w => haystack(p).includes(w)));
-  return sortRows(rows, s.sort || { key: 'name', down: false }, {
+  const rows = find(list.filter(p => !s.status || standing(p).is === s.status), s.query);
+  return sortRows(rows, isRanked(s) ? null : s.sort || { key: 'name', down: false }, {
     name: p => (p.name || p.id).toLowerCase(),
     open: p => stat(p, 'prs_open'),
     merged: p => stat(p, 'prs_merged'),
@@ -106,13 +113,13 @@ function listView(s: State, on: Handlers) {
   }
   const working = s.list.filter(p => standing(p).is === 'working').length;
   const rows = shownRows(s.list, s);
-  const filtered = !!(s.query.trim() || s.status);
+  const filtered = !!(hasWords(s.query) || s.status);
   return html`${pageHead({ title: 'Projects', note: `${plural(s.list.length, 'project')}${working ? `, ${working} working now` : ''}. ${ABOUT}`, actions: newButton })}
     ${gitopsProblems(s.gitops)}
     <form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
       ${searchBox({ label: 'Find a project, by name, repository or query', placeholder: 'Find a project', value: s.query, onInput: on.query })}
       ${select({ label: 'Status', value: s.status, options: STATUSES, onChange: on.status })}
-      <p class="count small dim" aria-live="polite">${filtered ? `${rows.length} of ${s.list.length}` : plural(rows.length, 'project')}</p>
+      <p class="count small dim" aria-live="polite">${filtered ? `${rows.length} of ${s.list.length}` : plural(rows.length, 'project')}${isRanked(s) && rows.length > 1 ? BEST_FIRST : ''}</p>
     </form>
     ${rows.length ? html`<div class="table-scroll">${table({
       label: 'Projects',

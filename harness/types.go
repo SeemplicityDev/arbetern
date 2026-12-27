@@ -90,6 +90,7 @@ type Harness struct {
 	Brief        string   `json:"brief,omitempty"`
 	Skills       []Skill  `json:"skills,omitempty"`
 	Tools        []string `json:"tools"`
+	OnRequest    []string `json:"on_request,omitempty"` // allowed tools the plan left out of Tools; the session looks them up when it needs one
 	Model        string   `json:"model"`
 	ModelName    string   `json:"model_name,omitempty"`
 	ModelSource  string   `json:"model_source,omitempty"`

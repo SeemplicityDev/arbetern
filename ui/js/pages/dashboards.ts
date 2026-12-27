@@ -3,9 +3,9 @@ import type { ApiError } from '../api.js';
 import type { DashboardsDashboard as Dashboard, GitOpsAnswer } from '../api.gen.js';
 import type { PageContext } from '../router.js';
 import { html, nothing } from '../view.js';
-import { plural, debounce, hasTime, millisOf } from '../format.js';
-import { itemPath, gitopsApi, syncGitops, newSearch, searchRank, runSearch, labelsOf, gitopsWarningFor } from '../lib/automation.js';
-import type { Search } from '../lib/automation.js';
+import { plural, hasTime, millisOf } from '../format.js';
+import { itemPath, gitopsApi, syncGitops, labelsOf, gitopsWarningFor } from '../lib/automation.js';
+import { BEST_FIRST, finder, hasWords } from '../lib/search.js';
 import { icon } from '../parts/icons.js';
 import { statusBlock } from '../parts/marks.js';
 import { pageHead, facts, tag } from '../parts/layout.js';
@@ -25,9 +25,7 @@ interface State {
   listError: ApiError | null;
   gitops: GitOpsAnswer | null;
   syncing: boolean;
-  /** What is typed in the search box; search holds what was made of it. */
   query: string;
-  search: Search;
   label: string;
   status: string;
   sort: Sort | null;
@@ -46,6 +44,14 @@ interface Handlers {
 const rank = (d: Dashboard) => (d.template_id ? 2 : d.kind === 'prompt' ? 1 : 0);
 const reportsOf = (list: Dashboard[], d: Dashboard) => list.filter(x => x.template_id === d.id && x.label === d.label).length;
 const two = (first: unknown, second: unknown) => html`${first}${second ? html`<div class="dim">${second}</div>` : nothing}`;
+
+const find = finder<Dashboard>([
+  { text: nameOf },
+  { text: d => [d.id, d.short_name], weight: 0.8 },
+  { text: d => [d.description, d.label, d.run_as], weight: 0.6 },
+  { text: d => (d.sources || []).flatMap(x => [x.name, sourceTypeName(x.type)]), weight: 0.5 },
+  { text: d => d.prompt, weight: 0.3, prose: true },
+]);
 
 function nameCell(d: Dashboard, gitops: GitOpsAnswer | null) {
   const url = itemPath('dashboard', d.label, d.id);
@@ -97,23 +103,25 @@ function listView(s: State, on: Handlers) {
   const note = `${plural(list.length, 'dashboard')}${failed ? `, ${failed} failed on ${failed === 1 ? 'its' : 'their'} last refresh` : ''}. Each shows data read on a schedule, or a report written from a prompt.`;
   const labels = labelsOf(list);
   const byKey = new Map(list.map(d => [keyOf(d), d]));
+  const searching = hasWords(s.query);
+  const ranked = searching && !s.sort;
   const rows = sortRows(
-    searchRank(s.search, list.filter(d => (!s.label || d.label === s.label) && (!s.status || standing(d).is === s.status))),
-    s.search.q && !s.sort ? null : s.sort || { key: 'team', down: false },
+    find(list.filter(d => (!s.label || d.label === s.label) && (!s.status || standing(d).is === s.status)), s.query),
+    ranked ? null : s.sort || { key: 'team', down: false },
     {
       name: d => nameOf(d).toLowerCase(),
       refreshed: d => millisOf(d.last_sync),
       team: d => `${d.label} ${rank(d)} ${nameOf(d).toLowerCase()}`,
     },
   );
-  const filtered = !!(s.search.q || s.label || s.status);
+  const filtered = !!(searching || s.label || s.status);
   return html`${pageHead({ title: 'Dashboards', note })}
     ${gitopsProblems(s.gitops)}
     <form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
       ${searchBox({ label: 'Find a dashboard, by name or by what it shows', placeholder: 'Find a dashboard', value: s.query, onInput: on.search })}
       ${labels.length > 1 ? select({ label: 'Team', value: s.label, options: [['', 'All teams'], ...labels.map(l => [l, l || 'No team'])], onChange: on.label }) : nothing}
       ${select({ label: 'Status', value: s.status, options: STATUSES, onChange: on.status })}
-      <p class="count small dim" aria-live="polite">${filtered ? `${rows.length} of ${list.length}` : plural(rows.length, 'dashboard')}${s.search.q && s.search.semantic ? ', closest in meaning first' : ''}</p>
+      <p class="count small dim" aria-live="polite">${filtered ? `${rows.length} of ${list.length}` : plural(rows.length, 'dashboard')}${ranked && rows.length > 1 ? BEST_FIRST : ''}</p>
     </form>
     ${rows.length ? table({
       label: 'Dashboards',
@@ -152,7 +160,7 @@ export default {
   mount(ctx: PageContext) {
     const s: State = {
       list: null, listError: null, gitops: null, syncing: false,
-      query: '', search: newSearch(), label: ctx.query.get('label') || '', status: '', sort: null,
+      query: '', label: ctx.query.get('label') || '', status: '', sort: null,
     };
 
     const draw = () => ctx.render(html`<main class="page">${listView(s, on)}</main>
@@ -167,26 +175,14 @@ export default {
       draw();
     });
 
-    const semantic = debounce(async (q: string) => {
-      await runSearch('dashboards', s.search, q);
-      if (ctx.alive()) draw();
-    }, 300);
-
     const on: Handlers = {
       reload: () => loadList(),
       sort: key => { s.sort = nextSort(s.sort, key); draw() },
-      search(value) {
-        s.query = value;
-        // The text match shows at once; the ranking by meaning replaces it when the server answers.
-        s.search = { q: value.trim(), order: null, semantic: false };
-        draw();
-        semantic(value);
-      },
+      search: value => { s.query = value; draw() },
       label: value => { s.label = value; draw() },
       status: value => { s.status = value; draw() },
       clear() {
         s.query = '';
-        s.search = newSearch();
         s.label = '';
         s.status = '';
         draw();

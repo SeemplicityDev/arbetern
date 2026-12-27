@@ -12,6 +12,7 @@ import { themePicker } from '../js/shell/menu.js';
 import { theme } from '../js/theme.js';
 import { fmtInt, initialsOf, money, plural } from '../js/format.js';
 import { own } from '../js/data.js';
+import { finder } from '../js/lib/search.js';
 import '../js/elements/time.js';
 import { readySheet } from './overlays.js';
 
@@ -31,6 +32,8 @@ const HERE = '#parts';
 
 const stay = (event: Event) => event.preventDefault();
 
+const findConnector = finder<Connector>([{ text: c => c.name }, { text: c => c.does, weight: 0.6 }]);
+
 function listSample(host: HTMLElement) {
   const s: { query: string; state: string; picked: string; sort: Sort | null; tools: boolean } = { query: '', state: '', picked: 'runbooks', sort: null, tools: false };
   const clear = () => { s.query = ''; s.state = ''; draw() };
@@ -48,9 +51,9 @@ function listSample(host: HTMLElement) {
     ${fold({ open: s.tools, text: s.tools ? 'Hide' : 'Show', onToggle: () => { s.tools = !s.tools; draw() } })}
     ${s.tools ? html`<p class="tags">${c.tools.map(tag)}</p>` : nothing}`;
   const draw = () => {
-    const query = s.query.trim().toLowerCase();
+    const query = s.query.trim();
     const rows = sortRows(
-      CONNECTORS.filter(c => (!s.state || c.word === s.state) && (!query || `${c.name} ${c.does}`.toLowerCase().includes(query))),
+      findConnector(CONNECTORS.filter(c => !s.state || c.word === s.state), query),
       s.sort,
       { name: c => c.name.toLowerCase(), access: c => `${c.access} ${c.name.toLowerCase()}` },
     );

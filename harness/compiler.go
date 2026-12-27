@@ -151,11 +151,13 @@ func (c *Compiler) Static(r Request) (Harness, Prompt) {
 }
 
 func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, source string, st seat) Harness {
+	offered, onRequest := c.split(tools, ch.groups)
 	h := Harness{
 		Instructions: r.Instructions,
-		Context:      contextSection(r),
+		Context:      contextSection(r) + onRequestSection(onRequest),
 		Brief:        clean(r.Profile, maxBriefRunes), // the session's supervisor puts its own heading above it
-		Tools:        toolNames(c.offered(tools, ch.groups)),
+		Tools:        toolNames(offered),
+		OnRequest:    toolNames(onRequest),
 		Model:        st.model.ID,
 		ModelName:    st.model.Name,
 		ModelSource:  st.source,
@@ -196,21 +198,32 @@ func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
 		}
 		cat.Skills = append(cat.Skills, planner.Option{ID: s.ID, Description: desc})
 	}
-	names := map[string][]string{}
-	var order []string
-	for _, t := range tools {
-		if !c.narrow || slices.Contains(alwaysOffered, t.Integration) {
-			continue
-		}
-		if _, ok := names[t.Integration]; !ok {
-			order = append(order, t.Integration)
-		}
-		names[t.Integration] = append(names[t.Integration], t.Name)
+	if !c.narrow {
+		return cat
 	}
-	for _, integration := range order {
-		cat.ToolGroups = append(cat.ToolGroups, planner.Option{ID: integration, Description: oneLine(strings.Join(names[integration], ", "), groupDescriptionMax)})
+	for _, g := range toolGroups(tools) {
+		if !slices.Contains(alwaysOffered, g.integration) {
+			cat.ToolGroups = append(cat.ToolGroups, planner.Option{ID: g.integration, Description: oneLine(strings.Join(g.names, ", "), groupDescriptionMax)})
+		}
 	}
 	return cat
+}
+
+type toolGroup struct {
+	integration string
+	names       []string
+}
+
+func toolGroups(tools []Tool) []toolGroup {
+	var out []toolGroup
+	for _, t := range tools {
+		i := slices.IndexFunc(out, func(g toolGroup) bool { return g.integration == t.Integration })
+		if i < 0 {
+			i, out = len(out), append(out, toolGroup{integration: t.Integration})
+		}
+		out[i].names = append(out[i].names, t.Name)
+	}
+	return out
 }
 
 func allowedTools(g access.Grant, tools []Tool) []Tool {
@@ -227,31 +240,26 @@ func allowedTools(g access.Grant, tools []Tool) []Tool {
 	return out
 }
 
-func (c *Compiler) offered(tools []Tool, groups []string) []Tool {
+func (c *Compiler) split(tools []Tool, groups []string) (offered, onRequest []Tool) {
 	if !c.narrow {
-		return tools
+		return tools, nil
 	}
 	return narrow(tools, groups)
 }
 
-func narrow(tools []Tool, groups []string) []Tool {
-	offered := false
-	for _, t := range tools {
-		if slices.Contains(groups, t.Integration) {
-			offered = true
-			break
-		}
+func narrow(tools []Tool, groups []string) (offered, onRequest []Tool) {
+	// A choice that names no group of these tools is no choice: nothing is left out.
+	if !slices.ContainsFunc(tools, func(t Tool) bool { return slices.Contains(groups, t.Integration) }) {
+		return tools, nil
 	}
-	if !offered {
-		return tools
-	}
-	var out []Tool
 	for _, t := range tools {
 		if slices.Contains(groups, t.Integration) || slices.Contains(alwaysOffered, t.Integration) {
-			out = append(out, t)
+			offered = append(offered, t)
+		} else {
+			onRequest = append(onRequest, t)
 		}
 	}
-	return out
+	return offered, onRequest
 }
 
 func toolNames(tools []Tool) []string {

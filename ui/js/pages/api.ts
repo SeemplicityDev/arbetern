@@ -5,6 +5,7 @@ import { own } from '../data.js';
 import { html, nothing, repeat } from '../view.js';
 import { hasRole, ROLE_LABELS } from '../state.js';
 import { fmtInt, fmtBytes, plural, errorSentence } from '../format.js';
+import { finder } from '../lib/search.js';
 import { pageHead, sectionHead, tag, fold } from '../parts/layout.js';
 import { loading, couldNotLoad, noMatch, none, fieldError } from '../parts/states.js';
 import { table } from '../parts/table.js';
@@ -93,7 +94,7 @@ interface Op {
   bodyType: string;
   bodyExample: string;
   answers: { code: string; description: string; type: string }[];
-  /** Everything the search looks at, in lower case. */
+  /** What the search looks at besides the path and the summary. */
   words: string;
 }
 
@@ -234,7 +235,7 @@ function readSpec(doc: SpecDoc) {
         answers: Object.entries(raw.responses || {}).map(([code, answer]) => ({
           code, description: (answer && answer.description) || '', type: jsonSchema(answer) ? typeText(jsonSchema(answer), schemas) : '',
         })),
-        words: [method, path, raw.summary, raw.operationId, role, own(ROLES, role)?.[0] ?? '', raw['x-key'], ...(raw.tags || [])].filter(Boolean).join(' ').toLowerCase(),
+        words: [method, raw.operationId, role, own(ROLES, role)?.[0] ?? '', raw['x-key'], ...(raw.tags || [])].filter(Boolean).join(' '),
       });
     }
   }
@@ -326,10 +327,11 @@ function shownText(r: Result) {
   return { text: text.slice(0, SHOW_MAX), cut: text.length > SHOW_MAX, all: text.length };
 }
 
+const findOp = finder<Op>([{ text: op => [op.path, op.summary] }, { text: op => op.words, weight: 0.6 }]);
+
 function shownOps(s: State) {
   if (!s.spec) return [];
-  const words = s.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return s.spec.ops.filter(op => (!s.group || op.group === s.group) && words.every(w => op.words.includes(w)));
+  return findOp(s.spec.ops.filter(op => !s.group || op.group === s.group), s.query);
 }
 
 const paragraphs = (text: string) => String(text || '').split(/\n{2,}/).filter(p => p.trim()).map(p => html`<p>${p}</p>`);

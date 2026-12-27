@@ -376,6 +376,8 @@ and prompt or sources. The leader re-embeds changed descriptors every five
 minutes (a manifest of hashes over each vector's text and metadata avoids
 re-embedding unchanged ones) and removes deleted ones. Sessions get the
 `find_workflow` and `find_dashboard` tools (integration `arbetern` in the
-access policy), and the Workflows and Dashboards pages search by meaning
-through `/api/workflows/_search` and `/api/dashboards/_search`; without an
-index both fall back to plain text matching.
+access policy), which search by meaning and fall back to plain text matching
+without an index. `/api/workflows/_search` and `/api/dashboards/_search`
+answer the same search to API clients, and 503 without an index. The
+console's own lists do not ask the index: they search what the browser
+already holds.

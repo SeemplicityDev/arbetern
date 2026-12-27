@@ -196,6 +196,7 @@ The desktop app's three scripts stay JavaScript, because the app compiles them i
 | A short word for a kind, a link that leaves the console | `tag`, `outLink` in `parts/layout.ts` |
 | A table, with sorting or with a row to pick | `table`, `pickTable` in `parts/table.ts` |
 | Form fields, a list's search box, and the fields a person changed | `textField`, `textArea`, `checkField`, `search`, `changedFields` in `parts/fields.ts` |
+| What a list's search box finds | `finder` in `lib/search.ts` |
 | A dropdown, for every choice from a list | `select` in a row of filters, `selectField` in a form, both in `parts/fields.ts` |
 | A form | `openSheet` in `lib/sheet.ts` |
 | A question before a step that cannot be undone | `confirmer` in `parts/confirm.ts`; in a table, the row's `across` |
@@ -211,6 +212,7 @@ These rules keep the pages alike:
 - Text from the server goes into a template as a value, which escapes it. `trusted()` is only for markup the console made itself, such as rendered Markdown.
 - The `Content-Security-Policy` allows no `style` attributes and no inline scripts. A size that comes from data is set as a class, an SVG attribute or a `.style` property.
 - A choice from a list is the `select` part, never a `<select>` written by hand. The part keeps the control as wide as its longest choice and gives the open list the theme. Chrome and Edge from version 135 and Safari from 27 draw that list; any other browser opens its own.
+- A list's search box searches the list the browser already holds, with `finder`, and asks the server nothing while the person types. A page names the parts of an item the search reads and how much each counts, a name most and long text least. A word of the query is found as a word, as the start of one, inside one, as initials, shortened, or mistyped by a letter or two, and the best match comes first until the person sorts by a column.
 - A form opens in the sheet at the right and sends only the fields that changed. A step that cannot be undone is asked about where its button was. What an action did is told in a toast.
 - A write that waits for a person's approval shows the server's description of it whole, never shortened.
 - A page's own styles are in `ui/css/<page>.css`, and each selector starts with `[data-page="<page>"]`. A sheet opened with `page: '<page>'` gets the same styles.

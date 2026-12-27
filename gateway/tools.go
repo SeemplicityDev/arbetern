@@ -67,6 +67,8 @@ func (g *gateway) handleMCP(w http.ResponseWriter, req *http.Request) {
 type toolset struct {
 	hook  []sessions.Tool
 	specs []sessions.ToolSpec
+	// onRequest are the tools the session's plan left out of its list; with any, the list gains the lookup tools.
+	onRequest []sessions.ToolSpec
 }
 
 func action(spec sessions.ToolSpec) access.Action {
@@ -90,15 +92,23 @@ func (g *gateway) toolset(s *sessions.Session) toolset {
 	if g.o.Toolbox == nil || g.o.Access == nil || s.Harness == nil || len(s.Harness.Tools) == 0 {
 		return set
 	}
+	if len(s.Harness.OnRequest) > 0 {
+		taken[sessions.FindToolsTool], taken[sessions.CallToolTool] = true, true
+	}
 	for _, spec := range g.o.Toolbox.Tools() {
-		if spec.Name == "" || taken[spec.Name] || !slices.Contains(s.Harness.Tools, spec.Name) || !s.Ceiling.Allows(spec.Integration, action(spec)) {
+		listed := slices.Contains(s.Harness.Tools, spec.Name)
+		if spec.Name == "" || taken[spec.Name] || (!listed && !slices.Contains(s.Harness.OnRequest, spec.Name)) || !s.Ceiling.Allows(spec.Integration, action(spec)) {
 			continue
 		}
 		if spec.Sensitive && !s.MayReadSensitive() {
 			continue
 		}
 		taken[spec.Name] = true
-		set.specs = append(set.specs, spec)
+		if listed {
+			set.specs = append(set.specs, spec)
+		} else {
+			set.onRequest = append(set.onRequest, spec)
+		}
 	}
 	return set
 }
@@ -114,6 +124,9 @@ func (t toolset) list() []sessions.Tool {
 	out := make([]sessions.Tool, 0, len(t.hook)+len(t.specs))
 	for _, h := range t.hook {
 		out = append(out, sessions.Tool{Name: h.Name, Description: h.Description, Schema: schemaOrEmpty(h.Schema)})
+	}
+	if len(t.onRequest) > 0 {
+		out = append(out, lookupTools...)
 	}
 	for _, s := range t.specs {
 		out = append(out, sessions.Tool{Name: s.Name, Description: s.Description, Schema: schemaOrEmpty(s.Schema)})
@@ -158,8 +171,11 @@ func (g *gateway) callTool(ctx context.Context, id, name string, raw json.RawMes
 		return "The arguments must be one JSON object that names each argument once.", true
 	}
 	set := g.toolset(s)
-	if set.isHook(name) {
+	switch {
+	case set.isHook(name):
 		return g.callHook(ctx, s, name, args)
+	case set.isLookup(name):
+		return g.callLookup(ctx, s, set, name, args)
 	}
 	spec, ok := set.spec(name)
 	if !ok {

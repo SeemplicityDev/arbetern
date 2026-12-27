@@ -7,6 +7,7 @@ import { html, nothing, trusted } from '../view.js';
 import { mayManage } from '../state.js';
 import { plural, hasTime, millisOf } from '../format.js';
 import { gitopsApi, syncGitops } from '../lib/automation.js';
+import { finder, hasWords } from '../lib/search.js';
 import { renderMarkdownDoc } from '../lib/markdown.js';
 import { act, toast } from '../lib/toast.js';
 import { icon } from '../parts/icons.js';
@@ -65,11 +66,12 @@ function firstLine(text: string, max: number) {
   return line.length > max ? line.slice(0, max - 1) + '…' : line;
 }
 
-function matches(k: Skill, words: string[], catalog: NeedCatalog) {
-  if (!words.length) return true;
-  const hay = [k.name, k.id, k.description, k.instructions, ...needNames(k, catalog)].join('\n').toLowerCase();
-  return words.every(w => hay.includes(w));
-}
+const finderWith = (catalog: NeedCatalog) => finder<Skill>([
+  { text: nameOf },
+  { text: k => k.id, weight: 0.8 },
+  { text: k => [k.description, ...needNames(k, catalog)], weight: 0.6 },
+  { text: k => k.instructions, weight: 0.3, prose: true },
+]);
 
 const nameCell = (k: Skill) => html`${skillPath(k.id) ? html`<span class="title"><a href=${skillPath(k.id)}>${nameOf(k)}</a></span>` : nameOf(k)}
   <div class="dim">${k.description || firstLine(k.instructions, 120)}</div>`;
@@ -98,9 +100,9 @@ function skillsView(s: State, on: Handlers) {
   const manage = mayManage('skills');
   if (s.error && !s.list) return couldNotLoad({ title: 'The skills could not be listed', error: s.error, note: 'Sessions are still offered their skills.', retry: on.reload });
   if (!s.list) return loading('skills');
-  const words = s.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = s.list.filter(k => (!s.kind || (s.kind === 'builtin') === isBuiltin(k)) && matches(k, words, s.catalog));
-  const filtered = !!(words.length || s.kind);
+  const searching = hasWords(s.query);
+  const shown = finderWith(s.catalog)(s.list.filter(k => !s.kind || (s.kind === 'builtin') === isBuiltin(k)), s.query);
+  const filtered = !!(searching || s.kind);
   const stored = sortRows(shown.filter(k => !isBuiltin(k)), s.sort, {
     name: k => nameOf(k).toLowerCase(), state: k => (k.enabled ? 0 : 1), changed: k => millisOf(changedAt(k)),
   });
@@ -109,9 +111,9 @@ function skillsView(s: State, on: Handlers) {
   const git = s.gitops && s.gitops.enabled ? s.gitops : null;
   const syncing = s.syncing || !!(git && git.status && git.status.running);
   const sync = git && manage ? html`<button type="button" class="button small" aria-busy=${syncing ? 'true' : nothing} @click=${act(on.sync, 'The sync did not start.')}>Read from git now</button>` : undefined;
-  const count = (n: number, of: number) => (words.length ? `${n} of ${of}` : plural(of, 'skill'));
-  const showStored = s.kind !== 'builtin' && (stored.length > 0 || !words.length);
-  const showBuiltin = s.kind !== 'stored' && (builtin.length > 0 || !words.length);
+  const count = (n: number, of: number) => (searching ? `${n} of ${of}` : plural(of, 'skill'));
+  const showStored = s.kind !== 'builtin' && (stored.length > 0 || !searching);
+  const showBuiltin = s.kind !== 'stored' && (builtin.length > 0 || !searching);
 
   return html`${gitopsProblems(s.gitops)}
     <form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>

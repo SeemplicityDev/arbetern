@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 const (
@@ -17,6 +18,11 @@ const (
 )
 
 const ownWordsLabel = "The person's own words, in full. Where they differ from the text above, they win:"
+
+const onRequestNote = "Tools on request: the tool list of this session holds the tools its first request seemed to need. " +
+	"The tools below are not in that list, and the session may use them all the same. " +
+	"When the work needs one, get its arguments from " + sessions.FindToolsTool + " and call it through " + sessions.CallToolTool + ". " +
+	"Never tell the person that something cannot be done because its tool is only listed here."
 
 var slackUserID = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
 
@@ -50,6 +56,18 @@ func contextSection(r Request) string {
 		}
 	}
 	b.WriteString("\nAnswer goes to: " + destination(r.Dest))
+	return b.String()
+}
+
+func onRequestSection(tools []Tool) string {
+	if len(tools) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n" + onRequestNote)
+	for _, g := range toolGroups(tools) {
+		b.WriteString("\n- " + g.integration + ": " + strings.Join(g.names, ", "))
+	}
 	return b.String()
 }
 

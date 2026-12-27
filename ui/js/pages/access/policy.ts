@@ -8,6 +8,7 @@ import { state, ROLE_LABELS, policyCards } from '../../state.js';
 import { fmtInt, plural, hasTime, errorSentence, errorText } from '../../format.js';
 import { logo } from '../../lib/logos.js';
 import { runAsText, PROJECT_RUN_AS } from '../../lib/automation.js';
+import { finder } from '../../lib/search.js';
 import { nameOf, hasName, loadNames, onNames, subjectId } from '../../lib/people.js';
 import {
   EVERYONE, fact, partsOf, subjectIn, serviceIn, factsOf, subjectsOf, servicesOf, integrationsOf, dropSubject, dropService,
@@ -540,6 +541,8 @@ function addService(name: string, draw: () => void) {
   reveal(name);
 }
 
+const findGroup = finder<SlackGroup>([{ text: g => g.name }, { text: g => g.handle, weight: 0.8 }]);
+
 function openAudienceForm(draw: () => void) {
   ready(ed);
   const present = new Set(audiences());
@@ -555,8 +558,7 @@ function openAudienceForm(draw: () => void) {
     saveLabel: 'Add audiences',
     page: 'access',
     view() {
-      const q = draft.find.trim().toLowerCase();
-      const shown = groups.filter(g => !q || `${g.name} ${g.handle || ''}`.toLowerCase().includes(q));
+      const shown = findGroup(groups, draft.find);
       return html`
         ${present.has(EVERYONE) ? nothing : checkField({ name: 'everyone', label: 'Everyone: every full member of the workspace' })}
         ${ed.info.groups ? html`<fieldset class="form-row checks">

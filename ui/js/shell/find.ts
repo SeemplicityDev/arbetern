@@ -4,6 +4,7 @@ import type { Address, Answer, PathOf } from '../api.js';
 import type { SessionsState } from '../api.gen.js';
 import { state } from '../state.js';
 import { GUIDE_PATH, safeId, sessionPath } from '../format.js';
+import { finder, hasWords } from '../lib/search.js';
 import { fieldError } from '../parts/states.js';
 import { shownMenu, PROFILE_LINKS } from './menu.js';
 
@@ -90,11 +91,12 @@ export function loadPlaces(found: (places: Place[]) => void) {
   }
 }
 
-/** The places whose kind, name or note have every word of the query. */
+const find = finder<Place>([{ text: p => p.name }, { text: p => [p.kind, p.note], weight: 0.5 }]);
+
+/** The places a query finds, best first; without one, the sessions. */
 export function hitsFor(places: Place[], query: string) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return places.filter(p => p.kind === 'Session').slice(0, MOST_HITS);
-  return places.filter(p => words.every(w => `${p.kind} ${p.name} ${p.note}`.toLowerCase().includes(w))).slice(0, MOST_HITS);
+  const found = hasWords(query) ? find(places, query) : places.filter(p => p.kind === 'Session');
+  return found.slice(0, MOST_HITS);
 }
 
 /** The panel that opens beside the menu: one box that starts a session or finds a place. */

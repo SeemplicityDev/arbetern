@@ -91,6 +91,7 @@ type Harness struct {
 	Brief        string   `json:"brief,omitempty"`
 	Skills       []Skill  `json:"skills,omitempty"`
 	Tools        []string `json:"tools"`
+	OnRequest    []string `json:"on_request,omitempty"` // tools the plan left out of Tools; the session reaches them through FindToolsTool and CallToolTool
 	Model        string   `json:"model"`
 	ModelName    string   `json:"model_name,omitempty"`
 	ModelSource  string   `json:"model_source,omitempty"`
@@ -164,6 +165,12 @@ type Prompt struct {
 
 // SubmitResultTool is the tool a turn with a Result schema ends with.
 const SubmitResultTool = "submit_result"
+
+// The tools a session with tools on request has for them: one describes them, the other calls one.
+const (
+	FindToolsTool = "find_tools"
+	CallToolTool  = "call_tool"
+)
 
 // ResultMark names the session mark that records how a turn's result submissions went.
 func ResultMark(turn string) string { return "result:" + turn }

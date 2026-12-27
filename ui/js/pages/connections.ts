@@ -7,6 +7,7 @@ import { valueOf } from '../dom.js';
 import { html, svg, nothing } from '../view.js';
 import { hasRole, mayRead, mayWrite, policyIdOf, SENSITIVE_HINT } from '../state.js';
 import { plural, hasTime, fmtDateTime } from '../format.js';
+import { finder, hasWords } from '../lib/search.js';
 import { logo } from '../lib/logos.js';
 import { openSheet } from '../lib/sheet.js';
 import { act, toast, toastError } from '../lib/toast.js';
@@ -92,7 +93,6 @@ const connectorApi = (id: string) => to('/api/mcp/{id}', { id });
 const policyNameOf = (c: { id: string }) => `mcp:${c.id}`;
 const nameOf = (x: { name: string; id: string }) => x.name || x.id;
 const byName = (a: Connector, b: Connector) => nameOf(a).toLowerCase().localeCompare(nameOf(b).toLowerCase());
-const wordsOf = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
 const sensitiveNote = SENSITIVE_HINT.replace(/^Sensitive:\s*/, '').replace(/^./, c => c.toUpperCase());
 
 // The shape of something that is not there yet: nothing was set up, or nothing was tested.
@@ -104,6 +104,9 @@ const stateCell = (st: Shown) => html`<div class="status-block">${shape(st)}<div
 function hostOf(url: string) {
   try { return new URL(url).host } catch { return url || '' }
 }
+
+const findIntegration = finder<Integration>([{ text: nameOf }, { text: i => [i.id, i.auth_mode], weight: 0.6 }]);
+const findConnector = finder<Connector>([{ text: nameOf }, { text: c => [c.description, hostOf(c.url), c.server_name], weight: 0.6 }]);
 
 function integrationState(i: Integration): Standing {
   if (!i.configured) return { is: 'off', word: 'Not set up', said: `arbetern holds no credentials for it. ${OFFERED_NOT}.` };
@@ -159,13 +162,12 @@ function integrationsList(s: State, on: Handlers) {
   if (s.cardsError && !s.cards) return couldNotLoad({ title: 'The integrations could not be listed', error: s.cardsError, note: 'Sessions still use them.', retry: on.reload });
   if (!s.cards) return loading('integrations');
   if (!s.cards.length) return none('No integrations found.');
-  const words = wordsOf(s.query);
   const rows = sortRows(
-    s.cards.filter(i => (!s.state || integrationState(i).is === s.state) && words.every(w => `${i.name} ${i.id} ${i.auth_mode || ''}`.toLowerCase().includes(w))),
+    findIntegration(s.cards.filter(i => !s.state || integrationState(i).is === s.state), s.query),
     s.sort,
     { name: i => nameOf(i).toLowerCase(), state: i => { const st = integrationState(i); return st.missing ? 0 : st.is === 'on' ? 1 : 2 } },
   );
-  const filtered = !!(words.length || s.state);
+  const filtered = !!(hasWords(s.query) || s.state);
   const connected = s.cards.filter(i => i.configured).length;
   return html`<form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
       ${searchBox({ label: 'Find an integration by name', placeholder: 'Find an integration', value: s.query, onInput: on.search })}
@@ -258,16 +260,15 @@ function connectorsList(s: State, on: Handlers) {
       action: admin ? html`<button type="button" class="button primary" @click=${on.create}>${icon('plus', { size: 16, weight: 'bold' })}Add connector</button>` : undefined,
     });
   }
-  const words = wordsOf(s.query);
   const rows = sortRows(
-    s.connectors.filter(c => words.every(w => `${c.name} ${c.description || ''} ${hostOf(c.url)} ${c.server_name || ''}`.toLowerCase().includes(w))),
+    findConnector(s.connectors, s.query),
     s.sort,
     { name: c => nameOf(c).toLowerCase(), state: c => ['failed', 'new', 'on', 'disabled'].indexOf(connectorState(c).is) },
   );
   const stateOf = (c: Connector): Shown => (s.testing.has(c.id) ? { mark: 'working', word: 'Testing' } : connectorState(c));
   return html`<form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
       ${searchBox({ label: 'Find a connector by name or server', placeholder: 'Find a connector', value: s.query, onInput: on.search })}
-      <p class="count small dim" aria-live="polite">${words.length ? `${rows.length} of ${s.connectors.length}` : plural(s.connectors.length, 'connector')}</p>
+      <p class="count small dim" aria-live="polite">${hasWords(s.query) ? `${rows.length} of ${s.connectors.length}` : plural(s.connectors.length, 'connector')}</p>
     </form>
     ${rows.length ? pickTable({
       label: 'Connectors', rows, key: c => c.id, picked: s.picked, onPick: on.pick, sort: s.sort, onSort: on.sort,

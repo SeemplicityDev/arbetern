@@ -57,7 +57,7 @@ A system that opens sessions through the API may know what a rule asks for, such
 |---|---|---|
 | Prompt | The request rewritten so the session can act on it without other context. References such as "it" or "same as last time" are resolved from the thread and the person's earlier requests. Names, ids, numbers and links are kept as written. A request that stands on its own comes back unchanged or empty, and the person's words go through as they wrote them. | 400 characters |
 | Skills | Which of the skills the person may use are worth loading. | 4 |
-| Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; otherwise the session is offered every tool the person may use. Slack and arbetern's own tools are always offered. | |
+| Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; otherwise the session is offered every tool the person may use. Slack and arbetern's own tools are always offered. The tools of the other integrations stay [on request](#tools-on-request). | |
 
 What the planner reads for a plan, and why so little: on a CPU every token it reads or writes is time the person waits for.
 
@@ -69,6 +69,16 @@ The answer is held to a grammar of one JSON object on one line, so the planner w
 The route's instructions are the same bytes for every request and every person, about 1,100 tokens. arbetern has the planner read them at start and again every five minutes, so a route finds them in the prompt cache and reads only the request.
 
 The planner picks from a catalogue arbetern gives it, and the catalogue holds only what the person's access covers. An id the planner invents is dropped. It cannot grant anything: the gateway checks every call against the access policy whatever the plan says.
+
+### Tools on request
+
+The definition of every tool a session is offered travels with each of its model calls, and a person with wide access may use well over a hundred tools. With `PLANNER_NARROW_TOOLS=true` the session's tool list holds only the tools of the integrations the plan names, and of Slack and arbetern itself. The others are on request:
+
+- The session's context names each of them, by integration, and says how to use them.
+- `find_tools` describes the ones the session names, or searches all of them by words, and answers with what a tool does and the arguments it takes.
+- `call_tool` calls one. The gateway treats the call as a call of that tool: the same access check, the same confirmation by the person, the same audit entry, and the same step in the transcript. The step is stored without its arguments when they are over 2,000 characters together; the audit entry keeps their start, as for any call.
+
+So a plan that leaves out an integration costs the session one extra call, and a follow-up request can reach a tool the first request had no use for. The tool list itself never changes during a session, which keeps the model's prompt cache. A plan that names no group, or only groups the person has no tool of, leaves nothing out. Workflows, dashboards and projects do not go through the planner and always get every tool they may use.
 
 The person's own words always travel with the rewritten prompt. The session's page in the console shows the model, how it was chosen (picked by the planner, chosen by the person, or the default) and whether the harness came from the planner or the default. In Slack the model is named in small print under each answer.
 
@@ -127,7 +137,7 @@ A session that fell back says why in the notes of its harness, for example "The 
 | `PLANNER_SLOTS` | `planner.slots` | `2` | Routes and plans in flight at once, per arbetern replica. Match `parallel` of `helm-planner`. |
 | `PLANNER_ROUTE_TIMEOUT` | `planner.routeTimeout` | `15s` | Longest wait for a route. A new session's pod is not started before the route answered or this ran out. |
 | `PLANNER_PLAN_TIMEOUT` | `planner.planTimeout` | `30s` | Longest wait for a plan. |
-| `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | Let the plan's tool groups cut down the tools a session is offered. |
+| `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | Let the plan's tool groups cut down the tools a session is offered; the rest stay [on request](#tools-on-request). |
 | `PLANNER_PROFILES_PER_HOUR` | `planner.profilesPerHour` | `6` | Profiles the hourly pass asks for; `0` turns profile writing off. |
 | `PLANNER_RULES` | `planner.rules` | none | Your own cases of how a request is routed, as a JSON list. See [Rules of your own](#rules-of-your-own). |
 | `MODELS` | `models.lineup` | the built-in Claude lineup | The models sessions run on and what each is picked for. See [CONFIGURATION.md](CONFIGURATION.md#models). |

@@ -1610,6 +1610,7 @@ export interface SessionsHarness {
   model_name?: string;
   model_source?: string;
   notes?: string[];
+  on_request?: string[];
   size: SessionsSize;
   skills?: SessionsSkill[];
   source?: string;
