@@ -50,7 +50,7 @@ export function mayWrite(integration: string) {
 }
 
 /** What marking an integration or connector sensitive does; docs/SENSITIVE.md has the whole of it. */
-export const SENSITIVE_HINT = 'Sensitive: its results are kept in memory only and never stored. A session that reads them stores no transcript text, per-person memory keeps only the question, and only Slack threads, workflows and sessions an API key opens are offered its tools.';
+export const SENSITIVE_HINT = 'Sensitive: its results are kept in memory only and never stored. A session that reads them stores no transcript text, per-person memory keeps only the question, and neither a person’s console chat nor a dashboard is offered its tools.';
 
 /** The roles of the access policy: the name shown, and what the role allows. */
 export const ROLE_LABELS: Readonly<Record<string, readonly [name: string, allows: string]>> = {

@@ -24,6 +24,13 @@ const (
 	minKeptSection = 400
 )
 
+const (
+	calloutHead  = "> [!IMPORTANT]\n> **Decision needed:** "
+	calloutTail  = "\n> Reply in this pull request; a follow-up round applies the answer.\n\n"
+	footerRule   = "\n\n---\n"
+	footerOpened = "_Opened by the arbetern project \""
+)
+
 var mentionRe = regexp.MustCompile(`@([A-Za-z0-9])`)
 
 // A comment never spans a backtick, so a literal "<!--" in inline code does not swallow the text up to a later "-->".
@@ -732,9 +739,7 @@ func summaryBlock(p *Project, t *Task, o Outcome) string {
 // prBody renders the pull request description; every session-supplied string goes through cleanPRText.
 func prBody(p *Project, t *Task, o Outcome) string {
 	var b strings.Builder
-	if q := cleanPRText(o.Question, maxQuestionChars); q != "" {
-		b.WriteString("> [!IMPORTANT]\n> **Decision needed:** " + strings.ReplaceAll(q, "\n", "\n> ") + "\n> Reply in this pull request; a follow-up round applies the answer.\n\n")
-	}
+	b.WriteString(questionCallout(o.Question))
 	summary := summaryBlock(p, t, o)
 	b.WriteString(summary)
 	if p.Conventions.Description == descriptionSession {
@@ -752,21 +757,50 @@ func prBody(p *Project, t *Task, o Outcome) string {
 	g := t.Group
 	switch g.kind() {
 	case SignalDatadogMetrics:
-		b.WriteString("\n\n---\n" + seriesLine(p, g) + "\n")
+		b.WriteString(footerRule + seriesLine(p, g) + "\n")
 	case SignalDependabot:
-		b.WriteString("\n\n---\n" + alertsLine(p, g) + "\n")
+		b.WriteString(footerRule + alertsLine(p, g) + "\n")
 	case SignalJira:
-		b.WriteString("\n\n---\n" + issueLine(g) + "\n")
+		b.WriteString(footerRule + issueLine(g) + "\n")
 	default:
-		fmt.Fprintf(&b, "\n\n---\nError group `%s` · service %s · %s · %d occurrences from %s to %s\n",
+		fmt.Fprintf(&b, footerRule+"Error group `%s` · service %s · %s · %d occurrences from %s to %s\n",
 			cleanPRText(g.Fingerprint, 32),
 			codeSpan(cleanPRText(oneLine(g.Service, 200), 200)),
 			codeSpan(cleanPRText(oneLine(g.Kind, 200), 200)),
 			g.Count, cmp.Or(g.FirstSeen, "unknown"), cmp.Or(g.LastSeen, "unknown"))
 	}
-	b.WriteString("_Opened by the arbetern project \"" + cleanPRText(oneLine(p.Name, 80), 80) + "\"._\n\n")
+	b.WriteString(footerOpened + cleanPRText(oneLine(p.Name, 80), 80) + "\"._\n\n")
 	b.WriteString(prMarker(p, t))
 	return b.String()
+}
+
+func questionCallout(question string) string {
+	q := cleanPRText(question, maxQuestionChars)
+	if q == "" {
+		return ""
+	}
+	return calloutHead + strings.ReplaceAll(q, "\n", "\n> ") + calloutTail
+}
+
+func splitCallout(body string) (callout, rest string) {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	end := strings.Index(body, calloutTail)
+	if end < 0 || !strings.HasPrefix(body, calloutHead) {
+		return "", body
+	}
+	end += len(calloutTail)
+	return body[:end], body[end:]
+}
+
+func readDescription(body string) (question, said string) {
+	callout, said := splitCallout(body)
+	if opened := strings.LastIndex(said, footerOpened); opened >= 0 {
+		if rule := strings.LastIndex(said[:opened], footerRule); rule >= 0 {
+			said = said[:rule]
+		}
+	}
+	question = strings.TrimSuffix(strings.TrimPrefix(callout, calloutHead), calloutTail)
+	return strings.ReplaceAll(question, "\n> ", "\n"), strings.TrimSpace(said)
 }
 
 func prMarker(p *Project, t *Task) string {

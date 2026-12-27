@@ -188,6 +188,7 @@ type Outcome struct {
 	ReportedAt string        `json:"reported_at"`
 
 	QuestionResolved bool `json:"question_resolved,omitempty"`
+	Withheld         bool `json:"withheld,omitempty"` // its text is not kept: the session had read a sensitive integration
 }
 
 // Task is one dispatched attempt at one group.

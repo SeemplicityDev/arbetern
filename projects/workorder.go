@@ -29,6 +29,8 @@ type workOrder struct {
 	ledger  *Ledger
 	task    *Task
 	roundN  int
+
+	withholds bool
 }
 
 func (s *workOrder) round() *Round {
@@ -77,7 +79,7 @@ func (r *Registry) getTask(ctx context.Context, s *workOrder, raw json.RawMessag
 		if rd == nil {
 			return "This follow-up round is no longer in the ledger.", true, nil
 		}
-		return renderRoundBrief(s.project, s.task, rd, mem.Notes, skills), false, nil
+		return renderRoundBrief(s.project, r.recalled(ctx, s), rd, mem.Notes, skills), false, nil
 	}
 	recent := s.ledger.recentOutcomes(s.task.ID, recentOutcomeCount)
 	inflight := s.ledger.inFlight(s.task.ID)
@@ -298,8 +300,8 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 	case o.Status == OutcomeFixed:
 		return r.openPullRequest(ctx, s, repo, o, ticket, now)
 	}
-	taskID, limits := s.task.ID, s.project.Limits.effective()
-	changed, err := r.apply(ctx, s, func(l *Ledger) bool { return l.reportNoFix(taskID, o, limits, now) })
+	taskID, limits, kept := s.task.ID, s.project.Limits.effective(), s.kept(o)
+	changed, err := r.apply(ctx, s, func(l *Ledger) bool { return l.reportNoFix(taskID, kept, limits, now) })
 	if err != nil {
 		return "", false, err
 	}
@@ -311,7 +313,7 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 	}
 	log.Printf("[projects] %s task %s reported %s", s.project.ID, taskID, o.Status)
 	r.refreshStats(s.project.ID, s.ledger)
-	r.notify(s.project, noteNoFix(s.task, o))
+	r.notify(s.project, noteNoFix(s.task.withOutcome(o), o))
 	if key := s.task.Ticket; key != "" && r.deps.Tickets != nil {
 		note := defuseMentions("No pull request was opened for this issue. The session reported " + strings.ReplaceAll(string(o.Status), "_", " ") + ": " + oneLine(o.Summary, 2000))
 		projectID := s.project.ID
@@ -361,7 +363,8 @@ func (r *Registry) openPullRequest(ctx context.Context, s *workOrder, repo Repo,
 	if p.Repo.org() {
 		chosen = repo
 	}
-	changed, err := r.apply(ctx, s, func(l *Ledger) bool { return l.openPR(taskID, o, pr, chosen, follow, draft, opened) })
+	kept := s.kept(o)
+	changed, err := r.apply(ctx, s, func(l *Ledger) bool { return l.openPR(taskID, kept, pr, chosen, follow, draft, opened) })
 	if err != nil {
 		r.releaseOpening(s, guard)
 		log.Printf("[projects] %s task %s: recording pull request %s: %v", p.ID, taskID, url, err)
@@ -375,7 +378,7 @@ func (r *Registry) openPullRequest(ctx context.Context, s *workOrder, repo Repo,
 	}
 	log.Printf("[projects] %s task %s opened %s", p.ID, taskID, url)
 	r.refreshStats(p.ID, s.ledger)
-	r.notify(p, noteOpened(s.task, o))
+	r.notify(p, noteOpened(s.task.withOutcome(o), o))
 	key, labels := s.task.Ticket, slices.Clone(p.Conventions.Labels)
 	safego.Go("projects: after opening "+taskID, func() {
 		r.afterOpening(p.ID, repo, taskID, key, sessionBranch, branch, url, number, labels)
@@ -567,6 +570,9 @@ func (r *Registry) recordLearning(ctx context.Context, s *workOrder, raw json.Ra
 	}
 	if err := decodeStrict(raw, &a); err != nil {
 		return "Invalid arguments: " + oneLine(err.Error(), 200), true, nil
+	}
+	if s.withholds {
+		return "Not saved: this session has read a sensitive integration, and project memory is stored. Put what later sessions need in the code or the pull request.", true, nil
 	}
 	note := oneLine(a.Note, 4*maxNoteChars)
 	if err := checkText("note", note, 1, maxNoteChars); err != nil {

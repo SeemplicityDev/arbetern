@@ -421,7 +421,7 @@ type Session struct {
 // MayReadSensitive reports whether the session may call sensitive integrations: only one whose answer is not read back from the store may.
 func (s *Session) MayReadSensitive() bool {
 	switch s.Kind {
-	case KindThread, KindWorkflow:
+	case KindThread, KindWorkflow, KindProject:
 		return true
 	case KindConsole:
 		return s.Opener.Kind == access.Key

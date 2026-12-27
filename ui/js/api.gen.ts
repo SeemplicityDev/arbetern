@@ -1118,6 +1118,7 @@ export interface ProjectsOutcome {
   summary: string;
   testing?: string;
   title?: string;
+  withheld?: boolean;
 }
 
 export type ProjectsOutcomeStatus = 'fixed' | 'not_reproducible' | 'cannot_fix' | 'already_fixed' | 'answered';

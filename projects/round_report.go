@@ -196,7 +196,7 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 	if _, err := r.gh.CommentOnPullRequest(ctx, owner, repo, number, roundComment(s.project, rd, o, owner, repo, head, posted, rerun, extra)); err != nil {
 		log.Printf("[projects] %s task %s round %d: posting the round summary: %v", s.project.ID, taskID, n, err)
 	}
-	res := roundResult{outcome: o, head: head, replies: posted, rerun: rerun, described: described, bodySHA: sha, title: title}
+	res := roundResult{outcome: s.kept(o), head: head, replies: posted, rerun: rerun, described: described, bodySHA: sha, title: title}
 	changed, err := r.apply(pctx, s, func(l *Ledger) bool { return l.finishRound(taskID, n, res, now) })
 	if err != nil {
 		log.Printf("[projects] %s task %s round %d: recording the report: %v", s.project.ID, taskID, n, err)
@@ -264,7 +264,20 @@ func (r *Registry) planDescription(ctx context.Context, s *workOrder, owner, rep
 	if !arbeternWrote(t, pr.Body) {
 		return descriptionPlan{edited: true, reason: "someone edited it on GitHub since arbetern wrote it"}
 	}
-	return descriptionPlan{next: &next, body: prBody(s.project, t, next)}
+	// The ledger may hold none of the text, so what the round leaves alone comes from the live description.
+	callout, rest := splitCallout(pr.Body)
+	if description != "" {
+		_, rest = splitCallout(prBody(s.project, t, next))
+	}
+	if next.Question != t.Outcome.Question {
+		callout = questionCallout(next.Question)
+	}
+	body := callout + rest
+	if description == "" && bodySHA(body) == t.PR.BodySHA {
+		return descriptionPlan{}
+	}
+	next = s.kept(next)
+	return descriptionPlan{next: &next, body: body}
 }
 
 func (r *Registry) retitle(ctx context.Context, s *workOrder, owner, repo string, number int, title string) (applied, fact string) {

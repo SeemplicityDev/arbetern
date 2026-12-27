@@ -88,7 +88,7 @@ The rules are the ones a Slack thread already follows, with the share list in pl
 - **One turn at a time.** A request sent while another runs waits its turn. Everyone sees the queue with who asked. A person can withdraw their own waiting request, and the opener can remove any.
 - **Taking someone off takes back their requests.** When the opener removes a collaborator or makes them a viewer, their waiting requests are withdrawn and their request in progress is stopped, and they can no longer answer a confirmation. A request whose sender lost the right to ask while it waited, through the policy, a Slack group or what the session came to use, is stopped as its turn begins.
 - **What others see of the opener.** The transcript, the usage and what the session may reach and has used. They do not see what the planner wrote about the opener (the context and the brief), the text of the skills the session was offered, or how the planner prepared each request.
-- **Sensitive integrations** stay closed to console sessions, shared or not.
+- **Sensitive integrations** stay closed to a person's console sessions, shared or not.
 
 A person a session is newly shared with gets a notice in the console and the desktop app and, unless `SESSIONS_SHARE_DM` is `false` or `APP_URL` is empty, a Slack direct message with a link. Slack user groups get no notice: their members find the session under **Shared with you**. Sharing and joining are in the [audit log](ACCESS.md#audit-log) as `share` and `join`.
 

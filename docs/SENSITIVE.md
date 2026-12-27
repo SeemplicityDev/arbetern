@@ -28,7 +28,7 @@ the answer.
 
 ## What changes
 
-**Only Slack threads, workflows and sessions an API key opens are offered their tools.**
+**Every session but a person's console chat and a dashboard may be offered their tools.**
 - A Slack thread relays its answers straight from memory.
 - A workflow delivers through its own tools, such as `post_slack_message`. When
   a run reads a sensitive integration, the workflow's history keeps "(Not kept:
@@ -37,9 +37,15 @@ the answer.
   its own tools too, such as a comment on a pull request. It reaches only the
   integrations the key was granted, and once it reads a sensitive one, the
   script that opened it can no longer read the answer from the session's events.
-- A person's console chat, dashboards and projects read their output back from the
-  bucket, or store it by design. Their sessions are never offered a sensitive
-  tool.
+- A [project](PROJECTS.md) delivers through its pull requests, its Slack channel
+  and its Jira issues, which get a session's report in full. Once the session
+  has read a sensitive integration, the project's ledger keeps the report's
+  status, the branch and the pull request's title, and "(Not kept: this answer
+  used data from a sensitive integration.)" for the rest. A follow-up round
+  reads the description from the pull request. The session cannot add to project
+  memory. Without a pull request, a channel or an issue, only the status is left.
+- A person's console chat reads its answers back from the bucket, and a dashboard
+  stores its output by design. Neither is ever offered a sensitive tool.
 - A dashboard source that reads a sensitive integration fails with an error on
   its next sync and keeps no data.
 
@@ -81,8 +87,9 @@ does not find it.
 ## What it does not cover
 
 - What reaches Slack, a thread's answer or a workflow's posts: Slack keeps it.
-- What a workflow or an API key's session writes elsewhere, such as a pull
-  request comment: that service keeps it, for everyone who can read it there.
+- What a workflow, a project or an API key's session writes elsewhere, such as a
+  pull request or a Jira comment: that service keeps it, for everyone who can
+  read it there, and arbetern reads it back like any other text of that service.
 - The model provider, which receives tool results the way it receives any
   other.
 - The session pod, which holds its conversation on its own volumes until the

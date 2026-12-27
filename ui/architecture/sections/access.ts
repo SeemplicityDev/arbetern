@@ -62,7 +62,7 @@ export function drawAccess(host: HTMLElement) {
           { name: 'What it stands for', cell: ([, means]) => means },
         ],
       })}
-      <p class="guide-text">No tool can reach the state bucket. An integration can be marked sensitive: its results then stay in memory, a session that read them stores no text from then on, and only Slack threads, workflows and sessions an API key opens are offered its tools.</p>`, draw)}
+      <p class="guide-text">No tool can reach the state bucket. An integration can be marked sensitive: its results then stay in memory, a session that read them stores no text from then on, and neither a person’s console chat nor a dashboard is offered its tools.</p>`, draw)}
     ${readMore(DOCS.access, DOCS.sensitive, DOCS.sessions)}`, host);
   draw();
 }

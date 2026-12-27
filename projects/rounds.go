@@ -591,7 +591,7 @@ func recordRoundResult(t *Task, rv *ReviewState, rd *Round, res roundResult, now
 		rv.RerunHead = rd.HeadAfter
 	}
 	if d := res.described; d != nil && t.Outcome != nil && t.PR != nil {
-		t.Outcome.Summary, t.Outcome.Question = d.Summary, d.Question
+		t.Outcome.Summary, t.Outcome.Question, t.Outcome.Withheld = d.Summary, d.Question, d.Withheld
 		t.PR.BodySHA = res.bodySHA
 	}
 	if res.title != "" && t.PR != nil {

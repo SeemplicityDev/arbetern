@@ -71,7 +71,7 @@ func (r *Registry) workOrderOf(ctx context.Context, s *sessions.Session, adopt b
 	if t == nil {
 		return nil, fmt.Errorf("%w: task %s is no longer in the ledger of %s", errNoWorkOrder, taskID, projectID)
 	}
-	wo := &workOrder{id: s.ID, project: p, ledger: led, task: t, roundN: round}
+	wo := &workOrder{id: s.ID, project: p, ledger: led, task: t, roundN: round, withholds: s.Withholds()}
 	owner, status, ok := wo.owner()
 	switch {
 	case !ok:
