@@ -124,7 +124,7 @@ func (s *slackItems) items(ctx context.Context, query string, since time.Time) (
 		if channelEvent(m) || (len(q.From) > 0 && !slices.Contains(q.From, m.User) && !slices.Contains(q.From, m.BotID)) {
 			continue
 		}
-		out = append(out, workflows.Item{ID: slack.MessageURL(workspace, q.Channel, m.Timestamp), Created: messageTime(m.Timestamp), Text: slack.MessageText(m)})
+		out = append(out, workflows.Item{ID: slack.MessageURL(workspace, q.Channel, m.Timestamp), Created: slack.MessageTime(m.Timestamp), Text: slack.MessageText(m)})
 	}
 	slices.SortStableFunc(out, func(a, b workflows.Item) int { return a.Created.Compare(b.Created) })
 	return out, nil
@@ -132,14 +132,4 @@ func (s *slackItems) items(ctx context.Context, query string, since time.Time) (
 
 func channelEvent(m slacklib.Message) bool {
 	return strings.HasPrefix(m.SubType, "channel_") || strings.HasPrefix(m.SubType, "group_")
-}
-
-func messageTime(ts string) time.Time {
-	secs, frac, _ := strings.Cut(ts, ".")
-	s, err := strconv.ParseInt(secs, 10, 64)
-	if err != nil {
-		return time.Time{}
-	}
-	us, _ := strconv.ParseInt((frac + "000000")[:6], 10, 64)
-	return time.Unix(s, us*int64(time.Microsecond)).UTC()
 }

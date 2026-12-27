@@ -27,10 +27,13 @@ type Message struct {
 
 const (
 	channelDirect = "im"
-	helpText      = "Mention me with what you need, for example `@Arbetern why did the last deploy fail?`. In a thread, mention me again to continue, or with `stop` to cancel what I'm doing."
+	helpText      = "Mention me with what you need, for example `@Arbetern why did the last deploy fail?`. In a thread you started, just reply to continue, or say `stop` to cancel what I'm doing. Once someone else writes in it, mention me each time."
 )
 
-var mentionRe = regexp.MustCompile(`<@([A-Z0-9]+)(?:\|[^>]*)?>`)
+var (
+	mentionRe = regexp.MustCompile(`<@([A-Z0-9]+)(?:\|[^>]*)?>`)
+	anyoneRe  = regexp.MustCompile(`<(?:@|!subteam\^|!here|!channel|!everyone)`)
+)
 
 func mentions(text string) []string {
 	var ids []string
@@ -92,14 +95,20 @@ func (e *Entry) HandleMessage(ctx context.Context, m Message) error {
 	if m.SubType == "message_deleted" && m.DeletedTS != "" {
 		return e.rootDeleted(ctx, m)
 	}
-	if m.User == "" || m.User == e.o.BotUserID || m.BotID != "" || !plainSubType(m.SubType) {
-		return nil
-	}
-	if m.ChannelType != channelDirect && !m.Mention && !mentionsBot(m.Text, e.o.BotUserID) {
+	if !e.fromPerson(m.User, m.BotID, m.SubType) {
 		return nil
 	}
 	text := stripMention(m.Text, e.o.BotUserID)
 	key, thread := threadKey(m)
+	if m.ChannelType != channelDirect {
+		forUs, err := e.addressed(ctx, m, key)
+		if !forUs {
+			return err
+		}
+		if err != nil {
+			logf("thread %s in %s, taking the mention all the same: %v", thread, m.Channel, err)
+		}
+	}
 	p, err := e.o.Access.Principal(ctx, m.User)
 	if err != nil {
 		logf("message %s in %s: who is %s: %v", m.TS, m.Channel, m.User, err)

@@ -277,7 +277,7 @@ func (e *Entry) threadStillServed(ctx context.Context, s *sessions.Session) bool
 	})
 }
 
-// Slack's direct-message channel ids start with D; only there a reply needs no mention.
+// Slack's direct-message channel ids start with D; only there a reply never needs a mention.
 func directChannel(id string) bool { return strings.HasPrefix(id, "D") }
 
 func replyHint(s *sessions.Session) string {

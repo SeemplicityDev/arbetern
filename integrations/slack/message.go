@@ -2,7 +2,9 @@ package slack
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/slack-go/slack"
 )
@@ -12,6 +14,17 @@ var slackLinkRe = regexp.MustCompile(`<(https?://[^|>]+)(?:\|[^>]*)?>`)
 // MessageURL is the link to a message of a channel in the workspace whose URL auth.test gives.
 func MessageURL(teamURL, channelID, ts string) string {
 	return strings.TrimRight(teamURL, "/") + "/archives/" + channelID + "/p" + strings.Replace(ts, ".", "", 1)
+}
+
+// MessageTime is when a message with this timestamp was posted, zero when it is not a timestamp.
+func MessageTime(ts string) time.Time {
+	secs, frac, _ := strings.Cut(ts, ".")
+	s, err := strconv.ParseInt(secs, 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	us, _ := strconv.ParseInt((frac + "000000")[:6], 10, 64)
+	return time.Unix(s, us*int64(time.Microsecond)).UTC()
 }
 
 // MessageText renders a message as the tools show it: its text, then each attachment's parts and the links of its buttons.

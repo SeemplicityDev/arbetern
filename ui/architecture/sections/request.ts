@@ -7,7 +7,7 @@ import { code, inShort, more, readMore, steps } from '../parts.js';
 const { sessions } = DEFAULTS;
 
 const ENTRIES: [from: string, how: string, as: string][] = [
-  ['Slack: a channel, a thread or a group message', 'A message that mentions arbetern. Every message there needs the mention; the others are left alone, so people can talk to each other.', 'The person who wrote'],
+  ['Slack: a channel, a thread or a group message', 'A message that mentions arbetern. The person who started a thread can then just reply, until someone else writes in it. From there on every request needs the mention, and other replies are left alone, so people can talk to each other.', 'The person who wrote'],
   ['Slack: a direct message to arbetern', 'Any message.', 'The person who wrote'],
   ['The console', 'The start box on Overview and on Sessions, behind the sign-in proxy.', 'The person signed in'],
   ['The API', 'A request to open a session, sent with an API key that may write sessions.', 'The key'],

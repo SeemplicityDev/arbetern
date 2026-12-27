@@ -480,17 +480,32 @@ func (c *Controller) Mark(ctx context.Context, id, name, value string) error {
 		if s.Marks[name] == value {
 			return false
 		}
-		if s.Marks == nil {
-			s.Marks = map[string]string{}
-		}
-		if value == "" {
-			delete(s.Marks, name)
-		} else {
-			s.Marks[name] = value
-		}
+		s.mark(name, value)
 		return true
 	})
 	return err
+}
+
+// MarkOnce sets a mark that has no value yet and reports whether this call set it, so only one replica acts on it.
+func (c *Controller) MarkOnce(ctx context.Context, id, name, value string) (set bool, err error) {
+	_, err = c.update(ctx, id, func(s *Session) bool {
+		if set = s.Marks[name] == ""; set {
+			s.mark(name, value)
+		}
+		return set
+	})
+	return set && err == nil, err
+}
+
+func (s *Session) mark(name, value string) {
+	if value == "" {
+		delete(s.Marks, name)
+		return
+	}
+	if s.Marks == nil {
+		s.Marks = map[string]string{}
+	}
+	s.Marks[name] = value
 }
 
 // NoteUse records that the session used an integration, which is what another speaker must cover to continue it.
