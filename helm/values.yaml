@@ -341,8 +341,9 @@ state:
     embeddingModel: ""    # default amazon.titan-embed-text-v2:0 (Bedrock)
     dimensions: ""        # must equal the index dimension; defaults per model (Titan v2 = 1024)
   # Integrations whose results never reach the bucket, by access-policy id
-  # (postgres, clickhouse, databricks, ...). Their tools are offered in Slack
-  # threads and workflows only, and a session that reads them stores no transcript text.
+  # (postgres, clickhouse, databricks, ...). Their tools are offered only in
+  # Slack threads, workflows and sessions an API key opens, and a session that reads
+  # them stores no transcript text.
   # MCP connectors carry their own Sensitive flag. See docs/SENSITIVE.md.
   sensitiveIntegrations: []
 

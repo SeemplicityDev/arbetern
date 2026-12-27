@@ -266,6 +266,7 @@ With `write` on `sessions` a key can ask the assistant (`POST /api/sessions`) an
 
 - It reaches exactly the integrations in the key's `integrations`; the policy's `integrations` section does not apply to it. Every tool call is checked against the key's permissions at the time of the call.
 - Nobody is asked to confirm its writes, because nobody is present to answer. Keep the `write` list as short as the work needs.
+- It may read [sensitive integrations](SENSITIVE.md) the key was granted. Once it reads one, its events are stored without their text, so ask it to deliver the answer through a tool, such as a pull request comment.
 - It has no per-person memory, and of the stored skills it is offered only those with an empty audience.
 - A key may have as many sessions open at once as one person may (`SESSIONS_MAX_PER_PERSON`).
 

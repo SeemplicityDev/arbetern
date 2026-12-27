@@ -94,7 +94,7 @@ func (g *gateway) toolset(s *sessions.Session) toolset {
 		if spec.Name == "" || taken[spec.Name] || !slices.Contains(s.Harness.Tools, spec.Name) || !s.Ceiling.Allows(spec.Integration, action(spec)) {
 			continue
 		}
-		if spec.Sensitive && !s.Kind.MayReadSensitive() {
+		if spec.Sensitive && !s.MayReadSensitive() {
 			continue
 		}
 		taken[spec.Name] = true

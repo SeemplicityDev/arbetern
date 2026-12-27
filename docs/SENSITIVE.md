@@ -28,12 +28,16 @@ the answer.
 
 ## What changes
 
-**Only Slack threads and workflows are offered their tools.**
+**Only Slack threads, workflows and sessions an API key opens are offered their tools.**
 - A Slack thread relays its answers straight from memory.
 - A workflow delivers through its own tools, such as `post_slack_message`. When
   a run reads a sensitive integration, the workflow's history keeps "(Not kept:
   this answer used data from a sensitive integration.)" as that run's result.
-- The console's chat, dashboards and projects read their output back from the
+- A session an [API key](ACCESS.md#sessions-a-key-opens) opens delivers through
+  its own tools too, such as a comment on a pull request. It reaches only the
+  integrations the key was granted, and once it reads a sensitive one, the
+  script that opened it can no longer read the answer from the session's events.
+- A person's console chat, dashboards and projects read their output back from the
   bucket, or store it by design. Their sessions are never offered a sensitive
   tool.
 - A dashboard source that reads a sensitive integration fails with an error on
@@ -77,6 +81,8 @@ does not find it.
 ## What it does not cover
 
 - What reaches Slack, a thread's answer or a workflow's posts: Slack keeps it.
+- What a workflow or an API key's session writes elsewhere, such as a pull
+  request comment: that service keeps it, for everyone who can read it there.
 - The model provider, which receives tool results the way it receives any
   other.
 - The session pod, which holds its conversation on its own volumes until the

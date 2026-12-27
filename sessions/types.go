@@ -23,10 +23,6 @@ const (
 	KindProject   Kind = "project"
 )
 
-// MayReadSensitive reports whether sessions of k may call sensitive integrations: a thread relays its answers from
-// memory and a workflow delivers through its own tools, keeping only WithheldResult; the other kinds read answers back.
-func (k Kind) MayReadSensitive() bool { return k == KindThread || k == KindWorkflow }
-
 // WithheldResult stands in for an answer kept out of the store because its session read a sensitive integration.
 const WithheldResult = "(Not kept: this answer used data from a sensitive integration.)"
 
@@ -406,6 +402,17 @@ type Session struct {
 	Usage       Usage             `json:"usage"`
 	ToolCalls   int64             `json:"tool_calls,omitempty"`
 	Inferences  int               `json:"inferences,omitempty"`
+}
+
+// MayReadSensitive reports whether the session may call sensitive integrations: only one whose answer is not read back from the store may.
+func (s *Session) MayReadSensitive() bool {
+	switch s.Kind {
+	case KindThread, KindWorkflow:
+		return true
+	case KindConsole:
+		return s.Opener.Kind == access.Key
+	}
+	return false
 }
 
 // Withholds reports whether the session has read sensitive data, so its events are stored without their text.
