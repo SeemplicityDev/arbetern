@@ -192,6 +192,12 @@ export function capital(text: unknown) {
   return t && t.charAt(0).toUpperCase() + t.slice(1);
 }
 
+/** The first line of a text that is not blank. */
+export const firstLine = (text: string | undefined) => String(text || '').split('\n').map(l => l.trim()).find(Boolean) || '';
+
+/** A text cut to so many characters, with an ellipsis where it was cut. */
+export const clip = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text);
+
 /** Text as a sentence: it starts with a capital and ends with a full stop, unless it has an ending of its own. */
 export function sentence(text: unknown) {
   const t = capital(text);

@@ -29,11 +29,11 @@ Three columns, built for windows 1,024 px wide and up. There is no phone layout.
 |---|---|
 | Menu | Every page, **Ask or find**, and the profile button with the theme picker and the ways to the design guide and the architecture guide. It is 232 px wide and stays in view while the page scrolls. In a window under 780 px high its rows sit closer, so every page still fits. |
 | Page | What you work on. It never gets narrower than 560 px. |
-| Pane | Details of what you picked, or what comes next. It is 328 to 460 px wide. In a window narrower than 1,120 px it moves below the page, and on a list such as Workflows it takes the page's place, with a button back to the list. |
+| Pane | Details of what you picked, or what comes next. It is 328 to 460 px wide. In a window narrower than 1,120 px it moves below the page, and on a list to pick from, such as Connections, it takes the page's place, with a button back to the list. |
 | Sheet | Opens at the right, over the page, for a form or for a long text. It closes when you move to another page. |
 | Ask or find | Opens from the menu over the page, also with ⌘K or Ctrl K. It starts a session, or jumps to a session, pull request, workflow or page. |
 
-![The Workflows page in the Chalk theme, with the picked workflow in the pane](../assets/design-workflows.png)
+![A workflow's page in the Chalk theme, with its facts in the pane](../assets/design-workflows.png)
 
 ## Themes
 

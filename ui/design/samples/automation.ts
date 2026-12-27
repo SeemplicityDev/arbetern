@@ -1,4 +1,4 @@
-import type { DashboardsDashboard, GitOpsAnswer, ProjectsProject, ProjectsProjectView, WorkflowsWorkflow } from '../../js/api.gen.js';
+import type { DashboardsDashboard, GitOpsAnswer, ProjectsProject, ProjectsProjectView, WorkflowsRunLog, WorkflowsWorkflow } from '../../js/api.gen.js';
 import type { Ask, Made, Reads } from '../sample-api.js';
 import { at, day } from './clock.js';
 
@@ -60,292 +60,96 @@ git push -u origin HEAD`,
   { id: 'new-hire-access', label: 'platform', name: 'New hire access', short_name: 'new-hire-access', description: 'Prepares the access request of a new hire from their team\'s template.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'manual' } },
 ];
 
-const WORKFLOW_DETAILS: Record<string, Made<WorkflowsWorkflow>> = {
+interface History {
+  /** Minutes from one run to the next. */
+  every: number;
+  /** Seconds a run takes, more or less. */
+  took: number;
+  by?: string;
+  /** What a run that went well leaves behind. */
+  done: Made<WorkflowsRunLog>;
+  prompt?: string;
+}
+
+const HISTORIES: Record<string, History> = {
   'platform/cert-check': {
-    runs: [
-      { started_at: at(-2293), duration_ms: 189781, triggered_by: 'schedule', error: 'datadog: 503 from the monitors API after 3 tries' },
-      {
-        started_at: at(-2893),
-        duration_ms: 227001,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
+    every: 10080, took: 205,
+    done: { result: `Checked 42 certificates. 2 end within 14 days:
 - api.example.com (9 days)
 - files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-4453),
-        duration_ms: 45315,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-    ],
+Opened PLAT-1042 and PLAT-1043.` },
     prompt: `List every public certificate from the load balancers and the CDN.
 For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
 Post a short summary in #platform.`,
   },
   'platform/nightly-dependency-audit': {
-    runs: [
-      {
-        started_at: at(-2293),
-        duration_ms: 135910,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-2713),
-        duration_ms: 311852,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-3313),
-        duration_ms: 171838,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-    ],
-    prompt: `List every public certificate from the load balancers and the CDN.
-For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
-Post a short summary in #platform.`,
+    every: 1440, took: 610,
+    done: { result: `Read 31 repositories. 3 dependencies have a new advisory.
+Opened acme/web #812 and acme/exporter #207. acme/billing-api has an open pull request for it already.` },
+    prompt: `List the dependencies of every repository that have a known advisory.
+Open one draft pull request per repository that moves them to the first fixed version, unless one is open already.`,
   },
   'platform/oncall-alert-triage': {
-    runs: [
-      {
-        started_at: at(-2293),
-        duration_ms: 327003,
-        triggered_by: 'manual',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-        inputs: { alert: '1234567', channel: 'incidents' },
-      },
-      {
-        started_at: at(-3493),
-        duration_ms: 209573,
-        triggered_by: 'manual',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-        inputs: { alert: '1234567', channel: 'incidents' },
-      },
-      {
-        started_at: at(-4393),
-        duration_ms: 150247,
-        triggered_by: 'manual',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-        inputs: { alert: '1234567', channel: 'incidents' },
-      },
-    ],
-    prompt: `List every public certificate from the load balancers and the CDN.
-For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
-Post a short summary in #platform.`,
+    every: 190, took: 95, by: 'manual:api',
+    done: { inputs: { alert: '1234567' }, result: 'The error rate of checkout rose at 09:12, two minutes after a release. Rolled back at 09:20 and quiet since. Posted in #incidents.' },
+    prompt: `Read the monitor {{alert}} and the dashboards it links to.
+Say what changed before it fired, and whether it is over. Post the answer in #{{channel}}.`,
   },
   'data/weekly-cost-report': {
-    runs: [
-      {
-        started_at: at(-2293),
-        duration_ms: 184494,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-3253),
-        duration_ms: 384535,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-4273),
-        duration_ms: 331620,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-    ],
-    prompt: `List every public certificate from the load balancers and the CDN.
-For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
-Post a short summary in #platform.`,
+    every: 10080, took: 140,
+    done: { result: 'Cloud 41,200 USD, 3% less than the week before. Models 2,310 USD, 12% more. Posted in #costs.' },
+    prompt: `Sum last week's cloud spend and model spend by team, and compare them with the week before.
+Post the table in #costs with one line on whatever moved by more than 10%.`,
   },
   'application/release-notes': {
-    runs: [
-      {
-        started_at: at(-2293),
-        duration_ms: 50909,
-        triggered_by: 'manual',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-3013),
-        duration_ms: 170697,
-        triggered_by: 'manual',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-3613),
-        duration_ms: 149821,
-        triggered_by: 'manual',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-    ],
-    prompt: `List every public certificate from the load balancers and the CDN.
-For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
-Post a short summary in #platform.`,
+    every: 10080, took: 75, by: 'on_success:application/release-train',
+    done: { result: 'Wrote the notes from 31 merged pull requests: 9 features, 18 fixes, 4 changes nobody will notice.' },
+    prompt: 'Write the notes of the newest release from its merged pull requests. Leave out what a customer would not notice.',
   },
   'application/release-train': {
-    runs: [
-      {
-        started_at: at(-2293),
-        duration_ms: 115600,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-        tasks: [{ name: 'Cut the branch', duration_ms: 38438 }, { name: 'Open the pull request', duration_ms: 40953 }, { name: 'Tell the channel', duration_ms: 4536 }],
-      },
-      {
-        started_at: at(-2893),
-        duration_ms: 239648,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-        tasks: [{ name: 'Cut the branch', duration_ms: 74069 }, { name: 'Open the pull request', duration_ms: 52398 }, { name: 'Tell the channel', duration_ms: 83929 }],
-      },
-      {
-        started_at: at(-4333),
-        duration_ms: 187044,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-        tasks: [{ name: 'Cut the branch', duration_ms: 20448 }, { name: 'Open the pull request', duration_ms: 71566 }, { name: 'Tell the channel', duration_ms: 84949 }],
-      },
-    ],
-    prompt: '',
+    every: 10080, took: 420,
+    done: {
+      tasks: [
+        { name: 'Cut the branch', duration_ms: 8200, result: "Switched to a new branch 'release/2026.52'" },
+        { name: 'Open the pull request', duration_ms: 361000, result: 'Opened acme/web #815 with 31 merged pull requests.' },
+        { name: 'Tell the channel', duration_ms: 51800, result: 'Posted the link in #releases.' },
+      ],
+    },
   },
   'application/stale-branch-sweep': {
-    runs: [
-      {
-        started_at: at(-2293),
-        duration_ms: 156899,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-3613),
-        duration_ms: 212256,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-4273),
-        duration_ms: 206487,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-    ],
-    prompt: `List every public certificate from the load balancers and the CDN.
-For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
-Post a short summary in #platform.`,
+    every: 10080, took: 60,
+    done: { result: 'Deleted 17 branches in 6 repositories.' },
+    prompt: 'Delete the branches of merged pull requests that are older than 30 days. Leave protected branches alone.',
   },
   'application/flaky-test-report': {
-    runs: [
-      { started_at: at(-2293), duration_ms: 200502, triggered_by: 'schedule', error: 'github: 401 bad credentials' },
-      { started_at: at(-3493), duration_ms: 399127, triggered_by: 'schedule', error: 'github: 401 bad credentials' },
-      { started_at: at(-4513), duration_ms: 211174, triggered_by: 'schedule', error: 'github: 401 bad credentials' },
-    ],
-    prompt: `List every public certificate from the load balancers and the CDN.
-For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
-Post a short summary in #platform.`,
+    every: 360, took: 45,
+    done: { result: 'No test failed and passed on the same commit.' },
+    prompt: 'Find the tests that failed and passed on the same commit this week, and list them with their owners.',
   },
   'data/warehouse-freshness': {
-    runs: [
-      {
-        started_at: at(-2293),
-        duration_ms: 227533,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-3493),
-        duration_ms: 230442,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-      {
-        started_at: at(-5233),
-        duration_ms: 64522,
-        triggered_by: 'schedule',
-        result: `Checked 42 certificates. 2 end within 14 days:
-- api.example.com (9 days)
-- files.example.com (12 days)
-Opened PLAT-1042 and PLAT-1043.`,
-      },
-    ],
-    prompt: `List every public certificate from the load balancers and the CDN.
-For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
-Post a short summary in #platform.`,
+    every: 15, took: 12,
+    done: { result: 'All 58 source tables were loaded in the last day.' },
+    prompt: 'Check that every source table was loaded in the last day. Say which one was not, and since when.',
   },
   'platform/new-hire-access': {
-    runs: [],
-    prompt: `List every public certificate from the load balancers and the CDN.
-For each one that ends within 14 days, open a ticket for the owning team with the host, the end date and the renewal steps.
-Post a short summary in #platform.`,
+    every: 1440, took: 60,
+    done: {},
+    prompt: "Prepare the access request of the new hire from their team's template, and ask their manager to confirm it.",
   },
 };
+
+// A workflow's runs tell the same story as its row in the list: when it last ran, how each run ended and why one failed.
+function withRuns(row: Made<WorkflowsWorkflow>): Made<WorkflowsWorkflow> {
+  const history = HISTORIES[`${row.label}/${row.id}`];
+  if (!history) return row;
+  const runs = (row.recent ?? []).map((outcome, i): Made<WorkflowsRunLog> => ({
+    started_at: new Date(Date.parse(row.last_run ?? '') - i * history.every * 60_000).toISOString(),
+    duration_ms: (history.took + (i * 7) % 31) * 1000,
+    triggered_by: history.by ?? 'schedule',
+    ...(outcome === 'failed' ? { error: row.last_error || 'The warehouse did not answer within 60 s.' } : history.done),
+  }));
+  return { ...row, prompt: history.prompt ?? '', runs };
+}
 
 const PROJECTS: Made<ProjectsProject>[] = [
   {
@@ -1717,7 +1521,7 @@ export const reads: Reads = {
   '/api/workflows/_gitops': () => GITOPS.workflows,
   '/api/workflows/{label}/{id}': ({ parts }) => {
     const row = WORKFLOWS.find(w => w.label === parts.label && w.id === parts.id);
-    return row && { ...row, ...WORKFLOW_DETAILS[`${row.label}/${row.id}`] };
+    return row && withRuns(row);
   },
   '/api/projects': () => PROJECTS,
   '/api/projects/_gitops': () => GITOPS.projects,

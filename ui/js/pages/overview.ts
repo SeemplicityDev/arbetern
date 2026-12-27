@@ -8,7 +8,7 @@ import type {
 import type { PageContext } from '../router.js';
 import { html, nothing, repeat } from '../view.js';
 import { state, hasRole, mayManage, mayStart, windowLabel } from '../state.js';
-import { fmtInt, money, money4, moneyTick, tok, plural, pct, fmtDay, fmtTime, hasTime, sessionPath, safeExternalUrl, utcDay, fillDays } from '../format.js';
+import { fmtInt, money, money4, moneyTick, tok, plural, pct, fmtDay, fmtTime, hasTime, firstLine, clip, sessionPath, safeExternalUrl, utcDay, fillDays } from '../format.js';
 import { itemPath } from '../lib/automation.js';
 import { nextRun } from '../lib/schedule.js';
 import * as questions from '../lib/questions.js';
@@ -118,8 +118,6 @@ const FLEET: FleetSource[] = [['integrations', '/api/integrations'], ['connector
   ['dashboards', '/api/dashboards'], ['pulls', '/api/pulls'], ['tickets', '/api/tickets']];
 
 const byPerson = (s: Summary) => s.kind === 'console' || s.kind === 'thread';
-const firstLine = (text: string | undefined) => String(text || '').split('\n').map(l => l.trim()).find(Boolean) || '';
-const clip = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text);
 const sessionLink = (s: Summary) => (sessionPath(s.id) ? html`<a href=${sessionPath(s.id)}>${s.title || 'Untitled session'}</a>` : html`${s.title || 'Untitled session'}`);
 
 // Beside the questions that wait for an answer: the pull requests a project needs an answer on, what stopped or failed

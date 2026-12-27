@@ -1,15 +1,55 @@
-[data-page="workflows"] .runs { display: flex; align-items: flex-end; justify-content: flex-start; gap: 2px; height: 22px; margin: 12px 0 6px; }
-[data-page="workflows"] .runs i { display: block; width: 7px; height: 11px; background: var(--bar); }
-[data-page="workflows"] .runs .failed { height: 20px; background: var(--failure); }
-[data-page="workflows"] .runs .working { border: 1.5px solid var(--link); background: none; }
+[data-page="workflows"] .table th,
+[data-page="workflows"] .table td { padding-top: 12px; padding-bottom: 12px; vertical-align: top; }
+[data-page="workflows"] .table thead th { padding-top: 0; padding-bottom: 5px; }
+[data-page="workflows"] .table tbody th { overflow-wrap: anywhere; }
+[data-page="workflows"] .row-note { margin-top: 2px; font-weight: 400; }
+
+[data-page="workflows"] .runs,
+[data-page="workflow"] .runs { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
+[data-page="workflows"] .runs i,
+[data-page="workflow"] .runs i { display: block; width: 7px; height: 11px; background: var(--bar); }
+[data-page="workflows"] .runs .failed,
+[data-page="workflow"] .runs .failed { height: 20px; background: var(--failure); }
+[data-page="workflows"] .runs .working,
+[data-page="workflow"] .runs .working { border: 1.5px solid var(--link); background: none; }
 [data-page="workflows"] td .runs { margin: 4px 0 0 26px; }
 
-[data-page="workflows"] .run-open { min-height: 24px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
-[data-page="workflows"] .run-open:hover { text-decoration: underline; text-underline-offset: 3px; }
-[data-page="workflows"] .run-open[aria-expanded="true"] { font-weight: 600; }
-[data-page="workflows"] .pane-rows .run-more { display: block; padding: 10px 0 14px 30px; }
-[data-page="workflows"] .run-more > * + * { margin-top: 8px; }
-[data-page="workflows"] .run-tasks li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 3px 0; }
-[data-page="workflows"] .body-text { margin-top: 10px; }
-[data-page="workflows"] .task-list li + li { margin-top: 18px; }
-[data-page="workflows"] .task-list .tags { margin-top: 6px; }
+[data-page="workflows"] .pane section + section,
+[data-page="workflow"] .pane section + section { margin-top: 34px; }
+[data-page="workflows"] .pane section > p { margin-top: 10px; }
+[data-page="workflows"] .pane .actions,
+[data-page="workflow"] .pane .actions { margin-top: 16px; }
+[data-page="workflow"] .pane > .actions.end,
+[data-page="workflow"] .pane > .confirm-delete { margin-top: 34px; }
+
+[data-page="workflow"] .page-head-text { overflow-wrap: anywhere; }
+[data-page="workflow"] .page-head-text p { max-width: 84ch; }
+[data-page="workflow"] .page > .status-block { margin-bottom: 22px; }
+[data-page="workflow"] .page > .status-block p { max-width: 84ch; margin-top: 2px; }
+[data-page="workflow"] .page > .confirm-delete { max-width: 84ch; margin-bottom: 26px; }
+[data-page="workflow"] .page > section { margin-top: 36px; }
+[data-page="workflow"] .page > section > p { margin-top: 12px; }
+[data-page="workflow"] .page > section > .output { margin-top: 14px; }
+[data-page="workflow"] .output { max-width: 110ch; }
+
+[data-page="workflow"] .run-table th,
+[data-page="workflow"] .run-table td { vertical-align: top; }
+[data-page="workflow"] .run-table .c-started { width: 27%; }
+[data-page="workflow"] .run-table .c-took { width: 15%; }
+[data-page="workflow"] .run-table tbody th { font-weight: 400; }
+[data-page="workflow"] .run-table .fold { min-height: 24px; text-align: left; }
+[data-page="workflow"] .run-by { padding-left: 22px; overflow-wrap: anywhere; }
+[data-page="workflow"] .run-table .status-block > div { min-width: 0; }
+[data-page="workflow"] .run-table .status-block .dim { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+[data-page="workflow"] tr.open > * { border-bottom-color: transparent; }
+[data-page="workflow"] tr.more > td { padding: 2px 0 24px 22px; }
+[data-page="workflow"] .run-detail > * + * { margin-top: 12px; }
+[data-page="workflow"] .run-detail .output { max-height: 460px; overflow: auto; }
+[data-page="workflow"] .run-tasks li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+[data-page="workflow"] .run-tasks svg { margin-top: 3px; }
+[data-page="workflow"] .run-tasks p,
+[data-page="workflow"] .run-tasks .output { grid-column: 2 / -1; margin-top: 4px; }
+
+[data-page="workflow"] .task-list li { margin-top: 20px; }
+[data-page="workflow"] .task-list .tags { margin-top: 6px; }
+[data-page="workflow"] .task-list .output { margin-top: 8px; }

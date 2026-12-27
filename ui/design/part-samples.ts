@@ -15,14 +15,15 @@ import { own } from '../js/data.js';
 import '../js/elements/time.js';
 import { readySheet } from './overlays.js';
 
-interface Workflow { id: string; name: string; does: string; team: string; standing: MarkKind; word: string; said: string; ran: string; starts: string; by: string }
+interface Connector { id: string; name: string; does: string; standing: MarkKind; word: string; said: string; tested: string; access: string; by: string; tools: string[] }
 
-const WORKFLOWS: Workflow[] = [
-  { id: 'certificate-check', name: 'Certificate check', does: 'Posts what expires within 14 days', team: 'platform', standing: 'done', word: 'Done', said: 'Last run 2 h ago.', ran: '2 h ago', starts: 'Every day 07:00', by: 'Dana Kim' },
-  { id: 'weekly-cost-report', name: 'Weekly cost report', does: 'Cost by team, every Monday', team: 'data', standing: 'failed', word: 'Failed', said: 'The billing export was not ready.', ran: 'Yesterday', starts: 'Mondays 08:00', by: 'Lin Chen' },
-  { id: 'review-reminder', name: 'Review reminder', does: 'Pull requests that wait for a review', team: 'application', standing: 'working', word: 'Working', said: 'A run is in progress.', ran: 'Now', starts: 'Weekdays 09:00', by: 'Sam Okafor' },
-  { id: 'page-audit', name: 'Page audit', does: 'Checks every new page and posts what it finds', team: 'application', standing: 'paused', word: 'Paused', said: 'It does not start by itself until it is resumed.', ran: '18 Dec', starts: 'Only by hand', by: 'Dana Kim' },
+const CONNECTORS: Connector[] = [
+  { id: 'runbooks', name: 'Runbooks', does: 'Finds and reads the runbooks of every team', standing: 'done', word: 'Connected', said: 'Its tools are offered to the sessions the access policy grants it to.', tested: '2 h ago', access: 'Read', by: 'Dana Kim', tools: ['search_runbooks', 'read_runbook'] },
+  { id: 'feature-flags', name: 'Feature flags', does: 'Reads the flags of each environment and turns them on or off', standing: 'failed', word: 'Sign-in refused', said: 'The server turned down the credentials arbetern holds. Edit the connector and enter them again.', tested: 'Yesterday', access: 'Read and write', by: 'Lin Chen', tools: ['list_flags', 'set_flag'] },
+  { id: 'status-page', name: 'Status page', does: 'Reads the incidents that customers were told about', standing: 'working', word: 'Testing', said: 'arbetern is asking the server for its tools.', tested: 'Now', access: 'Read', by: 'Sam Okafor', tools: ['list_incidents'] },
+  { id: 'old-wiki', name: 'Old wiki', does: 'Pages from before the move', standing: 'paused', word: 'Disabled', said: 'Its tools are offered to no session until it is enabled.', tested: '18 Dec', access: 'Not granted', by: 'Dana Kim', tools: ['search_pages', 'read_page'] },
 ];
+const STATES = ['Connected', 'Sign-in refused', 'Testing', 'Disabled'];
 const TEAMS = ['application', 'data', 'platform'];
 const COSTS = [{ team: 'application', sessions: 214, cost: 21.4 }, { team: 'data', sessions: 96, cost: 12.9 }, { team: 'platform', sessions: 131, cost: 8.2 }, { team: 'support', sessions: 38, cost: 3.4 }];
 const PROMPT = 'List every certificate that expires within 14 days.\nPost the list to #platform, soonest first.';
@@ -31,60 +32,58 @@ const HERE = '#parts';
 const stay = (event: Event) => event.preventDefault();
 
 function listSample(host: HTMLElement) {
-  const s: { query: string; team: string; picked: string; sort: Sort | null; prompt: boolean } = { query: '', team: '', picked: 'certificate-check', sort: null, prompt: false };
-  const clear = () => { s.query = ''; s.team = ''; draw() };
-  const details = (w: Workflow) => html`<h2 class="type-details">${w.name}</h2>
-    <p class="small dim">${w.does}.</p>
-    <div class="status-block">${mark(w.standing)}<div><h3>${w.word}</h3><p class="small wrap">${w.said}</p></div></div>
-    <div class="actions"><button type="button" class="button primary">Run now</button><button type="button" class="button">Pause</button><button type="button" class="button">Edit</button></div>
+  const s: { query: string; state: string; picked: string; sort: Sort | null; tools: boolean } = { query: '', state: '', picked: 'runbooks', sort: null, tools: false };
+  const clear = () => { s.query = ''; s.state = ''; draw() };
+  const details = (c: Connector) => html`<h2 class="type-details">${c.name}</h2>
+    <p class="small dim">${c.does}.</p>
+    <div class="status-block">${mark(c.standing)}<div><h3>${c.word}</h3><p class="small wrap">${c.said}</p></div></div>
+    <div class="actions"><button type="button" class="button primary">Test now</button><button type="button" class="button">Edit</button><button type="button" class="button">${c.standing === 'paused' ? 'Enable' : 'Disable'}</button></div>
     ${facts([
-      ['Team', w.team],
-      ['Starts (UTC)', w.starts],
-      ['Model', 'Chosen for each run'],
-      ['Pinned skills', html`<span class="tags end">${['oncall', 'release-notes'].map(tag)}</span>`],
-      ['Created by', w.by],
-      ['Workflow ID', html`<span class="code">${w.id}</span>`],
+      ['Governed as', html`<span class="code">mcp-${c.id}</span>`],
+      ['Your access', c.access],
+      ['Last tested', c.tested],
+      ['Added by', c.by],
     ])}
-    <h3 class="subhead">Prompt</h3>
-    ${fold({ open: s.prompt, text: s.prompt ? 'Hide' : 'Show', onToggle: () => { s.prompt = !s.prompt; draw() } })}
-    ${s.prompt ? html`<pre class="output mono as-written" tabindex="0">${PROMPT}</pre>` : nothing}`;
+    <h3 class="subhead">${plural(c.tools.length, 'tool')}</h3>
+    ${fold({ open: s.tools, text: s.tools ? 'Hide' : 'Show', onToggle: () => { s.tools = !s.tools; draw() } })}
+    ${s.tools ? html`<p class="tags">${c.tools.map(tag)}</p>` : nothing}`;
   const draw = () => {
     const query = s.query.trim().toLowerCase();
     const rows = sortRows(
-      WORKFLOWS.filter(w => (!s.team || w.team === s.team) && (!query || `${w.name} ${w.does}`.toLowerCase().includes(query))),
+      CONNECTORS.filter(c => (!s.state || c.word === s.state) && (!query || `${c.name} ${c.does}`.toLowerCase().includes(query))),
       s.sort,
-      { name: w => w.name.toLowerCase(), team: w => `${w.team} ${w.name.toLowerCase()}` },
+      { name: c => c.name.toLowerCase(), access: c => `${c.access} ${c.name.toLowerCase()}` },
     );
-    const picked = WORKFLOWS.find(w => w.id === s.picked);
+    const picked = CONNECTORS.find(c => c.id === s.picked);
     render(html`<div class="sample-window workspace">
       <div class="page has-picks">
         ${pageHead({
-          title: 'Workflows', note: 'Jobs that run on a schedule, or when something happens.',
-          actions: html`<button type="button" class="button primary">${icon('plus', { size: 16, weight: 'bold' })}New workflow</button>`,
+          title: 'Connectors', note: 'Servers whose tools sessions can be offered.',
+          actions: html`<button type="button" class="button primary">${icon('plus', { size: 16, weight: 'bold' })}Add connector</button>`,
         })}
         <form class="filters" role="search" @submit=${stay}>
-          ${search({ label: 'Find a workflow, by name or by what it does', placeholder: 'Find a workflow', value: s.query, onInput: value => { s.query = value; draw() } })}
-          ${select({ label: 'Team', value: s.team, options: [['', 'All teams'], ...TEAMS], onChange: value => { s.team = value; draw() } })}
-          <p class="count small dim" aria-live="polite">${query || s.team ? `${rows.length} of ${WORKFLOWS.length}` : plural(rows.length, 'workflow')}</p>
+          ${search({ label: 'Find a connector, by name or by what it does', placeholder: 'Find a connector', value: s.query, onInput: value => { s.query = value; draw() } })}
+          ${select({ label: 'State', value: s.state, options: [['', 'Any state'], ...STATES], onChange: value => { s.state = value; draw() } })}
+          <p class="count small dim" aria-live="polite">${query || s.state ? `${rows.length} of ${CONNECTORS.length}` : plural(rows.length, 'connector')}</p>
         </form>
         ${rows.length ? pickTable({
-          label: 'Workflows',
+          label: 'Connectors',
           rows,
-          key: w => w.id,
+          key: c => c.id,
           picked: s.picked,
-          onPick: w => { s.picked = w.id; s.prompt = false; draw() },
+          onPick: c => { s.picked = c.id; s.tools = false; draw() },
           sort: s.sort,
           onSort: key => { s.sort = nextSort(s.sort, key); draw() },
-          name: w => w.name,
-          note: w => w.does,
+          name: c => c.name,
+          note: c => c.does,
           columns: [
-            { name: 'Workflow', sort: 'name', width: '44%', cell: () => nothing },
-            { name: 'Last run', width: '32%', cell: w => html`${status(w.standing, w.word)}<div class="dim">${w.ran}</div>` },
-            { name: 'Team', sort: 'team', width: '24%', cell: w => w.team },
+            { name: 'Connector', sort: 'name', width: '46%', cell: () => nothing },
+            { name: 'State', width: '32%', cell: c => html`${status(c.standing, c.word)}<div class="dim">${c.tested}</div>` },
+            { name: 'Your access', sort: 'access', width: '22%', cell: c => c.access },
           ],
-        }) : noMatch({ title: 'No workflow matches', note: 'Try another name, or look in all teams.', clear })}
+        }) : noMatch({ title: 'No connector matches', note: 'Try another name, or look in any state.', clear })}
       </div>
-      <aside class="pane picks" aria-label="The picked workflow">${picked ? details(picked) : nothing}</aside>
+      <aside class="pane picks" aria-label="The picked connector">${picked ? details(picked) : nothing}</aside>
     </div>`, host);
   };
   draw();
