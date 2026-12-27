@@ -126,6 +126,7 @@ A script reaches what the model would, through the gateway and under the same ru
 |---|---|
 | Call a tool | `arbetern-session tool <name> '<arguments as a JSON object>'`, or `-` to read the arguments from standard input. It prints the tool's text and exits 0, 1 when the tool failed or was refused, and 2 when the call could not be made. |
 | Clone a repository | `git clone https://github.com/<owner>/<repo>.git`. Git goes through the gateway, which needs `github` read for the principal. |
+| Push a branch | `git push origin HEAD:refs/heads/<branch>`, with `github` write for the principal: a new branch of any name, or one that a run of this workflow created. |
 | Drive the browser | Playwright for Python and pytest in `/opt/checks`, with the gateway as the proxy and the session's sign-in: see [BROWSER.md](BROWSER.md#scripts). |
 | Install what a repository's checks need | `uv`, `pip` and other package managers fetch through the gateway when the principal has `downloads`: see [DOWNLOADS.md](DOWNLOADS.md). |
 | Run a service the checks need | `docker` and `docker compose`, where code sessions have a container engine: see [CONTAINERS.md](CONTAINERS.md). |
@@ -156,7 +157,7 @@ These task fields shape a run that investigates first and writes afterwards:
 ]
 ```
 
-- `read_only`: while the task runs, every tool that writes is refused, connector tools included. Reads work as usual.
+- `read_only`: while the task runs, every tool that writes is refused, connector tools included, and so is a git push. Reads work as usual, a clone included.
 - `result_schema`: the task ends by calling the session tool `submit_result` with `{"result": {...}}`. The result is checked against this JSON Schema (draft 2020-12, regular expressions in Go's RE2 syntax) when it is submitted, and a refusal lists every violation with the nearest `description` in the schema, so give each rule one that says what it asks for. After 3 refusals the task fails. A task that ends without an accepted result is reminded twice, then fails. The schema must describe an object and cannot refer to other documents; arbetern adds it and these rules to the task's prompt. arbetern records only whether a result was accepted; the next task reads the result from the session's conversation. The call's arguments reach the audit log like any tool call's, withheld once the session has read a sensitive integration.
 - `continue_on_error`: when the task fails, the run goes on, and the next task's prompt starts with `The previous task, <name>, did not finish: <reason>.` The run succeeds if the remaining tasks do.
 - `when`: the name of an input. The task runs only in a run given `true` for it, and is left out of the others, run history included. The first task always runs, so it takes no `when`.

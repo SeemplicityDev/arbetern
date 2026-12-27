@@ -102,7 +102,7 @@ The ids are the ones the tools are filed under: `slack`, `github`, `atlassian`, 
 
 For `slack`, a call that names a channel also requires the person to be a member of that channel.
 
-For `github`, a session may read a repository when the person has `github` read, and push when the person has `github` write. A push may create a branch of any name, but it updates only branches its conversation created: the Slack thread or direct-message conversation, the console conversation or the workflow, in any of its sessions. Any other branch is never written to: the work goes on a new branch cut from it, with a pull request into it, and the file tools do that on their own. Deleting a ref and pushing a tag are refused.
+For `github`, a session may read a repository when the person has `github` read, and push when the person has `github` write. A push may create a branch of any name, but it updates only branches its conversation created: the Slack thread or direct-message conversation, the console conversation or the workflow, in any of its sessions. Any other branch is never written to: the work goes on a new branch cut from it, with a pull request into it, and the file tools do that on their own. Deleting a ref and pushing a tag are refused. In every session but a project's, a clone or a push counts as a use of `github`, as a tool call does, when arbetern decides who may join or see the session.
 
 ## Roles
 

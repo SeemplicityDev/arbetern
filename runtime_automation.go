@@ -285,9 +285,10 @@ var sessionUsageSpec = sessions.Tool{
 	Schema:      json.RawMessage(`{"type":"object","properties":{}}`),
 }
 
-// workflowHooks give every workflow session the tool that reports its spend, and runs whose steps end with a result the tool that checks it.
+// workflowHooks give every workflow session git and the tool that reports its spend, and runs whose steps end with a result the tool that checks it.
 func (rt *runtime) workflowHooks() sessions.Hooks {
 	return sessions.Hooks{
+		Git: rt.ctrl.ConversationGit(rt.access),
 		Tools: func(s *sessions.Session) []sessions.Tool {
 			tools := []sessions.Tool{sessionUsageSpec}
 			if s.Harness != nil && slices.Contains(s.Harness.Tools, sessions.SubmitResultTool) {

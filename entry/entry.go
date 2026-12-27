@@ -90,10 +90,11 @@ func New(o Options) *Entry {
 		o.CompileWait = 60 * time.Second
 	}
 	e := &Entry{o: o, progress: map[string]progressState{}}
-	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Git: e.gitScope, WrapUp: wrapUpAsk})
+	git := o.Sessions.ConversationGit(o.Access)
+	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Git: git, WrapUp: wrapUpAsk})
 	o.Sessions.Register(sessions.KindConsole, sessions.Hooks{
 		Event: func(ctx context.Context, s *sessions.Session, ev sessions.Event) { e.settleTurn(ctx, s, ev) },
-		Git:   e.gitScope,
+		Git:   git,
 		// A console session's confirmations are shown by the console itself, which lists what is pending.
 		Ask:    func(context.Context, *sessions.Session, sessions.Confirmation) {},
 		WrapUp: wrapUpAsk,
@@ -332,46 +333,6 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
-}
-
-func (e *Entry) allowed(ctx context.Context, s *sessions.Session, r access.Request) bool {
-	if !s.Ceiling.Allows(r.Integration, r.Action) {
-		return false
-	}
-	speaker := s.Speaker()
-	if !e.o.Access.Authorize(ctx, speaker, r).Allow {
-		return false
-	}
-	return speaker.ID == s.Opener.ID || e.o.Access.Authorize(ctx, s.Opener, r).Allow
-}
-
-func (e *Entry) gitScope(ctx context.Context, s *sessions.Session) sessions.GitScope {
-	req := func(a access.Action, owner, repo string) access.Request {
-		return access.Request{Integration: "github", Action: a, Resource: map[string]string{access.ResourceRepo: owner + "/" + repo}}
-	}
-	return sessions.GitScope{
-		Read: func(owner, repo string) bool { return e.allowed(ctx, s, req(access.Read, owner, repo)) },
-		Push: func(owner, repo, branch string, created bool) error {
-			if !e.allowed(ctx, s, req(access.Write, owner, repo)) {
-				return errors.New("you may not write to this repository")
-			}
-			if created {
-				return nil
-			}
-			own, err := e.o.Sessions.OwnsBranch(ctx, s.Conversation(), owner, repo, branch)
-			switch {
-			case err != nil:
-				logf("session %s: checking who created %s in %s/%s: %v", s.ID, branch, owner, repo, err)
-				return fmt.Errorf("whether %s was created in this conversation could not be checked; push again shortly", branch)
-			case !own:
-				return fmt.Errorf("%s was not created in this conversation, so this session may not push to it: push your commits to a new branch of your own and open a pull request into %s with open_pull_request", branch, branch)
-			}
-			return nil
-		},
-		Created: func(ctx context.Context, owner, repo, branch string) error {
-			return e.o.Sessions.RecordBranch(ctx, s.Conversation(), owner, repo, branch)
-		},
-	}
 }
 
 // A session out of tokens closes once its last turn is over: held open, it would fail every follow-up it was given.

@@ -290,10 +290,10 @@ bounds:
 
 - **Changes already made.** A run that had already written something is never
   started again. The session of a workflow run records each integration it
-  writes to on its own record before the write happens, and a resumed run
-  first looks at the sessions of its earlier attempts: if one of them wrote,
-  the run is written into the workflow's history as interrupted and left at
-  that. An earlier session that is still open and has written nothing is
+  writes to on its own record before the write happens, `github` for a push
+  included, and a resumed run first looks at the sessions of its earlier
+  attempts: if one of them wrote, the run is written into the workflow's
+  history as interrupted and left at that. An earlier session that is still open and has written nothing is
   closed before the new one starts, and a closed session can no longer write.
 
 Claiming an entry is a conditional write, so two replicas sweeping at once

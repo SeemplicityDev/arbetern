@@ -3,6 +3,7 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -127,6 +129,18 @@ func (g *gateway) gitScope(ctx context.Context, s *sessions.Session) (sessions.G
 	return scope, !scope.Disabled && scope.Read != nil
 }
 
+func pushRefusal(s *sessions.Session, scope sessions.GitScope) string {
+	switch {
+	case scope.Push == nil:
+		return "this session may not push"
+	case s.Turn == nil:
+		return "no request is in progress in this session, so nothing can be pushed"
+	case s.Turn.ReadOnly:
+		return "this task is read-only, so nothing can be pushed: a later task does the writing"
+	}
+	return ""
+}
+
 func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 	c := callerFrom(req)
 	s := c.s
@@ -152,6 +166,12 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, fmt.Sprintf("this session may not reach %s/%s", target.owner, target.name), http.StatusForbidden)
 		return
 	}
+	pushing := strings.HasSuffix(req.URL.Path, "/"+receivePack) || req.URL.Query().Get("service") == receivePack
+	if reason := pushRefusal(s, scope); pushing && reason != "" {
+		log.Printf("[gateway] %s: refused a push to %s/%s: %s", s.ID, target.owner, target.name, reason)
+		http.Error(w, reason, http.StatusForbidden)
+		return
+	}
 	// The ref updates are read from the body as sent, so the host must not be told to decode it any other way.
 	gzipped := false
 	switch enc := strings.ToLower(strings.TrimSpace(strings.Join(req.Header.Values("Content-Encoding"), ","))); enc {
@@ -170,21 +190,9 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "only smart HTTP is supported", http.StatusForbidden)
 			return
 		}
-		if svc == receivePack && scope.Push == nil {
-			http.Error(w, "this session may not push", http.StatusForbidden)
-			return
-		}
 		target.op, target.query = "/info/refs", "service="+svc
 		req.Body, req.ContentLength = http.NoBody, 0
 	case strings.HasSuffix(req.URL.Path, "/"+receivePack):
-		if scope.Push == nil {
-			http.Error(w, "this session may not push", http.StatusForbidden)
-			return
-		}
-		if s.Turn == nil {
-			http.Error(w, "no request is in progress in this session, so nothing can be pushed", http.StatusForbidden)
-			return
-		}
 		raw := http.MaxBytesReader(w, req.Body, maxPushRequest)
 		push, body, err := readPush(raw, gzipped)
 		if err != nil {
@@ -193,7 +201,11 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, msg, http.StatusForbidden)
 			return
 		}
-		if reason := g.judgePush(req.Context(), scope, target, push.updates); reason != "" {
+		reason := g.judgePush(req.Context(), scope, target, push.updates)
+		if reason == "" && !g.beginPush(req.Context(), s, scope, push) {
+			reason = notRecordedText
+		}
+		if reason != "" {
 			log.Printf("[gateway] %s: refused a push to %s/%s: %s", s.ID, target.owner, target.name, reason)
 			_, _ = io.Copy(io.Discard, raw)
 			if !refusePush(w, push, reason) {
@@ -216,6 +228,9 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 	}
 	if target.op != "/"+uploadPack || !gzipped {
 		req.Header.Del("Content-Encoding")
+	}
+	if scope.Integration != "" {
+		g.c.NoteUse(req.Context(), s, scope.Integration, access.Read)
 	}
 	g.git.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), gitTargetKey{}, target)))
 	// Recorded before the handler returns, so the pod's next push already finds the branches this one created.
@@ -361,6 +376,10 @@ func (g *gateway) judgePush(ctx context.Context, scope sessions.GitScope, t gitT
 	return ""
 }
 
+func (g *gateway) beginPush(ctx context.Context, s *sessions.Session, scope sessions.GitScope, p pushHead) bool {
+	return scope.Integration == "" || len(p.updates) == 0 || g.c.BeginWrite(ctx, s, scope.Integration)
+}
+
 func judgeUpdate(scope sessions.GitScope, t gitTarget, u *refUpdate, tips map[string]string, tipsErr error) string {
 	switch {
 	case isZeroID(u.new):
@@ -468,7 +487,7 @@ func refusePush(w http.ResponseWriter, p pushHead, reason string) bool {
 	}
 	report := []byte(pktLine("unpack ok\n"))
 	for _, u := range p.updates {
-		line := "ng " + u.ref + " " + u.refused + "\n"
+		line := "ng " + u.ref + " " + cmp.Or(u.refused, reason) + "\n"
 		if len(line)+4 > maxPktLineLength {
 			return false
 		}

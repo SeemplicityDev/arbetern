@@ -463,7 +463,9 @@ type Tool struct {
 // GitScope says which repositories a session may read and where it may push.
 type GitScope struct {
 	Owner string
-	Read  func(owner, repo string) bool
+	// Integration is what a fetch or a push is recorded as a use of; empty records nothing.
+	Integration string
+	Read        func(owner, repo string) bool
 	// Push decides one branch update; created is true when the push creates the branch.
 	Push func(owner, repo, branch string, created bool) error
 	// Created records a branch a push created, once the git host shows it at the pushed commit; nil records nothing.
