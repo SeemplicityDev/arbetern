@@ -786,10 +786,11 @@ Text from sessions is escaped, so it cannot mention people or the channel.
 Each task and each follow-up round runs as one session (see
 [How it runs](#how-it-runs)). The project page links every task to its
 sessions on the console's **Sessions** page, where the harness, the transcript
-and the tools each session called can be read. Of a session that read a
-[sensitive integration](SENSITIVE.md), neither the transcript nor the project
-keeps the text; its report is only where it was posted, such as on the pull
-request. Besides the integration tools its principal may reach, a project session has three tools of its own.
+and the tools each session called can be read by whoever may use what the
+session used: `github` read once it has cloned a repository. Of a session that
+read a [sensitive integration](SENSITIVE.md), neither the transcript nor the
+project keeps the text; its report is only where it was posted, such as on the
+pull request. Besides the integration tools its principal may reach, a project session has three tools of its own.
 
 ### MCP tools
 

@@ -229,9 +229,7 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 	if target.op != "/"+uploadPack || !gzipped {
 		req.Header.Del("Content-Encoding")
 	}
-	if scope.Integration != "" {
-		g.c.NoteUse(req.Context(), s, scope.Integration, access.Read)
-	}
+	g.c.NoteUse(req.Context(), s, sessions.GitIntegration, access.Read)
 	g.git.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), gitTargetKey{}, target)))
 	// Recorded before the handler returns, so the pod's next push already finds the branches this one created.
 	if len(created) > 0 {
@@ -377,7 +375,7 @@ func (g *gateway) judgePush(ctx context.Context, scope sessions.GitScope, t gitT
 }
 
 func (g *gateway) beginPush(ctx context.Context, s *sessions.Session, scope sessions.GitScope, p pushHead) bool {
-	return scope.Integration == "" || len(p.updates) == 0 || g.c.BeginWrite(ctx, s, scope.Integration)
+	return scope.UnrecordedPush || len(p.updates) == 0 || g.c.BeginWrite(ctx, s, sessions.GitIntegration)
 }
 
 func judgeUpdate(scope sessions.GitScope, t gitTarget, u *refUpdate, tips map[string]string, tipsErr error) string {

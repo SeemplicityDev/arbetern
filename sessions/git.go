@@ -8,17 +8,17 @@ import (
 	"github.com/justmike1/arbetern/access"
 )
 
-const gitIntegration = "github"
+// GitIntegration is the integration a session's git access counts as.
+const GitIntegration = "github"
 
 // ConversationGit scopes a session by the access policy and lets it update only the branches its conversation created.
 func (c *Controller) ConversationGit(auth Authorizer) func(context.Context, *Session) GitScope {
 	return func(ctx context.Context, s *Session) GitScope {
 		req := func(a access.Action, owner, repo string) access.Request {
-			return access.Request{Integration: gitIntegration, Action: a, Resource: map[string]string{access.ResourceRepo: owner + "/" + repo}}
+			return access.Request{Integration: GitIntegration, Action: a, Resource: map[string]string{access.ResourceRepo: owner + "/" + repo}}
 		}
 		return GitScope{
-			Integration: gitIntegration,
-			Read:        func(owner, repo string) bool { return s.allowed(ctx, auth, req(access.Read, owner, repo)) },
+			Read: func(owner, repo string) bool { return s.allowed(ctx, auth, req(access.Read, owner, repo)) },
 			Push: func(owner, repo, branch string, created bool) error {
 				if !s.allowed(ctx, auth, req(access.Write, owner, repo)) {
 					return errors.New("you may not write to this repository")

@@ -158,6 +158,7 @@ func (r *Registry) sessionGit(ctx context.Context, s *sessions.Session) sessions
 			}
 			return r.pushRepo(ctx, wo, target)
 		},
+		UnrecordedPush: true,
 	}
 }
 
