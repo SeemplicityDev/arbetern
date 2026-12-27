@@ -157,7 +157,7 @@ How a session gets its model:
 - **A person's session** (a Slack thread or a console conversation): the [planner's route](PLANNER.md#the-route-model-and-pod-size) names the kind of work and the level, and the cheapest model that takes both runs it. Cheapest is by the price table (`PRICE_SOURCE_URL`, `LLM_PRICE_OVERRIDES`) for a session's usual mix of five tokens read for each one written. A release the table does not list yet ranks at the price of the release before it, and a model without any price ranks after every priced one. Prices within 1% of each other count as equal, and equal prices fall to the lower level, then to the order of the list. When no model reaches the level, the strongest that takes the work runs it. In the console a person can pick any model of the list for a new session instead; `GET /api/models` lists them.
 - **A workflow, dashboard or project**: the model its descriptor names, as a family, a model ID or an `id` of the list. A family, and any release of it that is not later than the lineup's, runs on the lineup's model of that family, so an old ID follows its family. A Claude release later than the lineup's runs as written, and so does one of a Claude family the lineup does not list; such a family named without a version runs on its newest listed release. Without a model, or with a name that is not on offer, it runs on the cheapest model for standard requests.
 
-A person's session always runs at its model's `effort`. Workflows, dashboards and projects run at the model's own default.
+A person's session runs at its model's `effort` when the route calls the opening request hard, and at `medium` at most otherwise. Workflows, dashboards and projects run at the model's own default.
 
 ## State and memory
 

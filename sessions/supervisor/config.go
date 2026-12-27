@@ -53,12 +53,12 @@ func usableSkills(h *sessions.Harness) (skills []sessions.Skill, notes []string)
 }
 
 // A later rule wins over an earlier one, so each allow follows the deny it is an exception to.
-func permissionRules(skills []sessions.Skill, shell bool, readable []string) []rule {
+func permissionRules(skills []sessions.Skill, shell bool, outside []string) []rule {
 	var rules []rule
 	for _, action := range []string{"webfetch", "websearch", "question", "subagent", "execute", "external_directory", "opencode_*", "skill"} {
 		rules = append(rules, rule{action, "*", "deny"})
 	}
-	for _, dir := range readable {
+	for _, dir := range outside {
 		rules = append(rules, rule{"external_directory", filepath.Join(dir, "*"), "allow"})
 	}
 	for _, s := range skills {
@@ -104,8 +104,8 @@ type engineFiles struct {
 	browser *browser
 	// sections are what the session is told about what this pod adds for it: a browser, downloads, a container engine.
 	sections []string
-	// readable are the directories outside the workspace the session may read.
-	readable []string
+	// outside are the directories besides the workspace the session may use.
+	outside []string
 }
 
 func (f engineFiles) config(skills []sessions.Skill) map[string]any {
@@ -137,7 +137,7 @@ func (f engineFiles) config(skills []sessions.Skill) map[string]any {
 			"title": map[string]any{"disabled": true},
 		},
 		"mcp":         map[string]any{"servers": servers},
-		"permissions": permissionRules(skills, f.shell, f.readable),
+		"permissions": permissionRules(skills, f.shell, f.outside),
 		// "-" removes a built-in plugin. opencode.tools offers worktree_remove under the edit action, which code sessions allow.
 		"plugins": []string{"-opencode.tools"},
 		"policies": []rule{

@@ -48,11 +48,11 @@ type choice struct {
 }
 
 type seat struct {
-	model     llm.Model
-	source    string
-	size      Size
-	maxEffort bool
-	notes     []string
+	model  llm.Model
+	source string
+	size   Size
+	effort string
+	notes  []string
 }
 
 func work(size Size) string {
@@ -63,15 +63,13 @@ func work(size Size) string {
 }
 
 func (c *Compiler) interactive(size Size, level int, source, named string) seat {
-	st := seat{model: c.models.Pick(work(size), level, c.cost), source: source, size: size, maxEffort: true}
-	if named == "" {
-		return st
-	}
+	st := seat{model: c.models.Pick(work(size), level, c.cost), source: source, size: size}
 	if m, ok := c.models.Find(named); ok {
 		st.model, st.source = m, ModelChosen
-	} else {
+	} else if named != "" {
 		st.notes = append(st.notes, fmt.Sprintf("The model %q is not on offer, so one was picked for the request.", oneLine(named, maxFieldRunes)))
 	}
+	st.effort = st.model.EffortFor(level)
 	return st
 }
 
@@ -92,7 +90,7 @@ func (c *Compiler) pinned(pin *Pin) seat {
 	return st
 }
 
-// Start routes a new interactive session to its model and pod size; the inference is nil when the planner was not asked.
+// Start routes a new interactive session to its model, effort and pod size; the inference is nil when the planner was not asked.
 func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
 	st := c.interactive(Code, llm.LevelStandard, ModelDefault, r.Model)
 	var inf *Inference
@@ -114,11 +112,11 @@ func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
 	return c.assemble(r, allowedTools(r.Grant, r.Tools), eligibleSkills(r), choice{}, SourceDefault, st), inf
 }
 
-// Compile applies the planner's plan to a started session's harness and prompt; its model and pod size stay.
+// Compile applies the planner's plan to a started session's harness and prompt; its model, effort and pod size stay.
 func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Harness, Prompt, *Inference) {
 	st := seat{
-		model:  llm.Model{ID: started.Model, Name: started.ModelName, API: started.API, Effort: started.Effort, Context: started.MaxContext, Output: started.MaxOutput},
-		source: started.ModelSource, size: started.Size, maxEffort: true, notes: started.Notes,
+		model:  llm.Model{ID: started.Model, Name: started.ModelName, API: started.API, Context: started.MaxContext, Output: started.MaxOutput},
+		source: started.ModelSource, size: started.Size, effort: started.Effort, notes: started.Notes,
 	}
 	tools := allowedTools(r.Grant, r.Tools)
 	skills := eligibleSkills(r)
@@ -155,14 +153,12 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, 
 		ModelName:    st.model.Name,
 		ModelSource:  st.source,
 		API:          st.model.API,
+		Effort:       st.effort,
 		MaxContext:   st.model.Context,
 		MaxOutput:    st.model.Output,
 		Size:         st.size,
 		Source:       source,
 		Notes:        slices.Clone(st.notes),
-	}
-	if st.maxEffort {
-		h.Effort = st.model.Effort
 	}
 	ids := ch.skills
 	if r.Pin != nil {

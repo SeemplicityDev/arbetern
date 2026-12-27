@@ -247,7 +247,11 @@ func (e *Entry) start(ctx context.Context, s *sessions.Session, a Ask, grant acc
 }
 
 func seatText(h sessions.Harness) string {
-	return fmt.Sprintf("%s on a %s pod", cmp.Or(h.ModelName, h.Model), h.Size)
+	model := cmp.Or(h.ModelName, h.Model)
+	if h.Effort != "" {
+		model += " at " + h.Effort + " effort"
+	}
+	return fmt.Sprintf("%s on a %s pod", model, h.Size)
 }
 
 // compile runs beside the pod start; whatever happens it releases the pod before the wait runs out.

@@ -14,7 +14,7 @@ Every request runs as a session: one record in the state bucket, one opencode pr
 
 A session carries a **harness**: the instructions, the context about the asker, the skills, the names of the tools it is offered, one model and a pod size. The pod size is `light` (answers through tools, no checkout) or `code` (a workspace volume for repository checkouts and a shell).
 
-The model and the pod size are fixed when the session starts and stay for its life. For a person's session the [planner's route](PLANNER.md#the-route-model-and-pod-size) reads the opening request and picks both, unless the person picked the model in the console's composer; the session then runs that model at the strongest reasoning effort it accepts. A workflow, dashboard or project run takes both from its descriptor. The models on offer are [`MODELS`](CONFIGURATION.md#models).
+The model, its reasoning effort and the pod size are fixed when the session starts and stay for its life. For a person's session the [planner's route](PLANNER.md#the-route-model-and-pod-size) reads the opening request and picks all three, except a model the person picked in the console's composer. A workflow, dashboard or project run takes the model and the pod size from its descriptor and runs at the model's own default effort. The models on offer are [`MODELS`](CONFIGURATION.md#models).
 
 A session id looks like `arb_` followed by 32 hex characters. Its Job is named `arbetern-session-<those 32 characters>`.
 
@@ -137,7 +137,7 @@ What the gateway refuses:
 
 - **Anything outside a request in progress.** Tool calls and pushes are refused between requests, so a pod cannot act on its own.
 - **Another model.** A model request must name its model exactly once, it must be the harness's model, and it must come through the API that model is listed with.
-- **Another effort.** For a person's session the gateway sets the reasoning effort of every model call to the strongest the model accepts, whatever the request says.
+- **Another effort.** For a person's session the gateway sets the reasoning effort of every model call to the one the session started with, whatever the request says.
 - **Model features that reach beyond the conversation.** Server-side tools, remote MCP servers, fallbacks to another model, a faster price tier, stored files, and any request field the gateway does not know. The refusal names what was refused.
 - **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests, 16 tool calls, 24 browser tunnels and 32 downloads. More gets a 429.
 - **A browser tunnel outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a read-only task, or a person without `browser` write access. A tunnel ends with its request.

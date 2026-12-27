@@ -30,8 +30,9 @@ const (
 )
 
 const (
-	effortHigh = "high"
-	effortMax  = "max"
+	effortMedium = "medium"
+	effortHigh   = "high"
+	effortMax    = "max"
 )
 
 // priceSlack is the share of the larger price by which two prices may differ and still be one price: list prices
@@ -39,7 +40,7 @@ const (
 const priceSlack = 0.01
 
 var (
-	efforts   = []string{"low", "medium", effortHigh, "xhigh", effortMax}
+	efforts   = []string{"low", effortMedium, effortHigh, "xhigh", effortMax}
 	modelIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$`)
 )
 
@@ -65,6 +66,14 @@ type Model struct {
 
 func (m Model) takes(work string) bool {
 	return m.Level > 0 && (len(m.Work) == 0 || slices.Contains(m.Work, work))
+}
+
+// EffortFor returns the effort for a request of a level: the model's strongest for a hard one, medium at most below that.
+func (m Model) EffortFor(level int) string {
+	if level < LevelHard && slices.Index(efforts, m.Effort) > slices.Index(efforts, effortMedium) {
+		return effortMedium
+	}
+	return m.Effort
 }
 
 // floats reports whether the entry names a family, which runs on the newest release the provider serves.

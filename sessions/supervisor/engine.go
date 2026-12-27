@@ -157,7 +157,7 @@ func engineEnv(cfg Config, token string, shell bool) ([]string, error) {
 		"XDG_DATA_HOME":   dataHome(cfg),
 		"XDG_STATE_HOME":  filepath.Join(cfg.Home, ".local", "state"),
 		"XDG_CACHE_HOME":  filepath.Join(caches, ".cache"),
-		"TMPDIR":          filepath.Join(cfg.Home, "tmp"),
+		"TMPDIR":          tempDir(cfg),
 	}
 	env := baseEnv(cfg.Home)
 	for _, name := range slices.Sorted(maps.Keys(dirs)) {
@@ -183,6 +183,10 @@ func dataHome(cfg Config) string { return filepath.Join(cfg.Home, ".local", "sha
 
 // toolOutputDir is where the engine saves a tool result too large for the conversation, and tells the model to read it from.
 func toolOutputDir(cfg Config) string { return filepath.Join(dataHome(cfg), "opencode", "tool-output") }
+
+func tempDir(cfg Config) string { return filepath.Join(cfg.Home, "tmp") }
+
+func scratchDirs(cfg Config) []string { return []string{tempDir(cfg), "/tmp"} }
 
 func baseEnv(home string) []string {
 	path := os.Getenv("PATH")

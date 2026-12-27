@@ -260,9 +260,13 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	outside := []string{toolOutputDir(cfg)}
+	if in.Shell {
+		outside = append(outside, scratchDirs(cfg)...)
+	}
 	engineNotes, err := engineFiles{
 		dir: cfg.ConfigDir, gateway: cfg.Gateway, harness: in.Harness, shell: in.Shell, browser: s.browser,
-		sections: sections, readable: []string{toolOutputDir(cfg)},
+		sections: sections, outside: outside,
 	}.write()
 	if err != nil {
 		return fmt.Errorf("write the engine config: %w", err)

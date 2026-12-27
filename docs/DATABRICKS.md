@@ -130,7 +130,7 @@ sessions too, see [Other models](#other-models).
 | Model list | For the [model families](CONFIGURATION.md#model-families) of `MODELS`, arbetern lists the model services of the prefix's schema (`GET /api/2.1/unity-catalog/model-services?parent=schemas/system.ai`), or the workspace's serving endpoints when the prefix is `databricks-`, and runs each family on its newest release that answers. |
 | Prompt caching | The `cache_control` blocks a session sends reach Databricks unchanged; cache reads and writes are counted from `usage` as on the Anthropic API. |
 | Thinking, tools, images, streaming | Passed through unchanged. |
-| Effort | A person's session runs at the strongest effort its model accepts, which the gateway sets on every call. On Databricks that is `high` for Claude Haiku and `max` for the other Claude models; `effort` in `MODELS` changes it per model. |
+| Effort | The gateway sets the effort of a person's session on every call: the strongest its model accepts for a hard request, `medium` at most for any other. On Databricks the strongest is `high` for Claude Haiku and `max` for the other Claude models; `effort` in `MODELS` changes it per model. |
 | Context compaction | Done by the session engine before the context fills, the same on both providers. |
 | Beta flags | Not forwarded: Databricks documents the generally available Messages API only. |
 | Cost | The billing page prices a call at the rate the price table lists for the model on Databricks (`databricks/system.ai.<id>`), else at the model's public per-token rate; set `LLM_PRICE_OVERRIDES` to the rates Databricks bills you. |

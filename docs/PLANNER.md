@@ -13,13 +13,13 @@ The route reads the request (its first 400 and last 300 characters) and the newe
 | Field | Values | What it decides |
 |---|---|---|
 | Work | `code` when the request works on a source repository (reading, changing, building or testing code, a pull request), `other` for everything else | The pod: `code` has a workspace, a shell and room for checkouts and builds, `light` has none of them. |
-| Effort | `quick`, `standard` or `hard` | The level of model the request needs. |
+| Effort | `quick`, `standard` or `hard` | The level of model the request needs, and how much that model reasons. |
 
-arbetern then picks the model. Of the [models on offer](CONFIGURATION.md#models) that take this kind of work at this level, the cheapest by the price feed runs the session; when none reaches the level, the strongest one does. A person who picked a model in the console keeps it, and the route only sizes the pod. The model and the pod size stay for the life of the session.
+arbetern then picks the model. Of the [models on offer](CONFIGURATION.md#models) that take this kind of work at this level, the cheapest by the price feed runs the session; when none reaches the level, the strongest one does. A person who picked a model in the console keeps it, and the route only sets its effort and sizes the pod. The model, its effort and the pod size stay for the life of the session.
 
-A session of a person always runs its model at the strongest reasoning effort that model accepts. The gateway sets it on every model call, so the session cannot lower it.
+A `hard` request runs at the strongest reasoning effort its model accepts, the `effort` of its entry in [`MODELS`](CONFIGURATION.md#models). A `quick` or `standard` one runs at `medium`, or at the model's strongest where that is lower. The stronger the effort, the more a model writes before each step, and that is most of the time a request takes. The gateway sets the effort on every model call, so the session cannot change it. Follow-ups keep the effort of the opening request: changing it inside a session would have the model read the whole conversation again, uncached.
 
-The answer is held to a grammar, and the planner reports how likely the other values were. When it gave the more demanding reading (`code` over `other`, or the next effort up) a probability of 20% or more, arbetern takes that reading: a pod without a workspace, or a model too small for the request, costs the person a failed answer, while the opposite costs a little money.
+The answer is held to a grammar, and the planner reports how likely the other values were. When it gave the more demanding reading (`code` over `other`, or the next effort up) a probability of 20% or more, arbetern takes that reading: a pod without a workspace, or a model too small for the request, costs the person a failed answer, while the opposite costs a little money and time.
 
 ### The plan: prompt and skills
 
@@ -84,7 +84,7 @@ A request is stored as soon as it arrives, and its pod starts once the route has
 | The answer is not usable | The default model and a `code` pod for a route, the default harness for a plan. |
 | The planner restarted | The first route reads its instructions again, which takes about 20 seconds on 8 CPUs and runs into the route timeout; what it read stays cached, so the next one is fast. The warm-up every five minutes usually gets there first. |
 
-The default model is the lineup's cheapest model for standard requests. The default harness offers every tool the person may use and loads no skills.
+The default model is the lineup's cheapest model for standard requests, and it runs at the effort of one. The default harness offers every tool the person may use and loads no skills.
 
 A session that fell back says why in the notes of its harness, for example "The planner did not answer in time. The default model and a pod for any kind of work were used."
 
