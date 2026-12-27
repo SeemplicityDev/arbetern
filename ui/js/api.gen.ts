@@ -1595,6 +1595,7 @@ export interface SessionsEvent {
   turn?: string;
   type: string;
   withheld?: boolean;
+  wrap_up?: boolean;
 }
 
 export interface SessionsHarness {
@@ -1650,6 +1651,7 @@ export interface SessionsPrompt {
   speaker: AccessPrincipal;
   tally?: SessionsTally;
   text: string;
+  wrap_up?: boolean;
 }
 
 export interface SessionsRelayClaim {

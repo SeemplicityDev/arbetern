@@ -12,6 +12,8 @@ export const DEFAULTS = {
     startGraceSeconds: 480,
     maxSteps: 200,
     maxTokens: 60000000,
+    wrapUpTokens: 6000000,
+    maxContext: 400000,
   },
   unattended: {
     idleSeconds: 600,

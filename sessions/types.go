@@ -58,6 +58,7 @@ const (
 	ReasonStopped     = "stopped"
 	ReasonIdle        = "idle"
 	ReasonLifetime    = "lifetime"
+	ReasonMaxTokens   = "max_tokens"
 	ReasonCompleted   = "completed"
 	ReasonError       = "error"
 	ReasonNotStarted  = "interrupted:not_started"
@@ -155,6 +156,8 @@ type Prompt struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	// Script, when set, is what the pod runs for this turn instead of giving Text to the model.
 	Script *Script `json:"script,omitempty"`
+	// WrapUp marks the turn arbetern asks for itself once a session is out of tokens, so its work is saved and reported.
+	WrapUp bool `json:"wrap_up,omitempty"`
 	// Tally is kept only while the prompt is the turn in progress.
 	Tally *Tally `json:"tally,omitempty"`
 }
@@ -313,6 +316,8 @@ const (
 	OutcomeFailed      = "failed"
 	OutcomeInterrupted = "interrupted"
 	OutcomeMaxSteps    = "max_steps"
+	// OutcomeMaxTokens is named by the gateway: a pod only learns that the model refused it.
+	OutcomeMaxTokens = "max_tokens"
 )
 
 // Event is one thing that happened in a session, in arbetern's own schema.
@@ -330,6 +335,8 @@ type Event struct {
 	// By and ByID name who a turn runs for, on the event that starts it.
 	By   string `json:"by,omitempty"`
 	ByID string `json:"by_id,omitempty"`
+	// WrapUp marks the start of a wrap-up, which nobody asked for but arbetern.
+	WrapUp bool `json:"wrap_up,omitempty"`
 	// Args is what a tool was called with, each value as text; Exit is the exit status of a command that ran.
 	Args map[string]string `json:"args,omitempty"`
 	Exit *int              `json:"exit,omitempty"`
@@ -474,6 +481,9 @@ type Hooks struct {
 	Repos func(ctx context.Context, s *Session) []Repo
 	// Ask shows a pending confirmation to the person who must answer it.
 	Ask func(ctx context.Context, s *Session, q Confirmation)
+	// WrapUp is what a session is asked once it is out of tokens, with some held back for it; without it the session
+	// may spend them all on its work.
+	WrapUp string
 }
 
 // RunnerStatus is what the runner knows about a session's pod.

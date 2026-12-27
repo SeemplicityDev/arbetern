@@ -29,12 +29,13 @@ var errNoWorkOrder = errors.New("the session has no work order")
 // SessionHooks adapts project sessions to the session controller; register it for sessions.KindProject.
 func (r *Registry) SessionHooks() sessions.Hooks {
 	return sessions.Hooks{
-		Tools: func(*sessions.Session) []sessions.Tool { return workOrderTools },
-		Call:  r.sessionCall,
-		Git:   r.sessionGit,
-		Repos: r.sessionRepos,
-		Idle:  r.sessionIdle,
-		Ended: r.sessionOver,
+		Tools:  func(*sessions.Session) []sessions.Tool { return workOrderTools },
+		Call:   r.sessionCall,
+		Git:    r.sessionGit,
+		Repos:  r.sessionRepos,
+		Idle:   r.sessionIdle,
+		Ended:  r.sessionOver,
+		WrapUp: wrapUpPrompt,
 	}
 }
 
@@ -207,8 +208,9 @@ func (r *Registry) sessionIdle(ctx context.Context, s *sessions.Session) (*sessi
 		return nil, true
 	}
 	sent, _ := strconv.Atoi(s.Marks[markReminders])
-	// A reminder is a new turn with its own step budget, so a turn that ran out of steps gets none; neither does one a person stopped.
-	if last := r.lastOutcome(ctx, s); sent >= maxReminders || last == sessions.OutcomeMaxSteps || last == sessions.OutcomeInterrupted {
+	// A reminder is a new turn with its own step budget, so a turn that ran out of steps gets none; neither does one a
+	// person stopped, nor a session out of tokens.
+	if last := r.lastOutcome(ctx, s); sent >= maxReminders || r.deps.Sessions.Spent(s) || last == sessions.OutcomeMaxSteps || last == sessions.OutcomeInterrupted {
 		return nil, true
 	}
 	sent++
@@ -236,6 +238,8 @@ func (r *Registry) endOf(ctx context.Context, s *sessions.Session) sessionEnd {
 	switch r.lastOutcome(ctx, s) {
 	case sessions.OutcomeMaxSteps:
 		end.reason = exitMaxSteps
+	case sessions.OutcomeMaxTokens:
+		end.reason = sessions.ReasonMaxTokens
 	case sessions.OutcomeInterrupted:
 		end.reason = sessions.ReasonStopped
 	}

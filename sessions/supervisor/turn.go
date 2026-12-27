@@ -187,6 +187,8 @@ func (s *supervisor) handle(e engineEvent) {
 		s.emit(done)
 	case "session.retry.scheduled":
 		s.note(t.key, fmt.Sprintf("the model call failed (%s); attempt %d is scheduled", orDefault(clip(d.errorText(), 200), "no detail"), d.Attempt))
+	case "session.compaction.ended":
+		s.note(t.key, "the conversation had grown long, so what came before was summarised")
 	case "permission.asked":
 		s.refuse(t, d)
 	case "session.execution.succeeded":

@@ -116,16 +116,21 @@ func (e *Entry) HandleMessage(ctx context.Context, m Message) error {
 	case isStop(text):
 		return e.stop(ctx, m, key, thread, p)
 	}
-	out, err := e.Submit(ctx, Ask{
+	return e.takeRequest(ctx, Ask{
 		Kind: sessions.KindThread, Source: origin.Slack, Key: key, PromptKey: promptKey(m), Speaker: p, Text: text,
 		Channel: m.Channel, ThreadTS: thread, MessageTS: m.TS, Title: title(text),
 	})
+}
+
+// takeRequest submits a request written in Slack and says there what became of it.
+func (e *Entry) takeRequest(ctx context.Context, a Ask) error {
+	out, err := e.Submit(ctx, a)
 	switch {
 	case errors.Is(err, errDenied):
-		e.whisper(m.Channel, m.User, strings.TrimPrefix(err.Error(), errDenied.Error()+": "))
+		e.whisper(a.Channel, a.Speaker.ID, strings.TrimPrefix(err.Error(), errDenied.Error()+": "))
 		return nil
 	case errors.Is(err, sessions.ErrCapacity):
-		e.say(m.Channel, thread, "I can't start another session right now: "+strings.TrimPrefix(err.Error(), sessions.ErrCapacity.Error()+": ")+". Try again once one has finished.")
+		e.say(a.Channel, a.ThreadTS, "I can't start another session right now: "+strings.TrimPrefix(err.Error(), sessions.ErrCapacity.Error()+": ")+". Try again once one has finished.")
 		return nil
 	case err != nil:
 		return err
@@ -135,8 +140,8 @@ func (e *Entry) HandleMessage(ctx context.Context, m Message) error {
 		reaction = "hourglass_flowing_sand"
 	}
 	if out.Queued {
-		if err := e.o.Slack.AddReaction(m.Channel, m.TS, reaction); err != nil {
-			logf("react to %s in %s: %v", m.TS, m.Channel, err)
+		if err := e.o.Slack.AddReaction(a.Channel, a.MessageTS, reaction); err != nil {
+			logf("react to %s in %s: %v", a.MessageTS, a.Channel, err)
 		}
 	}
 	return nil

@@ -302,8 +302,9 @@ func (g *gateway) handleModel(api modelAPI) http.HandlerFunc {
 
 // admit buffers the whole request so it is checked before a byte goes upstream; release returns its memory to the reservoir.
 func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller, api modelAPI) (release func(), ok bool) {
-	if g.o.MaxSessionTokens > 0 && c.s.Usage.Total() >= g.o.MaxSessionTokens {
-		modelError(w, http.StatusTooManyRequests, "rate_limit_error", "this session's token budget is spent; start a new session to continue")
+	if !g.c.MayCallModel(c.s) {
+		// Not a 429: the engine tries those again, and no later attempt would be served.
+		modelError(w, http.StatusPaymentRequired, "billing_error", "this session's token budget is spent")
 		return nil, false
 	}
 	size := req.ContentLength

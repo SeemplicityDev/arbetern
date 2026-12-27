@@ -25,7 +25,7 @@ const SOURCES = {
 };
 const PERIODS: Record<number, string> = { 7: 'Weekly', 28: 'Four-weekly' };
 const OUTCOMES = {
-  completed: 'Answered', succeeded: 'Answered', empty: 'Ran out of content', max_rounds: 'Reached the round limit', max_steps: 'Reached the step limit',
+  completed: 'Answered', succeeded: 'Answered', empty: 'Ran out of content', max_rounds: 'Reached the round limit', max_steps: 'Reached the step limit', max_tokens: 'Reached the token limit',
   truncated: 'Its tool calls were cut short', no_choices: 'The model returned nothing', blocked_ack: 'Its acknowledgement was blocked',
   interrupted: 'Interrupted', failed: 'Failed', error: 'Failed',
 };

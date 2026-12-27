@@ -38,6 +38,10 @@ type Config struct {
 	MaxOpen      int
 	MaxPerPerson int
 	MaxSteps     int
+	// MaxTokens bounds what one session spends at the model, cached input included; zero is no limit.
+	MaxTokens int64
+	// MaxContext is how many tokens a conversation may hold before it is summarised; zero is as many as the model takes.
+	MaxContext int
 }
 
 func (c Config) withDefaults() Config {
@@ -747,7 +751,11 @@ func (c *Controller) pollOnce(ctx context.Context, id, ack string, busy bool) (P
 		}
 		return c.pollOnce(ctx, id, "", busy)
 	case done:
-		s, err := c.closeWhile(ctx, id, ReasonCompleted, (*Session).unoccupied)
+		reason := ReasonCompleted
+		if s.knows(wrapUpKey) {
+			reason = ReasonMaxTokens
+		}
+		s, err := c.closeWhile(ctx, id, reason, (*Session).unoccupied)
 		if err != nil {
 			return PollResult{}, err
 		}
@@ -779,6 +787,7 @@ func (c *Controller) Record(ctx context.Context, id string, events []Event) erro
 		for i := range events {
 			if events[i].Type == EventTurnStarted && events[i].Turn == t.Key {
 				events[i].By, events[i].ByID = cmp.Or(t.Speaker.Name, t.Speaker.Email), t.Speaker.ID
+				events[i].WrapUp = t.WrapUp
 			}
 		}
 	}
@@ -794,6 +803,7 @@ func (c *Controller) Record(ctx context.Context, id string, events []Event) erro
 		return err
 	}
 	last, me := events[len(events)-1].Seq, store.InstanceID()
+	wrapUp := c.Hooks(cur.Kind).WrapUp
 	run := false
 	var from int64
 	s, err := c.update(ctx, id, func(s *Session) bool {
@@ -804,11 +814,17 @@ func (c *Controller) Record(ctx context.Context, id string, events []Event) erro
 				s.ToolCalls++
 			}
 		}
-		if t := s.Turn; t != nil && t.Tally != nil {
+		if t := s.Turn; t != nil {
 			limit := now.Sub(s.turnStart())
 			for _, e := range events {
-				if e.Seq > s.Events && e.Turn == t.Key {
+				if e.Seq <= s.Events || e.Turn != t.Key {
+					continue
+				}
+				if t.Tally != nil {
 					t.Tally.add(e, limit)
+				}
+				if e.Type == EventTurnEnded && e.Outcome == OutcomeMaxTokens {
+					s.askToWrapUp(wrapUp, now)
 				}
 			}
 		}

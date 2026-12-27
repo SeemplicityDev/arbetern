@@ -316,7 +316,7 @@ func (rt *runtime) handleCompose(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, sessions.ErrClosed):
-		apiError(w, http.StatusConflict, "this session has ended")
+		apiError(w, http.StatusConflict, "this session takes no more requests: start a new one")
 	case errors.Is(err, sessions.ErrCapacity):
 		apiError(w, http.StatusTooManyRequests, err.Error())
 	case err != nil && out.Session == nil && strings.Contains(err.Error(), "not allowed"):

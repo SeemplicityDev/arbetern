@@ -27,8 +27,9 @@ A session id looks like `arb_` followed by 32 hex characters. Its Job is named `
 5. **Turns.** The supervisor long-polls for the next prompt, runs it, and uploads events as they happen: turn started, text, tool called, tool done, turn ended. arbetern relays them to the thread or the console. A follow-up in the same thread, which must mention the bot outside a direct message, becomes the next prompt of the same session as it was written, with the replies posted since the previous request as context; if a request is still running it waits its turn. A prompt from anyone but the opener reaches the pod with a first line naming its writer, with their name, Slack id and email.
 6. **Idle.** A live session with no request running and none waiting ends after `SESSIONS_IDLE_TIMEOUT` (30 minutes), and says so in its thread or direct message, with how to continue. When several sessions share a thread, only the last one to go idle says so. The next mention in the thread (or the next direct message) opens a new session, which is given the thread so far as context; a direct message outside a thread starts without the earlier messages.
 7. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
-8. **Stop.** The stop word (in a mention, outside a direct message) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
-9. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job and logs why, as `[sessions] ... session arb_... ended: ...`. The token stops working the moment the record says the session has ended.
+8. **Token limit.** The last tenth of `SESSIONS_MAX_TOKENS` is held back in a session of a thread, the console or a project. When the rest is used, the request in progress stops and arbetern asks the session to wrap up: push its work, then say what is done and what is left; a project's session reports the outcome of its task. The wrap-up runs for the person the stopped request ran for, ahead of every waiting request, and may spend what was held back. A thread's or the console's session then closes and says how to continue in a new one. Requests that were waiting in a thread move to that new session; in the console they are shown as not started. Workflow and dashboard sessions have no wrap-up and may use every token.
+9. **Stop.** The stop word (in a mention, outside a direct message) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
+10. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job and logs why, as `[sessions] ... session arb_... ended: ...`. The token stops working the moment the record says the session has ended.
 
 How a session ended is in its record:
 
@@ -37,6 +38,7 @@ How a session ended is in its record:
 | `completed` | An unattended run finished its work. |
 | `idle` | Nothing happened for the idle timeout. |
 | `lifetime` | It reached the maximum lifetime. |
+| `max_tokens` | It used the model tokens one session may spend. |
 | `stopped` | It was closed, for example because the thread's first message was deleted. |
 | `error` | The pod reported a failure. |
 | `interrupted:not_started` | The pod never checked in, or the session was never given one. |
@@ -60,9 +62,10 @@ Unattended sessions use shorter limits: a workflow or dashboard session is idle 
 | Idle time | `SESSIONS_IDLE_TIMEOUT` | 30m | The session ends as `idle`. |
 | Lifetime | `SESSIONS_MAX_LIFETIME` | 8h | The session ends as `lifetime` and the thread or direct message is told how to continue in a new session. |
 | Model steps in one request | `SESSIONS_MAX_STEPS` | 200 | The request stops with what it has and says it reached its step limit. Reply to continue. |
-| Model tokens in one session | `SESSIONS_MAX_TOKENS` | 60,000,000 | Counted across input, output and cached input. At the limit the gateway refuses further model calls: "this session's token budget is spent; start a new session to continue". `0` removes the limit. |
+| Model tokens in one session | `SESSIONS_MAX_TOKENS` | 60,000,000 | Counted across input, output and cached input. The session wraps up with the last tenth and ends as `max_tokens`; see [Lifecycle](#lifecycle). `0` removes the limit. |
+| Tokens in one conversation | `SESSIONS_MAX_CONTEXT` | 400,000 | At about 85% of it the engine summarises the conversation so far and goes on from the summary, which the transcript notes. Every model call reads the whole conversation again, so this bounds what one call costs. A model with a smaller context window keeps its own limit. `0` leaves it to the model's window. |
 
-In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sessions.startDeadline`, `sessions.startGrace`, `sessions.idleTimeout`, `sessions.maxLifetime`, `sessions.maxSteps` and `sessions.maxTokens`. Empty keeps the default.
+In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sessions.startDeadline`, `sessions.startGrace`, `sessions.idleTimeout`, `sessions.maxLifetime`, `sessions.maxSteps`, `sessions.maxTokens` and `sessions.maxContext`. Empty keeps the default.
 
 Session pods have their own hard caps as a ResourceQuota (`quota` in `helm-sessions`): 20 pods, 16 CPU and 32Gi of memory requested by default, and 100Gi of ephemeral storage in a separate namespace. Keep `SESSIONS_MAX_OPEN` and the quota in step: a Job the quota refuses has no pod, and its session ends as `interrupted:not_started`.
 
@@ -148,7 +151,7 @@ What the gateway refuses:
 - **Pushes that are not plain branch updates.** Deleting a ref, pushing a tag, a signed push, or more refs than one push may carry.
 - **Pushes to a branch the conversation did not create.** Whoever created it: another conversation, a workflow, a person. A push that names an existing branch as new counts as an update. git prints the refusal and what to do instead: push a new branch and open a pull request into that one. Project sessions follow their work order instead: they push only its branch.
 - **Requests that look like a browser.** Anything with an `Origin`, `Sec-Fetch-Site` or `Cookie` header.
-- **A spent budget.** Model calls once the session's token limit is reached.
+- **A spent budget.** Model calls once the session has used the tokens for its work, except those of its wrap-up, which are refused at the limit itself. The answer is a 402, which the engine does not try again.
 
 A tool call runs for at most its tool's own timeout (60 seconds unless the tool says otherwise, never more than 15 minutes). A confirmation waits up to 10 minutes.
 
@@ -324,7 +327,7 @@ The opener, or the person a request runs for, can stop a running request from he
 
 ## A session pod's log
 
-After its check-in, a session pod writes a line when a turn starts and ends, for each tool call and its result, and for each note the session records, such as a refused permission, a command stopped for memory or a model call that is tried again. The model's text is not written there; the transcript keeps it.
+After its check-in, a session pod writes a line when a turn starts and ends, for each tool call and its result, and for each note the session records, such as a refused permission, a command stopped for memory, a model call that is tried again or a conversation that was summarised. The model's text is not written there; the transcript keeps it.
 
 ```
 session: session arb_... checked in

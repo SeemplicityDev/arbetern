@@ -34,6 +34,10 @@ const (
 	DefaultSessionsMaxPerPerson  = 4
 	DefaultSessionsMaxSteps      = 200
 	DefaultSessionsMaxTokens     = 60_000_000
+	DefaultSessionsMaxContext    = 400_000
+	// The tools and instructions alone take tens of thousands of tokens of every call, so a lower cap would leave a
+	// session summarising instead of working.
+	minSessionsMaxContext = 200_000
 
 	DefaultPlannerRouteTimeout    = 15 * time.Second
 	DefaultPlannerPlanTimeout     = 30 * time.Second
@@ -59,6 +63,7 @@ type Runtime struct {
 	SessionsMaxPerPerson  int
 	SessionsMaxSteps      int
 	SessionsMaxTokens     int64
+	SessionsMaxContext    int
 	SessionsLocalRoot     string
 	SessionsOpencodeBin   string
 
@@ -213,6 +218,7 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_MAX_OPEN", &r.SessionsMaxOpen, DefaultSessionsMaxOpen},
 		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, DefaultSessionsMaxPerPerson},
 		{"SESSIONS_MAX_STEPS", &r.SessionsMaxSteps, DefaultSessionsMaxSteps},
+		{"SESSIONS_MAX_CONTEXT", &r.SessionsMaxContext, DefaultSessionsMaxContext},
 		{"PLANNER_SLOTS", &r.PlannerSlots, DefaultPlannerSlots},
 		{"PLANNER_PROFILES_PER_HOUR", &r.PlannerProfilesPerHour, DefaultPlannerProfilesPerHour},
 	}
@@ -220,6 +226,9 @@ func loadRuntime() (Runtime, error) {
 		if *i.into, err = envInt(i.name, i.fallback); err != nil {
 			return r, err
 		}
+	}
+	if n := r.SessionsMaxContext; n != 0 && n < minSessionsMaxContext {
+		return r, fmt.Errorf("invalid SESSIONS_MAX_CONTEXT %d: must be 0 or at least %d", n, minSessionsMaxContext)
 	}
 	maxTokens, err := envInt("SESSIONS_MAX_TOKENS", DefaultSessionsMaxTokens)
 	if err != nil {

@@ -24,6 +24,7 @@ const (
 	promptReminder   = "report-reminder-"
 	workOrderPrompt  = "You have a work order from arbetern. Call the `get_task` tool to fetch it, do what it says, and finish by calling `report_outcome` exactly once."
 	reminderPrompt   = "Your work order has no reported outcome yet. If you changed code, commit it and push your branch now. Then call `report_outcome` exactly once: `fixed` with the branch you pushed, or the status that says why nothing was changed."
+	wrapUpPrompt     = "This session has reached its token limit, so only a few steps are left: start nothing new. Commit what you changed and push your branch now. Then call `report_outcome` exactly once: `fixed` only when the branch holds the whole change, otherwise the status that fits best with a summary of what is done and what is left."
 	refProject       = "project"
 	refProjectName   = "project_name"
 	refTask          = "task"

@@ -88,6 +88,8 @@ interface Turn {
   unstored: boolean;
   /** Its events arrived while it was in progress. */
   watched: boolean;
+  /** arbetern asked for it, not a person: the session was out of tokens. */
+  wrapUp: boolean;
 }
 
 interface Waiting {
@@ -145,7 +147,7 @@ export class Transcript {
   turn(key: string, at: string, kind: Turn['kind'] = '') {
     let turn = this.byKey.get(key);
     if (turn) return turn;
-    turn = { key, at, kind, prompt: null, speaker: null, items: [], cards: [], running: false, started: false, ended: false, outcome: '', answer: '', withheld: false, unstored: false, watched: false };
+    turn = { key, at, kind, prompt: null, speaker: null, items: [], cards: [], running: false, started: false, ended: false, outcome: '', answer: '', withheld: false, unstored: false, watched: false, wrapUp: false };
     this.byKey.set(key, turn);
     this.turns.push(turn);
     if (key) turn.prompt = this.prompts.get(key) || null;
@@ -207,6 +209,7 @@ export class Transcript {
         if (by) turn.speaker = by;
         if (e.text) this.setPrompt(key, e.text, by || undefined);
         if (e.withheld) turn.unstored = true;
+        turn.wrapUp = !!e.wrap_up;
         this.open = key;
         turn.started = true;
         turn.running = true;
@@ -291,14 +294,15 @@ function requestView(model: Transcript, turn: Turn, o: Options) {
   const id = who && who.id;
   const name = who ? personLabel(who) : '';
   const text = turn.prompt ? turn.prompt.text : '';
-  const long = text.length > LONG_ASK || text.split('\n').length > LONG_ASK_LINES;
+  const long = turn.wrapUp || text.length > LONG_ASK || text.split('\n').length > LONG_ASK_LINES;
   const foldKey = `ask:${turn.key}`;
   const whole = !long || model.isOpen(foldKey, false);
+  const asker = turn.wrapUp ? 'arbetern, to wrap up' : o.names && (id || name) ? html`${person(id, name)}${isMe(who) ? ', you' : ''}` : '';
   return html`<div class="turn request bleed">
-    ${face(id, name)}
+    ${turn.wrapUp ? html`<span class="turn-logo">${logo(28, true)}</span>` : face(id, name)}
     <div class="asked">
-      ${o.names && (id || name) ? html`<div class="small dim">${person(id, name)}${isMe(who) ? ', you' : ''}</div>` : nothing}
-      ${text ? html`<p>${whole ? text : clipped(text)}</p>` : html`<p class="dim">${turn.unstored ? 'What was asked is not stored.' : 'What was asked is not on record.'}</p>`}
+      ${asker ? html`<div class="small dim">${asker}</div>` : nothing}
+      ${text ? html`<p>${whole ? text : turn.wrapUp ? text.split('\n', 1)[0] : clipped(text)}</p>` : html`<p class="dim">${turn.unstored ? 'What was asked is not stored.' : 'What was asked is not on record.'}</p>`}
       ${long ? html`<button type="button" class="link" aria-expanded=${whole ? 'true' : 'false'} @click=${() => o.toggle(foldKey, !whole)}>${whole ? 'Show less of the request' : 'Show the whole request'}</button>` : nothing}
     </div>
     <span class="turn-time" title=${fmtDateTime(turn.at)}>${fmtTime(turn.at)} UTC</span>
@@ -374,6 +378,7 @@ function workState(turn: Turn, steps: Step[], wait: Waiting | null, o: Options):
     case 'failed': return ['failed', `Failed ${after}`];
     case 'interrupted': return ['paused', `Stopped ${after}`];
     case 'max_steps': return ['paused', `Stopped at the step limit, ${after}`];
+    case 'max_tokens': return ['paused', `Stopped at the token limit, ${after}`];
   }
   return ['done', turn.outcome ? capital(turn.outcome) : 'Ended'];
 }

@@ -51,11 +51,10 @@ type Options struct {
 	GitURL   string
 	GitToken func(context.Context) (string, error)
 	// GitAuthor is the commit identity sessions are told to use; nil leaves it to the pod.
-	GitAuthor        func(context.Context) (name, email string, err error)
-	Models           []string
-	MaxSessionTokens int64
-	ConfirmWait      time.Duration
-	Instructions     string
+	GitAuthor    func(context.Context) (name, email string, err error)
+	Models       []string
+	ConfirmWait  time.Duration
+	Instructions string
 	// Browser lets code sessions drive a browser through the gateway; nil, or no hosts, turns it off.
 	Browser *Browser
 	// Downloads lets code sessions fetch from the listed hosts through the gateway; nil, or no hosts, turns it off.

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/config"
+	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/workflows"
 )
 
@@ -75,6 +76,8 @@ func guideFacts(root string) ([]byte, error) {
 			{"startGraceSeconds", seconds(config.DefaultSessionsStartGrace)},
 			{"maxSteps", config.DefaultSessionsMaxSteps},
 			{"maxTokens", config.DefaultSessionsMaxTokens},
+			{"wrapUpTokens", config.DefaultSessionsMaxTokens / sessions.WrapUpShare},
+			{"maxContext", config.DefaultSessionsMaxContext},
 		}},
 		{"unattended", []guideDefault{
 			{"idleSeconds", seconds(unattendedIdle)},

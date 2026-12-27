@@ -71,6 +71,8 @@ type CheckInResponse struct {
 	Downloads *Downloads `json:"downloads,omitempty"`
 	// Containers is set when the pod said it has a container engine.
 	Containers *Containers `json:"containers,omitempty"`
+	// MaxContext is how many tokens the conversation may hold before the engine summarises it; zero is as many as the model takes.
+	MaxContext int `json:"max_context,omitempty"`
 }
 
 // Downloads tells the supervisor that PathDownload serves this session.
@@ -127,7 +129,7 @@ const maxWriterField = 120
 // Wire is p as the session's pod receives it: a message from anyone but the opener starts with a line naming its writer.
 func (s *Session) Wire(p Prompt) WirePrompt {
 	text := p.Text
-	if w := p.Speaker; !w.IsZero() && w.ID != s.Opener.ID {
+	if w := p.Speaker; !p.WrapUp && !w.IsZero() && w.ID != s.Opener.ID {
 		text = writtenBy(w) + "\n\n" + text
 	}
 	return WirePrompt{Key: p.Key, Text: text, Script: p.Script}

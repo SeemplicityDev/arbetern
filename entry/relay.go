@@ -154,7 +154,11 @@ func (e *Entry) finishTurn(ctx context.Context, s *sessions.Session, ev sessions
 	if text != "" {
 		footer = modelFooter(s)
 	}
-	switch ev.Outcome {
+	outcome := ev.Outcome
+	if s.WrappingUp() {
+		outcome = sessions.OutcomeMaxTokens
+	}
+	switch outcome {
 	case sessions.OutcomeSucceeded:
 		if text == "" || s.Marks[MarkPosted] == ev.Turn {
 			break
@@ -164,10 +168,20 @@ func (e *Entry) finishTurn(ctx context.Context, s *sessions.Session, ev sessions
 		e.answer(s, strings.TrimSpace("_Stopped._\n"+text), footer)
 	case sessions.OutcomeMaxSteps:
 		e.answer(s, strings.TrimSpace(text+"\n\n_I stopped here because this request reached its step limit. "+replyHint(s)+" to continue._"), footer)
+	case sessions.OutcomeMaxTokens:
+		if s.WrapsUpNext() {
+			break
+		}
+		if s.Marks[MarkPosted] == ev.Turn {
+			text = ""
+		}
+		e.answer(s, strings.TrimSpace(text+"\n\n_I stopped here because this session reached its token limit. "+howToContinue(s)+"_"), footer)
 	default:
 		e.answer(s, strings.TrimSpace(":warning: I couldn't finish this request. "+replyHint(s)+" to try again.\n"+text), footer)
 	}
-	e.rememberTurn(ctx, s, ev)
+	if e.settleTurn(ctx, s, ev) && outcome != sessions.OutcomeMaxTokens {
+		e.say(s.Channel, s.ThreadTS, "_This session reached its token limit. "+howToContinue(s)+"_")
+	}
 }
 
 func (e *Entry) answer(s *sessions.Session, text, footer string) {
@@ -224,11 +238,27 @@ func (e *Entry) relayEnded(ctx context.Context, s *sessions.Session) {
 		e.say(s.Channel, s.ThreadTS, msg+" "+howToContinue(s))
 	case sessions.ReasonLifetime:
 		e.say(s.Channel, s.ThreadTS, "_This session reached its time limit. "+howToContinue(s)+"_")
+	case sessions.ReasonMaxTokens:
+		e.passOn(ctx, s)
 	case sessions.ReasonIdle:
 		if e.threadStillServed(ctx, s) {
 			return
 		}
 		e.say(s.Channel, s.ThreadTS, "_:hourglass: This session expired after "+elapsed(time.Duration(s.IdleSeconds)*time.Second)+" of inactivity. "+howToContinue(s)+"_")
+	}
+}
+
+// passOn takes the requests that were still waiting when a session ran out of tokens to a new session.
+func (e *Entry) passOn(ctx context.Context, s *sessions.Session) {
+	thread, _, _ := strings.Cut(s.Key, "#")
+	for _, p := range s.Pending {
+		err := e.takeRequest(ctx, Ask{
+			Kind: s.Kind, Source: s.Source, Key: thread, PromptKey: p.Key, Speaker: p.Speaker, Text: p.Original,
+			Channel: s.Channel, ThreadTS: s.ThreadTS, MessageTS: p.MessageTS, Title: title(p.Original),
+		})
+		if err != nil {
+			logf("session %s: pass on %s: %v", s.ID, p.Key, err)
+		}
 	}
 }
 

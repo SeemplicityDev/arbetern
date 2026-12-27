@@ -14,7 +14,8 @@ const LIMITS: [limit: string, value: string, set: string][] = [
   ['Longest life', secondsText(sessions.lifetimeSeconds), 'SESSIONS_MAX_LIFETIME'],
   ['Time for its pod to check in', `${secondsText(sessions.startDeadlineSeconds)}, and ${secondsText(sessions.startGraceSeconds)} more while the pod is on its way`, 'SESSIONS_START_DEADLINE, SESSIONS_START_GRACE'],
   ['Steps in one request', fmtInt(sessions.maxSteps), 'SESSIONS_MAX_STEPS'],
-  ['Tokens in one session', fmtInt(sessions.maxTokens), 'SESSIONS_MAX_TOKENS'],
+  ['Tokens in one session', `${fmtInt(sessions.maxTokens)}, the last ${fmtInt(sessions.wrapUpTokens)} for wrapping up`, 'SESSIONS_MAX_TOKENS'],
+  ['Tokens in one conversation, before it is summarised', fmtInt(sessions.maxContext), 'SESSIONS_MAX_CONTEXT'],
   ['Time without a request, for a workflow or a dashboard', secondsText(unattended.idleSeconds), ''],
   ['Longest life, for a workflow or a dashboard', secondsText(unattended.lifetimeSeconds), ''],
 ];
@@ -23,6 +24,7 @@ const ENDINGS: [reason: string, meaning: string][] = [
   ['completed', 'An unattended run finished its work.'],
   ['idle', 'Nothing was asked of it for the time above.'],
   ['lifetime', 'It reached its longest life.'],
+  ['max_tokens', 'It used the tokens for its work, then pushed and reported it.'],
   ['stopped', 'It was closed, for example because the first message of its thread was deleted.'],
   ['error', 'The pod reported a failure.'],
   ['interrupted:not_started', 'The pod never checked in.'],

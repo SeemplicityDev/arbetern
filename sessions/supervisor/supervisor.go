@@ -266,7 +266,7 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 	}
 	engineNotes, err := engineFiles{
 		dir: cfg.ConfigDir, gateway: cfg.Gateway, harness: in.Harness, shell: in.Shell, browser: s.browser,
-		sections: sections, outside: outside,
+		sections: sections, outside: outside, maxContext: in.MaxContext,
 	}.write()
 	if err != nil {
 		return fmt.Errorf("write the engine config: %w", err)

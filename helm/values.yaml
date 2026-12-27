@@ -155,6 +155,7 @@ sessions:
   maxPerPerson: ""    # 4     sessions one person may have open
   maxSteps: ""        # 200   model steps in one request
   maxTokens: ""       # 60000000  model tokens one session may spend, cached input included
+  maxContext: ""      # 400000  tokens a conversation may hold before it is summarised
   # A Slack direct message tells a person that a console session was shared with them, with a link to it. It needs
   # env.APP_URL for the link; without one nothing is sent.
   shareDM: true

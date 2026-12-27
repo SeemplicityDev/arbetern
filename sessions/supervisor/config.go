@@ -106,6 +106,8 @@ type engineFiles struct {
 	sections []string
 	// outside are the directories besides the workspace the session may use.
 	outside []string
+	// maxContext caps the conversation below the model's own context window; zero does not.
+	maxContext int
 }
 
 func (f engineFiles) config(skills []sessions.Skill) map[string]any {
@@ -149,7 +151,11 @@ func (f engineFiles) config(skills []sessions.Skill) map[string]any {
 		model := map[string]any{}
 		// The engine gives a model it does not know a small context window and a short answer.
 		if h := f.harness; h.MaxContext > 0 && h.MaxOutput > 0 {
-			model["limit"] = map[string]int{"context": h.MaxContext, "output": h.MaxOutput}
+			limit := map[string]int{"context": h.MaxContext, "output": h.MaxOutput}
+			if f.maxContext > 0 {
+				limit["input"] = min(f.maxContext, h.MaxContext)
+			}
+			model["limit"] = limit
 		}
 		cfg["model"] = providerID + "/" + id
 		provider["models"] = map[string]any{id: model}

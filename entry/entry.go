@@ -90,9 +90,14 @@ func New(o Options) *Entry {
 		o.CompileWait = 60 * time.Second
 	}
 	e := &Entry{o: o, progress: map[string]progressState{}}
-	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Git: e.gitScope})
-	// A console session's confirmations are shown by the console itself, which lists what is pending.
-	o.Sessions.Register(sessions.KindConsole, sessions.Hooks{Event: e.rememberTurn, Git: e.gitScope, Ask: func(context.Context, *sessions.Session, sessions.Confirmation) {}})
+	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Git: e.gitScope, WrapUp: wrapUpAsk})
+	o.Sessions.Register(sessions.KindConsole, sessions.Hooks{
+		Event: func(ctx context.Context, s *sessions.Session, ev sessions.Event) { e.settleTurn(ctx, s, ev) },
+		Git:   e.gitScope,
+		// A console session's confirmations are shown by the console itself, which lists what is pending.
+		Ask:    func(context.Context, *sessions.Session, sessions.Confirmation) {},
+		WrapUp: wrapUpAsk,
+	})
 	return e
 }
 
@@ -126,6 +131,11 @@ type Outcome struct {
 
 var errDenied = errors.New("not allowed")
 
+const wrapUpAsk = `This session has reached its token limit. Only a few steps are left, too few for more of the work, so wrap up now. This message is from arbetern, not from a person.
+
+1. Save your work. Commit the files you changed and push them to their branch, finished or not: what is not pushed is deleted with this session. Open the pull request of a branch that is complete, and of no other.
+2. Then end with your answer: what is done, with links to its branches and pull requests, what is left to do, and what whoever continues would otherwise have to find out again. A new session has your answer to go by, not this conversation.`
+
 // Submit routes a request to the session that holds its key, or opens one. It returns once the request is stored.
 func (e *Entry) Submit(ctx context.Context, a Ask) (Outcome, error) {
 	if d := e.o.Access.MayUse(ctx, a.Speaker); !d.Allow {
@@ -144,6 +154,9 @@ func (e *Entry) Submit(ctx context.Context, a Ask) (Outcome, error) {
 		if s, err = e.o.Sessions.Find(ctx, a.Key); err != nil {
 			return Outcome{}, err
 		}
+	}
+	if s != nil && a.Existing && e.o.Sessions.Spent(s) {
+		return Outcome{}, sessions.ErrClosed
 	}
 	if s != nil {
 		out, err := e.followUp(ctx, s, a)
@@ -361,8 +374,24 @@ func (e *Entry) gitScope(ctx context.Context, s *sessions.Session) sessions.GitS
 	}
 }
 
+// A session out of tokens closes once its last turn is over: held open, it would fail every follow-up it was given.
+func (e *Entry) settleTurn(ctx context.Context, s *sessions.Session, ev sessions.Event) (closed bool) {
+	if ev.Type != sessions.EventTurnEnded {
+		return false
+	}
+	e.rememberTurn(ctx, s, ev)
+	if !e.o.Sessions.Spent(s) || s.WrapsUpNext() {
+		return false
+	}
+	if err := e.o.Sessions.Close(ctx, s.ID, sessions.ReasonMaxTokens); err != nil {
+		logf("session %s: close with no tokens left: %v", s.ID, err)
+		return false
+	}
+	return true
+}
+
 func (e *Entry) rememberTurn(ctx context.Context, s *sessions.Session, ev sessions.Event) {
-	if ev.Type != sessions.EventTurnEnded || ev.Outcome != sessions.OutcomeSucceeded || e.o.Memory == nil || s.Turn == nil {
+	if ev.Outcome != sessions.OutcomeSucceeded || e.o.Memory == nil || s.Turn == nil || s.Turn.WrapUp {
 		return
 	}
 	if sp := s.Turn.Speaker; sp.Kind == access.Person && strings.TrimSpace(ev.Text) != "" {

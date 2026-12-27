@@ -75,6 +75,7 @@ func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
 	if s.MaxSteps > 0 {
 		out.MaxSteps = s.MaxSteps
 	}
+	out.MaxContext = cfg.MaxContext
 	out.PollSeconds = int(cfg.PollWait / time.Second)
 	out.Browser = g.browserFor(s)
 	out.Downloads = g.downloadsFor(s)
@@ -165,6 +166,7 @@ func (g *gateway) handleEvents(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	g.recordArgs(c.s, runs)
+	g.nameSpentTurn(c.s, runs)
 	for _, run := range runs {
 		if err := g.c.Record(req.Context(), c.s.ID, run); err != nil {
 			log.Printf("[gateway] events of %s: %v", c.s.ID, err)
@@ -176,9 +178,24 @@ func (g *gateway) handleEvents(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// A script calls no model, so its failure is its own even in a session with no tokens left.
+func (g *gateway) nameSpentTurn(s *sessions.Session, runs [][]sessions.Event) {
+	if s.Turn == nil || s.Turn.Script != nil || g.c.MayCallModel(s) {
+		return
+	}
+	for _, run := range runs {
+		for i := range run {
+			if e := &run[i]; e.Type == sessions.EventTurnEnded && e.Turn == s.Turn.Key && e.Outcome == sessions.OutcomeFailed {
+				e.Outcome = sessions.OutcomeMaxTokens
+			}
+		}
+	}
+}
+
 var turnOutcomes = map[string]string{
 	sessions.OutcomeSucceeded: metrics.OutcomeCompleted,
 	sessions.OutcomeMaxSteps:  metrics.OutcomeMaxRounds,
+	sessions.OutcomeMaxTokens: metrics.OutcomeMaxTokens,
 }
 
 // Repeated events and further ends of a turn are not counted; the figures come from the record re-read after an upload that ends the turn.
@@ -265,7 +282,7 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 	e.Tool = clean(e.Tool, maxEventField)
 	e.CallID = clean(e.CallID, maxEventField)
 	e.Steps = max(e.Steps, 0)
-	e.Withheld = false
+	e.Withheld, e.WrapUp = false, false
 	e.Args = cleanArgs(e)
 	if e.Type != sessions.EventToolDone {
 		e.Exit = nil

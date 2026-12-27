@@ -135,6 +135,7 @@ interface Handlers {
 }
 
 const isOpen = (s: SessionsState) => s === 'starting' || s === 'live';
+const takesRequests = (s: Held) => isOpen(s.state) && !hasTime(s.closing_at);
 const isMe = (p: { id?: string } | null | undefined) => !!(p && p.id && state.me && p.id === state.me.id);
 const isOpener = (s: Held) => s.role === 'opener' || isMe(s.opener);
 const mayInspect = (s: Held) => !!state.me && (isMe(s.opener) || hasRole('state_viewer'));
@@ -183,7 +184,7 @@ function statusLine(d: State, asks: Confirmation[]) {
     }
     const first = asks[0];
     if (first) return status('paused', html`Waiting for ${person(first.speaker, knownName(d, first.speaker))} to approve`);
-    if (s.turn || d.transcript.running) return html`${status('working', 'Working on a request')}${s.stop ? html`<span class="dim">A stop was requested</span>` : nothing}`;
+    if (s.turn || d.transcript.running) return html`${status('working', s.turn?.wrap_up ? 'Wrapping up' : 'Working on a request')}${s.stop ? html`<span class="dim">A stop was requested</span>` : nothing}`;
     return html`<span class="dim">${status('done', s.kind === 'console' || s.kind === 'thread' ? 'Ready for the next request' : 'Idle')}</span>`;
   }
   if (s.state === 'failed') {
@@ -241,17 +242,23 @@ function waitingRow(who: { id?: string; name?: string; email?: string }, text: s
   </div>`;
 }
 
+function waitState(s: Held): [word: string, open: boolean] {
+  if (s.kind === 'thread' && s.reason === 'max_tokens') return ['moved to a new session', false];
+  return takesRequests(s) && !(s.kind === 'console' && s.turn?.wrap_up) ? ['waiting to start', true] : ['did not start', false];
+}
+
 function queueView(d: State, on: Handlers) {
   const s = d.record;
   if (!s) return nothing;
-  const pending = s.pending || [];
+  const pending = (s.pending || []).filter(p => !p.wrap_up);
   const sent = d.sent.filter(x => !knows(d, x.key));
   if (!pending.length && !sent.length) return nothing;
-  return html`<section class="queue" aria-label="Requests waiting to start">
+  const [word, open] = waitState(s);
+  return html`<section class="queue" aria-label=${open ? 'Requests waiting to start' : 'Requests that did not start'}>
     ${pending.map(p => {
       const who = p.speaker || {};
-      const control = isMe(who) ? 'Withdraw' : isOpener(s) ? 'Remove' : '';
-      return waitingRow(who, p.original || p.text, 'waiting to start', control && p.key
+      const control = !open ? '' : isMe(who) ? 'Withdraw' : isOpener(s) ? 'Remove' : '';
+      return waitingRow(who, p.original || p.text, word, control && p.key
         ? html`<button type="button" class="button small" @click=${act(() => on.withdraw(p), 'The request is still waiting.')}>${control}</button>` : null);
     })}
     ${sent.map(x => waitingRow(state.me || {}, x.text, 'sent just now', null))}
@@ -273,13 +280,14 @@ function composerHint(d: State) {
 function watchNote(s: Held) {
   if (s.kind === 'thread') return message({ title: 'This session belongs to a Slack thread', note: 'Follow up there.' });
   if (s.kind !== 'console') return nothing;
-  if (!isOpen(s.state)) {
+  if (!takesRequests(s)) {
     return isOpener(s) || s.role === 'collaborator'
       ? message({ title: 'This session has ended', note: html`Start a new one from <a href="/ui/sessions">Sessions</a>.` }) : nothing;
   }
   const lacks = missingText(s.missing);
-  return lacks
-    ? message({ kind: 'lock', title: 'You are watching this session', note: `To send it requests, your access would also need ${lacks}.` })
+  if (lacks) return message({ kind: 'lock', title: 'You are watching this session', note: `To send it requests, your access would also need ${lacks}.` });
+  return isOpener(s) || s.role === 'collaborator'
+    ? message({ title: 'This session takes no more requests', note: html`It reached its token limit. Start a new one from <a href="/ui/sessions">Sessions</a>.` })
     : message({ title: 'You are watching this session', note: 'Its opener and collaborators send the requests.' });
 }
 

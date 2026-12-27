@@ -95,7 +95,7 @@ func (rt *runtime) viewOf(s *sessions.Session, st standing) sessionView {
 		s = &shown
 	}
 	v := sessionView{
-		Session: s, Role: st.role, MayAsk: st.mayAsk && open,
+		Session: s, Role: st.role, MayAsk: st.mayAsk && open && !rt.ctrl.Spent(s),
 		MayShare: open && st.role == sessions.RoleOpener && s.Kind == sessions.KindConsole && s.Opener.Kind == access.Person,
 	}
 	if st.see && !grantEmpty(st.missing) {

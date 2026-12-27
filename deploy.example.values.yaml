@@ -51,6 +51,7 @@ sessions:
   # maxPerPerson: "4"
   # maxSteps: "200"
   # maxTokens: "60000000"
+  # maxContext: "400000"
   # A browser for code sessions (docs/BROWSER.md), signed in as a test account.
   # browser:
   #   hosts:

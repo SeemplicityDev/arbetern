@@ -197,6 +197,7 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 		IdleTimeout: cfg.SessionsIdleTimeout, MaxLifetime: cfg.SessionsMaxLifetime,
 		StartDeadline: cfg.SessionsStartDeadline, StartGrace: cfg.SessionsStartGrace,
 		MaxOpen: cfg.SessionsMaxOpen, MaxPerPerson: cfg.SessionsMaxPerPerson, MaxSteps: cfg.SessionsMaxSteps,
+		MaxTokens: cfg.SessionsMaxTokens, MaxContext: cfg.SessionsMaxContext,
 	})
 	web, err := sessionBrowser(d.cfg, d.sensitive)
 	if err != nil {
@@ -214,7 +215,7 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	}
 	opts := gateway.Options{
 		Controller: rt.ctrl, Toolbox: sessionTools{box: box, ctrl: rt.ctrl, sensitive: d.sensitive}, Access: rt.access, Audit: rt.audit, Usage: d.usage, Turns: d.turns, Calls: d.calls,
-		Provider: provider, MaxSessionTokens: cfg.SessionsMaxTokens, Instructions: gatewayInstructions, Browser: web,
+		Provider: provider, Instructions: gatewayInstructions, Browser: web,
 		Downloads: fetch, ContainersNote: instructions.Containers(),
 	}
 	if d.github != nil {

@@ -43,6 +43,9 @@ A project runs as sessions of a **service principal**, never as a person.
   asked to confirm a write.
 - The session's lifetime is the project's `session_timeout_minutes`, its step
   limit per prompt is `session.max_turns`, and it ends after 10 minutes idle.
+- A session that reaches its [token limit](SESSIONS.md#lifecycle) is asked once
+  to push its work and report the outcome, with tokens held back for that. One
+  that still does not report fails with the exit reason `max_tokens`.
 - The model is `session.model`, or the cheapest model for standard code work
   in [`MODELS`](CONFIGURATION.md#models) when that is empty.
 

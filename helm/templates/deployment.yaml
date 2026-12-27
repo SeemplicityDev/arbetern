@@ -522,7 +522,7 @@ spec:
               value: {{ .Values.sessions.gateway.port | int | quote }}
             - name: SESSIONS_GATEWAY_URL
               value: {{ include "arbetern.sessions.gatewayURL" . | quote }}
-            {{- range $name, $key := dict "SESSIONS_IDLE_TIMEOUT" "idleTimeout" "SESSIONS_MAX_LIFETIME" "maxLifetime" "SESSIONS_START_DEADLINE" "startDeadline" "SESSIONS_START_GRACE" "startGrace" "SESSIONS_MAX_OPEN" "maxOpen" "SESSIONS_MAX_PER_PERSON" "maxPerPerson" "SESSIONS_MAX_STEPS" "maxSteps" "SESSIONS_MAX_TOKENS" "maxTokens" }}
+            {{- range $name, $key := dict "SESSIONS_IDLE_TIMEOUT" "idleTimeout" "SESSIONS_MAX_LIFETIME" "maxLifetime" "SESSIONS_START_DEADLINE" "startDeadline" "SESSIONS_START_GRACE" "startGrace" "SESSIONS_MAX_OPEN" "maxOpen" "SESSIONS_MAX_PER_PERSON" "maxPerPerson" "SESSIONS_MAX_STEPS" "maxSteps" "SESSIONS_MAX_TOKENS" "maxTokens" "SESSIONS_MAX_CONTEXT" "maxContext" }}
             {{- with get $.Values.sessions $key }}
             - name: {{ $name }}
               value: {{ include "arbetern.envValue" . | quote }}
