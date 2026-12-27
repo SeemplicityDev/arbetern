@@ -1,4 +1,4 @@
-package main
+package api
 
 import (
 	"errors"
@@ -10,9 +10,9 @@ import (
 	"github.com/justmike1/arbetern/preferences"
 )
 
-func (rt *runtime) registerPreferencesAPI(mux httpx.Router) {
-	mux.HandleFunc("GET /api/me/preferences", rt.handlePreferences)
-	mux.HandleFunc("PATCH /api/me/preferences", rt.handleSetPreferences)
+func (a *API) registerPreferences(mux httpx.Router) {
+	mux.HandleFunc("GET /api/me/preferences", a.handlePreferences)
+	mux.HandleFunc("PATCH /api/me/preferences", a.handleSetPreferences)
 }
 
 func hasPreferences(w http.ResponseWriter, p access.Principal) bool {
@@ -23,12 +23,12 @@ func hasPreferences(w http.ResponseWriter, p access.Principal) bool {
 	return false
 }
 
-func (rt *runtime) handlePreferences(w http.ResponseWriter, r *http.Request) {
-	p, ok := rt.caller(w, r)
+func (a *API) handlePreferences(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.caller(w, r)
 	if !ok || !hasPreferences(w, p) {
 		return
 	}
-	pick, err := rt.preferences.Console(r.Context(), p.ID)
+	pick, err := a.preferences.Console(r.Context(), p.ID)
 	if err != nil {
 		log.Printf("[api] %v", err)
 		apiError(w, http.StatusBadGateway, "could not read your preferences")
@@ -38,8 +38,8 @@ func (rt *runtime) handlePreferences(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, pick)
 }
 
-func (rt *runtime) handleSetPreferences(w http.ResponseWriter, r *http.Request) {
-	p, ok := rt.writer(w, r)
+func (a *API) handleSetPreferences(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.writer(w, r)
 	if !ok || !hasPreferences(w, p) {
 		return
 	}
@@ -51,7 +51,7 @@ func (rt *runtime) handleSetPreferences(w http.ResponseWriter, r *http.Request) 
 		apiError(w, http.StatusBadRequest, "the request changes nothing")
 		return
 	}
-	pick, err := rt.preferences.SetConsole(r.Context(), p.ID, change)
+	pick, err := a.preferences.SetConsole(r.Context(), p.ID, change)
 	var invalid *preferences.InvalidError
 	switch {
 	case errors.As(err, &invalid):

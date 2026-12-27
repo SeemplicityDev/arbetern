@@ -17,9 +17,6 @@ func SourceConstants(root string) Constants {
 	parsed := map[string][]*ast.File{}
 	return func(pkgPath, typeName string) []string {
 		rel, inModule := strings.CutPrefix(pkgPath, module)
-		if pkgPath == "main" {
-			rel, inModule = "", true
-		}
 		if !inModule {
 			return nil
 		}

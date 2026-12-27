@@ -1,4 +1,5 @@
-package main
+// Package ipgate decides which peers' forwarded headers are believed, which address a request came from and which addresses get in.
+package ipgate
 
 import (
 	"crypto/subtle"
@@ -9,7 +10,8 @@ import (
 	"strings"
 )
 
-func parseCIDRs(raw string) []*net.IPNet {
+// ParseCIDRs reads a comma-separated list of ranges and bare addresses, leaving out what is neither.
+func ParseCIDRs(raw string) []*net.IPNet {
 	if raw == "" {
 		return nil
 	}
@@ -44,12 +46,17 @@ var trustedProxies []*net.IPNet
 
 var proxySecret []byte
 
-const proxySecretHeader = "X-Arbetern-Proxy-Secret"
+// ProxySecretHeader carries the secret that proves a request came through the auth proxy.
+const ProxySecretHeader = "X-Arbetern-Proxy-Secret"
 
-// setTrustedProxies installs the trusted-proxy list. Call before serving.
-func setTrustedProxies(nets []*net.IPNet) { trustedProxies = nets }
+// SetTrustedProxies installs the trusted-proxy list. Call before serving.
+func SetTrustedProxies(nets []*net.IPNet) { trustedProxies = nets }
 
-func setProxySecret(secret string) { proxySecret = []byte(secret) }
+// SetProxySecret installs the secret a trusted proxy sends in ProxySecretHeader. Call before serving.
+func SetProxySecret(secret string) { proxySecret = []byte(secret) }
+
+// BehindProxy reports whether a proxy is configured; without one X-Forwarded-For is whatever the caller wrote.
+func BehindProxy() bool { return len(trustedProxies) > 0 || len(proxySecret) > 0 }
 
 func ipInAny(ip net.IP, nets []*net.IPNet) bool {
 	if ip == nil {
@@ -63,8 +70,8 @@ func ipInAny(ip net.IP, nets []*net.IPNet) bool {
 	return false
 }
 
-// directPeerIP is the address the connection actually came from.
-func directPeerIP(r *http.Request) string {
+// DirectPeer is the address the connection actually came from.
+func DirectPeer(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -72,21 +79,21 @@ func directPeerIP(r *http.Request) string {
 	return host
 }
 
-// fromTrustedProxy reports whether the immediate peer is an allowed proxy that,
+// FromTrustedProxy reports whether the immediate peer is an allowed proxy that,
 // when TRUSTED_PROXY_SECRET is set, sent it exactly once. With no list
 // configured nothing is trusted.
-func fromTrustedProxy(r *http.Request) bool {
-	if len(trustedProxies) == 0 || !ipInAny(net.ParseIP(directPeerIP(r)), trustedProxies) {
+func FromTrustedProxy(r *http.Request) bool {
+	if len(trustedProxies) == 0 || !ipInAny(net.ParseIP(DirectPeer(r)), trustedProxies) {
 		return false
 	}
 	if len(proxySecret) == 0 {
 		return true
 	}
-	vals := r.Header.Values(proxySecretHeader)
+	vals := r.Header.Values(ProxySecretHeader)
 	return len(vals) == 1 && subtle.ConstantTimeCompare([]byte(vals[0]), proxySecret) == 1
 }
 
-// clientIP returns the address to make access decisions on.
+// ClientIP returns the address to make access decisions on.
 //
 // With TRUSTED_PROXY_CIDRS configured, X-Forwarded-For is read only from a
 // trusted proxy and walked from the right, skipping trusted hops — a
@@ -99,9 +106,9 @@ func fromTrustedProxy(r *http.Request) bool {
 // header here would resolve every real client to the balancer's own address
 // and deny everyone the UI_ALLOWED_CIDRS gate is meant to admit. Startup warns
 // when the gate is on and no proxy is trusted.
-func clientIP(r *http.Request) string {
-	peer := directPeerIP(r)
-	if len(trustedProxies) == 0 && len(proxySecret) == 0 {
+func ClientIP(r *http.Request) string {
+	peer := DirectPeer(r)
+	if !BehindProxy() {
 		xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
 		if xff == "" {
 			return peer
@@ -111,7 +118,7 @@ func clientIP(r *http.Request) string {
 		}
 		return xff
 	}
-	if !fromTrustedProxy(r) {
+	if !FromTrustedProxy(r) {
 		return peer
 	}
 	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
@@ -132,7 +139,7 @@ func clientIP(r *http.Request) string {
 	return peer
 }
 
-// globalIPGate returns a middleware that denies every request by default and
+// Gate is a middleware that denies every request by default and
 // only lets through:
 //   - exempt URL paths (exact match or prefix match when the exempt entry ends
 //     in "/"), e.g. "/healthz",
@@ -140,10 +147,9 @@ func clientIP(r *http.Request) string {
 //
 // When cidrs is empty the middleware is a no-op — operators who have not
 // configured UI_ALLOWED_CIDRS keep the previous open-by-default behaviour.
-// This is the coarse-grained equivalent of ipWhitelist and is intended to be
-// applied once at the top of the handler chain so dashboards, workflows, UI,
-// and API are all covered with a single rule.
-func globalIPGate(cidrs []*net.IPNet, exempt []string, next http.Handler) http.Handler {
+// It is applied once at the top of the handler chain so dashboards, workflows,
+// UI, and API are all covered with a single rule.
+func Gate(cidrs []*net.IPNet, exempt []string, next http.Handler) http.Handler {
 	if len(cidrs) == 0 {
 		return next
 	}
@@ -152,7 +158,7 @@ func globalIPGate(cidrs []*net.IPNet, exempt []string, next http.Handler) http.H
 			next.ServeHTTP(w, r)
 			return
 		}
-		ip := net.ParseIP(clientIP(r))
+		ip := net.ParseIP(ClientIP(r))
 		if ip != nil {
 			for _, cidr := range cidrs {
 				if cidr.Contains(ip) {
@@ -161,10 +167,10 @@ func globalIPGate(cidrs []*net.IPNet, exempt []string, next http.Handler) http.H
 				}
 			}
 		}
-		if len(proxySecret) > 0 && ipInAny(net.ParseIP(directPeerIP(r)), trustedProxies) && !fromTrustedProxy(r) {
-			log.Printf("access denied for IP %s path=%s: the peer is in TRUSTED_PROXY_CIDRS but sent no valid %s", clientIP(r), r.URL.Path, proxySecretHeader)
+		if len(proxySecret) > 0 && ipInAny(net.ParseIP(DirectPeer(r)), trustedProxies) && !FromTrustedProxy(r) {
+			log.Printf("access denied for IP %s path=%s: the peer is in TRUSTED_PROXY_CIDRS but sent no valid %s", ClientIP(r), r.URL.Path, ProxySecretHeader)
 		} else {
-			log.Printf("access denied for IP %s path=%s", clientIP(r), r.URL.Path)
+			log.Printf("access denied for IP %s path=%s", ClientIP(r), r.URL.Path)
 		}
 		http.Error(w, "Forbidden", http.StatusForbidden)
 	})

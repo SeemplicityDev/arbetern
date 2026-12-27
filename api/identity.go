@@ -1,4 +1,4 @@
-package main
+package api
 
 import (
 	"cmp"
@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/ipgate"
 )
 
 const identityHeader = "X-Auth-Request-Email"
 
 // The header is believed only from a trusted proxy, so without TRUSTED_PROXY_CIDRS every console request is anonymous.
 func clientEmail(r *http.Request) string {
-	if !fromTrustedProxy(r) {
+	if !ipgate.FromTrustedProxy(r) {
 		return ""
 	}
 	vals := r.Header.Values(identityHeader)
@@ -76,9 +77,9 @@ func deviceToken(r *http.Request) (string, bool) {
 }
 
 // A request that presents an API key or a device token acts as that credential or as nobody: a refused one never falls back to the signed-in person.
-func (rt *runtime) authenticate(r *http.Request) caller {
+func (a *API) authenticate(r *http.Request) caller {
 	if token, ok := keyToken(r); ok {
-		p, err := rt.access.AuthenticateKey(r.Context(), token)
+		p, err := a.access.AuthenticateKey(r.Context(), token)
 		switch {
 		case errors.Is(err, access.ErrKeyDisabled):
 			return caller{refused: "this API key is disabled"}
@@ -88,7 +89,7 @@ func (rt *runtime) authenticate(r *http.Request) caller {
 		return caller{principal: p, ok: true}
 	}
 	if token, ok := deviceToken(r); ok {
-		p, d, err := rt.access.AuthenticateDevice(r.Context(), token)
+		p, d, err := a.access.AuthenticateDevice(r.Context(), token)
 		switch {
 		case errors.Is(err, access.ErrDeviceUnknown), errors.Is(err, access.ErrDeviceExpired), errors.Is(err, access.ErrDeviceOff):
 			return caller{refused: "this device is not signed in"}
@@ -103,32 +104,32 @@ func (rt *runtime) authenticate(r *http.Request) caller {
 	if email == "" {
 		return caller{}
 	}
-	p, err := rt.access.PrincipalByEmail(r.Context(), email)
+	p, err := a.access.PrincipalByEmail(r.Context(), email)
 	if err != nil || p.IsZero() {
 		return caller{}
 	}
 	return caller{principal: p, ok: true}
 }
 
-func (rt *runtime) callerOf(r *http.Request) caller {
+func (a *API) callerOf(r *http.Request) caller {
 	c, ok := r.Context().Value(callerKey{}).(caller)
 	if !ok {
-		c = rt.authenticate(r)
+		c = a.authenticate(r)
 	}
 	return c
 }
 
-func (rt *runtime) principalOf(r *http.Request) (access.Principal, bool) {
-	c := rt.callerOf(r)
+func (a *API) principalOf(r *http.Request) (access.Principal, bool) {
+	c := a.callerOf(r)
 	return c.principal, c.ok
 }
 
 // deviceOf names the desktop device a request signed in through, "" for a browser sign-in or an API key.
-func (rt *runtime) deviceOf(r *http.Request) string { return rt.callerOf(r).device }
+func (a *API) deviceOf(r *http.Request) string { return a.callerOf(r).device }
 
 // actor names whoever a request acts for in the records it leaves: a person by address, an API key by its label.
-func (rt *runtime) actor(r *http.Request) string {
-	p, ok := rt.principalOf(r)
+func (a *API) actor(r *http.Request) string {
+	p, ok := a.principalOf(r)
 	switch {
 	case !ok:
 		return ""
@@ -138,21 +139,21 @@ func (rt *runtime) actor(r *http.Request) string {
 	return cmp.Or(p.Email, p.ID)
 }
 
-func (rt *runtime) hasRole(role string) func(*http.Request) bool {
+func (a *API) hasRole(role string) func(*http.Request) bool {
 	return func(r *http.Request) bool {
-		p, ok := rt.principalOf(r)
-		return ok && rt.access.HasRole(r.Context(), p, role)
+		p, ok := a.principalOf(r)
+		return ok && a.access.HasRole(r.Context(), p, role)
 	}
 }
 
-func (rt *runtime) requireRole(role string) func(*http.Request) bool {
-	allowed := rt.hasRole(role)
+func (a *API) RequireRole(role string) func(*http.Request) bool {
+	allowed := a.hasRole(role)
 	return func(r *http.Request) bool {
 		if allowed(r) {
 			return true
 		}
 		who := fmt.Sprintf("email=%q", redactEmail(clientEmail(r)))
-		if p, ok := rt.principalOf(r); ok && p.Kind == access.Key {
+		if p, ok := a.principalOf(r); ok && p.Kind == access.Key {
 			who = p.ID
 		}
 		log.Printf("[access] DENIED %s role=%s %s %s", who, role, r.Method, r.URL.Path)
@@ -165,34 +166,34 @@ func startsRun(method, path string) bool {
 }
 
 // mayView reports whether p is shown an item that names viewers; state viewers can read every stored item anyway.
-func (rt *runtime) mayView(ctx context.Context, p access.Principal, viewers []string) bool {
-	return len(viewers) == 0 || rt.access.HasRole(ctx, p, access.RoleStateViewer) || rt.access.InAudience(ctx, p, viewers)
+func (a *API) mayView(ctx context.Context, p access.Principal, viewers []string) bool {
+	return len(viewers) == 0 || a.access.HasRole(ctx, p, access.RoleStateViewer) || a.access.InAudience(ctx, p, viewers)
 }
 
-func (rt *runtime) callerMayView(r *http.Request, viewers []string) bool {
-	p, ok := rt.principalOf(r)
-	return ok && rt.mayView(r.Context(), p, viewers)
+func (a *API) callerMayView(r *http.Request, viewers []string) bool {
+	p, ok := a.principalOf(r)
+	return ok && a.mayView(r.Context(), p, viewers)
 }
 
-// personMayView answers mayView for the Slack user behind a tool call; nobody is behind an unattended one.
-func (rt *runtime) personMayView(ctx context.Context, slackID string, viewers []string) bool {
+// PersonMayView answers mayView for the Slack user behind a tool call; nobody is behind an unattended one.
+func (a *API) PersonMayView(ctx context.Context, slackID string, viewers []string) bool {
 	if len(viewers) == 0 {
 		return true
 	}
 	if slackID == "" {
 		return false
 	}
-	p, err := rt.access.Principal(ctx, slackID)
-	return err == nil && rt.mayView(ctx, p, viewers)
+	p, err := a.access.Principal(ctx, slackID)
+	return err == nil && a.mayView(ctx, p, viewers)
 }
 
 // startGate leaves changing an item to holders of role, and lets whoever may start its service start its runs.
-func (rt *runtime) startGate(role string, serviceOf func(label, id string) (string, bool)) func(r *http.Request, label, id string) bool {
-	admin := rt.requireRole(role)
+func (a *API) startGate(role string, serviceOf func(label, id string) (string, bool)) func(r *http.Request, label, id string) bool {
+	admin := a.RequireRole(role)
 	return func(r *http.Request, label, id string) bool {
 		if startsRun(r.Method, r.URL.Path) {
-			if p, ok := rt.principalOf(r); ok {
-				if service, found := serviceOf(label, id); found && rt.access.MayTrigger(r.Context(), p, service) {
+			if p, ok := a.principalOf(r); ok {
+				if service, found := serviceOf(label, id); found && a.access.MayTrigger(r.Context(), p, service) {
 					return true
 				}
 			}
@@ -256,8 +257,8 @@ func keyRouteOf(method, path string) keyRoute {
 	return keyRoute{area: area, level: access.Write, start: startable && startsRun(method, path)}
 }
 
-func (rt *runtime) keyRefusal(p access.Principal, r *http.Request) string {
-	perms, ok := rt.access.KeyPermissions(p)
+func (a *API) keyRefusal(p access.Principal, r *http.Request) string {
+	perms, ok := a.access.KeyPermissions(p)
 	route := keyRouteOf(r.Method, r.URL.Path)
 	switch {
 	case !ok:
@@ -286,8 +287,8 @@ func (s *statusWriter) WriteHeader(code int) {
 }
 
 // serveKey holds an API key to its permission set, then audits each change it made.
-func (rt *runtime) serveKey(w http.ResponseWriter, r *http.Request, p access.Principal, next http.Handler) {
-	if reason := rt.keyRefusal(p, r); reason != "" {
+func (a *API) serveKey(w http.ResponseWriter, r *http.Request, p access.Principal, next http.Handler) {
+	if reason := a.keyRefusal(p, r); reason != "" {
 		log.Printf("[access] DENIED %s %s %s: %s", p.ID, r.Method, r.URL.EscapedPath(), reason)
 		apiError(w, http.StatusForbidden, reason)
 		return
@@ -300,7 +301,7 @@ func (rt *runtime) serveKey(w http.ResponseWriter, r *http.Request, p access.Pri
 	started := time.Now()
 	next.ServeHTTP(sw, r)
 	if sw.status < http.StatusBadRequest {
-		rt.audit.Record(access.Entry{
+		a.audit.Record(access.Entry{
 			Kind: access.AuditAPI, Principal: p.ID, Allowed: true,
 			Detail: r.Method + " " + r.URL.EscapedPath(), TookMS: time.Since(started).Milliseconds(),
 		})
@@ -308,9 +309,9 @@ func (rt *runtime) serveKey(w http.ResponseWriter, r *http.Request, p access.Pri
 }
 
 // Who the caller is and what the console is called stay readable, so the shell can say why it is empty.
-func (rt *runtime) consoleGate(next http.Handler) http.Handler {
+func (a *API) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c := rt.authenticate(r)
+		c := a.authenticate(r)
 		if c.busy {
 			w.Header().Set("Retry-After", "2")
 			apiError(w, http.StatusServiceUnavailable, "the sign-in could not be checked just now; try again in a moment")
@@ -322,7 +323,7 @@ func (rt *runtime) consoleGate(next http.Handler) http.Handler {
 		}
 		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, c))
 		if c.principal.Kind == access.Key {
-			rt.serveKey(w, r, c.principal, next)
+			a.serveKey(w, r, c.principal, next)
 			return
 		}
 		if !slices.Contains(openPaths, r.URL.Path) {
@@ -331,7 +332,7 @@ func (rt *runtime) consoleGate(next http.Handler) http.Handler {
 				return
 			}
 			// An access admin gets in regardless, or nobody could install the first policy.
-			if use := rt.access.MayUse(r.Context(), c.principal); !use.Allow && !rt.access.HasRole(r.Context(), c.principal, access.RoleAccessAdmin) {
+			if use := a.access.MayUse(r.Context(), c.principal); !use.Allow && !a.access.HasRole(r.Context(), c.principal, access.RoleAccessAdmin) {
 				apiError(w, http.StatusForbidden, use.Reason)
 				return
 			}

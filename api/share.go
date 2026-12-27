@@ -1,4 +1,4 @@
-package main
+package api
 
 import (
 	"cmp"
@@ -130,25 +130,25 @@ func missingText(m access.Grant) string {
 	return strings.Join(parts, ", ")
 }
 
-func (rt *runtime) shareRole(ctx context.Context, p access.Principal, share []sessions.ShareEntry) string {
+func (a *API) shareRole(ctx context.Context, p access.Principal, share []sessions.ShareEntry) string {
 	if len(share) == 0 || p.Kind != access.Person {
 		return ""
 	}
-	return sessions.ShareRole(share, func(subject string) bool { return rt.access.InAudience(ctx, p, []string{subject}) })
+	return sessions.ShareRole(share, func(subject string) bool { return a.access.InAudience(ctx, p, []string{subject}) })
 }
 
-func (rt *runtime) standingOf(ctx context.Context, p access.Principal, s *sessions.Session) standing {
+func (a *API) standingOf(ctx context.Context, p access.Principal, s *sessions.Session) standing {
 	if s.Opener.ID == p.ID {
 		return standing{see: true, whole: true, role: sessions.RoleOpener, mayAsk: s.Kind == sessions.KindConsole}
 	}
-	observer := rt.access.HasRole(ctx, p, access.RoleStateViewer)
+	observer := a.access.HasRole(ctx, p, access.RoleStateViewer)
 	if s.Kind == sessions.KindConsole {
 		st := standing{see: observer, whole: observer}
-		role := rt.shareRole(ctx, p, s.Share)
+		role := a.shareRole(ctx, p, s.Share)
 		if role == "" {
 			return st
 		}
-		have := rt.access.Grant(ctx, p)
+		have := a.access.Grant(ctx, p)
 		if m := lacking(have, s.Used, true); !grantEmpty(m) {
 			st.missing = m
 			return st
@@ -164,12 +164,12 @@ func (rt *runtime) standingOf(ctx context.Context, p access.Principal, s *sessio
 	if observer {
 		return standing{see: true, whole: true}
 	}
-	if !rt.mayView(ctx, p, s.Viewers) || !rt.access.Grant(ctx, p).Covers(s.Used) {
+	if !a.mayView(ctx, p, s.Viewers) || !a.access.Grant(ctx, p).Covers(s.Used) {
 		return standing{}
 	}
 	switch s.Kind {
 	case sessions.KindThread:
-		return standing{see: !strings.HasPrefix(s.Channel, "D") && rt.access.InChannel(ctx, p, s.Channel)}
+		return standing{see: !strings.HasPrefix(s.Channel, "D") && a.access.InChannel(ctx, p, s.Channel)}
 	case sessions.KindWorkflow, sessions.KindDashboard, sessions.KindProject:
 		return standing{see: true}
 	}
@@ -183,14 +183,14 @@ func refuseMissing(w http.ResponseWriter, what string, m access.Grant) {
 	})
 }
 
-func (rt *runtime) shareViews(ctx context.Context, s *sessions.Session) []shareView {
+func (a *API) shareViews(ctx context.Context, s *sessions.Session) []shareView {
 	out := make([]shareView, 0, len(s.Share))
 	for _, e := range s.Share {
 		v := shareView{ShareEntry: e}
 		if id, ok := strings.CutPrefix(e.Subject, userSubject); ok {
 			v.Can = canNothing
-			if who, err := rt.access.Principal(ctx, id); err == nil && !who.External {
-				have := rt.access.Grant(ctx, who)
+			if who, err := a.access.Principal(ctx, id); err == nil && !who.External {
+				have := a.access.Grant(ctx, who)
 				watch, ask := lacking(have, s.Used, true), lacking(have, s.Used, false)
 				switch {
 				case !grantEmpty(watch):
@@ -209,10 +209,10 @@ func (rt *runtime) shareViews(ctx context.Context, s *sessions.Session) []shareV
 	return out
 }
 
-func (rt *runtime) sharedGroup(ctx context.Context, id string) (slack.Group, bool) {
+func (a *API) sharedGroup(ctx context.Context, id string) (slack.Group, bool) {
 	ctx, cancel := context.WithTimeout(ctx, groupListWait)
 	defer cancel()
-	groups, err := rt.directory.Groups(ctx)
+	groups, err := a.directory.Groups(ctx)
 	if err != nil {
 		log.Printf("[api] share: %v", err)
 		return slack.Group{}, false
@@ -231,14 +231,14 @@ func groupLabel(g slack.Group) string {
 	return g.Name
 }
 
-func (rt *runtime) shareEntryFor(ctx context.Context, s *sessions.Session, in shareInput, by access.Principal) (sessions.ShareEntry, error) {
+func (a *API) shareEntryFor(ctx context.Context, s *sessions.Session, in shareInput, by access.Principal) (sessions.ShareEntry, error) {
 	subject := strings.TrimSpace(in.Subject)
 	if in.Role != sessions.RoleCollaborator && in.Role != sessions.RoleViewer {
 		return sessions.ShareEntry{}, shareRefusal(fmt.Sprintf("%s: the role must be %s or %s", subject, sessions.RoleCollaborator, sessions.RoleViewer))
 	}
 	entry := sessions.ShareEntry{Role: in.Role, AddedBy: by.ID}
 	if id, ok := strings.CutPrefix(subject, groupSubject); ok {
-		g, found := rt.sharedGroup(ctx, id)
+		g, found := a.sharedGroup(ctx, id)
 		if !found {
 			return entry, shareRefusal(subject + ": no such Slack user group in this workspace")
 		}
@@ -251,9 +251,9 @@ func (rt *runtime) shareEntryFor(ctx context.Context, s *sessions.Session, in sh
 	)
 	switch {
 	case strings.HasPrefix(subject, emailSubject):
-		who, err = rt.access.PrincipalByEmail(ctx, strings.TrimPrefix(subject, emailSubject))
+		who, err = a.access.PrincipalByEmail(ctx, strings.TrimPrefix(subject, emailSubject))
 	case strings.HasPrefix(subject, userSubject) && slackUserRe.MatchString(strings.TrimPrefix(subject, userSubject)):
-		who, err = rt.access.Principal(ctx, strings.TrimPrefix(subject, userSubject))
+		who, err = a.access.Principal(ctx, strings.TrimPrefix(subject, userSubject))
 	default:
 		return entry, shareRefusal(fmt.Sprintf("%q: name a person as user:<Slack id> or email:<address>, or a Slack user group as group:<id>", subject))
 	}
@@ -265,18 +265,18 @@ func (rt *runtime) shareEntryFor(ctx context.Context, s *sessions.Session, in sh
 		return entry, shareRefusal(name + " cannot be added: guests, bots and people outside this workspace cannot join a session")
 	case who.ID == s.Opener.ID:
 		return entry, shareRefusal(name + " opened this session and is in it already")
-	case !rt.access.MayUse(ctx, who).Allow:
+	case !a.access.MayUse(ctx, who).Allow:
 		return entry, shareRefusal(name + " cannot be added: the access policy does not let them use the assistant")
 	}
-	if m := lacking(rt.access.Grant(ctx, who), s.Used, true); !grantEmpty(m) {
+	if m := lacking(a.access.Grant(ctx, who), s.Used, true); !grantEmpty(m) {
 		return entry, shareRefusal(fmt.Sprintf("%s cannot be added: the session has used %s, which their access does not include", name, missingText(m)))
 	}
 	entry.Subject, entry.Label = userSubject+who.ID, name
 	return entry, nil
 }
 
-func (rt *runtime) handleShare(w http.ResponseWriter, r *http.Request) {
-	_, s, st, ok := rt.seat(w, r)
+func (a *API) handleShare(w http.ResponseWriter, r *http.Request) {
+	_, s, st, ok := a.seat(w, r)
 	if !ok {
 		return
 	}
@@ -285,15 +285,15 @@ func (rt *runtime) handleShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, shareAnswer{Share: rt.shareViews(r.Context(), s)})
+	httpx.WriteJSON(w, http.StatusOK, shareAnswer{Share: a.shareViews(r.Context(), s)})
 }
 
-func (rt *runtime) handleSetShare(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleSetShare(w http.ResponseWriter, r *http.Request) {
 	if err := httpx.CheckSameOrigin(r); err != nil {
 		apiError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	p, s, st, ok := rt.seat(w, r)
+	p, s, st, ok := a.seat(w, r)
 	if !ok {
 		return
 	}
@@ -312,14 +312,14 @@ func (rt *runtime) handleSetShare(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	entries := make([]sessions.ShareEntry, 0, len(in.Share))
 	for _, item := range in.Share {
-		e, err := rt.shareEntryFor(ctx, s, item, p)
+		e, err := a.shareEntryFor(ctx, s, item, p)
 		if err != nil {
 			apiError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		entries = append(entries, e)
 	}
-	cur, err := rt.ctrl.SetShare(ctx, s.ID, entries)
+	cur, err := a.ctrl.SetShare(ctx, s.ID, entries)
 	switch {
 	case errors.Is(err, sessions.ErrShare):
 		apiError(w, http.StatusBadRequest, err.Error())
@@ -335,19 +335,19 @@ func (rt *runtime) handleSetShare(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadGateway, "could not save who the session is shared with")
 		return
 	}
-	rt.sessionLists.Invalidate("")
-	rt.dropUnseated(ctx, cur)
-	rt.noteShare(r, p, cur, s.Share)
-	httpx.WriteJSON(w, http.StatusOK, shareAnswer{Share: rt.shareViews(ctx, cur)})
+	a.sessionLists.Invalidate("")
+	a.dropUnseated(ctx, cur)
+	a.noteShare(r, p, cur, s.Share)
+	httpx.WriteJSON(w, http.StatusOK, shareAnswer{Share: a.shareViews(ctx, cur)})
 }
 
-func (rt *runtime) dropUnseated(ctx context.Context, s *sessions.Session) {
+func (a *API) dropUnseated(ctx context.Context, s *sessions.Session) {
 	seated := map[string]bool{s.Opener.ID: true}
 	may := func(id string) bool {
 		ok, known := seated[id]
 		if !known {
-			p, err := rt.access.Principal(ctx, id)
-			ok = err == nil && rt.standingOf(ctx, p, s).mayAsk
+			p, err := a.access.Principal(ctx, id)
+			ok = err == nil && a.standingOf(ctx, p, s).mayAsk
 			seated[id] = ok
 		}
 		return ok
@@ -356,18 +356,18 @@ func (rt *runtime) dropUnseated(ctx context.Context, s *sessions.Session) {
 		if may(q.Speaker.ID) {
 			continue
 		}
-		if _, err := rt.ctrl.Withdraw(ctx, s.ID, q.Key, s.Opener.ID, true); err != nil {
+		if _, err := a.ctrl.Withdraw(ctx, s.ID, q.Key, s.Opener.ID, true); err != nil {
 			log.Printf("[api] withdraw the request of %s from %s: %v", q.Speaker.ID, s.ID, err)
 		}
 	}
 	if t := s.Turn; t != nil && !may(t.Speaker.ID) {
-		if _, err := rt.ctrl.Stop(ctx, s.ID); err != nil {
+		if _, err := a.ctrl.Stop(ctx, s.ID); err != nil {
 			log.Printf("[api] stop the turn of %s in %s: %v", t.Speaker.ID, s.ID, err)
 		}
 	}
 }
 
-func (rt *runtime) noteShare(r *http.Request, by access.Principal, cur *sessions.Session, before []sessions.ShareEntry) {
+func (a *API) noteShare(r *http.Request, by access.Principal, cur *sessions.Session, before []sessions.ShareEntry) {
 	var now, added []string
 	for _, e := range cur.Share {
 		now = append(now, fmt.Sprintf("%s (%s)", cmp.Or(e.Label, e.Subject), e.Role))
@@ -381,22 +381,22 @@ func (rt *runtime) noteShare(r *http.Request, by access.Principal, cur *sessions
 	if len(now) > 0 {
 		detail = "shared with " + strings.Join(now, ", ")
 	}
-	rt.audit.Record(access.Entry{Kind: access.AuditShare, Session: cur.ID, Principal: by.ID, Device: rt.deviceOf(r), Allowed: true, Detail: detail})
+	a.audit.Record(access.Entry{Kind: access.AuditShare, Session: cur.ID, Principal: by.ID, Device: a.deviceOf(r), Allowed: true, Detail: detail})
 	ctx := context.WithoutCancel(r.Context())
 	for _, id := range added {
-		rt.notify(ctx, id, inbox.Notice{Kind: inbox.KindShared, Session: cur.ID, Title: cur.Title, By: cmp.Or(by.Name, by.Email, by.ID)})
-		if rt.shareDM != nil {
-			rt.shareDM(id, cur, by)
+		a.notify(ctx, id, inbox.Notice{Kind: inbox.KindShared, Session: cur.ID, Title: cur.Title, By: cmp.Or(by.Name, by.Email, by.ID)})
+		if a.shareDM != nil {
+			a.shareDM(id, cur, by)
 		}
 	}
 }
 
-func (rt *runtime) handleWithdraw(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 	if err := httpx.CheckSameOrigin(r); err != nil {
 		apiError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	p, s, st, ok := rt.seat(w, r)
+	p, s, st, ok := a.seat(w, r)
 	if !ok {
 		return
 	}
@@ -404,7 +404,7 @@ func (rt *runtime) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "only requests sent from the console are withdrawn here; a Slack thread's requests stay with the thread")
 		return
 	}
-	removed, err := rt.ctrl.Withdraw(r.Context(), s.ID, r.PathValue("key"), p.ID, st.role == sessions.RoleOpener)
+	removed, err := a.ctrl.Withdraw(r.Context(), s.ID, r.PathValue("key"), p.ID, st.role == sessions.RoleOpener)
 	if err != nil {
 		log.Printf("[api] withdraw from %s by %s: %v", s.ID, p.ID, err)
 		apiError(w, http.StatusBadGateway, "could not withdraw the request")
@@ -413,8 +413,8 @@ func (rt *runtime) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, withdrawAnswer{Withdrawn: removed})
 }
 
-func (rt *runtime) handleDirectory(w http.ResponseWriter, r *http.Request) {
-	p, ok := rt.caller(w, r)
+func (a *API) handleDirectory(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.caller(w, r)
 	if !ok {
 		return
 	}
@@ -434,16 +434,16 @@ func (rt *runtime) handleDirectory(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch {
 	case strings.Contains(q, "@") && !strings.HasPrefix(q, "@"):
-		who, err = rt.access.PrincipalByEmail(ctx, q)
+		who, err = a.access.PrincipalByEmail(ctx, q)
 	case slackUserRe.MatchString(q):
-		who, err = rt.access.Principal(ctx, q)
+		who, err = a.access.Principal(ctx, q)
 	default:
 		err = errors.New("not a person")
 	}
 	if err == nil && !who.IsZero() && !who.External {
 		out.People = append(out.People, directoryPerson{Subject: userSubject + who.ID, Name: cmp.Or(who.Name, who.Email, who.ID), Email: who.Email})
 	}
-	groups, err := rt.directory.Groups(ctx)
+	groups, err := a.directory.Groups(ctx)
 	if err != nil {
 		log.Printf("[api] directory: %v", err)
 	}
@@ -460,8 +460,8 @@ func (rt *runtime) handleDirectory(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (rt *runtime) handleDirectoryNames(w http.ResponseWriter, r *http.Request) {
-	p, ok := rt.caller(w, r)
+func (a *API) handleDirectoryNames(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.caller(w, r)
 	if !ok {
 		return
 	}
@@ -477,7 +477,7 @@ func (rt *runtime) handleDirectoryNames(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), groupListWait)
 	defer cancel()
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, namesAnswer{Names: rt.directoryNames(ctx, ids)})
+	httpx.WriteJSON(w, http.StatusOK, namesAnswer{Names: a.directoryNames(ctx, ids)})
 }
 
 func directoryIDs(list string) ([]string, error) {
@@ -496,7 +496,7 @@ func directoryIDs(list string) ([]string, error) {
 	return ids, nil
 }
 
-func (rt *runtime) directoryNames(ctx context.Context, ids []string) map[string]string {
+func (a *API) directoryNames(ctx context.Context, ids []string) map[string]string {
 	names := make(map[string]string, len(ids))
 	var mu sync.Mutex
 	name := func(id, label string) {
@@ -511,14 +511,14 @@ func (rt *runtime) directoryNames(ctx context.Context, ids []string) map[string]
 			continue
 		}
 		people.Go(func() error {
-			if who, err := rt.access.Principal(ctx, id); err == nil && who.Name != "" {
+			if who, err := a.access.Principal(ctx, id); err == nil && who.Name != "" {
 				name(id, who.Name)
 			}
 			return nil
 		})
 	}
 	if slices.ContainsFunc(ids, slackGroupRe.MatchString) {
-		groups, err := rt.directory.Groups(ctx)
+		groups, err := a.directory.Groups(ctx)
 		if err != nil {
 			log.Printf("[api] directory names: %v", err)
 		}

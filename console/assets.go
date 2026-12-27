@@ -1,4 +1,4 @@
-package main
+package console
 
 import (
 	"bytes"
@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -40,7 +39,7 @@ func setConsoleHeaders(w http.ResponseWriter, csp string) {
 // Embedded files have no modification time, so each is served with an ETag; without one a browser downloads every
 // module again on every page load. The shell addresses every file by a URL that carries its content hash, which the
 // browser keeps without asking again until a deploy changes the file.
-type consoleAssets struct {
+type assets struct {
 	files http.Handler
 	// built is what the server made of the console's TypeScript: each module as JavaScript, and its source map.
 	built    map[string][]byte
@@ -51,8 +50,8 @@ type consoleAssets struct {
 
 // The console is written in TypeScript and has no build step: its types are removed here, once, and a browser is
 // served the JavaScript under the module's name with .js. The TypeScript itself is not served.
-func newConsoleAssets(root fs.FS) (*consoleAssets, error) {
-	a := &consoleAssets{files: http.FileServer(http.FS(root)), built: map[string][]byte{}, versions: map[string]string{}}
+func newAssets(root fs.FS) (*assets, error) {
+	a := &assets{files: http.FileServer(http.FS(root)), built: map[string][]byte{}, versions: map[string]string{}}
 	var failed []error
 	_ = fs.WalkDir(root, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -92,47 +91,21 @@ func newConsoleAssets(root fs.FS) (*consoleAssets, error) {
 	return a, nil
 }
 
-// serveDesign serves the console's files without the API, which is all the two guides need. In a checkout it reads
-// them from the ui folder, so a changed stylesheet shows on the next load.
-func serveDesign(args []string) error {
-	addr := "127.0.0.1:8790"
-	if len(args) > 0 {
-		addr = args[0]
-	}
-	root, err := fs.Sub(uiFS, "ui")
-	if info, statErr := os.Stat("ui/design"); statErr == nil && info.IsDir() {
-		root, err = os.DirFS("ui"), nil
-	}
-	if err != nil {
-		return err
-	}
-	assets, err := newConsoleAssets(root)
-	if err != nil {
-		return err
-	}
-	mux := http.NewServeMux()
-	mux.Handle(consoleRoot+"/", http.StripPrefix(consoleRoot+"/", assets))
-	fmt.Printf("The design guide is at http://%s%s/design/\n", addr, consoleRoot)
-	fmt.Printf("The architecture guide is at http://%s%s/architecture/\n", addr, consoleRoot)
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	return srv.ListenAndServe()
-}
-
-func (a *consoleAssets) version(file string, body []byte) {
+func (a *assets) version(file string, body []byte) {
 	sum := sha256.Sum256(body)
 	a.versions[file] = hex.EncodeToString(sum[:12])
 }
 
-func (a *consoleAssets) add(file string, body []byte) {
+func (a *assets) add(file string, body []byte) {
 	a.built[file] = body
 	a.version(file, body)
 }
 
-func (a *consoleAssets) url(p string) string { return consoleRoot + p + "?v=" + a.versions[p] }
+func (a *assets) url(p string) string { return consoleRoot + p + "?v=" + a.versions[p] }
 
 // versionedShell points the shell's own tags at versioned URLs and maps every module import to one, with the CSP hash
 // that lets the browser read the inline import map.
-func (a *consoleAssets) versionedShell(index []byte) ([]byte, string) {
+func (a *assets) versionedShell(index []byte) ([]byte, string) {
 	imports := map[string]string{}
 	for p := range a.versions {
 		if strings.HasPrefix(p, "/js/") && path.Ext(p) == ".js" {
@@ -163,14 +136,14 @@ func (a *consoleAssets) versionedShell(index []byte) ([]byte, string) {
 	return shell.Bytes(), csp
 }
 
-func (a *consoleAssets) serveShell(w http.ResponseWriter) {
+func (a *assets) serveShell(w http.ResponseWriter) {
 	setConsoleHeaders(w, a.shellCSP)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(a.shell)
 }
 
-func (a *consoleAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (a *assets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	file := "/" + strings.TrimPrefix(r.URL.Path, "/")
 	if file == "/" && a.shell != nil {
 		a.serveShell(w)

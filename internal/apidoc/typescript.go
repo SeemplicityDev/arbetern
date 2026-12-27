@@ -200,13 +200,13 @@ func (g *tsTypes) named(t reflect.Type) string {
 	return name
 }
 
-// typeName joins the package and the type as one name; a type of the server's own package keeps its name alone.
+// typeName joins the package and the type as one name; a type of the api package keeps its name alone.
 func typeName(t reflect.Type) string {
 	name := t.Name()
 	if at := strings.IndexByte(name, '['); at >= 0 {
 		name = name[:at]
 	}
-	if pkg := path.Base(t.PkgPath()); pkg != "main" && pkg != "." {
+	if pkg := path.Base(t.PkgPath()); pkg != ownPackage && pkg != "." {
 		name = pkg + "_" + name
 	}
 	var b strings.Builder

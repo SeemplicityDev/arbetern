@@ -29,14 +29,14 @@ repos:
     hooks:
       - id: api-types
         name: console API types are current
-        entry: go run . api-types -check ui/js/api.gen.ts
+        entry: go run ./cmd/codegen api-types -check ui/js/api.gen.ts
         language: system
         pass_filenames: false
         files: \.go$|^ui/js/api\.gen\.ts$
         stages: [pre-commit]
       - id: guide-facts
         name: architecture guide matches the code
-        entry: go run . guide-facts -check ui/architecture/facts.gen.ts
+        entry: go run ./cmd/codegen guide-facts -check ui/architecture/facts.gen.ts
         language: system
         pass_filenames: false
         files: \.go$|^ui/architecture/|^docs/.*\.md$|^README\.md$

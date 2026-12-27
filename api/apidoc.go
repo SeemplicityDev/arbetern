@@ -1,17 +1,15 @@
-package main
+package api
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/backend"
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/commands"
@@ -178,11 +176,6 @@ type performanceSummary struct {
 
 var dayParam = apidoc.Param{Name: "day", Doc: "A UTC day as YYYY-MM-DD."}
 
-var statePage = []apidoc.Param{
-	{Name: "prefix", Doc: "A folder's key, or that followed by the start of a name in it; the top level when left out."},
-	{Name: "after", Doc: "The next of the page before; the first page when left out."},
-}
-
 func gitOpsOps(kindPlural, tag, role string) []apidoc.Op {
 	status := "/api/" + kindPlural + "/_gitops"
 	return []apidoc.Op{
@@ -198,8 +191,9 @@ func automationOps(kind, tag, role string) []apidoc.Op {
 			Query: []apidoc.Param{{Name: "q", Doc: "What to look for, in plain words.", Required: true}, {Name: "label", Doc: "Only under this label."}}, Answer: searchAnswer{}})
 }
 
-func apiOps() []apidoc.Op {
-	const consoleTag, sessionsTag, accessTag, stateTag, activityTag, desktopTag = "Console", "Sessions", "Access", "State", "Activity", "Desktop app"
+// Ops describes every operation of the API.
+func Ops() []apidoc.Op {
+	const consoleTag, sessionsTag, accessTag, activityTag, desktopTag = "Console", "Sessions", "Access", "Activity", "Desktop app"
 	session, key := "/api/sessions/{id}", "/api/access/keys/{id}"
 	afterParam := apidoc.Param{Name: "after", Type: "integer", Doc: "The last sequence number already received; a reconnect sends it as Last-Event-ID instead."}
 	ops := []apidoc.Op{
@@ -287,17 +281,6 @@ func apiOps() []apidoc.Op {
 		{Method: http.MethodPatch, Path: key, Tag: accessTag, Summary: "Change, disable or re-enable an API key",
 			Notes: "Send only the fields to change; permissions replaces the whole set.", Role: access.RoleAccessAdmin, Body: access.KeyPatch{}, Answer: access.APIKey{}},
 		{Method: http.MethodDelete, Path: key, Tag: accessTag, Summary: "Delete an API key", Notes: "Its token stops working.", Role: access.RoleAccessAdmin, Status: http.StatusNoContent},
-
-		{Method: http.MethodGet, Path: "/api/backend", Tag: stateTag, Summary: "Where state is kept", Role: access.RoleStateViewer, Answer: backendSummary{}},
-		{Method: http.MethodGet, Path: "/api/backend/objects", Tag: stateTag, Summary: "The folders and objects directly under a prefix",
-			Notes: "A page holds up to 500 of them, in key order.", Role: access.RoleStateViewer, Query: statePage, Answer: backendListing{}},
-		{Method: http.MethodGet, Path: "/api/backend/totals", Tag: stateTag, Summary: "How much the folders on such a page hold",
-			Notes: "Folders are counted in the background: ask again while counting is true. What was counted is kept for ten minutes.",
-			Role:  access.RoleStateViewer, Query: statePage, Answer: backendTotals{}},
-		{Method: http.MethodGet, Path: "/api/backend/object", Tag: stateTag, Summary: "One stored object, secrets masked",
-			Notes: "Objects over 1 MiB come back without content.", Role: access.RoleStateViewer,
-			Query: []apidoc.Param{{Name: "key", Doc: "The object's key, as listed.", Required: true}}, Answer: backendFile{}},
-		{Method: http.MethodGet, Path: "/api/backend/vectors", Tag: stateTag, Summary: "A sample of the vector index", Role: access.RoleStateViewer, Answer: backendVectors{}},
 	}
 	ops = slices.Concat(ops,
 		workflows.APIOps(access.RoleWorkflowAdmin), automationOps(catalog.KindWorkflow, "Workflows", access.RoleWorkflowAdmin),
@@ -305,7 +288,7 @@ func apiOps() []apidoc.Op {
 		projects.APIOps(access.RoleProjectAdmin), gitOpsOps("projects", "Projects", access.RoleProjectAdmin),
 		skills.APIOps(access.RoleSkillAdmin), gitOpsOps("skills", "Skills", access.RoleSkillAdmin),
 		mcp.APIOps(access.RoleConnectorAdmin),
-		pullstats.APIOps(), billing.APIOps(), metrics.APIOps(performanceSummary{}),
+		pullstats.APIOps(), billing.APIOps(), metrics.APIOps(performanceSummary{}), backend.APIOps(access.RoleStateViewer),
 	)
 	for i := range ops {
 		ops[i].Key = keyNeed(keyRouteOf(ops[i].Method, ops[i].Path))
@@ -353,52 +336,25 @@ func apiInfo(projectsOn bool) apidoc.Info {
 	}
 }
 
-//go:generate go run . api-types ui/js/api.gen.ts
-
-func writeAPITypes(args []string) error {
-	return writeGenerated(args, apidoc.TypeScript(apiOps(), apidoc.SourceConstants("."), "go generate ."))
-}
-
-func writeGenerated(args []string, module []byte) error {
-	if len(args) == 0 {
-		_, err := os.Stdout.Write(module)
-		return err
-	}
-	if args[0] != "-check" {
-		return os.WriteFile(args[0], module, 0o644)
-	}
-	if len(args) < 2 {
-		return errors.New("-check needs the file to compare with")
-	}
-	have, err := os.ReadFile(args[1])
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(have, module) {
-		return fmt.Errorf("%s is out of date: run \"go generate .\" to rewrite it", args[1])
-	}
-	return nil
-}
-
 func serveOpenAPI(mux *apidoc.Mux, projectsOn bool) http.HandlerFunc {
 	// Built on first use: routes are still being registered when this handler is.
 	doc := sync.OnceValue(func() map[string]any {
-		return apidoc.Document(apiInfo(projectsOn), apiOps(), mux.Patterns())
+		return apidoc.Document(apiInfo(projectsOn), Ops(), mux.Patterns())
 	})
 	return func(w http.ResponseWriter, _ *http.Request) { httpx.WriteJSON(w, http.StatusOK, doc()) }
 }
 
-func checkAPICatalog(mux *apidoc.Mux) {
-	ops, patterns := apiOps(), mux.Patterns()
+func checkCatalog(mux *apidoc.Mux) {
+	ops, patterns := Ops(), mux.Patterns()
 	for _, p := range apidoc.Uncovered(ops, patterns) {
-		log.Printf("WARNING: route %q is missing from the API reference (apidocs.go)", p)
+		log.Printf("WARNING: route %q is missing from the API reference (api/apidoc.go)", p)
 	}
 	for _, op := range apidoc.Unregistered(ops, patterns) {
 		log.Printf("WARNING: the API reference lists %s, which no route serves", op)
 	}
 	for _, op := range ops {
 		if op.Key == "" && !closedToKeys(op.Path) {
-			log.Printf("WARNING: %s %s is closed to every API key: give its path an area in keyRouteAreas (identity.go)", op.Method, op.Path)
+			log.Printf("WARNING: %s %s is closed to every API key: give its path an area in keyRouteAreas (api/identity.go)", op.Method, op.Path)
 		}
 	}
 }

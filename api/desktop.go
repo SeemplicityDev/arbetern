@@ -1,4 +1,4 @@
-package main
+package api
 
 import (
 	"errors"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/ipgate"
 )
 
 const (
@@ -119,10 +120,10 @@ func (l *attemptLimiter) allow(addr string, now time.Time) bool {
 }
 
 func attemptAddress(r *http.Request) string {
-	addr := clientIP(r)
+	addr := ipgate.ClientIP(r)
 	// Without a trusted proxy X-Forwarded-For is whatever the caller wrote, and one IPv6 client holds a whole /64.
-	if len(trustedProxies) == 0 && len(proxySecret) == 0 {
-		addr = directPeerIP(r)
+	if !ipgate.BehindProxy() {
+		addr = ipgate.DirectPeer(r)
 	}
 	if ip := net.ParseIP(addr); ip != nil && ip.To4() == nil {
 		return ip.Mask(net.CIDRMask(64, 128)).String()
@@ -130,28 +131,28 @@ func attemptAddress(r *http.Request) string {
 	return addr
 }
 
-func (rt *runtime) desktopSettings() desktopSettings {
+func (a *API) desktopSettings() desktopSettings {
 	return desktopSettings{
-		SignIn: rt.access.DevicesEnabled(), MinVersion: rt.desktop.minVersion, Bridge: desktopBridge,
-		RefreshIdleHours: int(rt.desktop.refreshIdle.Hours()), RefreshMaxHours: int(rt.desktop.refreshMax.Hours()),
+		SignIn: a.access.DevicesEnabled(), MinVersion: a.desktop.minVersion, Bridge: desktopBridge,
+		RefreshIdleHours: int(a.desktop.refreshIdle.Hours()), RefreshMaxHours: int(a.desktop.refreshMax.Hours()),
 	}
 }
 
-func (rt *runtime) registerDesktopAPI(mux httpx.Router, console http.Handler) {
-	mux.HandleFunc("POST /api/desktop/authorizations", rt.handleAuthorizeDevice)
-	mux.HandleFunc("POST /api/desktop/token", rt.handleDeviceToken)
-	mux.HandleFunc("POST /api/desktop/revoke", rt.handleDeviceRevoke)
-	mux.HandleFunc("GET /api/desktop/devices", rt.handleDevices)
-	mux.HandleFunc("DELETE /api/desktop/devices/{id}", rt.handleDeleteDevice)
-	files := rt.deviceFiles(console)
+func (a *API) registerDesktop(mux httpx.Router, console http.Handler) {
+	mux.HandleFunc("POST /api/desktop/authorizations", a.handleAuthorizeDevice)
+	mux.HandleFunc("POST /api/desktop/token", a.handleDeviceToken)
+	mux.HandleFunc("POST /api/desktop/revoke", a.handleDeviceRevoke)
+	mux.HandleFunc("GET /api/desktop/devices", a.handleDevices)
+	mux.HandleFunc("DELETE /api/desktop/devices/{id}", a.handleDeleteDevice)
+	files := a.deviceFiles(console)
 	mux.HandleFunc("GET /api/desktop/ui/{path...}", files)
 	mux.HandleFunc("GET /api/desktop/favicon.svg", files)
 }
 
-func (rt *runtime) deviceFiles(console http.Handler) http.HandlerFunc {
+func (a *API) deviceFiles(console http.Handler) http.HandlerFunc {
 	served := http.StripPrefix("/api/desktop", console)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if rt.deviceOf(r) == "" {
+		if a.deviceOf(r) == "" {
 			apiError(w, http.StatusForbidden, "the console's files are served here to the desktop app only")
 			return
 		}
@@ -159,13 +160,13 @@ func (rt *runtime) deviceFiles(console http.Handler) http.HandlerFunc {
 	}
 }
 
-func (rt *runtime) handleAuthorizeDevice(w http.ResponseWriter, r *http.Request) {
-	p, ok := rt.writer(w, r)
+func (a *API) handleAuthorizeDevice(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.writer(w, r)
 	if !ok {
 		return
 	}
 	// A device or a key must not be able to mint another device: only a browser sign-in links one.
-	if p.Kind != access.Person || rt.deviceOf(r) != "" {
+	if p.Kind != access.Person || a.deviceOf(r) != "" {
 		apiError(w, http.StatusForbidden, "link the desktop app from a browser you are signed in to")
 		return
 	}
@@ -173,7 +174,7 @@ func (rt *runtime) handleAuthorizeDevice(w http.ResponseWriter, r *http.Request)
 	if !readJSON(w, r, maxDesktopBytes, &in) {
 		return
 	}
-	code, err := rt.access.AuthorizeDevice(r.Context(), p, access.DeviceRequest{
+	code, err := a.access.AuthorizeDevice(r.Context(), p, access.DeviceRequest{
 		Challenge: in.Challenge, Port: in.Port, State: in.State, Name: in.Name, Platform: in.Platform, AppVersion: in.AppVersion,
 	})
 	switch {
@@ -193,8 +194,8 @@ func (rt *runtime) handleAuthorizeDevice(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func (rt *runtime) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
-	if !rt.desktop.attempts.allow(attemptAddress(r), time.Now()) {
+func (a *API) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
+	if !a.desktop.attempts.allow(attemptAddress(r), time.Now()) {
 		apiError(w, http.StatusTooManyRequests, "too many attempts; wait a minute")
 		return
 	}
@@ -209,9 +210,9 @@ func (rt *runtime) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 	)
 	switch in.Grant {
 	case "code":
-		d, tokens, err = rt.access.RedeemDevice(r.Context(), in.Code, in.Verifier, in.Port)
+		d, tokens, err = a.access.RedeemDevice(r.Context(), in.Code, in.Verifier, in.Port)
 	case "refresh":
-		d, tokens, err = rt.access.RefreshDevice(r.Context(), in.RefreshToken)
+		d, tokens, err = a.access.RefreshDevice(r.Context(), in.RefreshToken)
 	default:
 		apiError(w, http.StatusBadRequest, "grant must be code or refresh")
 		return
@@ -232,7 +233,7 @@ func (rt *runtime) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	person := devicePerson{ID: d.Person, Email: d.Email}
-	if p, perr := rt.access.Principal(r.Context(), d.Person); perr == nil {
+	if p, perr := a.access.Principal(r.Context(), d.Person); perr == nil {
 		person.Name, person.Email = p.Name, p.Email
 	}
 	now := time.Now()
@@ -244,8 +245,8 @@ func (rt *runtime) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (rt *runtime) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
-	if !rt.desktop.attempts.allow(attemptAddress(r), time.Now()) {
+func (a *API) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
+	if !a.desktop.attempts.allow(attemptAddress(r), time.Now()) {
 		apiError(w, http.StatusTooManyRequests, "too many attempts; wait a minute")
 		return
 	}
@@ -253,14 +254,14 @@ func (rt *runtime) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, maxDesktopBytes, &in) {
 		return
 	}
-	if err := rt.access.SignOutDevice(r.Context(), in.RefreshToken); err != nil && !errors.Is(err, access.ErrDeviceUnknown) {
+	if err := a.access.SignOutDevice(r.Context(), in.RefreshToken); err != nil && !errors.Is(err, access.ErrDeviceUnknown) {
 		log.Printf("[api] device sign-out: %v", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (rt *runtime) handleDevices(w http.ResponseWriter, r *http.Request) {
-	p, ok := rt.caller(w, r)
+func (a *API) handleDevices(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.caller(w, r)
 	if !ok {
 		return
 	}
@@ -270,27 +271,27 @@ func (rt *runtime) handleDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	owner := p.ID
 	if r.URL.Query().Get("all") == "1" {
-		if !rt.access.HasRole(r.Context(), p, access.RoleAccessAdmin) {
+		if !a.access.HasRole(r.Context(), p, access.RoleAccessAdmin) {
 			apiError(w, http.StatusForbidden, "access admins only")
 			return
 		}
 		owner = ""
 	}
-	current := rt.deviceOf(r)
+	current := a.deviceOf(r)
 	out := devicesAnswer{Devices: []deviceView{}}
-	for _, d := range rt.access.Devices(owner) {
+	for _, d := range a.access.Devices(owner) {
 		out.Devices = append(out.Devices, deviceView{Device: d, Current: d.ID == current})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (rt *runtime) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
-	p, ok := rt.writer(w, r)
+func (a *API) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.writer(w, r)
 	if !ok {
 		return
 	}
-	err := rt.access.RevokeDevice(r.Context(), r.PathValue("id"), p)
+	err := a.access.RevokeDevice(r.Context(), r.PathValue("id"), p)
 	switch {
 	case errors.Is(err, access.ErrDeviceNotFound), errors.Is(err, access.ErrDeviceForbidden):
 		apiError(w, http.StatusNotFound, "no such device")

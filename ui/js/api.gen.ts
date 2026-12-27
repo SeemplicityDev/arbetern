@@ -160,6 +160,13 @@ export interface BackendFile {
   size: number;
 }
 
+export interface BackendFolderTotal {
+  bytes: number;
+  last_modified?: string;
+  objects: number;
+  partial?: boolean;
+}
+
 export interface BackendListing {
   folders: string[] | null;
   next?: string;
@@ -183,7 +190,7 @@ export interface BackendSummary {
 
 export interface BackendTotals {
   counting: boolean;
-  folders: Record<string, FolderTotal> | null;
+  folders: Record<string, BackendFolderTotal> | null;
 }
 
 export interface BackendVectors {
@@ -463,13 +470,6 @@ export interface EventsAnswer {
 
 export interface EventsFrame {
   events: SessionsEvent[] | null;
-}
-
-export interface FolderTotal {
-  bytes: number;
-  last_modified?: string;
-  objects: number;
-  partial?: boolean;
 }
 
 export interface GitOpsAnswer {

@@ -1,4 +1,4 @@
-package main
+package api
 
 import (
 	"context"
@@ -67,10 +67,10 @@ func (j *joinLog) first(key string) bool {
 	return true
 }
 
-func (rt *runtime) registerLiveAPI(mux httpx.Router) {
-	mux.HandleFunc("GET /api/sessions/{id}/stream", rt.handleSessionStream)
-	mux.HandleFunc("POST /api/sessions/{id}/presence", rt.handlePresence)
-	mux.HandleFunc("GET /api/me/stream", rt.handleInboxStream)
+func (a *API) registerLive(mux httpx.Router) {
+	mux.HandleFunc("GET /api/sessions/{id}/stream", a.handleSessionStream)
+	mux.HandleFunc("POST /api/sessions/{id}/presence", a.handlePresence)
+	mux.HandleFunc("GET /api/me/stream", a.handleInboxStream)
 }
 
 // othersHarness drops what the planner wrote about the opener and the text of skills, whose audience a viewer may not be in.
@@ -87,7 +87,7 @@ func othersHarness(h *sessions.Harness) *sessions.Harness {
 	return &out
 }
 
-func (rt *runtime) viewOf(s *sessions.Session, st standing) sessionView {
+func (a *API) viewOf(s *sessions.Session, st standing) sessionView {
 	open := s.State.Open() && s.ClosingAt.IsZero()
 	if !st.whole {
 		shown := *s
@@ -95,7 +95,7 @@ func (rt *runtime) viewOf(s *sessions.Session, st standing) sessionView {
 		s = &shown
 	}
 	v := sessionView{
-		Session: s, Role: st.role, MayAsk: st.mayAsk && open && !rt.ctrl.Spent(s),
+		Session: s, Role: st.role, MayAsk: st.mayAsk && open && !a.ctrl.Spent(s),
 		MayShare: open && st.role == sessions.RoleOpener && s.Kind == sessions.KindConsole && s.Opener.Kind == access.Person,
 	}
 	if st.see && !grantEmpty(st.missing) {
@@ -104,14 +104,14 @@ func (rt *runtime) viewOf(s *sessions.Session, st standing) sessionView {
 	return v
 }
 
-func (rt *runtime) roster(ctx context.Context, s *sessions.Session, people []live.Presence, pending []sessions.Confirmation) rosterAnswer {
+func (a *API) roster(ctx context.Context, s *sessions.Session, people []live.Presence, pending []sessions.Confirmation) rosterAnswer {
 	out := rosterAnswer{People: make([]rosterPerson, 0, len(people))}
 	for _, who := range people {
 		row := rosterPerson{ID: who.ID, Name: who.Name, Role: sessions.RoleViewer, Client: who.Client, State: who.State, Since: who.Since}
 		if who.ID == s.Opener.ID {
 			row.Role = sessions.RoleOpener
-		} else if p, err := rt.access.Principal(ctx, who.ID); err == nil {
-			if role := rt.standingOf(ctx, p, s).role; role != "" {
+		} else if p, err := a.access.Principal(ctx, who.ID); err == nil {
+			if role := a.standingOf(ctx, p, s).role; role != "" {
 				row.Role = role
 			}
 		}
@@ -128,13 +128,13 @@ func (rt *runtime) roster(ctx context.Context, s *sessions.Session, people []liv
 	return out
 }
 
-func (rt *runtime) handleSessionStream(w http.ResponseWriter, r *http.Request) {
-	p, s, st, ok := rt.seat(w, r)
+func (a *API) handleSessionStream(w http.ResponseWriter, r *http.Request) {
+	p, s, st, ok := a.seat(w, r)
 	if !ok {
 		return
 	}
 	client := live.ClientBrowser
-	if rt.deviceOf(r) != "" {
+	if a.deviceOf(r) != "" {
 		client = live.ClientDesktop
 	}
 	stream, err := live.Open(w, r)
@@ -142,18 +142,18 @@ func (rt *runtime) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, "this connection cannot stream")
 		return
 	}
-	if s.Kind == sessions.KindConsole && st.role != sessions.RoleOpener && rt.joins.first(s.ID+"\x00"+p.ID) {
-		rt.audit.Record(access.Entry{Kind: access.AuditJoin, Session: s.ID, Principal: p.ID, Device: rt.deviceOf(r), Allowed: true, Detail: "joined as " + roleName(st.role)})
+	if s.Kind == sessions.KindConsole && st.role != sessions.RoleOpener && a.joins.first(s.ID+"\x00"+p.ID) {
+		a.audit.Record(access.Entry{Kind: access.AuditJoin, Session: s.ID, Principal: p.ID, Device: a.deviceOf(r), Allowed: true, Detail: "joined as " + roleName(st.role)})
 	}
 	ctx := r.Context()
-	err = rt.rooms.Serve(ctx, stream, s.ID, live.Viewer{
+	err = a.rooms.Serve(ctx, stream, s.ID, live.Viewer{
 		Person: p, Client: client, After: max(live.Cursor(r, 0), 0),
-		Allowed: func(ctx context.Context, cur *sessions.Session) bool { return rt.standingOf(ctx, p, cur).see },
+		Allowed: func(ctx context.Context, cur *sessions.Session) bool { return a.standingOf(ctx, p, cur).see },
 		View: func(cur *sessions.Session) any {
-			return liveSession{sessionView: rt.viewOf(cur, rt.standingOf(ctx, p, cur)), HasHarness: cur.Harness != nil}
+			return liveSession{sessionView: a.viewOf(cur, a.standingOf(ctx, p, cur)), HasHarness: cur.Harness != nil}
 		},
 		Roster: func(cur *sessions.Session, people []live.Presence, pending []sessions.Confirmation) any {
-			return rt.roster(ctx, cur, people, pending)
+			return a.roster(ctx, cur, people, pending)
 		},
 	})
 	if errors.Is(err, live.ErrFull) {
@@ -168,12 +168,12 @@ func roleName(role string) string {
 	return role
 }
 
-func (rt *runtime) handlePresence(w http.ResponseWriter, r *http.Request) {
+func (a *API) handlePresence(w http.ResponseWriter, r *http.Request) {
 	if err := httpx.CheckSameOrigin(r); err != nil {
 		apiError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	p, s, _, ok := rt.seat(w, r)
+	p, s, _, ok := a.seat(w, r)
 	if !ok {
 		return
 	}
@@ -188,15 +188,15 @@ func (rt *runtime) handlePresence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := live.ClientBrowser
-	if rt.deviceOf(r) != "" {
+	if a.deviceOf(r) != "" {
 		client = live.ClientDesktop
 	}
-	rt.rooms.SetPresence(s.ID, p, client, in.State)
+	a.rooms.SetPresence(s.ID, p, client, in.State)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (rt *runtime) handleInboxStream(w http.ResponseWriter, r *http.Request) {
-	p, ok := rt.caller(w, r)
+func (a *API) handleInboxStream(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.caller(w, r)
 	if !ok {
 		return
 	}
@@ -209,16 +209,16 @@ func (rt *runtime) handleInboxStream(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, "this connection cannot stream")
 		return
 	}
-	if err := live.ServeInbox(r.Context(), stream, rt.inbox, p.ID, live.Cursor(r, -1), live.Config{Stop: rt.ctrl.Draining()}); err != nil && r.Context().Err() == nil {
+	if err := live.ServeInbox(r.Context(), stream, a.inbox, p.ID, live.Cursor(r, -1), live.Config{Stop: a.ctrl.Draining()}); err != nil && r.Context().Err() == nil {
 		log.Printf("[api] notices of %s: %v", p.ID, err)
 	}
 }
 
-func (rt *runtime) notify(ctx context.Context, person string, n inbox.Notice) {
-	if rt.inbox == nil || !slackUserRe.MatchString(person) {
+func (a *API) notify(ctx context.Context, person string, n inbox.Notice) {
+	if a.inbox == nil || !slackUserRe.MatchString(person) {
 		return
 	}
-	if _, err := rt.inbox.Add(ctx, person, n); err != nil {
+	if _, err := a.inbox.Add(ctx, person, n); err != nil {
 		log.Printf("[api] notice for %s: %v", person, err)
 	}
 }
@@ -231,15 +231,15 @@ func noticeText(text string) string {
 	return text
 }
 
-func (rt *runtime) watchConsole() {
-	h := rt.ctrl.Hooks(sessions.KindConsole)
+func (a *API) watchConsole() {
+	h := a.ctrl.Hooks(sessions.KindConsole)
 	event := h.Event
 	h.Event = func(ctx context.Context, s *sessions.Session, e sessions.Event) {
 		if event != nil {
 			event(ctx, s, e)
 		}
 		if e.Type == sessions.EventTurnStarted {
-			rt.dropUnseated(ctx, s)
+			a.dropUnseated(ctx, s)
 			return
 		}
 		if e.Type != sessions.EventTurnEnded {
@@ -249,10 +249,10 @@ func (rt *runtime) watchConsole() {
 		if !e.Withheld {
 			text = noticeText(e.Text)
 		}
-		rt.notify(ctx, s.Speaker().ID, inbox.Notice{Kind: inbox.KindAnswered, Session: s.ID, Title: s.Title, Text: text})
+		a.notify(ctx, s.Speaker().ID, inbox.Notice{Kind: inbox.KindAnswered, Session: s.ID, Title: s.Title, Text: text})
 	}
 	h.Ask = func(ctx context.Context, s *sessions.Session, q sessions.Confirmation) {
-		rt.notify(ctx, q.Speaker, inbox.Notice{Kind: inbox.KindApproval, Session: s.ID, Title: s.Title, Text: q.Tool})
+		a.notify(ctx, q.Speaker, inbox.Notice{Kind: inbox.KindApproval, Session: s.ID, Title: s.Title, Text: q.Tool})
 	}
-	rt.ctrl.Register(sessions.KindConsole, h)
+	a.ctrl.Register(sessions.KindConsole, h)
 }

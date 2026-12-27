@@ -1,4 +1,4 @@
-package main
+package backend
 
 import (
 	"context"
@@ -20,7 +20,8 @@ const (
 	maxFolderCounts    = 2048
 )
 
-type folderTotal struct {
+// FolderTotal is how much one folder holds.
+type FolderTotal struct {
 	Objects      int       `json:"objects"`
 	Bytes        int64     `json:"bytes"`
 	LastModified time.Time `json:"last_modified,omitzero"`
@@ -38,7 +39,7 @@ type folderCount struct {
 	folder  string
 	started atomic.Bool
 	done    chan struct{}
-	total   *folderTotal // set before done is closed, nil when the folder could not be listed
+	total   *FolderTotal // set before done is closed, nil when the folder could not be listed
 }
 
 func newFolderCounter(b *store.Backend) *folderCounter {
@@ -51,7 +52,7 @@ func newFolderCounter(b *store.Backend) *folderCounter {
 	}
 }
 
-func (c *folderCounter) totals(ctx context.Context, folders []string) (map[string]folderTotal, bool) {
+func (c *folderCounter) totals(ctx context.Context, folders []string) (map[string]FolderTotal, bool) {
 	counts := make([]*folderCount, len(folders))
 	var due []*folderCount
 	for i, folder := range folders {
@@ -75,7 +76,7 @@ func (c *folderCounter) totals(ctx context.Context, folders []string) (map[strin
 		case <-hold.Done():
 		}
 	}
-	known, counting := make(map[string]folderTotal, len(counts)), false
+	known, counting := make(map[string]FolderTotal, len(counts)), false
 	for _, n := range counts {
 		select {
 		case <-n.done:
@@ -106,8 +107,8 @@ func (c *folderCounter) count(due []*folderCount) {
 	wg.Wait()
 }
 
-func (c *folderCounter) total(ctx context.Context, folder string) *folderTotal {
-	var t folderTotal
+func (c *folderCounter) total(ctx context.Context, folder string) *FolderTotal {
+	var t FolderTotal
 	err := c.store.Each(ctx, folder, func(o store.Object) {
 		t.Objects++
 		t.Bytes += o.Size
@@ -122,5 +123,5 @@ func (c *folderCounter) total(ctx context.Context, folder string) *folderTotal {
 	if t.Objects == 0 {
 		return nil
 	}
-	return &folderTotal{Objects: t.Objects, Bytes: t.Bytes, Partial: true}
+	return &FolderTotal{Objects: t.Objects, Bytes: t.Bytes, Partial: true}
 }

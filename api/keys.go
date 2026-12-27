@@ -1,4 +1,4 @@
-package main
+package api
 
 import (
 	"encoding/json"
@@ -29,20 +29,20 @@ type createdKey struct {
 	Token string        `json:"token"`
 }
 
-func (rt *runtime) registerKeyAPI(mux httpx.Router) {
-	mux.HandleFunc("GET /api/access/keys", rt.handleKeys)
-	mux.HandleFunc("POST /api/access/keys", rt.handleCreateKey)
-	mux.HandleFunc("GET /api/access/keys/{id}", rt.handleKey)
-	mux.HandleFunc("PATCH /api/access/keys/{id}", rt.handleUpdateKey)
-	mux.HandleFunc("DELETE /api/access/keys/{id}", rt.handleDeleteKey)
+func (a *API) registerKeys(mux httpx.Router) {
+	mux.HandleFunc("GET /api/access/keys", a.handleKeys)
+	mux.HandleFunc("POST /api/access/keys", a.handleCreateKey)
+	mux.HandleFunc("GET /api/access/keys/{id}", a.handleKey)
+	mux.HandleFunc("PATCH /api/access/keys/{id}", a.handleUpdateKey)
+	mux.HandleFunc("DELETE /api/access/keys/{id}", a.handleDeleteKey)
 }
 
-func (rt *runtime) keyAdmin(w http.ResponseWriter, r *http.Request) (access.Principal, bool) {
+func (a *API) keyAdmin(w http.ResponseWriter, r *http.Request) (access.Principal, bool) {
 	if err := httpx.CheckSameOrigin(r); err != nil {
 		apiError(w, http.StatusForbidden, err.Error())
 		return access.Principal{}, false
 	}
-	return rt.admin(w, r)
+	return a.admin(w, r)
 }
 
 func readKeyBody(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -71,17 +71,17 @@ func keyError(w http.ResponseWriter, by access.Principal, action string, err err
 	}
 }
 
-func (rt *runtime) handleKeys(w http.ResponseWriter, r *http.Request) {
-	if _, ok := rt.keyAdmin(w, r); ok {
-		httpx.WriteJSON(w, http.StatusOK, keysAnswer{Keys: rt.access.Keys(), Areas: access.KeyAreas()})
+func (a *API) handleKeys(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.keyAdmin(w, r); ok {
+		httpx.WriteJSON(w, http.StatusOK, keysAnswer{Keys: a.access.Keys(), Areas: access.KeyAreas()})
 	}
 }
 
-func (rt *runtime) handleKey(w http.ResponseWriter, r *http.Request) {
-	if _, ok := rt.keyAdmin(w, r); !ok {
+func (a *API) handleKey(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.keyAdmin(w, r); !ok {
 		return
 	}
-	k, ok := rt.access.Key(r.PathValue("id"))
+	k, ok := a.access.Key(r.PathValue("id"))
 	if !ok {
 		apiError(w, http.StatusNotFound, "no such API key")
 		return
@@ -89,8 +89,8 @@ func (rt *runtime) handleKey(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, k)
 }
 
-func (rt *runtime) handleCreateKey(w http.ResponseWriter, r *http.Request) {
-	by, ok := rt.keyAdmin(w, r)
+func (a *API) handleCreateKey(w http.ResponseWriter, r *http.Request) {
+	by, ok := a.keyAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -99,7 +99,7 @@ func (rt *runtime) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	draft := access.APIKey{Name: in.Name, Description: in.Description, Enabled: in.Enabled == nil || *in.Enabled, Permissions: in.Permissions}
-	k, token, err := rt.access.CreateKey(r.Context(), draft, by)
+	k, token, err := a.access.CreateKey(r.Context(), draft, by)
 	if err != nil {
 		keyError(w, by, "create the API key", err)
 		return
@@ -107,8 +107,8 @@ func (rt *runtime) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, createdKey{Key: k, Token: token})
 }
 
-func (rt *runtime) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
-	by, ok := rt.keyAdmin(w, r)
+func (a *API) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
+	by, ok := a.keyAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -116,7 +116,7 @@ func (rt *runtime) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
 	if !readKeyBody(w, r, &patch) {
 		return
 	}
-	k, err := rt.access.UpdateKey(r.Context(), r.PathValue("id"), patch, by)
+	k, err := a.access.UpdateKey(r.Context(), r.PathValue("id"), patch, by)
 	if err != nil {
 		keyError(w, by, "change the API key", err)
 		return
@@ -124,12 +124,12 @@ func (rt *runtime) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, k)
 }
 
-func (rt *runtime) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
-	by, ok := rt.keyAdmin(w, r)
+func (a *API) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
+	by, ok := a.keyAdmin(w, r)
 	if !ok {
 		return
 	}
-	if err := rt.access.DeleteKey(r.Context(), r.PathValue("id"), by); err != nil {
+	if err := a.access.DeleteKey(r.Context(), r.PathValue("id"), by); err != nil {
 		keyError(w, by, "delete the API key", err)
 		return
 	}

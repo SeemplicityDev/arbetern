@@ -23,6 +23,9 @@ func Fields(types map[string]string) Schema {
 	return Schema{"type": "object", "properties": props}
 }
 
+// ownPackage is the package whose types need no prefix to be told apart: most of what the API answers with is declared in it.
+const ownPackage = "api"
+
 type schemaSet struct {
 	defs   map[string]any
 	names  map[reflect.Type]string
@@ -98,7 +101,7 @@ func (s *schemaSet) nameOf(t reflect.Type) string {
 	}
 	pkg := path.Base(t.PkgPath())
 	name := t.Name()
-	if pkg != "main" && pkg != "." {
+	if pkg != ownPackage && pkg != "." {
 		name = pkg + "." + name
 	}
 	base := unsafeName.ReplaceAllString(name, "_")

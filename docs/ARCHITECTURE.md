@@ -49,7 +49,7 @@ The guide is a document of its own beside the console, as the [design guide](DES
 | `ui/architecture/facts.gen.ts` | Generated. What the guide quotes from the code and the repository: default limits, the folders of each part and the files in `docs/` |
 | `ui/architecture/quick-theme.ts` | The theme switch at the bottom of the menu |
 | `ui/architecture/architecture.css` | What only this guide needs |
-| `guide_facts.go` | Where `facts.gen.ts` comes from |
+| `cmd/codegen/facts.go` | Where `facts.gen.ts` comes from |
 | `ui/design/guide.css`, `ui/design/place.ts` | Shared by the two guides: their layout, and the mark on the menu entry of the section in view |
 
 Tables, the parts that open, the list to pick from and the buttons are the console's own parts from `ui/js/parts/`, so the guide follows the console's [design](DESIGN.md) by itself. The profile menu's entry is in `PROFILE_LINKS` in `ui/js/shell/menu.ts`, and the guide's address is `ARCHITECTURE_PATH` in `ui/js/format.ts`.
@@ -58,12 +58,12 @@ Tables, the parts that open, the list to pick from and the buttons are the conso
 
 A guide that falls behind the code is worse than none. Three things keep this one from doing so.
 
-**Numbers and names come from the code.** The guide writes no limit, timeout or folder by hand. It reads them from `facts.gen.ts`, which `go generate .` writes from `guide_facts.go`:
+**Numbers and names come from the code.** The guide writes no limit, timeout or folder by hand. It reads them from `facts.gen.ts`, which `go generate .` writes from `cmd/codegen/facts.go`:
 
 - `DEFAULTS` are the limits a deployment gets where it sets nothing, taken from the constants the server itself uses, such as `config.DefaultSessionsIdleTimeout`.
 - `PATHS` are the folders and files of each part, and `DOCS` the file that documents each topic. The command checks that every one of them is in the repository and stops with its name when one is not.
 
-The pre-commit hook `guide-facts` runs the same command with `-check` on a commit that changes a Go file, a file in `docs/` or the guide. It fails when `facts.gen.ts` is behind the code, and when a folder or a document the guide names was moved or removed. To quote a new number, add it to `guide_facts.go` from the constant the code uses, run `go generate .`, and read it from `DEFAULTS` in the section.
+The pre-commit hook `guide-facts` runs the same command with `-check` on a commit that changes a Go file, a file in `docs/` or the guide. It fails when `facts.gen.ts` is behind the code, and when a folder or a document the guide names was moved or removed. To quote a new number, add it to `cmd/codegen/facts.go` from the constant the code uses, run `go generate .`, and read it from `DEFAULTS` in the section.
 
 **Each section names its sources.** A section sums up the files in the table above and says so at its foot. When a change makes one of those files say something new, read the section that sums it up and change it in the same commit. The words of the tour are in `tour-data.ts`, one `says` for each chapter.
 

@@ -1,7 +1,7 @@
 import * as api from '../api.js';
 import { to } from '../api.js';
 import type { ApiError } from '../api.js';
-import type { BackendFile, BackendListing, BackendObject, BackendSummary, BackendTotals, BackendVectors, FolderTotal } from '../api.gen.js';
+import type { BackendFile, BackendFolderTotal as FolderTotal, BackendListing, BackendObject, BackendSummary, BackendTotals, BackendVectors } from '../api.gen.js';
 import type { PageContext } from '../router.js';
 import { own } from '../data.js';
 import { html, nothing } from '../view.js';
