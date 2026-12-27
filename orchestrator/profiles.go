@@ -1,0 +1,205 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/justmike1/arbetern/commands"
+	"github.com/justmike1/arbetern/integrations/slack"
+	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/safego"
+	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/internal/ttlcache"
+	"github.com/justmike1/arbetern/planner"
+)
+
+// lookupCacheMax bounds the Slack lookup caches: their keys arrive in events, which are not a closed set.
+const lookupCacheMax = 4096
+
+// slackPerson is one users.info answer, kept whole because the profile pass
+// wants both halves of it: who the person is and which other key they are
+// recorded under.
+type slackPerson struct {
+	facts   commands.PersonFacts
+	aliases []string
+}
+
+const (
+	profileLookupTTL  = 24 * time.Hour
+	nameLookupsAtOnce = 4
+	slackHold         = 30 * time.Second
+)
+
+var errSlackHeld = errors.New("slack failed to answer a lookup moments ago")
+
+// ProfileEnricher reads what Slack knows about the people and channels in stored context, and has the planner sum it up.
+// The email key is a one-way hash, so a Slack ID links to it and never the reverse.
+type ProfileEnricher struct {
+	slack    *slack.Client
+	planner  *planner.Client
+	people   *ttlcache.Keyed[string, slackPerson]
+	channels *ttlcache.Keyed[string, channelLabel]
+	hold     httpx.Window
+	waiting  sync.Map // ids with a lookup under way
+	slots    chan struct{}
+	// scopeWarned keeps the missing-scope notice to one line per process.
+	scopeWarned atomic.Bool
+}
+
+// NewProfileEnricher returns an enricher; without a planner it writes no summaries.
+func NewProfileEnricher(slackClient *slack.Client, plannerClient *planner.Client) *ProfileEnricher {
+	p := &ProfileEnricher{slack: slackClient, planner: plannerClient, slots: make(chan struct{}, nameLookupsAtOnce)}
+	p.people = ttlcache.NewKeyed(profileLookupTTL, lookupCacheMax, p.fetchPerson)
+	p.channels = ttlcache.NewKeyed(profileLookupTTL, lookupCacheMax, p.fetchChannel)
+	return p
+}
+
+func (p *ProfileEnricher) lookup(ctx context.Context, id string) slackPerson {
+	if p.slack == nil || !slack.IsUserID(id) {
+		return slackPerson{}
+	}
+	person, _ := p.people.Get(ctx, id)
+	return person
+}
+
+// DisplayName is the cached Slack name of id, or "" while it is looked up in the background: the caller never waits on Slack.
+func (p *ProfileEnricher) DisplayName(id string) string {
+	if p.slack == nil || !slack.IsUserID(id) {
+		return ""
+	}
+	if person, ok := p.people.Cached(id); ok {
+		return person.facts.Name
+	}
+	if _, waiting := p.waiting.LoadOrStore(id, nil); !waiting {
+		safego.Go("resolve user name "+id, func() {
+			defer p.waiting.Delete(id)
+			p.slots <- struct{}{}
+			defer func() { <-p.slots }()
+			p.lookup(context.Background(), id)
+		})
+	}
+	return ""
+}
+
+func (p *ProfileEnricher) unanswered(err error) error {
+	// A final answer is cached like a hit, so the hourly profile pass does not re-ask Slack what it already knows.
+	if slack.IsAnswer(err) {
+		return nil
+	}
+	p.hold.Close(slackHold)
+	return err
+}
+
+func (p *ProfileEnricher) fetchPerson(_ context.Context, id string) (slackPerson, error) {
+	if p.hold.Left() > 0 {
+		return slackPerson{}, errSlackHeld
+	}
+	user, err := p.slack.GetUserInfo(id)
+	if err != nil {
+		log.Printf("[user-context] slack users.info %s failed: %v", id, err)
+		return slackPerson{}, p.unanswered(err)
+	}
+	if user == nil {
+		return slackPerson{}, nil
+	}
+	out := slackPerson{facts: commands.PersonFacts{
+		Name:     slack.DisplayName(user),
+		Title:    user.Profile.Title,
+		Timezone: text.FirstNonBlank(user.TZLabel, user.TZ),
+	}}
+	if email := strings.TrimSpace(user.Profile.Email); email != "" {
+		out.aliases = []string{commands.UserContextID(email)}
+	}
+	return out, nil
+}
+
+func (p *ProfileEnricher) fetchChannel(_ context.Context, id string) (channelLabel, error) {
+	if p.hold.Left() > 0 {
+		return channelLabel{reason: channelUnanswered}, errSlackHeld
+	}
+	name, err := p.slack.GetChannelName(id)
+	if err != nil {
+		return channelLabel{reason: p.channelNameReason(id, err)}, p.unanswered(err)
+	}
+	if name == "" {
+		return channelLabel{reason: "Slack returned no name for this channel."}, nil
+	}
+	return channelLabel{label: "#" + name}, nil
+}
+
+func (p *ProfileEnricher) Link(ctx context.Context, id string) []string {
+	return p.lookup(ctx, id).aliases
+}
+
+func (p *ProfileEnricher) Person(ctx context.Context, ids []string) commands.PersonFacts {
+	for _, id := range ids {
+		if facts := p.lookup(ctx, id).facts; facts.Name != "" || facts.Title != "" {
+			return facts
+		}
+	}
+	return commands.PersonFacts{}
+}
+
+// channelLabel is one conversations.info answer: the label to show, or the
+// reason there is none, phrased for whoever has to fix it.
+type channelLabel struct {
+	label  string
+	reason string
+}
+
+func (p *ProfileEnricher) ChannelName(ctx context.Context, id string) (string, string) {
+	if p.slack == nil || id == "" {
+		return "", ""
+	}
+	// A DM has no name, and conversations.info answers channel_not_found for
+	// one unless the app holds im:read — so it is labelled without asking.
+	if strings.HasPrefix(id, "D") {
+		return "Direct message", ""
+	}
+	out, _ := p.channels.Get(ctx, id)
+	return out.label, out.reason
+}
+
+const channelUnanswered = "Slack would not answer for this channel."
+
+// channelNameReason turns a conversations.info failure into the sentence that
+// tells someone what to do about it.
+func (p *ProfileEnricher) channelNameReason(id string, err error) string {
+	switch msg := err.Error(); {
+	case strings.Contains(msg, "missing_scope"):
+		// One setup fact, not one per channel: log it once, with the fix.
+		if p.scopeWarned.CompareAndSwap(false, true) {
+			log.Printf("[user-context] channel names unavailable: conversations.info needs the channels:read scope " +
+				"(groups:read for private channels). Profiles show channel IDs until it is added and the app reinstalled.")
+		}
+		return "The Slack app is missing the channels:read scope (groups:read for private channels)."
+	case strings.Contains(msg, "channel_not_found"), strings.Contains(msg, "not_in_channel"):
+		return "The bot cannot see this channel — it is probably private and the bot is not a member."
+	case strings.Contains(msg, "is_archived"):
+		return "This channel is archived."
+	default:
+		log.Printf("[user-context] slack conversations.info %s failed: %v", id, err)
+		return channelUnanswered
+	}
+}
+
+func (p *ProfileEnricher) Summarize(ctx context.Context, current string, turns []commands.UserContextTurn) (string, error) {
+	in := planner.ProfileInput{Current: current, Turns: make([]planner.Turn, len(turns))}
+	for i, t := range turns {
+		in.Turns[i] = planner.Turn{At: t.At, Question: t.Question}
+	}
+	prose, _, err := p.planner.Profile(ctx, in)
+	switch {
+	case errors.Is(err, planner.ErrDisabled):
+		return "", commands.ErrNoSummarizer
+	case errors.Is(err, planner.ErrBusy), errors.Is(err, planner.ErrDown):
+		return "", fmt.Errorf("%w: %v", commands.ErrSummarizerBusy, err)
+	}
+	return prose, err
+}
