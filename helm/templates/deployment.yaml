@@ -546,6 +546,10 @@ spec:
             - name: PLANNER_PROFILES_PER_HOUR
               value: {{ include "arbetern.envValue" $perHour | quote }}
             {{- end }}
+            {{- with $.Values.planner.rules }}
+            - name: PLANNER_RULES
+              value: {{ toJson . | quote }}
+            {{- end }}
             {{- end }}
             - name: MODEL_PROVIDER
               value: {{ include "arbetern.modelProvider" . | quote }}

@@ -52,6 +52,7 @@ type Config struct {
 	RouteTimeout   time.Duration
 	PlanTimeout    time.Duration
 	ProfileTimeout time.Duration
+	Rules          []Rule
 	Observe        Observer
 }
 
@@ -92,6 +93,9 @@ type Client struct {
 	solo     chan struct{}
 	cooldown time.Duration
 	poll     time.Duration
+
+	routeSystem  string
+	routeGrammar string
 
 	mu        sync.Mutex
 	failures  int
@@ -134,6 +138,9 @@ func New(cfg Config) *Client {
 		cooldown: breakerCooldown,
 		poll:     quietPoll,
 		idle:     idle,
+
+		routeSystem:  routeInstructions(cfg.Rules),
+		routeGrammar: routeGrammar(cfg.Rules),
 	}
 }
 

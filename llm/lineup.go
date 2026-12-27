@@ -47,6 +47,9 @@ var (
 // ValidModelID reports whether id has the form of a model ID.
 func ValidModelID(id string) bool { return modelIDRe.MatchString(id) }
 
+// ValidEffort reports whether effort names a reasoning effort.
+func ValidEffort(effort string) bool { return slices.Contains(efforts, effort) }
+
 // Model is one model a deployment offers to sessions.
 type Model struct {
 	ID   string `json:"id"`
@@ -59,6 +62,8 @@ type Model struct {
 	Work []string `json:"work,omitempty"`
 	// Effort is the strongest reasoning effort the model accepts.
 	Effort string `json:"effort,omitempty"`
+	// Usual is the effort for a request that is not hard, medium when empty.
+	Usual string `json:"usual_effort,omitempty"`
 	// Context and Output are the model's token limits; zero leaves them to the provider's list, the price table or the session engine.
 	Context int `json:"context,omitempty"`
 	Output  int `json:"output,omitempty"`
@@ -68,13 +73,23 @@ func (m Model) takes(work string) bool {
 	return m.Level > 0 && (len(m.Work) == 0 || slices.Contains(m.Work, work))
 }
 
-// EffortFor returns the effort for a request of a level: the model's strongest for a hard one, medium at most below that.
-func (m Model) EffortFor(level int) string {
-	if level < LevelHard && slices.Index(efforts, m.Effort) > slices.Index(efforts, effortMedium) {
-		return effortMedium
+// EffortFor returns the effort asked for, else the one for a request of a level; never one stronger than the model accepts.
+func (m Model) EffortFor(level int, asked string) string {
+	want := asked
+	switch {
+	case want != "":
+	case level < LevelHard:
+		want = cmp.Or(m.Usual, effortMedium)
+	default:
+		return m.Effort
 	}
-	return m.Effort
+	if stronger(want, m.Effort) {
+		return m.Effort
+	}
+	return want
 }
+
+func stronger(a, b string) bool { return slices.Index(efforts, a) > slices.Index(efforts, b) }
 
 // floats reports whether the entry names a family, which runs on the newest release the provider serves.
 func (m Model) floats() bool { return readName(m.ID).floats() }
@@ -141,7 +156,8 @@ func (l Lineup) covers() error {
 }
 
 func (m Model) normalized(defaults Lineup) (Model, error) {
-	m.ID, m.Name, m.API, m.Effort = strings.TrimSpace(m.ID), strings.TrimSpace(m.Name), strings.TrimSpace(m.API), strings.TrimSpace(m.Effort)
+	m.ID, m.Name, m.API = strings.TrimSpace(m.ID), strings.TrimSpace(m.Name), strings.TrimSpace(m.API)
+	m.Effort, m.Usual = strings.TrimSpace(m.Effort), strings.TrimSpace(m.Usual)
 	if !ValidModelID(m.ID) {
 		return m, fmt.Errorf("%q is not a model ID", m.ID)
 	}
@@ -170,10 +186,13 @@ func (m Model) normalized(defaults Lineup) (Model, error) {
 	switch {
 	case m.Effort == "" && claude:
 		m.Effort = cmp.Or(known.Effort, effortMax)
-	case m.Effort != "" && !slices.Contains(efforts, m.Effort):
+	case m.Effort != "" && !ValidEffort(m.Effort):
 		return m, fmt.Errorf("model %q: effort must be one of %s", m.ID, strings.Join(efforts, ", "))
-	case !claude && m.API == APIMessages && slices.Index(efforts, m.Effort) > slices.Index(efforts, effortHigh):
+	case !claude && m.API == APIMessages && stronger(m.Effort, effortHigh):
 		return m, fmt.Errorf("model %q: the %s API takes at most %s effort for a model that is not a Claude model", m.ID, APIMessages, effortHigh)
+	}
+	if m.Usual != "" && (!ValidEffort(m.Usual) || stronger(m.Usual, m.Effort)) {
+		return m, fmt.Errorf("model %q: usual_effort must be one of %s, and no stronger than its effort", m.ID, strings.Join(efforts, ", "))
 	}
 	if (m.Context != 0 || m.Output != 0) && (m.Output <= 0 || m.Output >= m.Context) {
 		return m, fmt.Errorf("model %q: context and output go together, in tokens, with output the smaller", m.ID)

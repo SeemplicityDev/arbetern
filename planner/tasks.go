@@ -66,6 +66,9 @@ type RouteInput struct {
 type Route struct {
 	Code  bool
 	Level int
+	// Model and Effort are what the rule the request fits asks for, if any.
+	Model  string
+	Effort string
 	// Leaned is set when the model was torn and the more demanding reading was taken.
 	Leaned bool
 }
@@ -125,7 +128,7 @@ func (c *Client) Route(ctx context.Context, in RouteInput) (Route, Trace, error)
 	if err != nil {
 		return Route{}, tr, err
 	}
-	route, err := readRoute(answer, tokens, routeLean)
+	route, err := readRoute(answer, tokens, routeLean, c.cfg.Rules)
 	return route, tr, err
 }
 
@@ -133,19 +136,23 @@ func (c *Client) routeCall(request, thread string) call {
 	return call{
 		kind:    TaskRoute,
 		timeout: c.cfg.RouteTimeout,
-		system:  routeSystem,
+		system:  c.routeSystem,
 		input: data(
 			Block{"thread", tailLines(clean(thread), threadViewMax)},
 			Block{"request", ends(request, routeHeadMax, routeTailMax)},
 		),
-		grammar:      routeGrammar,
+		grammar:      c.routeGrammar,
 		maxTokens:    routeMaxTokens,
 		alternatives: routeAlternatives,
 	}
 }
 
-func readRoute(answer []string, tokens []writtenToken, lean float64) (Route, error) {
-	if len(answer) != 3 {
+func readRoute(answer []string, tokens []writtenToken, lean float64, rules []Rule) (Route, error) {
+	parts := 3
+	if len(rules) > 0 {
+		parts++
+	}
+	if len(answer) != parts {
 		return Route{}, fmt.Errorf("%w: a route of %d parts", ErrInvalid, len(answer))
 	}
 	work, effort := answer[1], slices.Index(routeEfforts, answer[2])
@@ -158,6 +165,9 @@ func readRoute(answer []string, tokens []writtenToken, lean float64) (Route, err
 	}
 	if effort+1 < len(routeEfforts) && chance(tokens, routeEfforts[effort], routeEfforts[effort+1]) >= lean {
 		route.Level, route.Leaned = route.Level+1, true
+	}
+	if len(rules) > 0 {
+		return route.under(rules, answer[3])
 	}
 	return route, nil
 }
@@ -172,9 +182,9 @@ func (c *Client) Warm(ctx context.Context) error {
 		kind:       TaskWarm,
 		timeout:    warmTimeout,
 		background: true,
-		system:     routeSystem,
+		system:     c.routeSystem,
 		input:      data(Block{"request", "hello"}),
-		grammar:    routeGrammar,
+		grammar:    c.routeGrammar,
 		maxTokens:  routeMaxTokens,
 	}, &answer)
 	return err

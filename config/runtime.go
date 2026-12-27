@@ -12,6 +12,7 @@ import (
 	"github.com/justmike1/arbetern/browser"
 	"github.com/justmike1/arbetern/downloads"
 	"github.com/justmike1/arbetern/llm"
+	"github.com/justmike1/arbetern/planner"
 )
 
 // Runners a deployment can start sessions with.
@@ -69,6 +70,8 @@ type Runtime struct {
 	PlannerNarrowTools  bool
 	// PlannerProfilesPerHour caps the profiles the hourly pass asks the planner for; zero turns profile writing off.
 	PlannerProfilesPerHour int
+	// PlannerRules are the deployment's own cases of how a request is routed.
+	PlannerRules []planner.Rule
 
 	// Models are the models sessions run on, in order of preference.
 	Models llm.Lineup
@@ -238,6 +241,14 @@ func loadRuntime() (Runtime, error) {
 	}
 	if r.Models, err = llm.ParseLineup(os.Getenv("MODELS"), r.ModelProvider); err != nil {
 		return r, fmt.Errorf("invalid MODELS: %w", err)
+	}
+	if r.PlannerRules, err = planner.ParseRules(os.Getenv("PLANNER_RULES")); err != nil {
+		return r, fmt.Errorf("invalid PLANNER_RULES: %w", err)
+	}
+	for i, rule := range r.PlannerRules {
+		if _, listed := r.Models.Find(rule.Model); rule.Model != "" && !listed {
+			return r, fmt.Errorf("invalid PLANNER_RULES: rule %d: MODELS does not list the model %q", i+1, rule.Model)
+		}
 	}
 	return r, nil
 }

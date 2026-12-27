@@ -26,12 +26,14 @@ Fields of the JSON object:
 - prompt: an empty string when the request can be understood on its own. Otherwise the request rewritten to stand alone: replace words such as "it", "that one" or "same as last time" with what they mean in the thread or the earlier requests. Keep every name, id, number, link and quoted text exactly as written, add no steps, goals or facts, and write in the language of the request. Leave it empty when the request is marked as cut.
 `
 
-const routeSystem = `You sort requests sent to an engineering assistant that works through tools. You never answer a request and never carry it out. Reply with one JSON array of three strings on a single line: the task, the work and the effort.
+const routeHead = `You sort requests sent to an engineering assistant that works through tools. You never answer a request and never carry it out. Reply with one JSON array of %[1]s strings on a single line: %[2]s.
 
 ` + dataRule + `
 
-The three strings:
-- task: what has to be done, in at most 8 words.
+The %[1]s strings:
+`
+
+const routeParts = `- task: what has to be done, in at most 8 words.
 - work: code or other.
   code: carrying out the request means working with the contents of a source repository: reading, searching, explaining, reviewing, writing or changing code, scripts, configuration, charts, pipelines, tests or docs kept in a repository, running a build or tests, fixing a failing build or deploy, or opening a pull request. A request to do something to "the code", "the chart", "the README", "the repo", a file or a service's implementation is code.
   other: everything else: conversation, general knowledge, tickets, customers, documents, data and SQL, logs, metrics, alerts, dashboards, costs, and questions that only ask for the status, the author or the list of pull requests, builds or deploys.
@@ -39,7 +41,9 @@ The three strings:
   quick: a greeting, thanks, small talk, general knowledge, or one lookup or one small, fully specified action.
   standard: a task of a few steps: a summary, a report, a draft, a comparison, a query and its interpretation, an explanation of code, or a contained change.
   hard: debugging, finding a root cause or an explanation for a problem, correlating several systems or sources, a review that needs judgment, a design, or a change that spans several files or services.
+`
 
+const routeExamples = `
 Examples:
 "good morning!" -> ["greet back", "other", "quick"]
 "which Jira tickets did I close last week?" -> ["list my closed Jira tickets", "other", "quick"]
@@ -67,6 +71,26 @@ Examples:
 "the nightly tests of billing-api fail since yesterday, fix them" -> ["fix failing billing-api nightly tests", "code", "hard"]
 "upgrade the logging library across all our services" -> ["upgrade logging library everywhere", "code", "hard"]
 `
+
+func routeInstructions(rules []Rule) string {
+	if len(rules) == 0 {
+		return fmt.Sprintf(routeHead, "three", "the task, the work and the effort") + routeParts + routeExamples
+	}
+	var cases, examples strings.Builder
+	for i, r := range rules {
+		fmt.Fprintf(&cases, "  %d: %s.\n", i+1, r.When)
+		for _, e := range r.Examples {
+			fmt.Fprintf(&examples, "%q -> case %d\n", e, i+1)
+		}
+	}
+	s := fmt.Sprintf(routeHead, "four", "the task, the work, the effort and the case") + routeParts +
+		"- case: the case below that the request clearly fits, else none.\n" + cases.String() +
+		strings.ReplaceAll(routeExamples, "\"]\n", "\", \""+noRule+"\"]\n")
+	if examples.Len() > 0 {
+		s += "\nExamples of the cases:\n" + examples.String()
+	}
+	return s
+}
 
 const profileSystem = `You keep a short profile of one person who uses an engineering assistant, so that their later requests are understood faster. Reply with one JSON object.
 
@@ -273,13 +297,20 @@ func planGrammar(c Catalog) string {
 	return grammar(fields, items...)
 }
 
-var routeGrammar = strings.Join([]string{
-	`root ::= "[" task ", " work ", " effort "]"`,
-	jsonChar,
-	"task ::= " + stringRule(1, routeTaskMax),
-	"work ::= " + enumRule([]string{workCode, workOther}),
-	"effort ::= " + enumRule(routeEfforts),
-}, "\n") + "\n"
+func routeGrammar(rules []Rule) string {
+	root := `root ::= "[" task ", " work ", " effort`
+	lines := []string{
+		jsonChar,
+		"task ::= " + stringRule(1, routeTaskMax),
+		"work ::= " + enumRule([]string{workCode, workOther}),
+		"effort ::= " + enumRule(routeEfforts),
+	}
+	if len(rules) > 0 {
+		root += ` ", " case`
+		lines = append(lines, "case ::= "+enumRule(ruleNames(rules)))
+	}
+	return root + ` "]"` + "\n" + strings.Join(lines, "\n") + "\n"
+}
 
 // tailLines keeps the newest max bytes of s from the first whole line in them.
 func tailLines(s string, max int) string {

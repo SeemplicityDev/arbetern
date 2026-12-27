@@ -97,6 +97,7 @@ See [PLANNER.md](PLANNER.md).
 | `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `30s` | `planner.planTimeout` |
 | `PLANNER_NARROW_TOOLS` | `true` lets the plan cut down the tools a session is offered. | `false` | `planner.narrowTools` |
 | `PLANNER_PROFILES_PER_HOUR` | Profiles the planner may write in one hourly pass; `0` writes none. | `6` | `planner.profilesPerHour` |
+| `PLANNER_RULES` | Your own cases of how a request is routed to a model and an effort, as a JSON list; see [Rules of your own](PLANNER.md#rules-of-your-own). | none | `planner.rules` |
 | `MODEL_PROVIDER` | Where the session gateway sends model calls: `anthropic` (the Anthropic API with `ANTHROPIC_API_KEY`) or `databricks` (the AI Gateway of `DATABRICKS_HOST`, signed as the `DATABRICKS_CLIENT_ID` service principal; see [DATABRICKS.md](DATABRICKS.md#model-provider)). | `anthropic` | `models.provider` |
 | `DATABRICKS_MODEL_PREFIX` | With `MODEL_PROVIDER=databricks`, what goes before a model ID: `system.ai.` for Databricks' own model services, `databricks-` for its serving endpoints, `<catalog>.<schema>.` for model services of your own. An ID that already starts with the prefix or with `databricks-` is sent as it is. | `system.ai.` | `env.DATABRICKS_MODEL_PREFIX` |
 | `MODELS` | The models sessions run on, as a JSON list; see [Models](#models). | the built-in Claude lineup, each family on its newest release | `models.lineup` |
@@ -115,6 +116,7 @@ See [PLANNER.md](PLANNER.md).
 | `level` | The hardest request the model is picked for: `1` quick, `2` standard, `3` hard. | none: the model runs only when a person or a descriptor names it |
 | `work` | The kinds of work it is picked for: `code`, `other`. | both |
 | `effort` | The strongest reasoning effort the model accepts: `low`, `medium`, `high`, `xhigh` or `max`. Another family's model on the `messages` API takes `high` at most. | the Claude model's ceiling; none for any other model, which then runs at its own default |
+| `usual_effort` | The effort for a request that is not hard, no stronger than `effort`. | `medium`, or `effort` where that is weaker |
 | `context`, `output` | The model's context window and its longest answer, in tokens, which the session engine is told. Set both or neither. | what the provider's list gives, else the price table's entry for exactly this model, else the session engine's own figures, which are small for a model it does not know |
 
 ```yaml
@@ -157,7 +159,7 @@ How a session gets its model:
 - **A person's session** (a Slack thread or a console conversation): the [planner's route](PLANNER.md#the-route-model-and-pod-size) names the kind of work and the level, and the cheapest model that takes both runs it. Cheapest is by the price table (`PRICE_SOURCE_URL`, `LLM_PRICE_OVERRIDES`) for a session's usual mix of five tokens read for each one written. A release the table does not list yet ranks at the price of the release before it, and a model without any price ranks after every priced one. Prices within 1% of each other count as equal, and equal prices fall to the lower level, then to the order of the list. When no model reaches the level, the strongest that takes the work runs it. In the console a person can pick any model of the list for a new session instead; `GET /api/models` lists them.
 - **A workflow, dashboard or project**: the model its descriptor names, as a family, a model ID or an `id` of the list. A family, and any release of it that is not later than the lineup's, runs on the lineup's model of that family, so an old ID follows its family. A Claude release later than the lineup's runs as written, and so does one of a Claude family the lineup does not list; such a family named without a version runs on its newest listed release. Without a model, or with a name that is not on offer, it runs on the cheapest model for standard requests.
 
-A person's session runs at its model's `effort` when the route calls the opening request hard, and at `medium` at most otherwise. Workflows, dashboards and projects run at the model's own default.
+A person's session runs at its model's `effort` when the route calls the opening request hard and at its `usual_effort` otherwise, unless one of your [rules](PLANNER.md#rules-of-your-own) asks for another. Workflows, dashboards and projects run at the model's own default.
 
 ## State and memory
 

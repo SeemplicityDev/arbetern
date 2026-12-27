@@ -17,9 +17,39 @@ The route reads the request (its first 400 and last 300 characters) and the newe
 
 arbetern then picks the model. Of the [models on offer](CONFIGURATION.md#models) that take this kind of work at this level, the cheapest by the price feed runs the session; when none reaches the level, the strongest one does. A person who picked a model in the console keeps it, and the route only sets its effort and sizes the pod. The model, its effort and the pod size stay for the life of the session.
 
-A `hard` request runs at the strongest reasoning effort its model accepts, the `effort` of its entry in [`MODELS`](CONFIGURATION.md#models). A `quick` or `standard` one runs at `medium`, or at the model's strongest where that is lower. The stronger the effort, the more a model writes before each step, and that is most of the time a request takes. The gateway sets the effort on every model call, so the session cannot change it. Follow-ups keep the effort of the opening request: changing it inside a session would have the model read the whole conversation again, uncached.
+A `hard` request runs at the strongest reasoning effort its model accepts, the `effort` of its entry in [`MODELS`](CONFIGURATION.md#models). A `quick` or `standard` one runs at the entry's `usual_effort`: `medium`, unless you set another. The stronger the effort, the more a model writes before each step, and that is most of the time a request takes. The gateway sets the effort on every model call, so the session cannot change it. Follow-ups keep the effort of the opening request: changing it inside a session would have the model read the whole conversation again, uncached.
 
 The answer is held to a grammar, and the planner reports how likely the other values were. When it gave the more demanding reading (`code` over `other`, or the next effort up) a probability of 20% or more, arbetern takes that reading: a pod without a workspace, or a model too small for the request, costs the person a failed answer, while the opposite costs a little money and time.
+
+### Rules of your own
+
+The route rates a request in general terms. `planner.rules` (`PLANNER_RULES`) adds the cases your organization wants served its own way. Each rule describes some requests in plain words and says how hard to treat them, which model to run them on, or at which effort:
+
+```yaml
+planner:
+  rules:
+    - when: a review of a pull request that is rated high risk
+      examples: ["review PR 12 in orders-api, it is rated high risk"]
+      level: 3
+      effort: high
+    - when: changes the code or configuration of payments
+      level: 3
+    - when: translates or rewords a text
+      model: haiku
+      effort: low
+```
+
+| Field | What it is |
+|---|---|
+| `when` | Which requests the rule is for, in up to 160 characters. Required. |
+| `examples` | Up to three requests that fit, each of up to 160 characters. One or two of them help the planner more than a longer `when`. |
+| `level` | How hard the request counts: `1` quick, `2` standard, `3` hard, as in [`MODELS`](CONFIGURATION.md#models). It picks the model and, without an `effort`, the effort. |
+| `model` | The model to run on: an `id` of `MODELS`. |
+| `effort` | The reasoning effort, up to the strongest the model accepts. |
+
+A rule names a level, a model or an effort; what it leaves out follows from the route. The planner says which one rule the request clearly fits, or none, in the same answer as the route, so rules cost no call of their own. They change neither the pod size nor what the session may reach, and a model the person picked in the console stands over a rule's. At most ten rules are read, since the planner reads them all again after each restart. arbetern refuses to start with a rule it cannot use.
+
+A system that opens sessions through the API may know what a rule asks for, such as how risky a change is. It should say so in the first sentence of its request, because the route reads only the start and the end of a long one.
 
 ### The plan: prompt and skills
 
@@ -99,6 +129,7 @@ A session that fell back says why in the notes of its harness, for example "The 
 | `PLANNER_PLAN_TIMEOUT` | `planner.planTimeout` | `30s` | Longest wait for a plan. |
 | `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | Let the plan's tool groups cut down the tools a session is offered. |
 | `PLANNER_PROFILES_PER_HOUR` | `planner.profilesPerHour` | `6` | Profiles the hourly pass asks for; `0` turns profile writing off. |
+| `PLANNER_RULES` | `planner.rules` | none | Your own cases of how a request is routed, as a JSON list. See [Rules of your own](#rules-of-your-own). |
 | `MODELS` | `models.lineup` | the built-in Claude lineup | The models sessions run on and what each is picked for. See [CONFIGURATION.md](CONFIGURATION.md#models). |
 
 The slots are counted per replica. With two arbetern replicas and `PLANNER_SLOTS=2`, up to four calls can reach a planner that serves two at a time; the others queue inside the planner and may run into the timeout. Either accept that or raise `parallel`.
@@ -182,6 +213,8 @@ On an Apple M4 Pro, llama.cpp of the pinned release in Docker with 8 CPUs and 8 
 | Profile call, Mac / cluster (estimate) | 41 s / about 115 s | 11 to 13 s / 33 to 43 s |
 
 A route reads its 1,100 tokens of instructions from the cache, about 36 tokens of request and writes about 17: 0.6 s on average on the Mac (1.8 s at most), with routes and plans taking turns on the two slots, and about 2 s on the cluster by the rates above. On 140 requests written for the purpose, 58 of them held back until the instructions were final, the route sized the pod right for 138 and never gave a request that needed a workspace a pod without one; it named the level right for 135, two too low and three too high.
+
+[Rules](#rules-of-your-own) were measured with two sets, one for reviews with a rated risk and one of five unrelated cases, on 38 requests written to be close calls. The planner took the right rule, or rightly none, for 32. Three requests that only mentioned what a rule is about took it, and three that fitted a loosely worded rule did not. None of the 140 requests above took a rule, and their sizes and levels stayed as accurate. A route with rules writes about three tokens more.
 
 A plan of 1.3 s on the Mac took 10 s beside a profile call that did not give way, and 2.9 s beside one that gave way with `batchSize` 256 (5.1 s with llama.cpp's default of 2048): the plan waits for the step the server is in. On the cluster one step of 256 tokens is about 5 seconds.
 

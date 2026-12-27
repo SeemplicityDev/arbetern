@@ -163,7 +163,7 @@ func newRuntime(ctx context.Context, d runtimeDeps) (*runtime, error) {
 	rt.planner = planner.New(planner.Config{
 		URL: cfg.PlannerURL, Model: cfg.PlannerModel, Slots: cfg.PlannerSlots,
 		RouteTimeout: cfg.PlannerRouteTimeout, PlanTimeout: cfg.PlannerPlanTimeout,
-		Observe: plannerCalls(d.calls),
+		Rules: cfg.PlannerRules, Observe: plannerCalls(d.calls),
 	})
 	provider, err := modelProvider(d.cfg, d.databricks)
 	if err != nil {

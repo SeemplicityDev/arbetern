@@ -203,16 +203,19 @@ planner:
   planTimeout: ""     # 30s
   narrowTools: false  # let the plan narrow the tools a session is offered
   profilesPerHour: "" # 6         profiles the hourly pass writes, only while nothing else needs the planner; 0 turns it off
+  rules: []           # your own cases of how a request is routed; see docs/PLANNER.md#rules-of-your-own
+  # - {when: changes the code or configuration of payments, level: 3}
 
 # The models sessions run on. lineup lists them in order of preference; empty
 # keeps the built-in Claude lineup. An entry has an id and may set name, api
 # (messages | chat), level (1 quick, 2 standard, 3 hard; left out, only a
 # person or a pin picks the model), work (code, other), effort (the strongest
-# the model accepts) and context with output (its token limits). An id without
-# a version (sonnet, gpt-example) is a model family, which runs on the newest
-# release the provider serves, looked up at start and every hour; an id with a
-# version is called as written. The cheapest model that takes a request's work
-# at its level runs it; see docs/CONFIGURATION.md#models.
+# the model accepts), usual_effort (the one for requests that are not hard) and
+# context with output (its token limits). An id without a version (sonnet,
+# gpt-example) is a model family, which runs on the newest release the provider
+# serves, looked up at start and every hour; an id with a version is called as
+# written. The cheapest model that takes a request's work at its level runs it;
+# see docs/CONFIGURATION.md#models.
 # provider is where the session gateway sends model calls: anthropic (with
 # secretValues.anthropic-api-key) or databricks (the workspace's AI Gateway,
 # signed as the databricks-* service principal; see docs/DATABRICKS.md).

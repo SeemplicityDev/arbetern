@@ -80,6 +80,8 @@ planner:
   # model: "planner"
   # slots: "2"
   # narrowTools: false
+  # rules:
+  #   - {when: changes the code or configuration of payments, level: 3}
 
 # provider: anthropic (anthropic-api-key) or databricks (the databricks-* keys).
 # lineup: the models sessions run on; leave it out for the built-in Claude lineup.
