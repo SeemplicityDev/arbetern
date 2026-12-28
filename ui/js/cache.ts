@@ -84,7 +84,6 @@ const FRESH_FOR: [RegExp, number | ((url: URL) => number)][] = [
   [/^\/api\/pulls\/summary$/, 4 * M],
   [/^\/api\/(integrations|me|me\/context|access\/catalog|directory\/names)$/, M],
   [/^\/api\/context(\/requests|\/(channels|people)\/[^/]+)?$/, M],
-  [/^\/api\/(workflows|dashboards)\/_search$/, M],
   [/^\/api\/(backend|backend\/objects|backend\/vectors)$/, 30 * S],
   [/^\/api\/(skills|mcp|pulls|tickets|desktop\/devices)$/, 20 * S],
   [/^\/api\/directory$/, 30 * S],

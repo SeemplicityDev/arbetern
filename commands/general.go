@@ -1551,9 +1551,6 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// AWS tools — only Cost Explorer for now. Enabled when AWS credentials
-	// resolved at startup. All three tools share the single us-east-1-signed
-	// Cost Explorer client; cost data returned is account-global.
 	if h.awsClient != nil {
 		tools = append(tools, llm.Tool{
 			Type: "function",
@@ -4038,20 +4035,16 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		// deliverable — an S3 failure annotates the result but never fails the
 		// tool, since the file is already in Slack by this point.
 		if s3Bucket := strings.TrimSpace(args.S3Bucket); s3Bucket != "" {
-			switch {
-			case h.awsClient == nil:
+			if h.awsClient == nil {
 				result += " (S3 archive skipped: the AWS integration is not configured.)"
-			default:
-				putRes, putErr := h.awsClient.S3PutObject(ctx, s3Bucket, args.S3Key, []byte(content), "text/csv")
-				if putErr != nil {
-					log.Printf("[user=%s channel=%s] aggregate CSV S3 archive failed (bucket=%s key=%s): %v", userID, channelID, s3Bucket, args.S3Key, putErr)
-					result += fmt.Sprintf(" (S3 archive FAILED: %v — the Slack upload still succeeded.)", putErr)
-				} else {
-					uri := aws.S3URI(putRes.Bucket, putRes.Key)
-					console := aws.S3ConsoleURL(putRes.Bucket, putRes.Key, putRes.Region)
-					log.Printf("[user=%s channel=%s] archived aggregate CSV to %s (region=%s, %d bytes)", userID, channelID, uri, putRes.Region, putRes.Size)
-					result += fmt.Sprintf(" Also archived to %s (region %s). Console link: %s", uri, putRes.Region, console)
-				}
+			} else if putRes, putErr := h.awsClient.S3PutObject(ctx, s3Bucket, args.S3Key, []byte(content), "text/csv"); putErr != nil {
+				log.Printf("[user=%s channel=%s] aggregate CSV S3 archive failed (bucket=%s key=%s): %v", userID, channelID, s3Bucket, args.S3Key, putErr)
+				result += fmt.Sprintf(" (S3 archive FAILED: %v — the Slack upload still succeeded.)", putErr)
+			} else {
+				uri := aws.S3URI(putRes.Bucket, putRes.Key)
+				console := aws.S3ConsoleURL(putRes.Bucket, putRes.Key, putRes.Region)
+				log.Printf("[user=%s channel=%s] archived aggregate CSV to %s (region=%s, %d bytes)", userID, channelID, uri, putRes.Region, putRes.Size)
+				result += fmt.Sprintf(" Also archived to %s (region %s). Console link: %s", uri, putRes.Region, console)
 			}
 		}
 		return result

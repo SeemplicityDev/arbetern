@@ -81,9 +81,3 @@ export function nameOf(id: Principal, fallback = '') {
   }
   return fallback || (key.startsWith(SERVICE_PREFIX) ? key.slice(SERVICE_PREFIX.length) : key);
 }
-
-/** A policy subject as people read it: a Slack user or group by name, anything else as written. */
-export function subjectName(subject: unknown) {
-  const id = subjectId(subject);
-  return id ? nameOf(id) : String(subject || '');
-}

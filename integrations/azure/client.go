@@ -60,13 +60,6 @@ const (
 	// changing the observed answer for human-grade reporting.
 	costCacheTTL = 5 * time.Minute
 
-	// DefaultMetric is the cost type used when callers don't specify one.
-	// "ActualCost" mirrors the Azure portal's default view. Pass
-	// "AmortizedCost" to spread Reservation and Savings Plan up-front
-	// charges across their commitment term, which is the right default
-	// for accounts that buy reservations.
-	DefaultMetric = "ActualCost"
-
 	// MaxDays caps single-call time windows so workflows can't accidentally
 	// scan a year of daily granularity in one shot.
 	MaxDays = 90

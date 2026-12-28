@@ -91,8 +91,6 @@ export function closeSheet() {
   if (mine.options.onClose) mine.options.onClose();
 }
 
-export const sheetOpen = () => !!open;
-
 /** Wires the dialog element once. Escape closes the sheet; a press outside it only does when there is nothing typed to lose. */
 export function initSheet() {
   const el = dialog();

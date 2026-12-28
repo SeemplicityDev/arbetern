@@ -24,12 +24,6 @@ import (
 
 // Jira REST API v3
 
-// PermissionGrant describes whether a specific Jira permission is granted.
-type PermissionGrant struct {
-	Key            string `json:"key"`
-	HavePermission bool   `json:"havePermission"`
-}
-
 // GetMyPermissions queries the Jira REST API /mypermissions endpoint and returns
 // which of the requested permission keys the authenticated user actually has.
 func (c *Client) GetMyPermissions(keys []string) (map[string]bool, error) {

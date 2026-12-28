@@ -1,11 +1,20 @@
-import type { CommandsUserContextTurn } from '../api.gen.js';
+import type { CommandsUserContextMetrics, CommandsUserContextTurn } from '../api.gen.js';
 import { html, nothing, repeat, trusted } from '../view.js';
 import { fmtDateTime, fmtInt, plural } from '../format.js';
 import { renderMarkdownDoc, renderSlackMarkdown } from '../lib/markdown.js';
-import { fold } from './layout.js';
+import { fold, outLink } from './layout.js';
 import { search } from './fields.js';
 import { noMatch, none } from './states.js';
 import { ago } from './people.js';
+
+export const UNNAMED_CHANNEL = 'A channel arbetern cannot name';
+
+/** Where a Slack channel opens in Slack. */
+export const slackChannel = (id: string) => `https://slack.com/app_redirect?channel=${encodeURIComponent(id)}`;
+
+/** Whether the prose was written from other turns than those remembered now. */
+export const staleProse = (d: { summary?: string; summary_for?: string; fingerprint?: string }) =>
+  !!(d.summary && d.summary_for && d.fingerprint && d.summary_for !== d.fingerprint);
 
 /** The prose arbetern wrote from what it remembers, with when it wrote it and from what; missing stands there until it has. */
 export function writtenProse({ summary, at, stale = false, from, missing }: { summary?: string; at?: string; stale?: boolean; from: string; missing: unknown }) {
@@ -25,6 +34,31 @@ export interface TurnsHandlers {
   query: (value: string) => void;
   clearQuery: () => void;
   toggle: (id: string) => void;
+}
+
+/** The handlers of a list of turns that keeps its state in state and draws after each change. */
+export const turnsHandlers = (state: TurnsState, draw: () => void): TurnsHandlers => ({
+  query: value => { state.query = value; draw() },
+  clearQuery: () => { state.query = ''; draw() },
+  toggle: id => { if (!state.open.delete(id)) state.open.add(id); draw() },
+});
+
+/** The channels one person asked in, as rows for ranked bars; link gives the console address of a named channel's page, where the page shows one. */
+export function channelRows(m: Partial<CommandsUserContextMetrics> | undefined, link: (id: string) => string = () => '') {
+  return (m?.channels || []).map(c => {
+    const path = c.label ? link(c.name) : '';
+    return {
+      count: c.count,
+      name: c.label ? (path ? html`<a href=${path}>${c.label}</a>` : c.label) : outLink(slackChannel(c.name), UNNAMED_CHANNEL),
+      note: c.label ? '' : c.note || 'This channel has no name yet.',
+    };
+  });
+}
+
+/** Names where a turn of one person was asked, by the names their counts have for the channels. */
+export function placeNamer(m: Partial<CommandsUserContextMetrics> | undefined) {
+  const labels = new Map((m?.channels || []).filter(c => c.label).map((c): [string, string | undefined] => [c.name, c.label]));
+  return (turn: CommandsUserContextTurn) => (turn.channel ? labels.get(turn.channel) || 'Slack' : 'Console');
 }
 
 /** The words of a list of turns, as its search box and its open turn say them. */

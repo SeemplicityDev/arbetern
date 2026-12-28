@@ -14,7 +14,7 @@ import { loading, couldNotLoad, noMatch, firstUse, none, message } from '../part
 import { status } from '../parts/marks.js';
 import { face, ago } from '../parts/people.js';
 import { rankBars } from '../parts/figures.js';
-import { turnsList, writtenProse } from '../parts/memory.js';
+import { turnsHandlers, turnsList, writtenProse } from '../parts/memory.js';
 import type { TurnsHandlers, TurnsState } from '../parts/memory.js';
 import { CONTEXT, CHANNELS, PROFILES, REQUESTS, OWN_PROFILE, asker, channelName, channelPath, closed, countFacts, personPath, placeOf } from './context/model.js';
 
@@ -278,11 +278,7 @@ export default {
       retryAsked: () => loadAsked(true),
       channels: list(s.channels),
       people: list(s.people),
-      requests: {
-        query: value => { s.requests.query = value; draw() },
-        clearQuery: () => { s.requests.query = ''; draw() },
-        toggle: id => { if (!s.requests.open.delete(id)) s.requests.open.add(id); draw() },
-      },
+      requests: turnsHandlers(s.requests, draw),
     };
 
     const route = () => {

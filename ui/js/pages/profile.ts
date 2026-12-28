@@ -9,20 +9,19 @@ import { state, ROLE_LABELS, policyCards } from '../state.js';
 import type { PolicyCard } from '../state.js';
 import { isPersonId } from '../lib/people.js';
 import { logo } from '../lib/logos.js';
-import { pageHead, sectionHead, facts, tabs, outLink } from '../parts/layout.js';
+import { pageHead, sectionHead, facts, tabs } from '../parts/layout.js';
 import { table } from '../parts/table.js';
 import type { Column } from '../parts/table.js';
 import { loading, couldNotLoad, firstUse, none, message } from '../parts/states.js';
 import { person, face } from '../parts/people.js';
 import { rankBars } from '../parts/figures.js';
 import { devicesPanel } from '../parts/devices.js';
-import { turnsList, writtenProse } from '../parts/memory.js';
+import { channelRows, placeNamer, staleProse, turnsHandlers, turnsList, writtenProse } from '../parts/memory.js';
 import type { TurnsHandlers, TurnsState } from '../parts/memory.js';
 
 const SUMMARY = '/ui/profile';
 const HISTORY = '/ui/profile?tab=history';
 const CONNECTOR = 'mcp:';
-const SLACK_CHANNEL = 'https://slack.com/app_redirect?channel=';
 
 /** Who is signed in, as far as the server has said. */
 type Me = Partial<MeAnswer>;
@@ -143,23 +142,14 @@ function memoryFacts(p: Memory) {
   ]);
 }
 
-function channelRows(p: Memory) {
-  return (p.metrics?.channels || []).map(c => ({
-    count: c.count,
-    name: c.label || outLink(SLACK_CHANNEL + encodeURIComponent(c.name), 'A channel arbetern cannot name'),
-    note: c.label ? '' : c.note || 'This channel has no name yet.',
-  }));
-}
-
 function summaryView(p: Memory) {
   const m: Partial<CommandsUserContextMetrics> = p.metrics || {};
-  const stale = p.summary && p.summary_for && p.fingerprint && p.summary_for !== p.fingerprint;
-  const channels = channelRows(p);
+  const channels = channelRows(m);
   const repos = m.repos || [];
   return html`<div class="split-columns memory-top">
       <div class="wide">
         ${writtenProse({
-          summary: p.summary, at: p.summary_at, stale: !!stale, from: 'your turns',
+          summary: p.summary, at: p.summary_at, stale: staleProse(p), from: 'your turns',
           missing: m.turns
             ? 'No written profile yet. The planner writes one from your turns in the background; a deployment without a planner has none.'
             : 'This profile has not been counted or written yet. The background pass counts it on its next run; the planner writes it, where there is one.',
@@ -180,11 +170,10 @@ function summaryView(p: Memory) {
 }
 
 function historyView(s: State, on: Handlers, p: Memory) {
-  const places = new Map((p.metrics?.channels || []).filter(c => c.label).map((c): [string, string | undefined] => [c.name, c.label]));
   return turnsList({
     turns: p.turns || [], state: s, on,
     words: { noun: 'turn', search: 'Search your turns', searched: 'you', asked: 'You asked' },
-    where: t => (t.channel ? places.get(t.channel) || 'Slack' : 'Console'),
+    where: placeNamer(p.metrics),
   });
 }
 
@@ -246,12 +235,7 @@ export default {
       draw();
     }, { revalidate });
 
-    const on: Handlers = {
-      query: value => { s.query = value; draw() },
-      clearQuery: () => { s.query = ''; draw() },
-      toggle: id => { if (!s.open.delete(id)) s.open.add(id); draw() },
-      retry: () => loadMemory(true),
-    };
+    const on: Handlers = { ...turnsHandlers(s, draw), retry: () => loadMemory(true) };
 
     ctx.onRoute(() => { s.tab = tabOf(); draw() });
     draw();

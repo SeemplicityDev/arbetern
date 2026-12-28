@@ -336,16 +336,6 @@ func (r *Rooms) SetPresence(session string, who access.Principal, client, state 
 	return found
 }
 
-// Nudge makes a session's room look at the session now instead of at its next check.
-func (r *Rooms) Nudge(session string) {
-	r.mu.Lock()
-	rm := r.rooms[session]
-	r.mu.Unlock()
-	if rm != nil {
-		rm.poke()
-	}
-}
-
 // Close sends every viewer away with a restart bye and stops all rooms.
 func (r *Rooms) Close() {
 	r.mu.Lock()

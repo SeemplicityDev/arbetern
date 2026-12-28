@@ -1,5 +1,4 @@
 import { svg, html, nothing } from '../view.js';
-import { keysOf } from '../data.js';
 
 // One line weight, round ends, drawn on a 24 px grid. docs/DESIGN.md shows them all.
 const PATHS = {
@@ -46,8 +45,6 @@ export type IconName = keyof typeof PATHS;
 export function icon(name: IconName, { size = 18, weight = '', label = '', cls = '' }: { size?: number; weight?: '' | 'bold' | 'heavy'; label?: string; cls?: string } = {}) {
   return html`<svg class="icon ${weight} ${cls}" width=${size} height=${size} viewBox="0 0 24 24" role=${label ? 'img' : nothing} aria-label=${label || nothing} aria-hidden=${label ? nothing : 'true'}>${svg`<path d=${PATHS[name]}></path>`}</svg>`;
 }
-
-export const ICON_NAMES = keysOf(PATHS);
 
 /** The arbetern mark; onPage draws it for the page surface instead of the menu. */
 export function logo(size = 30, onPage = false) {

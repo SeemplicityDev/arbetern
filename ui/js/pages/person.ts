@@ -5,14 +5,12 @@ import type { CommandsPersonFacts, CommandsUserContextMetrics, CommandsUserConte
 import type { PageContext } from '../router.js';
 import { html, nothing } from '../view.js';
 import { fmtBytes } from '../format.js';
-import { pageHead, sectionHead, facts, outLink } from '../parts/layout.js';
+import { pageHead, sectionHead, facts } from '../parts/layout.js';
 import { loading, couldNotLoad, none, message } from '../parts/states.js';
 import { rankBars } from '../parts/figures.js';
-import { turnsList, writtenProse } from '../parts/memory.js';
+import { channelRows, placeNamer, staleProse, turnsHandlers, turnsList, writtenProse } from '../parts/memory.js';
 import type { TurnsHandlers, TurnsState } from '../parts/memory.js';
 import { PROFILES, asker, channelPath, countFacts } from './context/model.js';
-
-const SLACK_CHANNEL = 'https://slack.com/app_redirect?channel=';
 
 interface State extends TurnsState {
   profile: Partial<CommandsUserContextProfile> | null;
@@ -50,19 +48,13 @@ function profileView(s: State, on: Handlers, id: string, p: Partial<CommandsUser
   const who: CommandsPersonFacts = p.person || {};
   const turns = p.turns || [];
   const repos = m.repos || [];
-  const channels = (m.channels || []).map(c => ({
-    count: c.count,
-    name: c.label ? (channelPath(c.name) ? html`<a href=${channelPath(c.name)}>${c.label}</a>` : c.label) : outLink(SLACK_CHANNEL + encodeURIComponent(c.name), 'A channel arbetern cannot name'),
-    note: c.label ? '' : c.note || 'This channel has no name yet.',
-  }));
-  const places = new Map((m.channels || []).filter(c => c.label).map((c): [string, string | undefined] => [c.name, c.label]));
-  const stale = !!(p.summary && p.summary_for && p.fingerprint && p.summary_for !== p.fingerprint);
+  const channels = channelRows(m, channelPath);
   return html`${pageHead({ title: subjectOf(id, p), back, note: [who.title, who.timezone].filter(Boolean).join(', ') || undefined })}
     <section aria-labelledby="about-title">
       ${sectionHead('What arbetern remembers of this person', null, { id: 'about-title' })}
       <div class="split-columns memory-top">
         <div class="wide">${writtenProse({
-          summary: p.summary, at: p.summary_at, stale, from: 'their requests',
+          summary: p.summary, at: p.summary_at, stale: staleProse(p), from: 'their requests',
           missing: 'No profile is written yet. The planner writes one from their requests in the background; a deployment without a planner has none.',
         })}</div>
         <div>${facts([...countFacts(m, undefined), ['Stored', fmtBytes(p.bytes)]])}</div>
@@ -83,7 +75,7 @@ function profileView(s: State, on: Handlers, id: string, p: Partial<CommandsUser
       ${turns.length ? turnsList({
         turns, state: s, on,
         words: { noun: 'request', search: 'Search the requests', searched: 'was', asked: 'They asked' },
-        where: t => (t.channel ? places.get(t.channel) || 'Slack' : 'Console'),
+        where: placeNamer(m),
       }) : none('No request of theirs is remembered.')}
     </section>`;
 }
@@ -109,12 +101,7 @@ export default {
       draw();
     }, { revalidate });
 
-    const on: Handlers = {
-      retry: () => load(true),
-      query: value => { s.query = value; draw() },
-      clearQuery: () => { s.query = ''; draw() },
-      toggle: turn => { if (!s.open.delete(turn)) s.open.add(turn); draw() },
-    };
+    const on: Handlers = { ...turnsHandlers(s, draw), retry: () => load(true) };
 
     draw();
     return load();

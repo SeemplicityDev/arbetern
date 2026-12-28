@@ -8,11 +8,10 @@ import { pageHead, sectionHead, facts, outLink } from '../parts/layout.js';
 import { loading, couldNotLoad, none, message } from '../parts/states.js';
 import { ago } from '../parts/people.js';
 import { rankBars } from '../parts/figures.js';
-import { turnsList, writtenProse } from '../parts/memory.js';
+import { slackChannel, staleProse, turnsHandlers, turnsList, writtenProse } from '../parts/memory.js';
 import type { TurnsHandlers, TurnsState } from '../parts/memory.js';
 import { CHANNELS, asker, channelName, countFacts } from './context/model.js';
 
-const SLACK_CHANNEL = 'https://slack.com/app_redirect?channel=';
 const MOST_PEOPLE = 8;
 
 interface State extends TurnsState {
@@ -60,13 +59,13 @@ function channelView(s: State, on: Handlers, c: Partial<CommandsChannelContext>)
   return html`${pageHead({
       title: name, back,
       note: c.public ? 'A public channel: everyone can read what was asked in it.' : 'Not a public channel: this page is shown to state viewers only.',
-      actions: c.id ? outLink(SLACK_CHANNEL + encodeURIComponent(c.id), 'Open in Slack') : undefined,
+      actions: c.id ? outLink(slackChannel(c.id), 'Open in Slack') : undefined,
     })}
     <section aria-labelledby="about-title">
       ${sectionHead('What arbetern remembers of this channel', null, { id: 'about-title' })}
       <div class="split-columns memory-top">
         <div class="wide">${writtenProse({
-          summary: c.summary, at: c.summary_at, stale: !!(c.summary_for && c.fingerprint && c.summary_for !== c.fingerprint), from: 'what was asked here',
+          summary: c.summary, at: c.summary_at, stale: staleProse(c), from: 'what was asked here',
           missing: c.label ? 'No summary is written yet. The planner writes one in the background, the busiest channels first; a deployment without a planner has none.' : c.note || 'No summary is written yet.',
         })}</div>
         <div>${facts([...countFacts(m, c.askers), ['Updated', ago(c.updated)]])}</div>
@@ -119,12 +118,7 @@ export default {
       draw();
     });
 
-    const on: Handlers = {
-      retry: () => load(true),
-      query: value => { s.query = value; draw() },
-      clearQuery: () => { s.query = ''; draw() },
-      toggle: id => { if (!s.open.delete(id)) s.open.add(id); draw() },
-    };
+    const on: Handlers = { ...turnsHandlers(s, draw), retry: () => load(true) };
 
     draw();
     return Promise.all([load(), loadNames()]);

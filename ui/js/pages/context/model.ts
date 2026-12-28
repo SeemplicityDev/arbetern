@@ -3,6 +3,7 @@ import { html } from '../../view.js';
 import { fmtDay, fmtInt, hasTime } from '../../format.js';
 import { icon } from '../../parts/icons.js';
 import { person } from '../../parts/people.js';
+import { UNNAMED_CHANNEL } from '../../parts/memory.js';
 
 export const CONTEXT = '/ui/context';
 export const CHANNELS = `${CONTEXT}?tab=channel`;
@@ -21,7 +22,7 @@ export const channelPath = (id: string | undefined) => (id && CHANNEL_ID.test(id
 export const personPath = (id: string | undefined) => (id && PERSON_ID.test(id) ? `${OWN_PROFILE}/${id}` : '');
 
 /** How a channel is named: by its Slack name, or as one arbetern cannot name. */
-export const channelName = (c: { label?: string } | null | undefined) => (c && c.label) || 'A channel arbetern cannot name';
+export const channelName = (c: { label?: string } | null | undefined) => (c && c.label) || UNNAMED_CHANNEL;
 
 /** A person of a remembered request by name; a person nobody can name is "Someone", never their id. */
 export const asker = (id: string | undefined, name = '') => person(id, name || 'Someone');
