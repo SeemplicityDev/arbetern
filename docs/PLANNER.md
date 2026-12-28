@@ -4,7 +4,7 @@ The planner is a small model you host yourself. Before a person's session starts
 
 ## What it decides
 
-For a new session of a person (a Slack thread or a console conversation) the planner is asked twice: for a route before anything is started, and for a plan while the pod starts. A follow-up in a running session is not sent to it. The session already holds the conversation, so the message goes to it as written, with the replies posted in the thread since the previous request.
+For a new session of a person (a Slack thread or a console conversation) the planner is asked twice: for a route before anything is started, and for a plan while the pod starts. A follow-up in a running session is not sent to it. The session already holds the conversation, so the message goes to it as written, with the replies posted in the thread since the previous request. A request that [names its skills](ACCESS.md#sessions-a-key-opens), which the API allows, is asked for a route only.
 
 ### The route: model and pod size
 
@@ -80,7 +80,7 @@ The definition of every tool a session is offered travels with each of its model
 
 So a plan that leaves out an integration costs the session one extra call, and a follow-up request can reach a tool the first request had no use for. The tool list itself never changes during a session, which keeps the model's prompt cache. A plan that names no group, or only groups the person has no tool of, leaves nothing out. Workflows, dashboards and projects do not go through the planner and always get every tool they may use.
 
-The person's own words always travel with the rewritten prompt. The session's page in the console shows the model, how it was chosen (picked by the planner, chosen by the person, or the default) and whether the harness came from the planner or the default. In Slack the model is named in small print under each answer.
+The person's own words always travel with the rewritten prompt. The session's page in the console shows the model, how it was chosen (picked by the planner, chosen by the person, or the default) and whether the harness came from the planner, from the skills the request named, or the default. In Slack the model is named in small print under each answer.
 
 ## Seeing what it did
 
@@ -124,7 +124,7 @@ A request is stored as soon as it arrives, and its pod starts once the route has
 | The answer is not usable | The default model and a `code` pod for a route, the default harness for a plan. |
 | The planner restarted | The first route reads its instructions again, which takes about 20 seconds on 8 CPUs and runs into the route timeout; what it read stays cached, so the next one is fast. The warm-up every five minutes usually gets there first. |
 
-The default model is the lineup's cheapest model for standard requests, and it runs at the effort of one. The default harness offers every tool the person may use and loads no skills.
+The default model is the lineup's cheapest model for standard requests, and it runs at the effort of one. The default harness leaves nothing out: it offers every tool and every skill the person may use. The session sees the name and description of each skill and reads the text of the ones it needs.
 
 A session that fell back says why in the notes of its harness, for example "The planner did not answer in time. The default model and a pod for any kind of work were used."
 

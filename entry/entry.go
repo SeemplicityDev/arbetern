@@ -118,6 +118,8 @@ type Ask struct {
 	Title     string
 	// Model is the model the person picked for a new session; empty leaves the choice to the planner.
 	Model string
+	// Skills are the ids of the only skills a new session gets; empty leaves the choice to the planner.
+	Skills []string
 	// Existing keeps the request to the open session that holds Key: none is opened, and none is started beside it.
 	Existing bool
 }
@@ -131,6 +133,9 @@ type Outcome struct {
 }
 
 var errDenied = errors.New("not allowed")
+
+// ErrSkills refuses a request that names more skills than a session takes, or one its speaker may not use.
+var ErrSkills = errors.New("cannot use these skills")
 
 const wrapUpAsk = `This session has reached its token limit. Only a few steps are left, too few for more of the work, so wrap up now. This message is from arbetern, not from a person.
 
@@ -176,6 +181,7 @@ func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.
 		Dest: a.Source, Grant: grant, Subjects: subjects(a.Speaker), Text: a.Text, Model: a.Model, Now: time.Now(),
 		Person:       harness.Person{ID: a.Speaker.ID, Name: a.Speaker.Name, Email: a.Speaker.Email},
 		Instructions: e.o.Catalog.Instructions(a.Source), Tools: e.o.Catalog.Tools(), Skills: e.o.Catalog.Skills(),
+		Pin: &harness.Pin{Skills: a.Skills},
 	}
 	if e.o.Person != nil && a.Speaker.Kind == access.Person {
 		if p := e.o.Person(ctx, a.Speaker.ID); p.ID != "" {
@@ -183,6 +189,19 @@ func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.
 		}
 	}
 	return r
+}
+
+func (e *Entry) checkSkills(a Ask, grant access.Grant) error {
+	if len(a.Skills) > harness.MaxSkills {
+		return fmt.Errorf("%w: a session takes %d at most", ErrSkills, harness.MaxSkills)
+	}
+	left := harness.UnusableSkills(harness.Request{
+		Grant: grant, Subjects: subjects(a.Speaker), Skills: e.o.Catalog.Skills(), Pin: &harness.Pin{Skills: a.Skills},
+	})
+	if len(left) > 0 {
+		return fmt.Errorf("%w: %q do not exist or are not offered to you", ErrSkills, left)
+	}
+	return nil
 }
 
 func subjects(p access.Principal) []string {
@@ -225,6 +244,9 @@ const recallWait = 5 * time.Second
 
 // open stores the request before anything slow is done for it; the pod starts once the route has sized it.
 func (e *Entry) open(ctx context.Context, a Ask, grant access.Grant) (Outcome, error) {
+	if err := e.checkSkills(a, grant); err != nil {
+		return Outcome{}, err
+	}
 	prompt := sessions.Prompt{Key: a.PromptKey, Text: a.Text, Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS}
 	s, created, err := e.o.Sessions.Open(ctx, sessions.Spec{
 		Kind: a.Kind, Key: a.Key, Source: a.Source, Opener: a.Speaker, Ceiling: grant,

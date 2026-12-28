@@ -327,6 +327,7 @@ export interface ComposeAnswer {
 
 export interface ComposeRequest {
   model?: string;
+  skills?: string[];
   text: string;
 }
 

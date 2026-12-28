@@ -14,6 +14,7 @@ import (
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/dashboards"
+	"github.com/justmike1/arbetern/harness"
 	"github.com/justmike1/arbetern/inbox"
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/integrations/github"
@@ -77,6 +78,8 @@ type composeRequest struct {
 	Text string `json:"text"`
 	// Model is the ID of the model a new session runs on, from /api/models; left out, the inference model picks one for the request.
 	Model string `json:"model,omitempty"`
+	// Skills are the IDs of the only skills a new session gets, from /api/skills; left out, the inference model picks them for the request.
+	Skills []string `json:"skills,omitempty"`
 }
 
 type modelOption struct {
@@ -223,7 +226,8 @@ func Ops() []apidoc.Op {
 		{Method: http.MethodGet, Path: "/api/sessions", Tag: sessionsTag, Summary: "The open sessions, or those that ended on a day: yours, and those shared with you",
 			Query: []apidoc.Param{dayParam}, Answer: sessionsAnswer{}},
 		{Method: http.MethodPost, Path: "/api/sessions", Tag: sessionsTag, Summary: "Ask the assistant something in a new session",
-			Notes: "Answers 429 when no capacity is left.", Body: composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
+			Notes: fmt.Sprintf("Name up to %d skills and the session gets exactly those; one you may not use answers 400. Answers 429 when no capacity is left.", harness.MaxSkills),
+			Body:  composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
 		{Method: http.MethodGet, Path: "/api/models", Tag: sessionsTag, Summary: "The models a new session can be asked to run on", Answer: modelsAnswer{}},
 		{Method: http.MethodGet, Path: session, Tag: sessionsTag, Summary: "Read a session: its state, harness and usage", Answer: sessionView{}},
 		{Method: http.MethodGet, Path: session + "/events", Tag: sessionsTag, Summary: "The session's events after a sequence number",
@@ -231,7 +235,7 @@ func Ops() []apidoc.Op {
 		{Method: http.MethodGet, Path: session + "/inference", Tag: sessionsTag, Summary: "How the inference model prepared each request: what it read, what it answered and what the session got",
 			Notes: "For the person who opened the session and state viewers. The newest 100 records, oldest first.", Answer: inferenceAnswer{}},
 		{Method: http.MethodPost, Path: session + "/prompts", Tag: sessionsTag, Summary: "Send a request to an open console session",
-			Notes: "For the person who opened it and its collaborators; the turn runs for whoever sends it. A session keeps the model it started on, so naming one is refused. Answers 409 once the session has ended.",
+			Notes: "For the person who opened it and its collaborators; the turn runs for whoever sends it. A session keeps the model and the skills it started with, so naming either is refused. Answers 409 once the session has ended.",
 			Body:  composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
 		{Method: http.MethodDelete, Path: session + "/prompts/{key}", Tag: sessionsTag, Summary: "Withdraw a request that still waits for its turn",
 			Notes: "For whoever sent it, and for the session's opener.", Answer: withdrawAnswer{}},

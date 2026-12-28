@@ -12,10 +12,10 @@ import (
 	"github.com/justmike1/arbetern/planner"
 )
 
-const (
-	maxSkills           = 4
-	groupDescriptionMax = 200
-)
+// MaxSkills is how many skills a plan or a pin may give a session.
+const MaxSkills = 4
+
+const groupDescriptionMax = 200
 
 var alwaysOffered = []string{"arbetern", "slack"}
 
@@ -41,11 +41,6 @@ func NewCompiler(p *planner.Client, models Models, cost func(model string) (floa
 
 // NarrowTools lets the planner's tool groups cut down the tools a session is offered; without it every allowed tool is offered.
 func (c *Compiler) NarrowTools(on bool) { c.narrow = on }
-
-type choice struct {
-	skills []string
-	groups []string
-}
 
 type seat struct {
 	model  llm.Model
@@ -116,19 +111,21 @@ func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
 			inf = &Inference{Trace: trace, Outcome: OutcomeUsed}
 		}
 	}
-	return c.assemble(r, allowedTools(r.Grant, r.Tools), eligibleSkills(r), choice{}, SourceDefault, st), inf
+	skills, source, notes := unplanned(r)
+	st.notes = append(st.notes, notes...)
+	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, nil, source, st), inf
 }
 
-// Compile applies the planner's plan to a started session's harness and prompt; its model, effort and pod size stay.
+// Compile applies the planner's plan to a started session's harness and prompt; its model, effort and pod size stay. Pinned skills need no plan.
 func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Harness, Prompt, *Inference) {
 	st := seat{
 		model:  llm.Model{ID: started.Model, Name: started.ModelName, API: started.API, Context: started.MaxContext, Output: started.MaxOutput},
 		source: started.ModelSource, size: started.Size, effort: started.Effort, notes: started.Notes,
 	}
 	tools := allowedTools(r.Grant, r.Tools)
-	skills := eligibleSkills(r)
-	if strings.TrimSpace(r.Text) == "" {
-		return c.assemble(r, tools, skills, choice{}, SourceDefault, st), verbatim(r.Text), nil
+	skills, source, _ := unplanned(r)
+	if strings.TrimSpace(r.Text) == "" || source == SourcePinned {
+		return c.assemble(r, tools, skills, nil, source, st), verbatim(r.Text), nil
 	}
 	plan, trace, err := c.planner.Plan(ctx, planner.PlanInput{
 		Request: r.Text,
@@ -139,23 +136,27 @@ func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Har
 	if err != nil {
 		_, note := fallback(err)
 		st.notes = append(slices.Clone(st.notes), note+" The default harness and the person's own words were used.")
-		return c.assemble(r, tools, skills, choice{}, SourceDefault, st), verbatim(r.Text), failed(trace, err)
+		return c.assemble(r, tools, skills, nil, source, st), verbatim(r.Text), failed(trace, err)
 	}
 	p := rewritten(plan.Prompt, r.Text)
-	return c.assemble(r, tools, skills, choice{skills: plan.Skills, groups: plan.ToolGroups}, SourcePlanner, st), p, &Inference{Trace: trace, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
+	return c.assemble(r, tools, pickSkills(skills, plan.Skills), plan.ToolGroups, SourcePlanner, st), p, &Inference{Trace: trace, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
 }
 
 // Static builds a harness without the planner, from the request's pin, for workflows, dashboards and projects.
 func (c *Compiler) Static(r Request) (Harness, Prompt) {
-	return c.assemble(r, allowedTools(r.Grant, r.Tools), eligibleSkills(r), choice{}, SourceDefault, c.pinned(r.Pin)), verbatim(r.Text)
+	st := c.pinned(r.Pin)
+	skills, notes := pinnedSkills(eligibleSkills(r), r.Pin.skills())
+	st.notes = append(st.notes, notes...)
+	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, nil, SourceDefault, st), verbatim(r.Text)
 }
 
-func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, source string, st seat) Harness {
-	offered, onRequest := c.split(tools, ch.groups)
-	h := Harness{
+func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, groups []string, source string, st seat) Harness {
+	offered, onRequest := c.split(tools, groups)
+	return Harness{
 		Instructions: r.Instructions,
 		Context:      contextSection(r) + onRequestSection(onRequest),
 		Brief:        clean(r.Profile, maxBriefRunes), // the session's supervisor puts its own heading above it
+		Skills:       skills,
 		Tools:        toolNames(offered),
 		OnRequest:    toolNames(onRequest),
 		Model:        st.model.ID,
@@ -169,24 +170,35 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, ch choice, 
 		Source:       source,
 		Notes:        slices.Clone(st.notes),
 	}
-	ids := ch.skills
-	if r.Pin != nil {
-		ids = append(slices.Clone(r.Pin.Skills), ids...)
-		for _, id := range r.Pin.Skills {
-			if !hasSkill(skills, id) {
-				h.Notes = append(h.Notes, fmt.Sprintf("Pinned skill %q was left out: it does not exist or this run may not use it.", oneLine(id, maxFieldRunes)))
-			}
+}
+
+func unplanned(r Request) (skills []Skill, source string, notes []string) {
+	eligible := eligibleSkills(r)
+	if ids := r.Pin.skills(); len(ids) > 0 {
+		skills, notes = pinnedSkills(eligible, ids)
+		return skills, SourcePinned, notes
+	}
+	// With no choice made nothing is left out: the session cannot ask for a skill it does not see.
+	return eligible, SourceDefault, nil
+}
+
+func pinnedSkills(eligible []Skill, ids []string) (skills []Skill, notes []string) {
+	skills = pickSkills(eligible, ids)
+	for _, id := range ids {
+		switch {
+		case !hasSkill(eligible, id):
+			notes = append(notes, fmt.Sprintf("Pinned skill %q was left out: it does not exist or this run may not use it.", oneLine(id, maxFieldRunes)))
+		case !hasSkill(skills, id):
+			notes = append(notes, fmt.Sprintf("Pinned skill %q was left out: a session loads at most %d pinned skills.", oneLine(id, maxFieldRunes), MaxSkills))
 		}
 	}
-	h.Skills = pickSkills(skills, ids)
-	if r.Pin != nil {
-		for _, id := range r.Pin.Skills {
-			if hasSkill(skills, id) && !hasSkill(h.Skills, id) {
-				h.Notes = append(h.Notes, fmt.Sprintf("Pinned skill %q was left out: a session loads at most %d skills.", oneLine(id, maxFieldRunes), maxSkills))
-			}
-		}
-	}
-	return h
+	return skills, notes
+}
+
+// UnusableSkills returns the pinned skills that do not exist or that the request's person may not use.
+func UnusableSkills(r Request) []string {
+	eligible := eligibleSkills(r)
+	return slices.DeleteFunc(slices.Clone(r.Pin.skills()), func(id string) bool { return hasSkill(eligible, id) })
 }
 
 func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
@@ -316,7 +328,7 @@ func pickSkills(eligible []Skill, ids []string) []Skill {
 			continue
 		}
 		out = append(out, eligible[i])
-		if len(out) == maxSkills {
+		if len(out) == MaxSkills {
 			break
 		}
 	}

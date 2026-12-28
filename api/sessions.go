@@ -242,17 +242,19 @@ func (a *API) handleCompose(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusForbidden, "you can watch this session, but only its opener and collaborators send it requests")
 			return
 		}
-		if model != "" {
-			apiError(w, http.StatusBadRequest, "a session keeps the model it started on")
+		if model != "" || len(in.Skills) > 0 {
+			apiError(w, http.StatusBadRequest, "a session keeps the model and the skills it started with")
 			return
 		}
 		key, existing = s.Key, true
 	}
 	out, err := a.entry.Submit(r.Context(), entry.Ask{
 		Kind: sessions.KindConsole, Source: origin.Chat, Key: key, PromptKey: "console:" + turn, Speaker: p, Text: text,
-		Title: consoleTitle(text), Model: model, Existing: existing,
+		Title: consoleTitle(text), Model: model, Skills: in.Skills, Existing: existing,
 	})
 	switch {
+	case errors.Is(err, entry.ErrSkills):
+		apiError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, sessions.ErrClosed):
 		apiError(w, http.StatusConflict, "this session takes no more requests: start a new one")
 	case errors.Is(err, sessions.ErrCapacity):

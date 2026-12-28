@@ -8,7 +8,7 @@ import { inShort, readMore, terms } from '../parts.js';
 const { planner } = DEFAULTS;
 
 const FALLBACKS: [when: string, then: string][] = [
-  ['No planner is set up', 'The default model on a code pod, and a default harness: every tool the person may use, no skills, their own words.'],
+  ['No planner is set up', 'The default model on a code pod, and a default harness: every tool and every skill the person may use, and their own words.'],
   [`The route takes longer than ${secondsText(planner.routeTimeoutSeconds)}`, 'The default model on a code pod, which fits any work. The plan is still asked.'],
   [`The plan takes longer than ${secondsText(planner.planTimeoutSeconds)}`, 'The model and the pod stay as the route chose them. The harness is the default one.'],
   ['It cannot be reached, or answers with an error', 'Defaults at once. After three failures in a row it is left alone for 15 seconds.'],
@@ -33,6 +33,6 @@ export function drawPlanner(host: HTMLElement) {
         { name: 'Then', cell: ([, then]) => then },
       ],
     })}
-    <p class="guide-text">Workflows, prompt dashboards and projects skip the planner. A workflow names its model and its pod size, light unless it says code. A dashboard runs on the default model in a light pod. A project always gets a code pod and may name its model. Each call to the planner is kept with its session, and the session’s page shows it under “inference model” to the opener and to state viewers.</p>
+    <p class="guide-text">A request through the API that names its skills is only routed: the session gets exactly those. Workflows, prompt dashboards and projects skip the planner. A workflow names its model and its pod size, light unless it says code. A dashboard runs on the default model in a light pod. A project always gets a code pod and may name its model. Each call to the planner is kept with its session, and the session’s page shows it under “inference model” to the opener and to state viewers.</p>
     ${readMore(DOCS.planner, DOCS.configuration)}`, host);
 }

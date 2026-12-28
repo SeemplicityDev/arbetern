@@ -50,6 +50,7 @@ const NEAR_END_PX = 120;
 const SENT_KEPT_MS = 5000;
 const LATE_SLACK_MS = 5000;
 const QUEUED_MOST = 280;
+const SKILLS_SHOWN = 4;
 
 /** The session as the page holds it: after a stop is asked for here, stop is true until the server's record names the request to stop. */
 type Held = Omit<SessionView, 'stop'> & { stop?: string | true };
@@ -130,6 +131,7 @@ interface Handlers {
   typing: (event: Event) => void;
   copyId: () => Promise<void>;
   skill: (k: Skill) => void;
+  skills: () => void;
   text: (title: string, note: string, body: string) => void;
   tools: (onRequest: boolean) => void;
 }
@@ -433,10 +435,11 @@ function setupSource(s: Held, plan: Inference | null) {
     : mayInspect(s) ? ' What it read and answered is under each request in the transcript.'
       : ' Only the person who opened the session and state viewers see what it read and answered.';
   if (h.source === 'planner') return `The inference model read the opening request and chose the skills${(h.on_request || []).length ? ' and the tools' : ''} below.${seen}`;
+  if (h.source === 'pinned') return `The request named the skills below, so the inference model did not choose any.${seen}`;
   if (h.source !== 'default') return 'The record does not say how this was chosen.';
   if (isOpen(s.state) && hasTime(s.harness_by)) return 'The inference model is still preparing the opening request; until it answers, the session holds the default setup.';
   const why = (h.notes || []).length ? ' The notes say why.' : plan && plan.outcome === 'used' && !plan.applied ? ' It answered after the session had already started.' : '';
-  return `The inference model did not shape this session, so it got the default setup: every tool the person may use and no skills.${why}${seen}`;
+  return `The inference model did not shape this session, so it got the default setup: ${(h.skills || []).length ? 'every tool and every skill the person may use' : 'every tool the person may use and no skills'}.${why}${seen}`;
 }
 
 function setupView(d: State, on: Handlers) {
@@ -460,8 +463,9 @@ function setupView(d: State, on: Handlers) {
       ['Model and pod size', route ? call(route) : ''],
       ['Skills and request', plan ? call(plan) : ''],
       ['Model', h.model ? html`${h.model_name || h.model}<div class="dim">${own(MODEL_SOURCES, h.model_source) || ''}</div>` : ''],
-      ['Skills', skills.length
-        ? skills.map(k => html`<div><button type="button" class="link" aria-haspopup="dialog" @click=${() => on.skill(k)}>${k.name || k.id}</button></div>`) : 'None'],
+      ['Skills', skills.length > SKILLS_SHOWN
+        ? html`<button type="button" class="link" aria-haspopup="dialog" @click=${on.skills}>${plural(skills.length, 'skill')}</button>`
+        : skills.length ? skills.map(k => html`<div><button type="button" class="link" aria-haspopup="dialog" @click=${() => on.skill(k)}>${k.name || k.id}</button></div>`) : 'None'],
       ['Tools', tools.length ? html`<button type="button" class="link" aria-haspopup="dialog" @click=${() => on.tools(false)}>${plural(tools.length, 'tool')}</button>` : 'None: it can only talk'],
       ['Tools on request', onRequest.length ? html`<button type="button" class="link" aria-haspopup="dialog" @click=${() => on.tools(true)}>${plural(onRequest.length, 'tool')}</button>` : ''],
       ['Context given', h.context ? text('Context given', 'About the asker and the place.', h.context) : ''],
@@ -921,6 +925,19 @@ export default {
       },
       skill(k) {
         openSheet({ title: k.name || k.id, note: k.description || '', wide: true, view: () => (k.body ? longText(k.body) : none('The text of this skill is not in the record.')) });
+      },
+      skills() {
+        const skills = d.record?.harness?.skills || [];
+        openSheet({
+          title: 'Skills offered', note: `${plural(skills.length, 'skill')}. The session reads the text of one when the work calls for it.`, wide: true,
+          view: () => table({
+            label: 'Skills offered to the session', rows: skills, key: k => k.id,
+            columns: [
+              { name: 'Skill', head: true, width: '240px', cell: k => k.name || k.id },
+              { name: 'What it is for', cell: k => k.description },
+            ],
+          }),
+        });
       },
       text(title, note, body) {
         openSheet({ title, note, wide: true, view: () => longText(body) });

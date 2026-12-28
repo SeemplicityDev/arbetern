@@ -268,6 +268,7 @@ With `write` on `sessions` a key can ask the assistant (`POST /api/sessions`) an
 - Nobody is asked to confirm its writes, because nobody is present to answer. Keep the `write` list as short as the work needs.
 - It may read [sensitive integrations](SENSITIVE.md) the key was granted. Once it reads one, its events are stored without their text, so ask it to deliver the answer through a tool, such as a pull request comment.
 - It has no per-person memory, and of the stored skills it is offered only those with an empty audience.
+- A script that knows which skills its request needs can name up to four by id: `{"text": "…", "skills": ["<skill id>"]}`. The session gets exactly those, whether or not the [planner](PLANNER.md) is up, since no plan is asked for. A skill that does not exist, or that the key may not use, is refused with a 400.
 - A key may have as many sessions open at once as one person may (`SESSIONS_MAX_PER_PERSON`).
 
 ### Disabling, deleting and replacing

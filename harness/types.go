@@ -20,6 +20,7 @@ const (
 // The values of Harness.Source.
 const (
 	SourcePlanner = "planner"
+	SourcePinned  = "pinned"
 	SourceDefault = "default"
 )
 
@@ -58,11 +59,18 @@ type Person struct {
 	Timezone string
 }
 
-// Pin fixes choices for unattended runs; Model is a label or a model ID.
+// Pin fixes choices ahead of a run; a request that goes through the planner pins only its skills. Model is a label or a model ID.
 type Pin struct {
 	Skills []string
 	Model  string
 	Size   Size
+}
+
+func (p *Pin) skills() []string {
+	if p == nil {
+		return nil
+	}
+	return p.Skills
 }
 
 // Request is everything the compiler may use for one run; Subjects are the access subjects the person matches, Model the model they picked.
