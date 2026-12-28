@@ -133,7 +133,9 @@ const (
 	ToolAzureListDimensionValues = "azure_list_dimension_values"
 
 	// Databricks.
-	ToolDatabricksQuery = "databricks_query"
+	ToolDatabricksQuery     = "databricks_query"
+	ToolDatabricksSchema    = "databricks_schema"
+	ToolDatabricksAggregate = "databricks_aggregate"
 
 	// ClickHouse.
 	ToolClickHouseUsageCost   = "clickhouse_usage_cost"
@@ -339,8 +341,10 @@ var toolIntegration = map[string]string{
 	ToolAzureGetCostForecast:     integrationAzure,
 	ToolAzureListDimensionValues: integrationAzure,
 
-	// Databricks.
-	ToolDatabricksQuery: integrationDatabricks,
+	// Databricks: any read-only SQL, and what the data workspaces return under its own grant.
+	ToolDatabricksQuery:     integrationDatabricks,
+	ToolDatabricksSchema:    integrationDatabricksData,
+	ToolDatabricksAggregate: integrationDatabricksData,
 
 	// ClickHouse: Cloud usage cost, and each kind of SQL read under its own grant.
 	ToolClickHouseUsageCost:   integrationClickHouse,

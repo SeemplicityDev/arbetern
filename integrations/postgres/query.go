@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,21 +13,18 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/justmike1/arbetern/internal/dsn"
+	"github.com/justmike1/arbetern/internal/sqlguard"
 )
 
 const (
-	maxCellBytes     = 4 << 10
-	maxResultBytes   = 1 << 20
-	rollbackTimeout  = 5 * time.Second
-	maxAppNameBytes  = 63
-	wrapAlias        = "arbetern_q"
-	attributionChars = 64
+	maxCellBytes    = 4 << 10
+	maxResultBytes  = 1 << 20
+	rollbackTimeout = 5 * time.Second
+	maxAppNameBytes = 63
+	wrapAlias       = "arbetern_q"
 )
 
-var (
-	textResults = []int16{pgx.TextFormatCode}
-	unsafeChars = regexp.MustCompile(`[^A-Za-z0-9_.:-]`)
-)
+var textResults = []int16{pgx.TextFormatCode}
 
 // Call names who runs a statement, so the database's activity views and logs attribute it.
 type Call struct {
@@ -36,19 +32,8 @@ type Call struct {
 	Tool    string
 }
 
-func (c Call) tag(s string) string {
-	s = unsafeChars.ReplaceAllString(s, "_")
-	if len(s) > attributionChars {
-		s = s[:attributionChars]
-	}
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
 func (c Call) applicationName() string {
-	name := "arbetern:" + c.tag(c.Session) + ":" + c.tag(c.Tool)
+	name := "arbetern:" + sqlguard.Tag(c.Session) + ":" + sqlguard.Tag(c.Tool)
 	if len(name) > maxAppNameBytes {
 		name = name[:maxAppNameBytes]
 	}
@@ -56,7 +41,7 @@ func (c Call) applicationName() string {
 }
 
 func (c Call) stamp(sql string) string {
-	return "/* arbetern session=" + c.tag(c.Session) + " tool=" + c.tag(c.Tool) + " */ " + sql
+	return "/* arbetern session=" + sqlguard.Tag(c.Session) + " tool=" + sqlguard.Tag(c.Tool) + " */ " + sql
 }
 
 // Column is one result column with its type's OID.

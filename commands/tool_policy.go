@@ -167,7 +167,9 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolAzureGetCostForecast:     reads(integrationAzure).within(chainedToolTimeout),
 	ToolAzureListDimensionValues: reads(integrationAzure).within(chainedToolTimeout),
 
-	ToolDatabricksQuery: reads(integrationDatabricks).within(databricksToolTimeout),
+	ToolDatabricksQuery:     reads(integrationDatabricks).within(databricksToolTimeout),
+	ToolDatabricksSchema:    reads(integrationDatabricksData).within(databricksToolTimeout),
+	ToolDatabricksAggregate: reads(integrationDatabricksData).within(databricksToolTimeout),
 
 	ToolClickHouseUsageCost:   reads(integrationClickHouse).within(chainedToolTimeout),
 	ToolClickHouseSchema:      reads(integrationClickHouse),

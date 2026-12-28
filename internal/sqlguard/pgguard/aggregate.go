@@ -27,6 +27,14 @@ var collecting = map[string]bool{
 	"listagg": true,
 }
 
+// vocabulary names the functions the aggregate rule turns on, in one dialect.
+type vocabulary struct {
+	aggregate  func(*pg.FuncCall) bool
+	collecting map[string]bool
+}
+
+var postgresWords = vocabulary{aggregate: isAggregate, collecting: collecting}
+
 func notAggregate(format string, args ...any) error {
 	return sqlguard.Reject(sqlguard.NotAggregate, format, args...)
 }
@@ -37,13 +45,20 @@ func (g *Guard) Aggregate(sql string) (sqlguard.Checked, error) {
 	if err != nil {
 		return sqlguard.Checked{}, err
 	}
+	if err := st.aggregates(postgresWords); err != nil {
+		return sqlguard.Checked{}, err
+	}
+	return st.checked(0), nil
+}
+
+func (st *statement) aggregates(v vocabulary) error {
 	// Anywhere, CTEs and subqueries included: an inner string_agg under an outer max() still returns the column.
-	err = first(st.root, func(n *pg.Node) error {
+	err := first(st.root, func(n *pg.Node) error {
 		if fc := n.GetFuncCall(); fc != nil {
 			if fc.Over != nil {
 				return notAggregate("window functions are not allowed")
 			}
-			if name := funcName(fc); collecting[name] {
+			if name := funcName(fc); v.collecting[name] {
 				return notAggregate("%s() returns its inputs", name)
 			}
 		}
@@ -56,14 +71,14 @@ func (g *Guard) Aggregate(sql string) (sqlguard.Checked, error) {
 		return nil
 	})
 	if err != nil {
-		return sqlguard.Checked{}, err
+		return err
 	}
 	for _, sel := range outerSelects(st.sel) {
-		if err := checkProjection(sel); err != nil {
-			return sqlguard.Checked{}, err
+		if err := v.checkProjection(sel); err != nil {
+			return err
 		}
 	}
-	return st.checked(0), nil
+	return nil
 }
 
 // outerSelects returns the SELECTs whose rows are the result: each side of a UNION, INTERSECT or EXCEPT.
@@ -74,7 +89,7 @@ func outerSelects(sel *pg.SelectStmt) []*pg.SelectStmt {
 	return append(outerSelects(sel.Larg), outerSelects(sel.Rarg)...)
 }
 
-func checkProjection(sel *pg.SelectStmt) error {
+func (v vocabulary) checkProjection(sel *pg.SelectStmt) error {
 	keys, err := groupKeys(sel)
 	if err != nil {
 		return err
@@ -98,7 +113,7 @@ func checkProjection(sel *pg.SelectStmt) error {
 		if err != nil {
 			return err
 		}
-		if err := covered(val, keys); err != nil {
+		if err := v.covered(val, keys); err != nil {
 			return err
 		}
 	}
@@ -106,13 +121,13 @@ func checkProjection(sel *pg.SelectStmt) error {
 }
 
 // covered refuses a column that is neither inside an aggregate nor inside a GROUP BY key.
-func covered(val *pg.Node, keys map[string]bool) error {
+func (v vocabulary) covered(val *pg.Node, keys map[string]bool) error {
 	var err error
 	walk(val, func(n *pg.Node) bool {
 		if err != nil || keys[key(n)] {
 			return false
 		}
-		if fc := n.GetFuncCall(); fc != nil && isAggregate(fc) {
+		if fc := n.GetFuncCall(); fc != nil && v.aggregate(fc) {
 			return false
 		}
 		if cr := n.GetColumnRef(); cr != nil {

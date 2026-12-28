@@ -90,7 +90,7 @@ func buildVersion() string {
 			}
 		}
 	}
-	return "dev"
+	return ""
 }
 
 type attemptLimiter struct {

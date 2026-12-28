@@ -33,7 +33,6 @@
 .profile-menu a { display: flex; align-items: center; min-height: 34px; padding: 0 8px; border-radius: var(--radius-mark); color: var(--frame-text); text-decoration: none; }
 .profile-menu a:hover { background: var(--frame); }
 .profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-version { padding: 4px 8px 2px; color: var(--frame-dim); font-size: 13px; }
 
 .theme-picker { margin: 6px -6px; padding: 12px 6px 8px; border: solid var(--frame-line); border-width: 1px 0; }
 .theme-picker fieldset { min-width: 0; border: 0; }

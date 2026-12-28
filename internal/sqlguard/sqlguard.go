@@ -1,11 +1,12 @@
 // Package sqlguard tokenizes SQL and rejects anything that is not clearly
-// read-only, so every integration exposing a query tool (ClickHouse,
-// Databricks, Athena, PostgreSQL) enforces the same rule before a statement
-// leaves the process. Each dialect supplies its own keyword sets: the tokenizer
-// is dialect-independent, the vocabulary is not.
+// read-only, so every integration that runs SQL as it comes (Databricks,
+// Athena, Grafana) enforces the same rule before a statement leaves the
+// process. Each dialect supplies its own keyword sets: the tokenizer is
+// dialect-independent, the vocabulary is not.
 //
-// This is a guardrail, not a parser. It complements — never replaces — a
-// read-only database user or a read-only IAM policy.
+// This is a guardrail, not a parser; pgguard and chguard parse a statement.
+// It complements — never replaces — a read-only database user or a read-only
+// IAM policy.
 package sqlguard
 
 import (

@@ -10,7 +10,7 @@ import (
 func APIOps(writeRole string) []apidoc.Op {
 	const tag = "Connectors"
 	return []apidoc.Op{
-		{Method: http.MethodGet, Path: "/api/mcp", Tag: tag, Summary: "List the MCP connectors", Notes: "Header values and OAuth secrets are masked.", Answer: []Connector{}},
+		{Method: http.MethodGet, Path: "/api/mcp", Tag: tag, Summary: "List the MCP connectors", Notes: "Header values are masked.", Answer: []Connector{}},
 		{Method: http.MethodPost, Path: "/api/mcp", Tag: tag, Summary: "Add a connector", Role: writeRole, Body: createRequest{}, Answer: Connector{}, Status: http.StatusCreated},
 		{Method: http.MethodGet, Path: "/api/mcp/{id}", Tag: tag, Summary: "Read one connector", Answer: Connector{}},
 		{Method: http.MethodPatch, Path: "/api/mcp/{id}", Tag: tag, Summary: "Change a connector", Notes: "PUT does the same. Pointing it at another server drops the stored header values and lists them in cleared_headers.", Role: writeRole, Body: Patch{}, Answer: Connector{}},

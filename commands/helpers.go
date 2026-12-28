@@ -190,6 +190,7 @@ const (
 	integrationPostgresConfig     = "postgres-config"
 	integrationClickHouseLookup   = "clickhouse-lookup"
 	integrationClickHouseDiagnose = "clickhouse-diagnose"
+	integrationDatabricksData     = "databricks-data"
 )
 
 type capability struct {
@@ -203,6 +204,7 @@ var capabilities = map[string]capability{
 	integrationPostgresConfig:     {integrationPostgres, "PostgreSQL configuration rows"},
 	integrationClickHouseLookup:   {integrationClickHouse, "ClickHouse lookups by id"},
 	integrationClickHouseDiagnose: {integrationClickHouse, "ClickHouse slow queries and estimates"},
+	integrationDatabricksData:     {integrationDatabricks, "Databricks schema and aggregates"},
 }
 
 // IntegrationFamily returns the integration a capability belongs to, or id itself.

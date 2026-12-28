@@ -18,7 +18,11 @@ its `read` list. Every query runs as the one configured service principal of
 the workspace, so the policy decides who may ask and Unity Catalog grants
 decide what can be read. See [ACCESS.md](ACCESS.md).
 
-Each call runs **read-only SQL** on the warehouse. The `sql` may be a single
+`databricks_query` returns rows as they are. Workspaces that hold customer data
+are better read as schema and aggregates only, through two other tools with a
+grant of their own; see [Data workspaces](#data-workspaces).
+
+Each `databricks_query` call runs **read-only SQL** on the warehouse. The `sql` may be a single
 statement or a script of several `;`-separated statements (e.g. `DECLARE`/`SET`
 session variables followed by a `SELECT`); the warehouse returns the result of
 the last statement. The client validates **every** statement and rejects
@@ -202,6 +206,7 @@ For both:
 
 | Tool | Description |
 |---|---|
+| **databricks_schema**, **databricks_aggregate** | Offered when the data policy names a data workspace. See [Data workspaces](#data-workspaces) |
 | **databricks_query** | Run read-only SQL against a SQL warehouse and return the rows as a table. Accepts `sql` (required — one statement or a `;`-separated read-only script), an optional `parameters` array of `{name, value, type}` bound to `:name` markers, an optional `row_limit` (default 1000, max 10000), and optional `host` / `warehouse_id` overrides that redirect this one statement to another workspace. Polls the statement to completion and walks result chunks up to `row_limit`. Mutating statements are rejected |
 
 ### Querying several workspaces
@@ -230,8 +235,9 @@ Rules that make this safe and predictable:
   warehouse and the necessary Unity Catalog grants in each one.
 - **`host` alone is enough.** A warehouse ID exists inside exactly one
   workspace, so the configured default is never reused against a different
-  host — a warehouse is discovered in the target workspace instead (preferring
-  a running one, cached per workspace, and logged when chosen). Pass
+  host — a warehouse is discovered in the target workspace instead: a
+  serverless one if there is one, then the smallest, then one that is running.
+  The choice is cached per workspace and logged. Pass
   `warehouse_id` only to pin a specific one, and then only with its own `host`.
 - **Only allow-listed workspaces are reachable.** `host` must appear in
   `DATABRICKS_ALLOWED_HOSTS` (the default host is always permitted). With
@@ -256,6 +262,38 @@ secretValues:
 Each query result is labelled with the workspace it ran on (rendered above
 the rows), so a report fanning out across regions can attribute every result
 set correctly.
+
+### Data workspaces
+
+Name the workspaces that hold customer data in the
+[data policy](DATABASES.md#the-data-policy), with the catalogs to read there:
+
+```yaml
+databases:
+  policy:
+    databricks:
+      workspaces:
+        eu: https://dbc-eu-1234.cloud.databricks.com
+        us: https://dbc-us-5678.cloud.databricks.com
+      catalogs: [analytics]
+```
+
+The same service principal signs in to them, so it must be a member of each one,
+with **CAN USE** on a SQL warehouse and read on the catalogs. From then on:
+
+- `databricks_schema` lists the schemas, tables and columns of those catalogs.
+- `databricks_aggregate` runs one SELECT whose every output column is an
+  aggregate or a GROUP BY key. [DATABASES.md](DATABASES.md) has the rules.
+- Both take `connection`, one of the names above, and belong to the integration
+  id `databricks-data`. Grant it in the access policy; holding `databricks` is not
+  enough.
+- `databricks_query` refuses these workspaces, whatever
+  `DATABRICKS_ALLOWED_HOSTS` says.
+
+The two tools appear once a workspace has accepted the sign-in and shown a
+warehouse. Until then the **Connections** page lists it under **Not connected
+yet**, and the log says why. If the workspace has an IP access list, it must
+admit the addresses arbetern's pods connect from.
 
 ### Parameters, not string concatenation
 

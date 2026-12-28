@@ -1,4 +1,5 @@
-// Package pgguard checks PostgreSQL statements on the parse tree PostgreSQL itself builds, before they reach a database.
+// Package pgguard checks statements on the parse tree PostgreSQL itself builds, before they reach a database:
+// PostgreSQL's, and Databricks' where the two share their syntax.
 package pgguard
 
 import (
@@ -110,7 +111,7 @@ type statement struct {
 }
 
 type table struct {
-	schema, name, alias string
+	catalog, schema, name, alias string
 }
 
 func (t table) qualified() string {
@@ -134,6 +135,20 @@ func (g *Guard) Select(sql string) (sqlguard.Checked, error) {
 }
 
 func (g *Guard) parse(sql string) (*statement, error) {
+	st, err := parseSelect(sql)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.inspect(postgresCall); err != nil {
+		return nil, err
+	}
+	if err := g.scope(st); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+func parseSelect(sql string) (*statement, error) {
 	text := strings.TrimRight(strings.TrimSpace(sql), "; \t\r\n")
 	if text == "" {
 		return nil, refuse("the statement is empty")
@@ -149,12 +164,6 @@ func (g *Guard) parse(sql string) (*statement, error) {
 	if st.sel = st.root.GetSelectStmt(); st.sel == nil {
 		return nil, refuse("only a SELECT is accepted")
 	}
-	if err := st.inspect(); err != nil {
-		return nil, err
-	}
-	if err := g.scope(st); err != nil {
-		return nil, err
-	}
 	return st, nil
 }
 
@@ -163,8 +172,8 @@ func firstLine(s string) string {
 	return s
 }
 
-// inspect refuses writes, locks and escaping functions anywhere in the tree, and records the tables it reads.
-func (st *statement) inspect() error {
+// inspect refuses writes, locks and the calls allowed refuses anywhere in the tree, and records the tables it reads.
+func (st *statement) inspect(allowed func(*pg.FuncCall) error) error {
 	var tables []table
 	err := first(st.root, func(n *pg.Node) error {
 		switch {
@@ -181,12 +190,10 @@ func (st *statement) inspect() error {
 		case n.GetCommonTableExpr() != nil:
 			st.ctes[strings.ToLower(n.GetCommonTableExpr().Ctename)] = true
 		case n.GetFuncCall() != nil:
-			if name := funcName(n.GetFuncCall()); forbiddenFunction(name) {
-				return refuse("%s() is not allowed: it reaches outside a read-only query", name)
-			}
+			return allowed(n.GetFuncCall())
 		case n.GetRangeVar() != nil:
 			rv := n.GetRangeVar()
-			t := table{schema: strings.ToLower(rv.Schemaname), name: strings.ToLower(rv.Relname)}
+			t := table{catalog: strings.ToLower(rv.Catalogname), schema: strings.ToLower(rv.Schemaname), name: strings.ToLower(rv.Relname)}
 			t.alias = t.name
 			if rv.Alias != nil && rv.Alias.Aliasname != "" {
 				t.alias = strings.ToLower(rv.Alias.Aliasname)
@@ -207,16 +214,15 @@ func (st *statement) inspect() error {
 	return nil
 }
 
-func forbiddenFunction(name string) bool {
-	if forbidden[name] {
-		return true
+func postgresCall(fc *pg.FuncCall) error {
+	if name := funcName(fc); listed(name, forbidden, forbiddenPrefixes) {
+		return refuse("%s() is not allowed: it reaches outside a read-only query", name)
 	}
-	for _, p := range forbiddenPrefixes {
-		if strings.HasPrefix(name, p) {
-			return true
-		}
-	}
-	return false
+	return nil
+}
+
+func listed(name string, names map[string]bool, prefixes []string) bool {
+	return names[name] || slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(name, p) })
 }
 
 // scope refuses server state (other sessions' SQL, locks, settings, roles, catalog internals) and a second tenant.

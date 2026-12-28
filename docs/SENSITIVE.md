@@ -18,8 +18,9 @@ the answer.
   The server logs the list at startup and warns about an id that matches no
   configured integration. The **Connections** page marks the integration
   **Sensitive**. A capability counts as its integration: marking
-  `postgres` covers `postgres-lookup` and `postgres-config`, and marking
-  `clickhouse` covers `clickhouse-lookup` and `clickhouse-diagnose` (see
+  `postgres` covers `postgres-lookup` and `postgres-config`, marking
+  `clickhouse` covers `clickhouse-lookup` and `clickhouse-diagnose`, and marking
+  `databricks` covers `databricks-data` (see
   [DATABASES.md](DATABASES.md#capabilities)).
 - **A connector**: tick **Sensitive** in its form under **Connections → Connectors**
   (`"sensitive": true` in `POST /api/mcp` or `PATCH /api/mcp/<id>`). It takes

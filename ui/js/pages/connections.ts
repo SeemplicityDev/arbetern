@@ -1,7 +1,7 @@
 import * as api from '../api.js';
 import { to } from '../api.js';
 import type { ApiError } from '../api.js';
-import type { IntegrationView as Integration, McpConnector as Connector, McpOAuth, McpToolInfo, Permission } from '../api.gen.js';
+import type { IntegrationView as Integration, McpConnector as Connector, McpToolInfo, Permission } from '../api.gen.js';
 import type { PageContext } from '../router.js';
 import { valueOf } from '../dom.js';
 import { html, svg, nothing } from '../view.js';
@@ -14,7 +14,7 @@ import { act, toast, toastError } from '../lib/toast.js';
 import { icon } from '../parts/icons.js';
 import { mark } from '../parts/marks.js';
 import type { MarkKind } from '../parts/marks.js';
-import { pageHead, sectionHead, facts, tabs, tag, fold } from '../parts/layout.js';
+import { pageHead, facts, tabs, tag, fold } from '../parts/layout.js';
 import { loading, couldNotLoad, noMatch, firstUse, none, message } from '../parts/states.js';
 import { pickTable, nextSort, sortRows } from '../parts/table.js';
 import type { Sort } from '../parts/table.js';
@@ -121,7 +121,7 @@ function integrationState(i: Integration): Standing {
 }
 
 // A server that turns the credentials down needs them entered again; any other failure may pass on its own.
-const refused = (error: string) => /\bHTTP 40[13]\b/.test(error) || /^oauth token:/.test(error);
+const refused = (error: string) => /\bHTTP 40[13]\b/.test(error);
 
 function connectorState(c: Connector): Standing {
   const tools = (c.tools || []).length;
@@ -311,9 +311,8 @@ function connectorDetails(s: State, on: Handlers, confirm: Confirmer) {
     ${facts([
       ['Server', server || null],
       ['Protocol', c.protocol_version || null],
-      ['OAuth', c.oauth ? 'Client credentials' : null],
       ['Headers', headers.length ? html`<span class="wrap">${headers.join(', ')}</span>` : null],
-      ['Credentials', c.oauth || headers.length ? null : 'None'],
+      ['Credentials', headers.length ? null : 'None'],
       ['Governed as', html`<span class="code wrap">${policyNameOf(c)}</span>`],
       ['Your access', accessFact(policyNameOf(c))],
       ['Last tested', hasTime(c.last_check) ? ago(c.last_check) : 'Never'],
@@ -349,10 +348,6 @@ interface Fields {
   url: string;
   enabled: boolean;
   sensitive: boolean;
-  token_url: string;
-  client_id: string;
-  client_secret: string;
-  scope: string;
 }
 
 interface ConnectorBody {
@@ -360,8 +355,6 @@ interface ConnectorBody {
   description: string;
   url: string;
   headers: Record<string, string>;
-  /** Left out to keep what is stored; a token URL of '' removes it. */
-  oauth: Partial<McpOAuth> | undefined;
   enabled: boolean;
   sensitive: boolean;
 }
@@ -369,7 +362,6 @@ interface ConnectorBody {
 function openConnectorForm(c: Connector | null, onSaved: (saved: Connector | null, sent: ConnectorBody) => void) {
   const isNew = !c;
   const e: Partial<Connector> = c || { enabled: true };
-  const oauth: Partial<McpOAuth> = e.oauth || {};
   const draft = { headers: Object.entries(e.headers || {}).map(([key, value]) => ({ key, value })) };
 
   const headersOf = () => {
@@ -381,20 +373,12 @@ function openConnectorForm(c: Connector | null, onSaved: (saved: Connector | nul
     // Sorted, so the same headers in another order do not count as a change: sending them clears what the last test found.
     return Object.fromEntries(rows.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   };
-  const oauthOf = (values: Fields): ConnectorBody['oauth'] => {
-    if (!values.token_url) {
-      if (values.client_id || values.client_secret || values.scope) throw new Error('Enter the token URL, or clear the other OAuth fields.');
-      return c && c.oauth ? { token_url: '' } : undefined;
-    }
-    return { token_url: values.token_url, client_id: values.client_id, client_secret: values.client_secret, scope: values.scope };
-  };
   const read = (values: Fields): ConnectorBody => ({
     name: values.name, description: values.description, url: values.url,
-    headers: headersOf(), oauth: oauthOf(values), enabled: values.enabled, sensitive: values.sensitive,
+    headers: headersOf(), enabled: values.enabled, sensitive: values.sensitive,
   });
   const before = isNew ? null : read({
     name: e.name || '', description: e.description || '', url: e.url || '', enabled: !!e.enabled, sensitive: !!e.sensitive,
-    token_url: oauth.token_url || '', client_id: oauth.client_id || '', client_secret: oauth.client_secret || '', scope: oauth.scope || '',
   });
 
   const sheet = openSheet({
@@ -419,18 +403,6 @@ function openConnectorForm(c: Connector | null, onSaved: (saved: Connector | nul
         <p class="field-hint small dim">Sent on every request, for example Authorization. Write a value as \${TOKEN_ENV_VAR} to read it from the environment instead of storing it. Saved values are masked.</p>
       </fieldset>
       <div class="form-section">
-        ${sectionHead('OAuth client credentials', 'Optional, instead of an Authorization header', { sub: true })}
-        ${textField({
-          name: 'token_url', label: 'Token URL', value: oauth.token_url || '', code: true, placeholder: 'https://auth.example.com/oauth/token',
-          hint: 'arbetern exchanges the client ID and secret here for an access token, sends it with every request and renews it before it expires. Leave it empty to use headers only.',
-        })}
-        <div class="form-row form-pair">
-          ${textField({ name: 'client_id', label: 'Client ID', value: oauth.client_id || '', code: true, placeholder: 'An ID, or ${MCP_…}' })}
-          ${textField({ name: 'client_secret', label: 'Client secret', value: oauth.client_secret || '', code: true, placeholder: 'A secret, or ${MCP_…}' })}
-        </div>
-        ${textField({ name: 'scope', label: 'Scope', value: oauth.scope || '', code: true, hint: 'Only when the server needs one.' })}
-      </div>
-      <div class="form-section">
         ${checkField({ name: 'enabled', label: 'Enabled', checked: e.enabled !== false, hint: 'Off keeps the connector, and offers its tools to no session.' })}
         ${checkField({ name: 'sensitive', label: 'Sensitive', checked: !!e.sensitive, hint: SENSITIVE_HINT })}
         <p class="form-row small dim">Who may use the connector is not set here: grant ${isNew ? 'its name' : html`<span class="code">${policyNameOf(c)}</span>`} in the access policy${isNew ? ', which it gets when it is added' : ''}.</p>
@@ -438,14 +410,13 @@ function openConnectorForm(c: Connector | null, onSaved: (saved: Connector | nul
     async save(values) {
       const body = read({
         name: textOf(values, 'name'), description: textOf(values, 'description'), url: textOf(values, 'url'), enabled: tickOf(values, 'enabled'), sensitive: tickOf(values, 'sensitive'),
-        token_url: textOf(values, 'token_url'), client_id: textOf(values, 'client_id'), client_secret: textOf(values, 'client_secret'), scope: textOf(values, 'scope'),
       });
       if (!body.name) throw new Error('Give the connector a name.');
       if (!/^https?:\/\/\S+$/i.test(body.url)) throw new Error('Enter the server URL, starting with https:// or http://.');
       const changes = before ? changedFields(before, body) : body;
       if (!changes) return undefined;
       // Another server starts without credentials, except for the ones sent along.
-      if (!isNew && changes.url) Object.assign(changes, { headers: body.headers, oauth: body.oauth } satisfies Partial<ConnectorBody>);
+      if (!isNew && changes.url) Object.assign(changes, { headers: body.headers } satisfies Partial<ConnectorBody>);
       const saved = isNew ? await api.post('/api/mcp', body) : await api.patch(connectorApi(c.id), changes);
       return () => onSaved(saved || null, body);
     },

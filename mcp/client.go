@@ -85,8 +85,6 @@ func expandEnv(v string) string {
 type Client struct {
 	url       string
 	headers   map[string]string
-	bearer    func(context.Context) (string, error)
-	rejected  func(token string)
 	http      *http.Client
 	sessionID string
 	nextID    atomic.Int64
@@ -300,26 +298,6 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 }
 
 func (c *Client) post(ctx context.Context, body []byte) (*http.Response, error) {
-	var token string
-	if c.bearer != nil {
-		var err error
-		if token, err = c.bearer(ctx); err != nil {
-			return nil, fmt.Errorf("oauth token: %w", err)
-		}
-	}
-	resp, err := c.send(ctx, body, token)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized || c.rejected == nil {
-		return resp, err
-	}
-	_ = resp.Body.Close()
-	c.rejected(token)
-	if token, err = c.bearer(ctx); err != nil {
-		return nil, fmt.Errorf("oauth token: %w", err)
-	}
-	return c.send(ctx, body, token)
-}
-
-func (c *Client) send(ctx context.Context, body []byte, token string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -336,9 +314,6 @@ func (c *Client) send(ctx context.Context, body []byte, token string) (*http.Res
 		if k = strings.TrimSpace(k); k != "" {
 			req.Header.Set(k, expandEnv(v))
 		}
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

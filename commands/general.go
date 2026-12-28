@@ -1775,40 +1775,7 @@ func (h *GeneralHandler) buildTools() []llm.Tool {
 		})
 	}
 
-	// databricks_query is offered once the client completed its first OAuth
-	// token exchange, so it never advertises itself while the warehouse is unreachable.
-	if h.databricksClient != nil && h.databricksClient.Ready() {
-		tools = append(tools, llm.Tool{
-			Type: "function",
-			Function: llm.ToolFunction{
-				Name:        ToolDatabricksQuery,
-				Description: "Run read-only SQL against a Databricks SQL warehouse and return the result rows as a table. Use for ad-hoc analytics over Unity Catalog tables and Databricks system tables (e.g. system.billing.usage for cost/DBU analysis), including SELECT, WITH (CTEs), SHOW, DESCRIBE, EXPLAIN and VALUES. Runs against the default workspace unless you pass 'host' to target another allow-listed workspace — that is how one report covers several regional workspaces. Passing 'host' alone is enough; the warehouse is resolved for you. You may send a script of several read-only statements separated by semicolons — e.g. one or more DECLARE/SET session variables followed by a final SELECT — and the warehouse returns the result of the LAST statement. EVERY statement must be read-only: INSERT/UPDATE/DELETE/MERGE/CREATE/DROP/ALTER/TRUNCATE/GRANT and other writes are rejected, whether standalone or hidden inside a WITH/BEGIN block. AI/ML SQL functions such as ai_forecast(), ai_query() and vector_search() are supported inside a SELECT/WITH. Still prefer named parameter markers (:name) supplied via the 'parameters' array for user-supplied values — e.g. SELECT * FROM t WHERE day >= :since with parameters [{\"name\":\"since\",\"value\":\"2024-01-01\",\"type\":\"DATE\"}] — since it avoids quoting/injection bugs; use DECLARE/SET only when you genuinely need session variables.",
-				Parameters: json.RawMessage(`{
-					"type":"object",
-					"properties":{
-						"sql":{"type":"string","description":"Read-only SQL: a single statement, or a script of several read-only statements separated by semicolons (e.g. DECLARE/SET … ; WITH … SELECT …). Only SELECT / WITH / SHOW / DESCRIBE / EXPLAIN / VALUES plus DECLARE / SET / USE for session setup are allowed; mutations are rejected. Prefer :name markers for any user-supplied values and pass them via 'parameters'."},
-						"host":{"type":"string","description":"Optional workspace URL to run this statement against, e.g. 'https://dbc-1234.cloud.databricks.com'. Omit to use the default workspace. Only pre-approved workspaces are accepted — an unknown host is rejected and the error lists the permitted ones. Use this to query the same tables in a different region's workspace; pair it with 'warehouse_id' since a warehouse only exists inside one workspace."},
-						"warehouse_id":{"type":"string","description":"Optional SQL warehouse ID to execute on. Normally omit it: the default warehouse is used for the default workspace, and for any other 'host' a usable warehouse in that workspace is selected automatically. Only set this to pin a specific warehouse, and then only together with the 'host' it belongs to."},
-						"parameters":{
-							"type":"array",
-							"description":"Named query parameters bound to :name markers in the SQL. Prefer this over string-concatenating values into the SQL (prevents injection and quoting bugs).",
-							"items":{
-								"type":"object",
-								"properties":{
-									"name":{"type":"string","description":"Marker name WITHOUT the leading colon (e.g. 'since' binds to :since)."},
-									"value":{"type":"string","description":"Parameter value as a string. Databricks casts it per 'type'. Use null only via omission."},
-									"type":{"type":"string","description":"Optional SQL type for the bind, e.g. STRING, INT, BIGINT, DOUBLE, DECIMAL(10,2), BOOLEAN, DATE, TIMESTAMP. Defaults to STRING when omitted."}
-								},
-								"required":["name","value"]
-							}
-						},
-						"row_limit":{"type":"integer","description":"Maximum rows to return (1..10000). Defaults to 1000. Large result sets are truncated with a marker."}
-					},
-					"required":["sql"]
-				}`),
-			},
-		})
-	}
+	tools = append(tools, h.databricksTools()...)
 
 	// clickhouse_usage_cost is offered once the client authenticated at least
 	// once, so it never advertises itself while the credentials are unusable.
@@ -2639,6 +2606,9 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		return out
 	}
 	if out, handled := h.executeFigmaTool(ctx, userID, channelID, name, argsJSON); handled {
+		return out
+	}
+	if out, handled := h.executeDatabricksTool(ctx, userID, channelID, name, argsJSON); handled {
 		return out
 	}
 	if out, handled := h.executeClickHouseSQLTool(ctx, userID, name, argsJSON); handled {
@@ -5939,48 +5909,6 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		log.Printf("[user=%s channel=%s] azure list_dimension_values (%s, %d values)",
 			userID, channelID, res.Dimension, len(res.Values))
 		return azure.FormatDimensionValues(res)
-
-	// ---- Databricks SQL ----
-
-	case ToolDatabricksQuery:
-		if errMsg := requireReady("Databricks", h.databricksClient); errMsg != "" {
-			return errMsg
-		}
-		args, errMsg := parseToolArgs[struct {
-			SQL        string `json:"sql"`
-			Parameters []struct {
-				Name  string `json:"name"`
-				Value string `json:"value"`
-				Type  string `json:"type"`
-			} `json:"parameters"`
-			Host        string  `json:"host"`
-			WarehouseID string  `json:"warehouse_id"`
-			RowLimit    flexInt `json:"row_limit"`
-		}](argsJSON)
-		if errMsg != "" {
-			return errMsg
-		}
-		if strings.TrimSpace(args.SQL) == "" {
-			return "Error: sql is required (one or more read-only statements)."
-		}
-		params := make([]databricks.QueryParam, 0, len(args.Parameters))
-		for _, p := range args.Parameters {
-			if strings.TrimSpace(p.Name) == "" {
-				return "Error: each parameter needs a non-empty name matching a :marker in the SQL."
-			}
-			params = append(params, databricks.QueryParam{Name: p.Name, Value: p.Value, Type: p.Type})
-		}
-		res, err := h.databricksClient.Query(ctx, args.SQL, params, databricks.QueryOptions{
-			Host:        args.Host,
-			WarehouseID: args.WarehouseID,
-			RowLimit:    int(args.RowLimit),
-		})
-		if err != nil {
-			return fmt.Sprintf("Error running Databricks query: %v", err)
-		}
-		log.Printf("[user=%s channel=%s] databricks_query (host=%s, warehouse=%s, statement=%s, rows=%d, truncated=%t)",
-			userID, channelID, res.Host, res.WarehouseID, res.StatementID, res.RowCount, res.Truncated)
-		return databricks.FormatQueryResult(res)
 
 	// ---- ClickHouse Cloud billing ----
 

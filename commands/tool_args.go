@@ -31,6 +31,7 @@ var sqlArgs = map[string]func(string) string{
 	ToolClickHouseLookup:    sqlguard.Fingerprint,
 	ToolClickHouseEstimate:  sqlguard.Fingerprint,
 	ToolDatabricksQuery:     sqlguard.Fingerprint,
+	ToolDatabricksAggregate: pgguard.Fingerprint,
 }
 
 // argText is the scalar value a tool reads for name, found as its decoder finds it: by a case-insensitive key match.

@@ -94,14 +94,11 @@ const (
 	pullSyncInterval = 2 * time.Hour
 )
 
-// newDataAccess loads the database data policy; without a masking key, lookups and configuration reads stay off.
-func newDataAccess(cfg *config.Config, backend *store.Backend) *commands.DataAccess {
-	policy, err := dbpolicy.Load(cfg.DatabasePolicy)
-	if err != nil {
-		log.Fatalf("DATABASE_POLICY: %v", err)
-	}
+// newDataAccess builds what the database tools share; without a masking key, lookups and configuration reads stay off.
+func newDataAccess(cfg *config.Config, policy *dbpolicy.Policy, backend *store.Backend) *commands.DataAccess {
 	var masker *masking.Masker
 	if cfg.DatabaseMaskingKey != "" {
+		var err error
 		if masker, err = masking.New([]byte(cfg.DatabaseMaskingKey), policy.MaskingRules()); err != nil {
 			log.Fatalf("DATABASE_MASKING_KEY: %v", err)
 		}
@@ -195,7 +192,7 @@ func openState(ctx context.Context, target string) (*store.Backend, error) {
 }
 
 // connect builds the client of every integration the deployment sets up, and the Databricks sign-in its models can share.
-func connect(cfg *config.Config, slackClient *slack.Client) (commands.Clients, *databricks.Auth) {
+func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Client) (commands.Clients, *databricks.Auth) {
 	var err error
 	var ghClient *github.Client
 	switch {
@@ -316,6 +313,9 @@ func connect(cfg *config.Config, slackClient *slack.Client) (commands.Clients, *
 		databricksAuth = databricks.NewAuth(cfg.DatabricksClientID, cfg.DatabricksClientSecret)
 		databricksClient = databricks.NewClient(databricksAuth, cfg.DatabricksHost, cfg.DatabricksWarehouseID, cfg.DatabricksAllowedHostList())
 		log.Printf("Databricks integration enabled (host: %s, warehouse: %s)", databricksClient.Host(), databricksClient.WarehouseID())
+		if err := databricksClient.AddDataWorkspaces(policy.Databricks.Workspaces); err != nil {
+			log.Fatalf("DATABASE_POLICY: databricks.workspaces: %v", err)
+		}
 	}
 
 	// ClickHouse client — the Cloud usage-cost API (HTTP Basic key ID + secret)
@@ -460,8 +460,13 @@ func main() {
 		log.Fatalf("configuration error: %v", err)
 	}
 
+	policy, err := dbpolicy.Load(cfg.DatabasePolicy)
+	if err != nil {
+		log.Fatalf("DATABASE_POLICY: %v", err)
+	}
+
 	slackClient := slack.NewClient(cfg.SlackBotToken, cfg.Runtime.SlackAPIURL)
-	clients, databricksAuth := connect(cfg, slackClient)
+	clients, databricksAuth := connect(cfg, policy, slackClient)
 	integrations := api.WatchIntegrations(cfg, slackClient, clients)
 
 	// Every registry below reads and writes the state bucket and keeps only a
@@ -570,7 +575,7 @@ func main() {
 	tools.SetMCP(mcpRegistry)
 	tools.SetCatalog(catalogIndex)
 	tools.SetPerf(perfStore)
-	tools.SetDataAccess(newDataAccess(cfg, backend))
+	tools.SetDataAccess(newDataAccess(cfg, policy, backend))
 	integrations.DescribeTools(tools.Toolbox(), sensitiveIDs)
 	logSensitive(sensitiveSet, tools.Toolbox())
 

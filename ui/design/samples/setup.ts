@@ -558,7 +558,7 @@ const CONNECTORS: Made<McpConnector>[] = [
     description: 'The handbook and the runbooks.',
     transport: 'http',
     url: 'https://docs-mcp.example.com/mcp',
-    oauth: { token_url: 'https://auth.example.com/oauth/token', client_id: '${MCP_DOCS_CLIENT_ID}', client_secret: '••••••••', scope: 'docs.read docs.write' },
+    headers: { Authorization: 'Bearer ${MCP_DOCS_TOKEN}' },
     enabled: true,
     tools: [
       {

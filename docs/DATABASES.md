@@ -1,13 +1,17 @@
-# Databases: what the PostgreSQL and ClickHouse tools return
+# Databases: what the PostgreSQL, ClickHouse and Databricks tools return
 
 The model sees a database's schema and aggregates, not its rows. A few rows by
 id come back with identifying text masked, configuration rows come only from
 tables the deployment names, and ClickHouse's slow statements come back with
 every literal removed. Nothing hands a table back in bulk.
 
-Connections, users and networking are in [POSTGRES.md](POSTGRES.md) and
-[CLICKHOUSE.md](CLICKHOUSE.md). This page covers what a call may read and
-return.
+Connections, users and networking are in [POSTGRES.md](POSTGRES.md),
+[CLICKHOUSE.md](CLICKHOUSE.md) and [DATABRICKS.md](DATABRICKS.md). This page
+covers what a call may read and return.
+
+For Databricks it covers only the workspaces the
+[data policy](#the-data-policy) names. In any other, `databricks_query` returns
+rows as they are, so name every workspace that holds customer data.
 
 ## Capabilities
 
@@ -22,17 +26,20 @@ holds only the reads they need. See [ACCESS.md](ACCESS.md).
 | `clickhouse` | `clickhouse_schema`, `clickhouse_aggregate`, `clickhouse_usage_cost` | Databases, tables with row counts and keys, columns, aggregates, and Cloud spend |
 | `clickhouse-lookup` | `clickhouse_lookup` | At most 20 rows by id per call, values masked, within the same budget |
 | `clickhouse-diagnose` | `clickhouse_slow_queries`, `clickhouse_estimate` | The shape and cost of one database's slowest statements, and how much a SELECT would read |
+| `databricks-data` | `databricks_schema`, `databricks_aggregate` | Schemas, tables, columns with their partition and clustering keys, and aggregates of the data workspaces |
 
 The Integrations page lists the capabilities under their database. A
 capability inherits its database's sensitive flag: marking `postgres`
 sensitive covers `postgres-lookup` and `postgres-config` too. See
-[SENSITIVE.md](SENSITIVE.md).
+[SENSITIVE.md](SENSITIVE.md). It inherits nothing else: `databricks`, the grant
+for `databricks_query`, does not include `databricks-data`.
 
 ## Every statement
 
 Statements are parsed before anything is sent: PostgreSQL's with the parser
 PostgreSQL itself uses (libpg_query), ClickHouse's with a ClickHouse SQL
-parser. A statement is refused unless all of the following hold.
+parser, and Databricks' with PostgreSQL's parser, so they are written in the
+SQL the two share. A statement is refused unless all of the following hold.
 
 - It is exactly one SELECT.
 - It writes nothing, not even inside WITH, and locks no rows.
@@ -47,8 +54,16 @@ parser. A statement is refused unless all of the following hold.
 - ClickHouse: it calls no table function, no dictionary, and nothing that waits,
   reads files or URLs, or reveals settings, roles or HTTP headers.
 - ClickHouse: it carries no SETTINGS or FORMAT clause.
-- It reads at most one tenant: one schema (PostgreSQL) or one database
-  (ClickHouse), besides those the data policy marks shared.
+- PostgreSQL and ClickHouse: it reads at most one tenant, which is one schema or
+  one database, besides those the data policy marks shared.
+- Databricks: it names every table as `<catalog>.<schema>.<table>`, in a catalog
+  the data policy lists, and does not read `information_schema`.
+- Databricks: it calls no table function but `explode` and `inline`, no
+  user-defined function, and nothing that reaches files, networks, models,
+  secrets or code.
+- Databricks: it has no backslash, backtick, double quote or non-ASCII space.
+  Databricks reads these differently from the parser, so what was checked would
+  not be what runs.
 
 On top of that, each tool has its own rule:
 
@@ -60,7 +75,10 @@ On top of that, each tool has its own rule:
   - subqueries in the select list;
   - aggregates that return their inputs: `string_agg`, `array_agg`, `json_agg`,
     `xmlagg`, `ARRAY(subquery)`, `groupArray*`, `groupUniqArray`, `topK`,
-    `*Map` and every `-State`. These are refused anywhere in the statement.
+    `*Map`, every `-State`, `collect_list`, `collect_set` and `approx_top_k`.
+    These are refused anywhere in the statement;
+  - in Databricks, `*` inside any function but `count(*)`: `struct(*)` is a
+    whole row.
 
   A function the guard does not know as an aggregate covers no column.
 - **Lookup**: one plain SELECT. Its first FROM table is filtered at the top of
@@ -105,16 +123,28 @@ masking all hold on their own.
 - `max_result_bytes` is 4 MB, with overflow set to throw.
 - `wait_end_of_query=1`, so an error is never half a result.
 
+**Databricks**
+- The statement is wrapped as `SELECT * FROM (<statement>) LIMIT <n+1>`, so the
+  warehouse stops at the row cap.
+- It is cancelled when it has not finished after 4 minutes, or when the caller
+  gives up.
+- A table can hold every tenant's rows, and nothing here separates them. The
+  statement has to filter by the column that names the tenant.
+- There is no read-only session behind the check, so the service principal's
+  grants are the last boundary. Give it `USE CATALOG`, `USE SCHEMA` and `SELECT`
+  on the listed catalogs, and nothing that writes.
+
 **Attribution.** Every statement is attributed to arbetern's session and the
 tool that sent it:
 - PostgreSQL sets `application_name` to `arbetern:<session>:<tool>` and stamps
   `/* arbetern session=… tool=… */` on the statement.
 - ClickHouse sets `log_comment` to `arbetern session=… tool=…`.
+- Databricks gets the same stamp as PostgreSQL, which its query history keeps.
 
 **Errors.** Messages can quote the data a statement read, so an error comes back
-as its name only, such as `undefined_column (SQLSTATE 42703)` or
-`TIMEOUT_EXCEEDED (code 159)`. A refusal says which rule it broke and how to
-rewrite the statement.
+as its name only, such as `undefined_column (SQLSTATE 42703)`,
+`TIMEOUT_EXCEEDED (code 159)` or `TABLE_OR_VIEW_NOT_FOUND`. A refusal says which
+rule it broke and how to rewrite the statement.
 
 ## Masking
 
@@ -163,7 +193,8 @@ Every call leaves one log line, and never the statement's text or any value:
   error is logged on its own line.
 
 **Fingerprints**
-- PostgreSQL uses libpg_query's fingerprint, which ignores literal values.
+- PostgreSQL and Databricks use libpg_query's fingerprint, which ignores literal
+  values.
 - ClickHouse uses a hash of the statement.
 
 ## The data policy
@@ -187,9 +218,11 @@ live in its values, never in this repository.
 | `config.shared` | `schema.table` configuration tables outside the tenant schemas |
 | `config.denied_columns` | Per table, column patterns no configuration read may name |
 | `diagnose.companion_database_prefixes` | Databases a tenant's statements may read beside its own, for `clickhouse_slow_queries` |
+| `databricks.workspaces` | Databricks workspaces that hold data, by the connection name the tools use: `{eu: https://…}`. Only `databricks_schema` and `databricks_aggregate` read them; `databricks_query` is refused there, even if `DATABRICKS_ALLOWED_HOSTS` lists the workspace |
+| `databricks.catalogs` | The Unity Catalog catalogs those two tools read. Required with `databricks.workspaces` |
 
-An invalid document, or a pattern that does not compile, stops arbetern at
-startup with a log line naming the field.
+An invalid document, a pattern that does not compile, or a workspace URL that is
+not one stops arbetern at startup with a log line naming the field.
 
 ## Database users
 

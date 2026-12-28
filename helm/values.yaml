@@ -348,9 +348,9 @@ state:
   # MCP connectors carry their own Sensitive flag. See docs/SENSITIVE.md.
   sensitiveIntegrations: []
 
-# What the PostgreSQL and ClickHouse tools may return (DATABASE_POLICY). Lists extend arbetern's defaults; leave it
-# empty to keep those. Org-specific names (tenant layouts, configuration tables, column conventions) belong here,
-# never in code. See docs/DATABASES.md.
+# What the PostgreSQL, ClickHouse and Databricks tools may return (DATABASE_POLICY). Lists extend arbetern's
+# defaults; leave it empty to keep those. Org-specific names (tenant layouts, configuration tables, column
+# conventions) belong here, never in code. See docs/DATABASES.md.
 databases:
   policy: {}
   #   shared_schemas: [reference]          # PostgreSQL schemas that hold no single tenant's data (public always does)
@@ -370,6 +370,10 @@ databases:
   #       settings: [secret, token, credential]
   #   diagnose:
   #     companion_database_prefixes: [staging_] # databases a tenant's statements may read beside its own
+  #   databricks:
+  #     workspaces:                        # read as schema and aggregates only, by connection name
+  #       eu: https://dbc-eu.cloud.databricks.com
+  #     catalogs: [analytics]              # the catalogs read there
 
 # GitOps sync for dashboards, workflows, skills and projects (projects.gitops
 # below). Every registry always stores its state in the bucket; these blocks
@@ -528,7 +532,8 @@ secretValues:
   # Optional: extra workspace URLs a single query may be redirected to via databricks_query's
   # host/warehouse_id arguments, comma-separated. Use it to report across several regional
   # workspaces the SAME service principal belongs to. Leave unset to pin every query to
-  # databricks-host. Only https URLs on a Databricks domain are accepted.
+  # databricks-host. Only https URLs on a Databricks domain are accepted. A workspace that holds customer
+  # data belongs in databases.policy.databricks instead.
   # databricks-allowed-hosts: ""    # e.g. "https://dbc-eu.cloud.databricks.com,https://dbc-us.cloud.databricks.com"
   # ClickHouse Cloud (optional — enables the read-only clickhouse_usage_cost tool).
   # Auth is HTTP Basic: create an API key (key ID + secret) in the ClickHouse Cloud console and note your

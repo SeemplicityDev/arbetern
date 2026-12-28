@@ -113,7 +113,6 @@ function profile(shell: ShellState, on: MenuHandlers) {
     <div class="profile-menu" id="profile-menu" ?hidden=${!shell.profileOpen}>
       ${signedIn && !shell.gated ? PROFILE_LINKS.map(l => html`<a class=${isGuide(l.href) ? 'guide-link' : nothing} href=${l.href} @click=${on.closeProfile}>${l.name}${isGuide(l.href) ? guideMark : nothing}</a>`) : nothing}
       ${themePicker()}
-      ${state.settings.version ? html`<p class="profile-version">Version ${state.settings.version}</p>` : nothing}
     </div>
   </div>`;
 }

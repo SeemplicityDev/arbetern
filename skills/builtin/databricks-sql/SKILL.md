@@ -29,6 +29,7 @@ databricks_query runs read-only SQL on the configured SQL warehouse, over Unity 
 - The query runs on the default workspace unless you pass `host`, a workspace URL. Only approved workspaces are accepted; an unknown host is rejected with the list of permitted ones.
 - When the data is split across several workspaces that each hold their own slice under the same catalog name, run the same SQL once per workspace and label each result with the workspace it came from. The tool prints the workspace above the rows. Never assume one query sees everything.
 - Leave `warehouse_id` off. A warehouse in the target workspace is chosen for you, and an id from one workspace does not exist in another.
+- A workspace that holds customer data is refused with the connection to use instead. Read it with `databricks_schema` and `databricks_aggregate`, which return its schema and aggregates and never its rows. Without those tools you may not read it: say so.
 
 ## Large results
 

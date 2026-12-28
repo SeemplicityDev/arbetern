@@ -14,18 +14,17 @@ import (
 	"sync/atomic"
 
 	"github.com/justmike1/arbetern/internal/dsn"
+	"github.com/justmike1/arbetern/internal/sqlguard"
 )
 
 const (
-	queryFormat      = "JSONCompactStrings"
-	wrapAlias        = "arbetern_q"
-	maxCellBytes     = 4 << 10
-	attributionChars = 64
+	queryFormat  = "JSONCompactStrings"
+	wrapAlias    = "arbetern_q"
+	maxCellBytes = 4 << 10
 )
 
 var (
 	defaultHTTPPorts = map[string]string{"http": "8123", "https": "8443"}
-	unsafeChars      = regexp.MustCompile(`[^A-Za-z0-9_.:-]`)
 	exceptionName    = regexp.MustCompile(`\(([A-Z][A-Z0-9_]{2,})\)`)
 )
 
@@ -35,20 +34,9 @@ type Call struct {
 	Tool    string
 }
 
-func tag(s string) string {
-	s = unsafeChars.ReplaceAllString(s, "_")
-	if len(s) > attributionChars {
-		s = s[:attributionChars]
-	}
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
 // LogComment is the log_comment arbetern's statements carry; slow-query reads leave those out.
 func (c Call) LogComment() string {
-	return CommentPrefix + "session=" + tag(c.Session) + " tool=" + tag(c.Tool)
+	return CommentPrefix + "session=" + sqlguard.Tag(c.Session) + " tool=" + sqlguard.Tag(c.Tool)
 }
 
 // CommentPrefix starts the log_comment of every statement arbetern sends.

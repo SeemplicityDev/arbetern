@@ -3,6 +3,7 @@ package dbpolicy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -46,11 +47,12 @@ type Policy struct {
 	// SharedDatabases are ClickHouse databases that hold no single tenant's data.
 	SharedDatabases []string `json:"shared_databases,omitempty"`
 	// IDColumn matches the columns a lookup may filter by, case-insensitively; empty means id and *_id.
-	IDColumn string   `json:"id_column,omitempty"`
-	Lookup   Lookup   `json:"lookup"`
-	Masking  Masking  `json:"masking"`
-	Config   Config   `json:"config"`
-	Diagnose Diagnose `json:"diagnose"`
+	IDColumn   string     `json:"id_column,omitempty"`
+	Lookup     Lookup     `json:"lookup"`
+	Masking    Masking    `json:"masking"`
+	Config     Config     `json:"config"`
+	Diagnose   Diagnose   `json:"diagnose"`
+	Databricks Databricks `json:"databricks"`
 
 	idColumn *regexp.Regexp
 	safeText []*regexp.Regexp
@@ -85,6 +87,14 @@ type Config struct {
 type Diagnose struct {
 	// CompanionPrefixes name databases a tenant's statements may read beside the tenant's own.
 	CompanionPrefixes []string `json:"companion_database_prefixes,omitempty"`
+}
+
+// Databricks names the workspaces whose data comes back only as schema and aggregates.
+type Databricks struct {
+	// Workspaces maps the connection name a tool call uses to the workspace's URL.
+	Workspaces map[string]string `json:"workspaces,omitempty"`
+	// Catalogs are the Unity Catalog catalogs a statement may read there.
+	Catalogs []string `json:"catalogs,omitempty"`
 }
 
 // Load parses raw, the deployment's JSON document; an empty raw yields the defaults.
@@ -122,6 +132,9 @@ func Load(raw string) (*Policy, error) {
 			}
 			p.denied[strings.ToLower(table)] = append(p.denied[strings.ToLower(table)], re)
 		}
+	}
+	if len(p.Databricks.Workspaces) > 0 && len(p.Databricks.Catalogs) == 0 {
+		return nil, errors.New("database policy: databricks.catalogs: name the catalogs the workspaces are read in")
 	}
 	if err := masking.Check(p.MaskingRules()); err != nil {
 		return nil, fmt.Errorf("database policy: masking: %w", err)

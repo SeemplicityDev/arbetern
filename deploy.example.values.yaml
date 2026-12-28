@@ -126,7 +126,7 @@ state:
   # Optional: integrations whose results never reach the bucket. See docs/SENSITIVE.md.
   # sensitiveIntegrations: [postgres, clickhouse, databricks]
 
-# Optional: what the PostgreSQL and ClickHouse tools may return. See docs/DATABASES.md.
+# Optional: what the PostgreSQL, ClickHouse and Databricks tools may return. See docs/DATABASES.md.
 # databases:
 #   policy:
 #     lookup:
@@ -135,6 +135,10 @@ state:
 #       tenant: [settings, rules]
 #       denied_columns:
 #         settings: [secret, token, credential]
+#     databricks:
+#       workspaces:
+#         eu: https://dbc-1234abcd-5678.cloud.databricks.com
+#       catalogs: [analytics]
 
 # Optional: workflows, dashboards, skills and projects from a git repository. See docs/GITOPS.md.
 workflows:

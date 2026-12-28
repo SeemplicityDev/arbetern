@@ -84,6 +84,7 @@ const CATALOG: Made<Answer<'GET', '/api/access/catalog'>> = {
     'postgres-config': 'PostgreSQL configuration rows',
     'clickhouse-lookup': 'ClickHouse lookups by id',
     'clickhouse-diagnose': 'ClickHouse slow queries and estimates',
+    'databricks-data': 'Databricks schema and aggregates',
   },
   groups: [
     { id: 'S0EXAMPLE77', name: 'platform-team', handle: 'platform-team', members: 9 },

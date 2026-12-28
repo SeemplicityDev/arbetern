@@ -678,7 +678,6 @@ export interface McpConnector {
   last_check?: string;
   last_error?: string;
   name: string;
-  oauth?: McpOAuth;
   protocol_version?: string;
   sensitive?: boolean;
   server_name?: string;
@@ -694,16 +693,8 @@ export interface McpCreateRequest {
   enabled: boolean;
   headers: Record<string, string> | null;
   name: string;
-  oauth: McpOAuth | null;
   sensitive: boolean;
   url: string;
-}
-
-export interface McpOAuth {
-  client_id: string;
-  client_secret?: string;
-  scope?: string;
-  token_url: string;
 }
 
 export interface McpPatch {
@@ -711,7 +702,6 @@ export interface McpPatch {
   enabled: boolean | null;
   headers: Record<string, string> | null;
   name: string | null;
-  oauth: McpOAuth | null;
   sensitive: boolean | null;
   url: string | null;
 }

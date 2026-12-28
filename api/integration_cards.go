@@ -527,6 +527,13 @@ func (in *Integrations) refresh(cfg *config.Config, slackClient *slack.Client, c
 			activeDB["Host"] = clients.Databricks.Host()
 			activeDB["Warehouse"] = clients.Databricks.WarehouseID()
 		}
+		if names := clients.Databricks.Connections(); len(names) > 0 {
+			activeDB["Data workspaces"] = strings.Join(names, ", ")
+			dbPerms = append(dbPerms, permission{Scope: "databricks-data", Description: "Schemas, tables and aggregates of the data workspaces: every output column an aggregate or a GROUP BY key", Required: false, Granted: new(clients.Databricks.DataReady())})
+		}
+		if waiting := clients.Databricks.NotConnected(); len(waiting) > 0 {
+			activeDB["Not connected yet"] = strings.Join(waiting, ", ")
+		}
 		result = append(result, integration{
 			ID:           "databricks",
 			Name:         "Databricks",

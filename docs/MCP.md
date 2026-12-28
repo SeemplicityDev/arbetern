@@ -19,7 +19,6 @@ Open **Connections → Connectors** in the console and press **Add connector** (
 | `description` | Optional free text |
 | `url` | The server's Streamable HTTP endpoint (absolute `http(s)` URL) |
 | `headers` | Sent on every request, e.g. `Authorization: Bearer …` |
-| `oauth` | Optional OAuth 2.0 client credentials instead of an `Authorization` header: `token_url`, `client_id`, `client_secret`, `scope` |
 | `enabled` | Disabled connectors keep their configuration but offer no tools |
 | `sensitive` | Keeps the connector's results out of the state bucket and offers its tools to neither a person's console chat nor a dashboard; see [SENSITIVE.md](SENSITIVE.md) |
 
@@ -49,30 +48,13 @@ and the cloud metadata endpoint is unreachable.
 Connectors are stored at `mcp/<id>.json` in the state bucket (see
 [STATE.md](STATE.md)).
 
-### OAuth client credentials
-
-A server that takes OAuth 2.0 tokens from a client-credentials grant, such as a
-Databricks service principal, needs no long-lived token: set `oauth` instead of
-an `Authorization` header. arbetern posts `grant_type=client_credentials` (and
-`scope`, when set) to `token_url` with the client ID and secret as HTTP Basic
-credentials, sends the access token as `Authorization: Bearer …` on every
-request, and fetches a new one a minute before it expires. The token URL must be
-an absolute `https` URL on a publicly routable address. `client_id`,
-`client_secret` and `scope` may reference variables like a header value, and the
-API returns the secret masked. A stored secret is not kept when the connector
-URL or the token URL moves to another server: the save is refused until it is
-entered again.
-
-For a Databricks service principal, the token URL is
-`https://<workspace-host>/oidc/v1/token` and the scope `all-apis`.
-
 ## Testing and discovery
 
 **Test** (`POST /api/mcp/<id>/test`) runs `initialize`, `notifications/initialized`
 and a paginated `tools/list`, then stores the server info, the tools and the
 outcome (`last_check`, `last_error`). Only connectors whose last test succeeded
-offer tools. Changing the URL, headers or OAuth settings clears the discovered
-tools until the connector is tested again.
+offer tools. Changing the URL or headers clears the discovered tools until the
+connector is tested again.
 
 ## Access
 
@@ -111,8 +93,7 @@ model. A tool-side `isError` result is returned as text prefixed with
 
 - Transport: Streamable HTTP with JSON or SSE responses. stdio and legacy
   HTTP+SSE servers are not supported.
-- Authentication: static headers, or OAuth 2.0 client credentials. Flows that
-  need a person to sign in in a browser are not supported.
+- Authentication: static headers. OAuth flows are not supported.
 - Only `tools` are used. Resources, prompts and sampling are ignored.
 - One MCP session per call; no long-lived sessions or server-initiated requests.
 - The server is reached from where arbetern runs, so it must be routable from

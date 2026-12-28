@@ -8,6 +8,7 @@ package databricks
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +17,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +71,9 @@ type Client struct {
 	warehouseID  string   // default SQL warehouse, used when a query names none.
 	allowedHosts []string // normalized workspace hosts a per-query override may target.
 	httpClient   *http.Client
+
+	data      []*dataWorkspace
+	dataNames []string
 
 	mu         sync.Mutex
 	warehouses map[string]string // discovered warehouse ID, keyed by workspace host.
@@ -151,15 +155,19 @@ func (c *Client) retryConnect() {
 // other: an explicit override wins, the configured default applies only to the
 // default workspace, and anything else is discovered from the target workspace.
 func (c *Client) resolveTarget(ctx context.Context, hostOverride, warehouseOverride string) (string, string, error) {
-	host := c.host
-	if h := NormalizeHost(hostOverride); h != "" {
-		if err := c.allowHost(h); err != nil {
-			return "", "", err
-		}
-		host = c.canonicalHost(h)
-	}
+	override := NormalizeHost(hostOverride)
+	host := cmp.Or(override, c.host)
 	if host == "" {
 		return "", "", fmt.Errorf("databricks host is not configured")
+	}
+	if name := c.dataName(host); name != "" {
+		return "", "", fmt.Errorf("%s holds data that is read as schema and aggregates only: use databricks_schema and databricks_aggregate with connection %q", hostLabel(host), name)
+	}
+	if override != "" {
+		if err := c.allowHost(override); err != nil {
+			return "", "", err
+		}
+		host = c.canonicalHost(override)
 	}
 
 	if w := strings.TrimSpace(warehouseOverride); w != "" {
@@ -175,11 +183,25 @@ func (c *Client) resolveTarget(ctx context.Context, hostOverride, warehouseOverr
 	return host, warehouse, nil
 }
 
+// clusterSizes are the sizes a SQL warehouse comes in, smallest first.
+var clusterSizes = []string{"2X-Small", "X-Small", "Small", "Medium", "Large", "X-Large", "2X-Large", "3X-Large", "4X-Large", "5X-Large"}
+
+// sizeRank orders a warehouse among clusterSizes, an unknown size last.
+func (w warehouseInfo) sizeRank() int {
+	if i := slices.Index(clusterSizes, w.ClusterSize); i >= 0 {
+		return i
+	}
+	return len(clusterSizes)
+}
+
+func (w warehouseInfo) running() bool { return w.State == "RUNNING" }
+
 // discoverWarehouse picks a SQL warehouse in host that this principal can use,
 // so a query against a secondary workspace does not need its warehouse ID
-// hardcoded. Prefers a running warehouse, then falls back to the first by name
-// for a stable choice across ticks. Cached per workspace for the process
-// lifetime — the set of warehouses changes far more slowly than queries run.
+// hardcoded. Prefers a serverless one, which starts in seconds, then the
+// smallest, then a running one, then the first by name for a stable choice
+// across ticks. Cached per workspace for the process lifetime — the set of
+// warehouses changes far more slowly than queries run.
 func (c *Client) discoverWarehouse(ctx context.Context, host string) (string, error) {
 	c.mu.Lock()
 	cached := c.warehouses[host]
@@ -190,7 +212,7 @@ func (c *Client) discoverWarehouse(ctx context.Context, host string) (string, er
 
 	var resp warehousesResponse
 	if err := c.getJSON(ctx, host, "/api/2.0/sql/warehouses", &resp); err != nil {
-		return "", fmt.Errorf("no warehouse_id given and listing warehouses on %s failed: %w", hostLabel(host), err)
+		return "", fmt.Errorf("listing the SQL warehouses of %s failed: %w", hostLabel(host), err)
 	}
 	usable := make([]warehouseInfo, 0, len(resp.Warehouses))
 	for _, w := range resp.Warehouses {
@@ -199,17 +221,13 @@ func (c *Client) discoverWarehouse(ctx context.Context, host string) (string, er
 		}
 	}
 	if len(usable) == 0 {
-		return "", fmt.Errorf("no warehouse_id given and this service principal can see no usable SQL warehouse on %s — grant it CAN USE on one, or pass warehouse_id", hostLabel(host))
+		return "", fmt.Errorf("this service principal can see no usable SQL warehouse on %s: grant it CAN USE on one", hostLabel(host))
 	}
 
-	sort.SliceStable(usable, func(i, j int) bool {
-		ri, rj := usable[i].State == "RUNNING", usable[j].State == "RUNNING"
-		if ri != rj {
-			return ri
-		}
-		return usable[i].Name < usable[j].Name
+	pick := slices.MinFunc(usable, func(a, b warehouseInfo) int {
+		return cmp.Or(firstTrue(a.Serverless, b.Serverless), cmp.Compare(a.sizeRank(), b.sizeRank()),
+			firstTrue(a.running(), b.running()), strings.Compare(a.Name, b.Name))
 	})
-	pick := usable[0]
 
 	c.mu.Lock()
 	if c.warehouses == nil {
@@ -219,6 +237,16 @@ func (c *Client) discoverWarehouse(ctx context.Context, host string) (string, er
 	c.mu.Unlock()
 	log.Printf("[databricks] using warehouse %q (%s, state=%s) on %s", pick.Name, pick.ID, pick.State, hostLabel(host))
 	return pick.ID, nil
+}
+
+func firstTrue(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
 }
 
 func (c *Client) forgetWarehouse(host, warehouseID string) {
@@ -292,7 +320,11 @@ func (c *Client) Query(ctx context.Context, sqlText string, params []QueryParam,
 	if rowLimit <= 0 || rowLimit > maxRowLimit {
 		rowLimit = defaultRowLimit
 	}
+	return c.execute(ctx, host, warehouseID, sqlText, params, rowLimit)
+}
 
+// execute runs a statement that has been checked and returns at most rowLimit rows.
+func (c *Client) execute(ctx context.Context, host, warehouseID, sqlText string, params []QueryParam, rowLimit int) (*QueryResult, error) {
 	reqBody := map[string]any{
 		"warehouse_id":    warehouseID,
 		"statement":       sqlText,
@@ -338,11 +370,11 @@ func (c *Client) Query(ctx context.Context, sqlText string, params []QueryParam,
 	case "SUCCEEDED":
 		// fall through to result assembly
 	case "FAILED", "CANCELED", "CLOSED":
-		msg := resp.Status.State
-		if resp.Status.Error != nil && strings.TrimSpace(resp.Status.Error.Message) != "" {
-			msg = resp.Status.Error.Message
+		failure := &statementFailure{state: resp.Status.State}
+		if resp.Status.Error != nil {
+			failure.code, failure.msg = resp.Status.Error.ErrorCode, strings.TrimSpace(resp.Status.Error.Message)
 		}
-		return nil, fmt.Errorf("statement %s: %s", resp.Status.State, msg)
+		return nil, failure
 	default:
 		return nil, fmt.Errorf("unexpected statement state %q", resp.Status.State)
 	}
@@ -433,6 +465,15 @@ type statusError struct {
 }
 
 func (e *statusError) Error() string { return e.msg }
+
+// Detail is what the log keeps of a workspace that refused the call.
+func (e *statusError) Detail() string { return e.msg }
+
+type statementFailure struct{ state, code, msg string }
+
+func (e *statementFailure) Error() string {
+	return "statement " + e.state + ": " + cmp.Or(e.msg, e.state)
+}
 
 func passing(err error) (hint time.Duration, ok bool) {
 	var refused *statusError

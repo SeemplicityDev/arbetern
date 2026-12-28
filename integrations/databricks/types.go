@@ -37,7 +37,8 @@ type QueryResult struct {
 	Rows        [][]string `json:"rows"` // each cell is the string form of the value; SQL NULL is rendered as "NULL".
 	RowCount    int        `json:"row_count"`
 	Truncated   bool       `json:"truncated"`
-	Host        string     `json:"host"` // workspace the statement actually ran against.
+	Host        string     `json:"host"`                 // workspace the statement actually ran against.
+	Connection  string     `json:"connection,omitempty"` // the data workspace's name, when it ran on one.
 	WarehouseID string     `json:"warehouse_id"`
 	StatementID string     `json:"statement_id"`
 }
@@ -93,9 +94,11 @@ type warehousesResponse struct {
 }
 
 type warehouseInfo struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	State string `json:"state"` // STARTING, RUNNING, STOPPING, STOPPED, DELETED.
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	State       string `json:"state"`        // STARTING, RUNNING, STOPPING, STOPPED, DELETED.
+	ClusterSize string `json:"cluster_size"` // one of clusterSizes.
+	Serverless  bool   `json:"enable_serverless_compute"`
 }
 
 // resultData is one chunk of inline (JSON_ARRAY) result data. Each value in

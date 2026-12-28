@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/clickhouse"
+	"github.com/justmike1/arbetern/integrations/databricks"
 	"github.com/justmike1/arbetern/integrations/postgres"
 	"github.com/justmike1/arbetern/internal/budget"
 	"github.com/justmike1/arbetern/internal/dbpolicy"
@@ -32,6 +33,7 @@ type DataAccess struct {
 	Policy *dbpolicy.Policy
 	PG     *pgguard.Guard
 	CH     *chguard.Guard
+	DBX    *pgguard.Databricks
 	Masker *masking.Masker
 	Budget *budget.Budget
 }
@@ -48,6 +50,7 @@ func NewDataAccess(p *dbpolicy.Policy, m *masking.Masker, b *budget.Budget) *Dat
 			ConfigDenied:  p.DeniedColumns(),
 		}),
 		CH:     chguard.New(chguard.Options{SharedDatabases: p.SharedDatabases, IDColumn: p.IDColumnPattern()}),
+		DBX:    pgguard.NewDatabricks(p.Databricks.Catalogs),
 		Masker: m,
 		Budget: b,
 	}
@@ -134,6 +137,7 @@ func (a *dbAudit) fail(action string, err error) string {
 	}
 	var pq *postgres.QueryError
 	var cq *clickhouse.QueryError
+	var dq *databricks.QueryError
 	var unreachable interface{ Detail() string }
 	decision := "error"
 	switch {
@@ -141,6 +145,8 @@ func (a *dbAudit) fail(action string, err error) string {
 		decision += ":" + pq.Name
 	case errors.As(err, &cq):
 		decision += ":" + cq.Name
+	case errors.As(err, &dq):
+		decision += ":" + dq.Name
 	case errors.As(err, &unreachable):
 		decision += ":unreachable"
 		log.Printf("[%s] %s", a.tool, unreachable.Detail())
