@@ -38,7 +38,7 @@ func (h *GeneralHandler) workflowTools() []llm.Tool {
 
 // executeWorkflowTool dispatches the workflow-related LLM tool calls.
 // Returns ("", false) when the tool name is not a workflow tool.
-func (h *GeneralHandler) executeWorkflowTool(ctx context.Context, name, argsJSON string) (string, bool) {
+func (h *GeneralHandler) executeWorkflowTool(ctx context.Context, _, _, name, argsJSON string) (string, bool) {
 	if h.workflows == nil {
 		return "", false
 	}

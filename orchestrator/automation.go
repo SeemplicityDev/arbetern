@@ -103,7 +103,7 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	}
 	grant := rt.Access.Grant(ctx, principal)
 	h, _ := rt.compiler.Static(harness.Request{
-		Dest: job.Source, Grant: grant, Text: job.Steps[0].Prompt, Now: time.Now(),
+		Dest: job.Source, Grant: grant, Text: job.Steps[0].Prompt, Now: time.Now(), Organization: rt.organization(ctx),
 		Instructions: rt.catalog.Instructions(job.Source), Tools: rt.catalog.Tools(), Skills: rt.catalog.Skills(),
 		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model, Size: job.Size},
 	})

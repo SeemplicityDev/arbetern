@@ -50,7 +50,8 @@ the access policy and the IAM role allow.
 | `mcp/<id>.json` | [MCP connectors](MCP.md), including literal header values |
 | `user-context/assistant/<user>.json` | Per-person memory: the turns a person had with the assistant (`{"entries":[{id,at,c,q,a}]}`, `c` = channel), keyed by Slack user id |
 | `user-profiles/<identity>.json` | The same person's turns merged across the identities they are recorded under, the counts taken from them and the profile the planner writes about the person. Safe to delete, rebuilt on the hour |
-| `context/organization.json` | What arbetern remembers of the organization as a whole: the counts over everyone's turns, the people and the channels with remembered turns, the newest turns, and the summary the planner writes from what was asked in public channels. Safe to delete, rebuilt on the hour |
+| `context/organization.json` | What arbetern remembers of the organization as a whole: the counts over everyone's turns, the people and the channels with remembered turns, the newest turns, the organization's repositories, and the summary the planner writes from those repositories and from what was asked in public channels. Safe to delete, rebuilt on the hour |
+| `context/organization-about.json` | What an access admin wrote about the organization, with who wrote it and when. Every new session is told it. The rebuild reads it and never writes it, so deleting it removes the text for good |
 | `context/channels/<channel>.json` | The same for one Slack channel: the turns asked in it, the counts taken from them and the summary the planner writes of the channel. Safe to delete, rebuilt on the hour |
 | `preferences/<person>.json` | What one person picked for the console: the theme, and light, dark or system. Written when they change the pick, read when the console opens, in a browser or in the desktop app |
 | `billing/usage-YYYY-MM.json`, `billing/recent.json` | Usage ledger: tokens and cost by label, source, person, model and workflow, for the month and for each of its days |
@@ -177,16 +178,46 @@ upgrade fills it in from everything that is remembered, and then every hour.
 | Document | What it holds |
 |---|---|
 | `context/channels/<channel>.json` | One Slack channel: the turns asked in it, newest first, how many people asked, the counts taken from the turns (repositories named, first and last turn, active days, busiest hour) and a written summary of what the channel is for |
-| `context/organization.json` | Everything together: the same counts over every turn, how many turns were asked in public channels, in other channels, in direct messages and in the console, the people and the channels with remembered turns, the newest turns, and a written summary of what the organization works on |
+| `context/organization.json` | Everything together: the same counts over every turn, how many turns were asked in public channels, in other channels, in direct messages and in the console, the people and the channels with remembered turns, the newest turns, the organization's repositories and a written summary of what the organization is and what its people ask for |
 
 A direct message is a person's own and gets no channel document. The counts are
 written first, so they show before any summary is asked for. The planner then
-writes the summaries that are due, the organization's first and the busiest
-channels after it, under the same limits as a person's profile and with a count
-of `PLANNER_PROFILES_PER_HOUR` of its own. A document keeps at most 300 turns
-and 256 KiB, a channel nobody's turns name any more loses its document, and a
-pass that could not read every person leaves the shared context as it stands.
-Deleting the whole `context/` prefix costs one rebuild.
+writes the summaries that are due, the busiest channels first and the
+organization's after them, under the same limits as a person's profile and with
+a count of `PLANNER_PROFILES_PER_HOUR` of its own, one of which is kept back
+for the organization while its summary may be due. A document keeps at most
+300 turns and 256 KiB, a channel nobody's turns name any more loses its
+document, and a pass that could not read every person leaves the shared
+context as it stands. Deleting `context/organization.json` and
+`context/channels/` costs one rebuild.
+
+The organization's repositories are the ones arbetern's GitHub access reaches,
+asked for once a day: the name, the description, the main language and the
+last push of each, with how many turns in public channels link to it. Archived
+repositories are left out, and a deployment without GitHub access lists none.
+
+A summary of the organization written from its newest turns alone would retell
+its busiest channel. It is written from four things instead:
+
+- what an access admin wrote about the organization, when one has
+- the repositories, the most asked about first, at most 30
+- each public channel with a name, the busiest first, at most 10, with how much
+  was asked in it and what its own summary says
+- 20 turns asked in public channels, the newest of each channel in turn
+
+It is written again, six hours after the last time at the earliest, once any of
+the four changes.
+
+### What sessions are told about the organization
+
+The summary is arbetern's own reading of what it was asked, and anyone who
+writes in a public channel shapes it. So no session is told it. Sessions are
+told what an access admin writes on the **Context** page under
+**Organization**: up to 4,000 characters, kept in
+`context/organization-about.json`, and put into the context of every new
+session, whoever or whatever starts it, within a minute of the change. The form
+starts from arbetern's summary, for the admin to correct. Writing and removing
+the text are recorded in the [audit log](ACCESS.md#audit) without the text.
 
 Whether everyone can read a channel is what Slack says of it, asked once a day.
 From that follows what is shown, on the **Context** page and through
@@ -194,7 +225,9 @@ From that follows what is shown, on the **Context** page and through
 
 | What | Who reads it |
 |---|---|
-| The organization's summary and counts | Everyone who may use the console. The summary is written from what was asked in public channels only, and the repositories counted are those named there |
+| The organization's summary and counts | Everyone who may use the console. The summary is written from the repositories and from what was asked in public channels only, and the repositories counted are those named there |
+| The organization's repositories, with the description GitHub holds of each | Everyone who may use the console, whether or not the access policy grants them `github` |
+| What an access admin wrote about the organization | Everyone reads it. Access admins write and remove it |
 | A public channel: its summary, its counts and what was asked in it | Everyone |
 | Any other channel | State viewers. Everyone else is told only how many such channels there are |
 | The list of people arbetern remembers, with how much each asked | Everyone |

@@ -2,7 +2,9 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 
@@ -89,7 +91,7 @@ func (h *GeneralHandler) clickhouseSQLTools() []llm.Tool {
 	return tools
 }
 
-func (h *GeneralHandler) executeClickHouseSQLTool(ctx context.Context, userID, name, argsJSON string) (string, bool) {
+func (h *GeneralHandler) executeClickHouseSQLTool(ctx context.Context, userID, _, name, argsJSON string) (string, bool) {
 	switch name {
 	case ToolClickHouseSchema, ToolClickHouseAggregate, ToolClickHouseLookup, ToolClickHouseSlowQueries, ToolClickHouseEstimate:
 	default:
@@ -285,4 +287,59 @@ func chRows(res *clickhouse.Result, mask func(int, string) string) [][]string {
 		out[i] = cells(r, mask)
 	}
 	return out
+}
+
+func (h *GeneralHandler) clickhouseBillingTools() []llm.Tool {
+	var tools []llm.Tool
+	// clickhouse_usage_cost is offered once the client authenticated at least
+	// once, so it never advertises itself while the credentials are unusable.
+	if h.clickhouseClient != nil && h.clickhouseClient.Ready() {
+		tools = append(tools, llm.Tool{
+			Type: "function",
+			Function: llm.ToolFunction{
+				Name:        ToolClickHouseUsageCost,
+				Description: "Retrieve the ClickHouse Cloud organization usage-cost report for a date range. Returns the grand total plus a per-day, per-entity breakdown of spend in ClickHouse Credits (CHC), where each entity is a service, data warehouse or ClickPipe, plus a cost-by-category split (compute, storage, backup, data transfer). Use for questions like 'what did we spend on ClickHouse last week / this month' or 'which service is driving ClickHouse cost'. The window is capped at 31 days: to_date may be at most 30 days after from_date. Dates are ISO-8601 (YYYY-MM-DD) and evaluated in UTC. Optionally narrow by resource tag via 'filters' (e.g. \"tag:Environment=Production\").",
+				Parameters: json.RawMessage(`{
+					"type":"object",
+					"properties":{
+						"from_date":{"type":"string","description":"Start date of the report window, inclusive. ISO-8601 date YYYY-MM-DD (UTC), e.g. 2024-12-01."},
+						"to_date":{"type":"string","description":"End date of the report window, inclusive. ISO-8601 date YYYY-MM-DD (UTC). Must be on or after from_date and at most 30 days after it (max 31-day window)."},
+						"filters":{"type":"array","items":{"type":"string"},"description":"Optional resource-tag filters, e.g. [\"tag:Environment=Production\"]. Only tag filters are supported. Omit for the whole organization."}
+					},
+					"required":["from_date","to_date"]
+				}`),
+			},
+		})
+	}
+	return tools
+}
+
+func (h *GeneralHandler) executeClickHouseBillingTool(ctx context.Context, userID, channelID, name, argsJSON string) (string, bool) {
+	switch name {
+	case ToolClickHouseUsageCost:
+		if errMsg := requireReady("ClickHouse", h.clickhouseClient); errMsg != "" {
+			return errMsg, true
+		}
+		args, errMsg := parseToolArgs[struct {
+			FromDate string   `json:"from_date"`
+			ToDate   string   `json:"to_date"`
+			Filters  []string `json:"filters"`
+		}](argsJSON)
+		if errMsg != "" {
+			return errMsg, true
+		}
+		if strings.TrimSpace(args.FromDate) == "" || strings.TrimSpace(args.ToDate) == "" {
+			return "Error: from_date and to_date are required (YYYY-MM-DD).", true
+		}
+		res, err := h.clickhouseClient.GetUsageCost(ctx, args.FromDate, args.ToDate, args.Filters)
+		if err != nil {
+			return fmt.Sprintf("Error fetching ClickHouse usage cost: %v", err), true
+		}
+		log.Printf("[user=%s channel=%s] clickhouse_usage_cost (org=%s, window=%s..%s, records=%d, grandTotalCHC=%.2f)",
+			userID, channelID, res.OrganizationID, res.FromDate, res.ToDate, len(res.Records), res.GrandTotalCHC)
+		return clickhouse.FormatUsageCost(res), true
+
+	default:
+		return "", false
+	}
 }

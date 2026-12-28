@@ -16,10 +16,13 @@ export const slackChannel = (id: string) => `https://slack.com/app_redirect?chan
 export const staleProse = (d: { summary?: string; summary_for?: string; fingerprint?: string }) =>
   !!(d.summary && d.summary_for && d.fingerprint && d.summary_for !== d.fingerprint);
 
+/** Written prose in its paragraphs. */
+export const paragraphs = (text: string) => html`<div class="prose memory-prose">${text.split(/\n\s*\n/).map(par => html`<p>${par.trim()}</p>`)}</div>`;
+
 /** The prose arbetern wrote from what it remembers, with when it wrote it and from what; missing stands there until it has. */
 export function writtenProse({ summary, at, stale = false, from, missing }: { summary?: string; at?: string; stale?: boolean; from: string; missing: unknown }) {
   if (!summary) return none(missing);
-  return html`<div class="prose memory-prose">${summary.split(/\n\s*\n/).map(par => html`<p>${par.trim()}</p>`)}</div>
+  return html`${paragraphs(summary)}
     <p class="small dim memory-written">Written ${ago(at, 'at a time not recorded')} from ${from}${stale ? ' as they stood then' : ''}.</p>`;
 }
 

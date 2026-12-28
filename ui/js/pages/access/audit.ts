@@ -23,7 +23,7 @@ const SHORT = 80;
 const KEY_PREFIX = 'key:';
 const KINDS: Record<string, string> = {
   tool: 'Tool call', confirm: 'Asked to confirm', deny: 'Refused', policy: 'Policy saved', key: 'API key changed',
-  api: 'API call', device: 'Desktop device', share: 'Session shared', join: 'Session joined',
+  api: 'API call', device: 'Desktop device', share: 'Session shared', join: 'Session joined', context: 'Context written',
 };
 // The server writes these details itself and names people in them by id.
 const NAMED_KINDS = ['device', 'share', 'join', 'key', 'policy'];

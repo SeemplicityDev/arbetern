@@ -3,6 +3,7 @@ package commands
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"slices"
@@ -238,4 +239,46 @@ func (h *GeneralHandler) updatePullRequest(ctx context.Context, channelID, userI
 		changed = "description"
 	}
 	return fmt.Sprintf("Updated the %s of %s: %s", changed, ref, pr.URL)
+}
+
+func pullRequestTools() []llm.Tool {
+	return []llm.Tool{
+		{
+			Type: "function",
+			Function: llm.ToolFunction{
+				Name:        ToolOpenPullRequest,
+				Description: "Open a pull request for a branch you have already pushed. It creates no commits and no branches: commit and push from the checkout first. When the branch already has an open pull request, that one is returned and no second one is opened.",
+				Parameters: json.RawMessage(`{
+					"type":"object",
+					"properties":{
+						"repo":{"type":"string","description":"Repository name (without owner)"},
+						"head":{"type":"string","description":"The pushed branch that holds the change"},
+						"base":{"type":"string","description":"Branch to merge into. Defaults to the repository's default branch."},
+						"title":{"type":"string","description":"Pull request title"},
+						"body":{"type":"string","description":"Description for the reviewer: what changed and why. A line naming who asked is added for you."},
+						"draft":{"type":"boolean","description":"Open as a draft. Default false."},
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"Labels for the pull request, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created."}
+					},
+					"required":["repo","head","title"]
+				}`),
+			},
+		},
+		{
+			Type: "function",
+			Function: llm.ToolFunction{
+				Name:        ToolCommentOnPullRequest,
+				Description: "Post a comment in a pull request's conversation, for example to answer a reviewer or to report what a later push changed. It does not comment on a line of the diff.",
+				Parameters: json.RawMessage(`{
+					"type":"object",
+					"properties":{
+						"repo":{"type":"string","description":"Repository name (without owner)"},
+						"number":{"type":"integer","description":"Pull request number"},
+						"url":{"type":"string","description":"Full GitHub PR URL (alternative to repo+number)."},
+						"body":{"type":"string","description":"The comment, in GitHub Markdown"}
+					},
+					"required":["body"]
+				}`),
+			},
+		},
+	}
 }

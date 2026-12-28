@@ -1,25 +1,30 @@
 import * as api from '../api.js';
 import type { ApiError } from '../api.js';
-import type { CommandsContextChannel, CommandsUserContextMetrics, ContextAnswer, ContextPerson, ContextRequestsAnswer } from '../api.gen.js';
+import type { CommandsContextChannel, CommandsContextRepository, CommandsOrganizationAbout, CommandsUserContextMetrics, ContextAnswer, ContextPerson, ContextRequestsAnswer } from '../api.gen.js';
 import type { PageContext } from '../router.js';
 import { html, nothing } from '../view.js';
 import { hasRole } from '../state.js';
 import { fmtInt, millisOf, plural } from '../format.js';
 import { finder, hasWords } from '../lib/search.js';
-import { pageHead, sectionHead, facts, tabs, tag } from '../parts/layout.js';
+import { openSheet } from '../lib/sheet.js';
+import { toast } from '../lib/toast.js';
+import { pageHead, sectionHead, facts, tabs, tag, outLink } from '../parts/layout.js';
 import { table, nextSort, sortRows } from '../parts/table.js';
 import type { Sort } from '../parts/table.js';
-import { search } from '../parts/fields.js';
+import { search, textArea, textOf } from '../parts/fields.js';
 import { loading, couldNotLoad, noMatch, firstUse, none, message } from '../parts/states.js';
 import { status } from '../parts/marks.js';
-import { face, ago } from '../parts/people.js';
+import { face, ago, person } from '../parts/people.js';
 import { rankBars } from '../parts/figures.js';
-import { turnsHandlers, turnsList, writtenProse } from '../parts/memory.js';
+import { confirmer } from '../parts/confirm.js';
+import type { Confirmer } from '../parts/confirm.js';
+import { paragraphs, turnsHandlers, turnsList, writtenProse } from '../parts/memory.js';
 import type { TurnsHandlers, TurnsState } from '../parts/memory.js';
 import { CONTEXT, CHANNELS, PROFILES, REQUESTS, OWN_PROFILE, asker, channelName, channelPath, closed, countFacts, personPath, placeOf } from './context/model.js';
 
 const MOST_PLACES = 8;
 const CLOSED_PROFILE = 'Only state viewers open another person’s profile';
+const GITHUB = 'https://github.com/';
 
 /** What is remembered, as far as the server has said. */
 type Remembered = Partial<ContextAnswer>;
@@ -36,6 +41,7 @@ interface State {
   askedError: ApiError | null;
   channels: ListState;
   people: ListState;
+  repos: ListState;
   requests: TurnsState;
 }
 
@@ -48,8 +54,11 @@ interface ListHandlers {
 interface Handlers {
   retry: () => void;
   retryAsked: () => void;
+  writeAbout: () => void;
+  removeAbout: () => void;
   channels: ListHandlers;
   people: ListHandlers;
+  repos: ListHandlers;
   requests: TurnsHandlers;
 }
 
@@ -72,6 +81,7 @@ const isKind = (key: string | null): key is Kind => key !== null && Object.hasOw
 
 const findChannel = finder<CommandsContextChannel>([{ text: channelName }, { text: c => c.note, weight: 0.4 }]);
 const findPerson = finder<ContextPerson>([{ text: p => p.name }, { text: p => p.title, weight: 0.6 }]);
+const findRepo = finder<CommandsContextRepository>([{ text: r => r.name }, { text: r => r.language, weight: 0.6 }, { text: r => r.description, weight: 0.4 }]);
 
 const channelLink = (c: CommandsContextChannel) => (channelPath(c.id) ? html`<a href=${channelPath(c.id)}>${channelName(c)}</a>` : channelName(c));
 const writtenMark = (written: boolean) => (written ? status('done', 'Written') : html`<span class="dim">Not yet</span>`);
@@ -88,10 +98,56 @@ function placeRows(d: Remembered): Place[] {
   ].filter(row => row.value > 0);
 }
 
-function organizationView(d: Remembered) {
+// What an access admin wrote about the organization, which every session is told, with the controls of an access admin.
+function aboutView(about: CommandsOrganizationAbout | undefined, on: Handlers, confirm: Confirmer) {
+  const admin = hasRole('access_admin');
+  if (!about) {
+    return html`<div class="told">
+      <p class="small dim">${admin
+        ? 'Sessions are told nothing about the organization yet. Write what it is, and every new session is told what you wrote.'
+        : 'Sessions are told about the organization what an access admin writes here. Nobody has written it yet.'}</p>
+      ${admin ? html`<div class="actions"><button type="button" class="button" @click=${on.writeAbout}>Write what the organization is</button></div>` : nothing}
+    </div>`;
+  }
+  return html`${paragraphs(about.text)}
+    <p class="small dim memory-written">Written by ${person(about.edited_by, about.editor_name || 'an access admin')} ${ago(about.edited_at)}. Every session is told this.</p>
+    ${admin ? (confirm.isOpen('about') ? confirm.view('about') : html`<div class="actions told-actions">
+      <button type="button" class="button" @click=${on.writeAbout}>Edit</button>
+      <button type="button" class="button danger" @click=${on.removeAbout}>Remove</button>
+    </div>`) : nothing}`;
+}
+
+function repositoriesView(d: Remembered, s: State, on: Handlers) {
+  const all = d.organization?.repositories || [];
+  if (!all.length) return nothing;
+  const searching = hasWords(s.repos.query);
+  const rows = sortRows(findRepo(all, s.repos.query), s.repos.sort, {
+    name: r => r.name.toLowerCase(), language: r => (r.language || '').toLowerCase(), pushed: r => millisOf(r.pushed_at), turns: r => r.turns,
+  });
+  return html`<section class="repositories" aria-labelledby="repositories-title">
+    ${sectionHead('The organization’s repositories', 'those arbetern reaches on GitHub, with the requests in public channels that named each', { id: 'repositories-title' })}
+    <form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
+      ${search({ label: 'Find a repository, by its name, language or description', placeholder: 'Find a repository', value: s.repos.query, onInput: on.repos.search })}
+      <p class="count small dim" aria-live="polite">${searching ? `${rows.length} of ${all.length}` : plural(all.length, 'repository', 'repositories')}</p>
+    </form>
+    ${rows.length ? table({
+      label: 'Repositories of the organization', rows, key: r => r.name, sort: s.repos.sort, onSort: on.repos.sort,
+      columns: [
+        { name: 'Repository', head: true, sort: 'name', width: '26%', cell: r => outLink(GITHUB + r.name, r.name) },
+        { name: 'What it is', width: '36%', cell: r => r.description || html`<span class="dim">No description on GitHub</span>` },
+        { name: 'Language', sort: 'language', width: '12%', cell: r => r.language || html`<span class="dim">Not known</span>` },
+        { name: 'Last push', sort: 'pushed', width: '13%', cell: r => ago(r.pushed_at, 'Not recorded') },
+        { name: 'Requests', sort: 'turns', num: true, width: '13%', cell: r => fmtInt(r.turns) },
+      ],
+    }) : noMatch({ title: 'No repository matches', note: 'Try another word.', clear: on.repos.clear, clearLabel: 'Clear the search' })}
+  </section>`;
+}
+
+function organizationView(d: Remembered, s: State, on: Handlers, confirm: Confirmer) {
   const o = d.organization;
   const m: Partial<CommandsUserContextMetrics> = o?.metrics || {};
-  if (!m.turns) {
+  const listed = (o?.repositories || []).length > 0;
+  if (!m.turns && !o?.about && !listed) {
     return firstUse({
       title: 'Nothing is remembered yet',
       note: 'Ask arbetern something in Slack or in a session. What it remembers of everyone is put together here within the hour.',
@@ -100,13 +156,18 @@ function organizationView(d: Remembered) {
   }
   const places = placeRows(d);
   const repos = m.repos || [];
+  const from = listed ? 'the organization’s repositories and what was asked in public channels' : 'what was asked in public channels';
   return html`<section aria-labelledby="org-title">
       ${sectionHead('What arbetern remembers of the organization', null, { id: 'org-title' })}
       <div class="split-columns memory-top">
-        <div class="wide">${writtenProse({
-          summary: o?.summary, at: o?.summary_at, stale: o?.stale, from: 'what was asked in public channels',
-          missing: 'No summary is written yet. The planner writes one in the background from what is asked in public channels; a deployment without a planner has none.',
-        })}</div>
+        <div class="wide">
+          ${aboutView(o?.about, on, confirm)}
+          ${o?.about ? sectionHead('What arbetern wrote itself', null, { id: 'own-title', sub: true }) : nothing}
+          ${writtenProse({
+            summary: o?.summary, at: o?.summary_at, stale: o?.stale, from,
+            missing: `No summary is written yet. The planner writes one in the background from ${from}; a deployment without a planner has none.`,
+          })}
+        </div>
         <div>${facts([
           ...countFacts(m, o?.askers),
           ['Kept', d.retention_days ? `${plural(d.retention_days, 'day')} after a person’s last request` : ''],
@@ -120,10 +181,34 @@ function organizationView(d: Remembered) {
         ${rankBars({ label: 'Requests asked in each place', rows: places, name: p => p.name, note: p => p.note, value: p => p.value })}
       </section>` : nothing}
       ${repos.length ? html`<section aria-labelledby="repos-title">
-        ${sectionHead('Repositories', 'requests in public channels that named each', { id: 'repos-title', sub: true })}
+        ${sectionHead('Repositories asked about', 'requests in public channels that named each', { id: 'repos-title', sub: true })}
         ${rankBars({ label: 'Requests in public channels that named each repository', rows: repos, name: r => r.name, value: r => r.count })}
       </section>` : nothing}
-    </div>` : nothing}`;
+    </div>` : nothing}
+    ${repositoriesView(d, s, on)}`;
+}
+
+function openAboutForm(d: Remembered, onSaved: (about: CommandsOrganizationAbout) => void) {
+  const o = d.organization;
+  const most = d.about_max || 0;
+  openSheet({
+    title: 'About the organization',
+    note: 'Every new session is told what you save here.',
+    saveLabel: 'Save',
+    wide: true,
+    page: 'context',
+    view: () => html`<p class="small">Write what holds for every session: what the organization builds, its products and teams, and the names it uses for them. Everyone who uses arbetern can read it, so leave out secrets.</p>
+      ${textArea({
+        name: 'text', label: 'What the organization is', value: o?.about?.text || o?.summary || '', rows: 16, maxlength: most || undefined, required: true,
+        hint: `${most ? `Up to ${fmtInt(most)} characters. ` : ''}${!o?.about && o?.summary ? 'It starts from what arbetern wrote itself: correct it and add what it could not know.' : 'Plain text; a line break stays a line break.'}`,
+      })}`,
+    async save(values) {
+      const text = textOf(values, 'text');
+      if (!text) throw new Error('Write what the organization is.');
+      const saved = await api.put('/api/context/organization', { text });
+      return () => onSaved(saved);
+    },
+  });
 }
 
 function channelsView(d: Remembered, s: State, on: Handlers) {
@@ -206,7 +291,7 @@ function requestsView(d: Remembered, s: State, on: Handlers) {
     })}`;
 }
 
-function bodyView(kind: Kind, s: State, on: Handlers) {
+function bodyView(kind: Kind, s: State, on: Handlers, confirm: Confirmer) {
   const d = s.data;
   if (!d) {
     return s.error
@@ -214,23 +299,27 @@ function bodyView(kind: Kind, s: State, on: Handlers) {
       : loading('what arbetern remembers', 5);
   }
   if (!d.built) {
-    return message({
+    const waiting = message({
       kind: 'clock', title: 'Nothing is put together yet',
       note: 'arbetern counts what it remembers when it starts, and then once an hour. This page fills in after the first count.',
     });
+    return kind === 'organization' && (d.organization?.about || hasRole('access_admin'))
+      ? html`<section class="early" aria-label="About the organization">${aboutView(d.organization?.about, on, confirm)}</section>${waiting}`
+      : waiting;
   }
   if (kind === 'channel') return channelsView(d, s, on);
   if (kind === 'profile') return peopleView(d, s, on);
   if (kind === 'request') return requestsView(d, s, on);
-  return organizationView(d);
+  return organizationView(d, s, on, confirm);
 }
 
 export default {
   mount(ctx: PageContext) {
     const s: State = {
       data: null, error: null, asked: null, askedError: null,
-      channels: { query: '', sort: null }, people: { query: '', sort: null }, requests: { query: '', open: new Set() },
+      channels: { query: '', sort: null }, people: { query: '', sort: null }, repos: { query: '', sort: null }, requests: { query: '', open: new Set() },
     };
+    const confirm = confirmer(() => draw());
     const kindNow = (): Kind => {
       const key = ctx.query.get('tab');
       return isKind(key) ? key : 'organization';
@@ -247,9 +336,9 @@ export default {
       };
       ctx.title(`Context, ${KINDS[kind].name.toLowerCase()}`);
       ctx.render(html`<main class="page">
-        ${pageHead({ title: 'Context', note: 'What arbetern remembers: of the organization, of each channel, of each person and of what was asked. Nothing here can be changed.' })}
+        ${pageHead({ title: 'Context', note: 'What arbetern remembers of the organization, of each channel, of each person and of what was asked. Read-only, but for what an access admin writes about the organization.' })}
         ${tabs('Kinds of context', Object.entries(KINDS).map(([key, k]) => ({ href: k.href, name: k.name, count: isKind(key) && counts[key] !== undefined ? fmtInt(counts[key]) : undefined })), KINDS[kind].href)}
-        ${bodyView(kind, s, on)}
+        ${bodyView(kind, s, on, confirm)}
       </main>`);
     }
 
@@ -273,11 +362,38 @@ export default {
       clear: () => { state.query = ''; draw() },
     });
 
+    const setAbout = (about: CommandsOrganizationAbout | undefined) => {
+      if (!s.data) return;
+      s.data = { ...s.data, organization: s.data.organization && { ...s.data.organization, about } };
+      draw();
+    };
+
     const on: Handlers = {
       retry: () => load(true),
       retryAsked: () => loadAsked(true),
+      writeAbout: () => {
+        if (s.data) {
+          openAboutForm(s.data, about => {
+            setAbout(about);
+            toast('Saved. New sessions are told it within a minute.');
+          });
+        }
+      },
+      removeAbout: () => confirm.ask('about', {
+        title: 'Remove what sessions are told about the organization?',
+        note: 'New sessions are told nothing about the organization until an access admin writes it again. What arbetern wrote itself stays.',
+        yes: 'Remove it',
+        failed: 'The text was not removed.',
+        run: async () => {
+          await api.del('/api/context/organization');
+          if (!ctx.alive()) return;
+          setAbout(undefined);
+          toast('Removed. New sessions are told nothing about the organization.');
+        },
+      }),
       channels: list(s.channels),
       people: list(s.people),
+      repos: list(s.repos),
       requests: turnsHandlers(s.requests, draw),
     };
 

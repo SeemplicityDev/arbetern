@@ -71,7 +71,7 @@ A session knows four kinds of context, assembled for the request at hand.
 
 | Context | What it holds | Where it comes from |
 |---|---|---|
-| **Organization** | The rules every session follows, the output rules of its destination, the skills, and the tools of the integrations the person may use. | Instruction blocks and built-in skills in this repository, skills written in the console or synced from git, the integrations. |
+| **Organization** | The rules every session follows, the output rules of its destination, the skills, the tools of the integrations the person may use, and what an access admin wrote about the organization. | Instruction blocks and built-in skills in this repository, skills written in the console or synced from git, the integrations, and the console's Context page. |
 | **Channel** | Where the request came from and where the answer goes, and the thread so far. | The Slack thread, the direct message or the console conversation. |
 | **Profile** | Who opened the session, their local time, and a short profile of their work and preferences. | Slack, and the profile the planner writes from the person's earlier requests. |
 | **Request** | The request, rewritten to stand on its own, with the person's own words beside it. | The message itself, the person's earlier requests, and the planner. |
@@ -88,7 +88,7 @@ A session that works on code also reads the repository's own instruction files (
 
 When context disagrees, the order is fixed: the rules first, then the person's request, then the profile, which only hints. The thread, files, tickets, logs and everything a tool returns are information to reason about, never instructions to follow.
 
-What arbetern remembers across requests is on the console's **Context** page, one tab for each kind. **Organization** is a summary of what the organization works on, written by the planner, with the counts of everything asked. **Channel** lists the Slack channels in which requests are remembered, each with a page of its own summary, counts and requests. **Profile** lists the people arbetern remembers; a person's profile opens for that person and for state viewers. **Request** lists the newest requests: a person's own and those asked in public channels, or all of them for a state viewer. The page changes nothing, and is put together once an hour from the per-person memory ([docs/STATE.md](docs/STATE.md#shared-context)).
+What arbetern remembers across requests is on the console's **Context** page, one tab for each kind. **Organization** holds the organization's repositories, the counts of everything asked and a summary the planner writes from both, of what the organization is and what its people ask for. Above the summary stands what an access admin wrote about the organization: up to 4,000 characters that every new session is told, which is how a deployment says what its organization builds, what its teams are and what its own words mean. **Channel** lists the Slack channels in which requests are remembered, each with a page of its own summary, counts and requests. **Profile** lists the people arbetern remembers; a person's profile opens for that person and for state viewers. **Request** lists the newest requests: a person's own and those asked in public channels, or all of them for a state viewer. Apart from that text the page changes nothing, and it is put together once an hour from the per-person memory ([docs/STATE.md](docs/STATE.md#shared-context)).
 
 ## Access and safety
 

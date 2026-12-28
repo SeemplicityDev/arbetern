@@ -75,15 +75,17 @@ func (p *Pin) skills() []string {
 
 // Request is everything the compiler may use for one run; Subjects are the access subjects the person matches, Model the model they picked.
 type Request struct {
-	Dest         origin.Source
-	Person       Person
-	Grant        access.Grant
-	Subjects     []string
-	Text         string
-	Model        string
-	Thread       string
-	Profile      string
-	Recent       []string
+	Dest     origin.Source
+	Person   Person
+	Grant    access.Grant
+	Subjects []string
+	Text     string
+	Model    string
+	Thread   string
+	Profile  string
+	Recent   []string
+	// Organization is what an admin wrote about the organization.
+	Organization string
 	Instructions string
 	Tools        []Tool
 	Skills       []Skill

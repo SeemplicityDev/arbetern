@@ -4,8 +4,7 @@ package commands
 //
 // Each tool's wire name (the string the model sees and calls) is declared here
 // EXACTLY ONCE as a typed constant, then referenced everywhere else:
-//   - the tool definitions in buildTools (Name: …)
-//   - the dispatch switch in executeTool (case …)
+//   - the tool definitions and the dispatch switch in the file of its integration (Name: …, case …)
 //   - the policy map toolPolicies and the console's catalogue map toolIntegration
 //
 // This makes the names behave like a compile-checked enum: a typo becomes a

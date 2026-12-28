@@ -25,6 +25,7 @@ const (
 	threadViewMax   = 500
 	profileTurnsMax = 20
 	turnQuestionMax = 160
+	backgroundMax   = 4000
 
 	routeMaxTokens   = 60
 	planMaxTokens    = 300
@@ -102,11 +103,12 @@ const (
 	AboutOrganization = "organization"
 )
 
-// ProfileInput is the current profile of a person, a channel or the organization, and the requests to fold into it; About left empty means a person.
+// ProfileInput is the current profile of a person, a channel or the organization, and what to fold into it: the requests, and in Background what else is known of the subject. About left empty means a person.
 type ProfileInput struct {
-	About   string
-	Current string
-	Turns   []Turn
+	About      string
+	Current    string
+	Background []Block
+	Turns      []Turn
 }
 
 type planAnswer struct {
@@ -281,9 +283,17 @@ func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Trace, e
 		return "", c.refused(TaskProfile), fmt.Errorf("%w: no profile is kept of %q", ErrInvalid, in.About)
 	}
 	turns := renderTurns(in.Turns)
-	if len(turns) == 0 {
+	input := []Block{{"current profile", capRunes(clean(in.Current), maxProfileChars)}}
+	known := len(turns) > 0
+	for _, b := range in.Background {
+		text := capRunes(clean(b.Text), backgroundMax)
+		known = known || text != ""
+		input = append(input, Block{b.Name, text})
+	}
+	if !known {
 		return "", c.refused(TaskProfile), fmt.Errorf("%w: no turns", ErrInvalid)
 	}
+	input = append(input, Block{"requests, oldest first", strings.Join(turns, "\n")})
 
 	var answer struct {
 		Profile string `json:"profile"`
@@ -293,12 +303,9 @@ func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Trace, e
 		timeout:    c.cfg.ProfileTimeout,
 		background: true,
 		system:     system,
-		input: data(
-			Block{"current profile", capRunes(clean(in.Current), maxProfileChars)},
-			Block{"requests, oldest first", strings.Join(turns, "\n")},
-		),
-		grammar:   grammar([]field{{"profile", stringRule(1, maxProfileChars)}}),
-		maxTokens: profileMaxTokens,
+		input:      data(input...),
+		grammar:    grammar([]field{{"profile", stringRule(1, maxProfileChars)}}),
+		maxTokens:  profileMaxTokens,
 	}, &answer)
 	if err != nil {
 		return "", tr, err

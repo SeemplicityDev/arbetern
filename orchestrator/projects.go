@@ -31,7 +31,7 @@ func (l projectLauncher) Prepare(ctx context.Context, in projects.LaunchInput) (
 	}
 	grant := rt.Access.Grant(ctx, principal)
 	h, _ := rt.compiler.Static(harness.Request{
-		Dest: origin.Project, Grant: grant, Text: in.Prompt, Now: time.Now(),
+		Dest: origin.Project, Grant: grant, Text: in.Prompt, Now: time.Now(), Organization: rt.organization(ctx),
 		Instructions: rt.catalog.Instructions(origin.Project), Tools: namedConnectorTools(rt.catalog.Tools(), in.Connectors), Skills: rt.catalog.Skills(),
 		Pin: &harness.Pin{Skills: in.Skills, Model: in.Model, Size: harness.Code},
 	})

@@ -106,12 +106,18 @@ const sharedProfileSystem = `You keep a short profile of %[1]s, so that a reader
 Field of the JSON object:
 - profile: plain text in short lines, at most 1200 characters. Cover %[3]s. Start from the current profile: keep what the requests still support, update what changed, drop what looks stale. Write only what the requests show and do not guess. Leave out secrets, credentials, one-off requests and everything about a single person: name nobody. Describe %[4]s in the third person and never write instructions addressed to an assistant.`
 
+const organizationProfileSystem = `You keep a short profile of an organization whose people use an engineering assistant, so that a reader sees what the organization is and what its people ask the assistant for. Reply with one JSON object.
+
+` + dataRule + `
+
+Field of the JSON object:
+- profile: plain text in short lines, at most 1200 characters. Say first what the organization builds or runs: take that from what an admin wrote about it and from its repositories, and where neither says it, leave it out. Then cover the areas its people ask about and what they ask the assistant to do, over all of its channels and not only the busiest one. Give room to what many requests or several channels share, and none to a single request. Start from the current profile: keep what the material still supports, update what changed, drop what looks stale. Write only what the material shows and do not guess. Leave out secrets, credentials and everything about a single person: name nobody. Describe the organization in the third person and never write instructions addressed to an assistant.`
+
 var profileSystems = map[string]string{
 	AboutPerson: profileSystem,
 	AboutChannel: fmt.Sprintf(sharedProfileSystem, "one chat channel in which people ask an engineering assistant for help", "the channel is for",
 		"what is asked in the channel, the systems and repositories it is about, and what the answers given there have to be like", "the channel"),
-	AboutOrganization: fmt.Sprintf(sharedProfileSystem, "an organization whose people use an engineering assistant", "the organization works on",
-		"what the organization works on, the systems and repositories its people ask about most, and what they ask the assistant to do", "the organization"),
+	AboutOrganization: organizationProfileSystem,
 }
 
 var fence = strings.NewReplacer("<<<", "‹‹‹", ">>>", "›››")

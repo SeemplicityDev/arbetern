@@ -12,18 +12,34 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/text"
 )
 
 const (
 	sharedContextPrefix  = "context/"
 	organizationKey      = sharedContextPrefix + "organization.json"
+	organizationAboutKey = sharedContextPrefix + "organization-about.json"
 	channelContextPrefix = sharedContextPrefix + "channels/"
 
 	directChannelPrefix = "D"
+
+	// The organization's prose is written from this many of its repositories and of its channels, each on one line of this length.
+	organizationFactRepos    = 30
+	organizationFactChannels = 10
+	organizationFactLine     = 240
+	// A repository pushed to within this long counts as in use.
+	repositoryInUse = 90 * 24 * time.Hour
 )
+
+// OrganizationAboutMax is how many characters what an admin writes about the organization may have.
+const OrganizationAboutMax = 4000
+
+// ErrOrganizationAbout means a text about the organization is empty or longer than OrganizationAboutMax.
+var ErrOrganizationAbout = errors.New("the text about the organization is empty or too long")
 
 // SharedContext is what the turns of many people say about the place they were asked in: the turns, newest first, the counts taken from all of them and the prose written from them.
 type SharedContext struct {
@@ -82,6 +98,28 @@ type ContextChannel struct {
 	Written  bool      `json:"written"`
 }
 
+// RepositoryFacts is what the code host says a repository of the organization is; Name is owner/name.
+type RepositoryFacts struct {
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Language    string    `json:"language,omitempty"`
+	PushedAt    time.Time `json:"pushed_at"`
+}
+
+// ContextRepository is one repository of the organization and how many turns in public channels link to it.
+type ContextRepository struct {
+	RepositoryFacts
+	Turns int `json:"turns"`
+}
+
+// OrganizationAbout is what an admin wrote about the organization. Every session is told it.
+type OrganizationAbout struct {
+	Text       string    `json:"text"`
+	EditedBy   string    `json:"edited_by,omitempty"`
+	EditorName string    `json:"editor_name,omitempty"`
+	EditedAt   time.Time `json:"edited_at"`
+}
+
 // PlaceCounts says where the turns were asked: in channels everyone can read, in other channels, in direct messages and in the console.
 type PlaceCounts struct {
 	Public  int `json:"public"`
@@ -90,12 +128,13 @@ type PlaceCounts struct {
 	Console int `json:"console"`
 }
 
-// OrganizationContext is the shared context of everything asked, with who asked and where. Its prose is written from the public channels only.
+// OrganizationContext is the shared context of everything asked, with who asked and where, and the organization's repositories. Its prose is written from the repositories and the public channels only.
 type OrganizationContext struct {
 	SharedContext
-	Places   PlaceCounts      `json:"places"`
-	People   []ContextPerson  `json:"people"`
-	Channels []ContextChannel `json:"channels"`
+	Places       PlaceCounts         `json:"places"`
+	People       []ContextPerson     `json:"people"`
+	Channels     []ContextChannel    `json:"channels"`
+	Repositories []ContextRepository `json:"repositories"`
 }
 
 func (o *OrganizationContext) prose() prose { return o.proseAbout(AboutOrganization) }
@@ -153,6 +192,108 @@ func fingerprintOf(turns []UserContextTurn) string {
 
 func newestFirst(turns []UserContextTurn) {
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].At.After(turns[j].At) })
+}
+
+// spread takes the newest turns of each list in turn, so that a busy list does not crowd out the others.
+func spread(lists [][]UserContextTurn, n int) []UserContextTurn {
+	var out []UserContextTurn
+	for depth, took := 0, true; took && len(out) < n; depth++ {
+		took = false
+		for _, turns := range lists {
+			if depth < len(turns) && len(out) < n {
+				out = append(out, turns[depth])
+				took = true
+			}
+		}
+	}
+	newestFirst(out)
+	return out
+}
+
+// organizationRepositories joins the listed repositories with how many of the turns link to each: the most linked first, then those in use.
+func organizationRepositories(listed []RepositoryFacts, turns []UserContextTurn, now time.Time) []ContextRepository {
+	linked := map[string]int{}
+	for _, t := range turns {
+		for _, repo := range namedRepos(t) {
+			linked[strings.ToLower(repo)]++
+		}
+	}
+	out := make([]ContextRepository, 0, len(listed))
+	for _, r := range listed {
+		out = append(out, ContextRepository{RepositoryFacts: r, Turns: linked[strings.ToLower(r.Name)]})
+	}
+	inUse := func(r ContextRepository) bool { return now.Sub(r.PushedAt) < repositoryInUse }
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		switch {
+		case a.Turns != b.Turns:
+			return a.Turns > b.Turns
+		case inUse(a) != inUse(b):
+			return inUse(a)
+		}
+		return a.Name < b.Name
+	})
+	return out
+}
+
+func factLine(line string) string {
+	return text.Truncate(strings.Join(strings.Fields(line), " "), organizationFactLine)
+}
+
+// organizationFacts is what the organization's prose is written from besides a spread of its turns: what an admin wrote, its repositories and what each public channel is for.
+func organizationFacts(about string, repos []ContextRepository, channels []*ChannelContext) []SummaryFact {
+	var facts []SummaryFact
+	if about = strings.TrimSpace(about); about != "" {
+		facts = append(facts, SummaryFact{Name: "what an admin wrote about the organization", Text: about})
+	}
+	var lines []string
+	for _, r := range repos {
+		if len(lines) == organizationFactRepos {
+			break
+		}
+		line := r.Name
+		if r.Language != "" {
+			line += " (" + r.Language + ")"
+		}
+		if r.Description != "" {
+			line += ": " + r.Description
+		}
+		if r.Turns > 0 {
+			line += fmt.Sprintf(" [linked in %d requests]", r.Turns)
+		}
+		lines = append(lines, "- "+factLine(line))
+	}
+	if len(lines) > 0 {
+		facts = append(facts, SummaryFact{Name: "its repositories, the most asked about first", Text: strings.Join(lines, "\n")})
+	}
+	lines = nil
+	for _, c := range channels {
+		if len(lines) == organizationFactChannels {
+			break
+		}
+		if !c.Public || c.Label == "" {
+			continue
+		}
+		line := fmt.Sprintf("%s, %d requests of %d people", c.Label, c.Metrics.Turns, c.Askers)
+		if summary := strings.TrimSpace(c.Summary); summary != "" {
+			line += ": " + summary
+		}
+		lines = append(lines, "- "+factLine(line))
+	}
+	if len(lines) > 0 {
+		facts = append(facts, SummaryFact{Name: "its public channels, the busiest first", Text: strings.Join(lines, "\n")})
+	}
+	return facts
+}
+
+// withFacts extends the fingerprint of the turns over the facts prose is also written from.
+func withFacts(fingerprint string, facts []SummaryFact) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(fingerprint))
+	for _, f := range facts {
+		_, _ = h.Write([]byte("\x00" + f.Name + "\x00" + f.Text))
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 // shared counts every turn it is given and keeps the newest; source are the turns its prose is written from.
@@ -283,14 +424,40 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	org.SharedContext = shared(all, public, len(askers))
 	// A repository's name is text of a turn, so only the turns everyone can read may name one here.
 	org.Metrics.Repos = countMetrics(public, nil).Repos
+	listed, known := []RepositoryFacts(nil), true
+	if e != nil {
+		listed, known = e.Repositories(ctx)
+	}
 	switch was, _, err := store.GetJSON[OrganizationContext](ctx, s.b, organizationKey); {
 	case err == nil:
 		org.keepProse(&was.SharedContext)
 		out.holds[organizationKey] = was.content()
+		// A listing that failed costs the repositories nothing: the ones listed before stand.
+		for i := 0; !known && i < len(was.Repositories); i++ {
+			listed = append(listed, was.Repositories[i].RepositoryFacts)
+		}
 	case !errors.Is(err, store.ErrNotFound):
 		log.Printf("[user-context] shared context read %s: %v", organizationKey, err)
 		return
 	}
+	org.Repositories = organizationRepositories(listed, public, time.Now())
+	about, _, err := s.OrganizationAbout(ctx)
+	if err != nil {
+		log.Printf("[user-context] shared context read %s: %v", organizationAboutKey, err)
+		return
+	}
+	var written string
+	if about != nil {
+		written = about.Text
+	}
+	// The organization's prose rests on what the channels' prose says, so its evidence is read again once theirs is written.
+	asked := org.Fingerprint
+	var facts []SummaryFact
+	weigh := func() {
+		facts = organizationFacts(written, org.Repositories, channels)
+		org.Fingerprint = withFacts(asked, facts)
+	}
+	weigh()
 	putOrganization := func() {
 		org.Channels = make([]ContextChannel, 0, len(channels))
 		for _, c := range channels {
@@ -308,17 +475,30 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	putOrganization()
 
 	summaries := summaryPass{budget: s.summaryBudget()}
-	if turns := summaryTurns(public); len(turns) > 0 && summaryDue(org) {
-		summaries.write(ctx, s, org, turns)
+	// One piece of prose is kept back for the organization while it may be due, or the channels would use up every pass.
+	kept := 0
+	if writable := len(public) > 0 || len(facts) > 0; writable && summaries.budget > 0 &&
+		(strings.TrimSpace(org.Summary) == "" || time.Since(org.SummaryAt) >= userProfileSummaryMinAge) {
+		kept = 1
 	}
+	summaries.budget -= kept
+	var everyone [][]UserContextTurn
 	for _, c := range channels {
 		if ctx.Err() != nil {
 			return
+		}
+		if c.Public {
+			everyone = append(everyone, c.Turns)
 		}
 		if turns := summaryTurns(c.Turns); len(turns) > 0 && summaryDue(c) {
 			summaries.write(ctx, s, c, turns)
 			out.put(ctx, channelContextKey(c.ID), c, c.content())
 		}
+	}
+	summaries.budget += kept
+	weigh()
+	if turns := summaryTurns(spread(everyone, userProfileSummaryTurns)); (len(turns) > 0 || len(facts) > 0) && summaryDue(org) {
+		summaries.write(ctx, s, org, turns, facts...)
 	}
 	putOrganization()
 
@@ -358,6 +538,39 @@ func (s *UserContextStore) Organization(ctx context.Context) (org *OrganizationC
 		return nil, false, nil
 	}
 	return org, err == nil, err
+}
+
+// OrganizationAbout returns what an admin wrote about the organization; found is false when nobody has.
+func (s *UserContextStore) OrganizationAbout(ctx context.Context) (about *OrganizationAbout, found bool, err error) {
+	if s == nil {
+		return nil, false, nil
+	}
+	about, _, err = store.GetJSON[OrganizationAbout](ctx, s.b, organizationAboutKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, false, nil
+	}
+	return about, err == nil, err
+}
+
+// SetOrganizationAbout stores what an admin wrote about the organization, in place of what was stored.
+func (s *UserContextStore) SetOrganizationAbout(ctx context.Context, about OrganizationAbout) (*OrganizationAbout, error) {
+	about.Text = strings.TrimSpace(about.Text)
+	if about.Text == "" || utf8.RuneCountInString(about.Text) > OrganizationAboutMax {
+		return nil, ErrOrganizationAbout
+	}
+	about.EditedAt = time.Now().UTC()
+	if _, err := store.PutJSON(ctx, s.b, organizationAboutKey, about, store.Condition{}); err != nil {
+		return nil, err
+	}
+	return &about, nil
+}
+
+// ClearOrganizationAbout removes what an admin wrote about the organization.
+func (s *UserContextStore) ClearOrganizationAbout(ctx context.Context) error {
+	if err := s.b.Delete(ctx, organizationAboutKey, ""); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 // ChannelContext returns the stored context of one channel; found is false when no turn was asked there.

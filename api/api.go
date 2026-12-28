@@ -102,6 +102,7 @@ type API struct {
 	sessionLists *dayCache[[]sessions.Summary]
 	auditDays    *dayCache[[]access.Entry]
 	organization *ttlcache.Cache[*commands.OrganizationContext]
+	about        *ttlcache.Cache[*commands.OrganizationAbout]
 
 	// rooms serve the live streams of sessions, inbox holds each person's notices, joins dedupes the join audit.
 	rooms *live.Rooms
@@ -205,7 +206,7 @@ func (a *API) Handler() http.Handler {
 
 	shared := map[string]func(context.Context) error{
 		"workflows": a.o.Workflows.CatchUp, "dashboards": a.o.Dashboards.CatchUp, "skills": a.o.Skills.CatchUp, "mcp": a.o.Connectors.CatchUp,
-		"access": a.access.CatchUp, "me": a.access.Refresh,
+		"access": a.access.CatchUp, "me": a.access.Refresh, "context": a.contextCatchUp,
 	}
 	if a.o.Projects != nil {
 		shared["projects"] = a.o.Projects.CatchUp

@@ -15,6 +15,16 @@
 [data-page="person"] .section-head .dim { font-weight: 400; }
 
 [data-page="context"] .lead { max-width: 84ch; margin-bottom: 16px; }
+[data-page="context"] .told + .memory-prose,
+[data-page="context"] .told + .none { margin-top: 20px; }
+[data-page="context"] .told .actions,
+[data-page="context"] .told-actions { margin-top: 12px; }
+[data-page="context"] .memory-top .wide > .section-head { margin-top: 30px; }
+[data-page="context"] .memory-top .confirm-delete { margin-top: 14px; }
+[data-page="context"] .early { max-width: 84ch; margin-bottom: 28px; }
+[data-page="context"] .repositories { margin-top: 40px; }
+[data-page="context"] .repositories .section-head + .filters { margin-top: 14px; }
+.sheet-body[data-page="context"] > * + * { margin-top: 18px; }
 [data-page="context"] .table th,
 [data-page="context"] .table td { vertical-align: top; }
 [data-page="context"] .table tbody th .dim { margin-top: 2px; font-weight: 400; }

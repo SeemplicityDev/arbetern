@@ -12,10 +12,13 @@ import (
 )
 
 const (
-	maxPromptRunes = 2000
-	maxBriefRunes  = 1200
-	maxFieldRunes  = 120
+	maxPromptRunes       = 2000
+	maxBriefRunes        = 1200
+	maxFieldRunes        = 120
+	maxOrganizationRunes = 4000
 )
+
+const organizationLabel = "About the organization, as one of its admins wrote it:"
 
 const ownWordsLabel = "The person's own words, in full. Where they differ from the text above, they win:"
 
@@ -56,6 +59,9 @@ func contextSection(r Request) string {
 		}
 	}
 	b.WriteString("\nAnswer goes to: " + destination(r.Dest))
+	if about := clean(r.Organization, maxOrganizationRunes); about != "" {
+		b.WriteString("\n\n" + organizationLabel + "\n" + about)
+	}
 	return b.String()
 }
 

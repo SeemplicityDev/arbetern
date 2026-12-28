@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -16,6 +18,8 @@ import (
 // The organization's context changes once an hour, so every reader on a replica shares one read of it for this long.
 const organizationContextTTL = 30 * time.Second
 
+const maxAboutBytes = 64 << 10
+
 // organizationSummary is what arbetern holds about the organization as a whole.
 type organizationSummary struct {
 	Askers    int                         `json:"askers"`
@@ -24,8 +28,15 @@ type organizationSummary struct {
 	Updated   time.Time                   `json:"updated"`
 	Summary   string                      `json:"summary,omitempty"`
 	SummaryAt time.Time                   `json:"summary_at,omitempty"`
-	// Stale says the prose is older than the newest turns it would be written from.
+	// Stale says the prose is older than what it would be written from now.
 	Stale bool `json:"stale,omitempty"`
+	// About is what an admin wrote about the organization, which every session is told; absent when nobody has.
+	About        *commands.OrganizationAbout  `json:"about,omitempty"`
+	Repositories []commands.ContextRepository `json:"repositories"`
+}
+
+type organizationAboutRequest struct {
+	Text string `json:"text"`
 }
 
 type contextPerson struct {
@@ -49,6 +60,8 @@ type contextAnswer struct {
 	HiddenChannels int             `json:"hidden_channels"`
 	People         []contextPerson `json:"people"`
 	RetentionDays  int             `json:"retention_days"`
+	// AboutMax is how many characters what an admin writes about the organization may have.
+	AboutMax int `json:"about_max"`
 }
 
 type contextRequestsAnswer struct {
@@ -98,7 +111,13 @@ func (a *API) registerContext(mux httpx.Router) {
 		org, _, err := a.o.UserContext.Organization(ctx)
 		return org, err
 	})
+	a.about = ttlcache.New(organizationContextTTL, func(ctx context.Context) (*commands.OrganizationAbout, error) {
+		about, _, err := a.o.UserContext.OrganizationAbout(ctx)
+		return about, err
+	})
 	mux.HandleFunc("GET /api/context", a.handleContextOverview)
+	mux.HandleFunc("PUT /api/context/organization", a.handleSetOrganizationAbout)
+	mux.HandleFunc("DELETE /api/context/organization", a.handleClearOrganizationAbout)
 	mux.HandleFunc("GET /api/context/requests", a.handleContextRequests)
 	mux.HandleFunc("GET /api/context/channels/{id}", a.handleChannelContext)
 	mux.HandleFunc("GET /api/context/people/{id}", a.handlePersonContext)
@@ -130,6 +149,24 @@ func (a *API) organizationContext(w http.ResponseWriter, r *http.Request) (*comm
 	return org, true
 }
 
+// contextCatchUp drops this replica's copies, so that a read that follows a change sees it.
+func (a *API) contextCatchUp(context.Context) error {
+	a.organization.Invalidate()
+	a.about.Invalidate()
+	return nil
+}
+
+// aboutFor is what an admin wrote about the organization as rd may read it: the text is for everyone, the id of who wrote it as far as shown tells it.
+func (a *API) aboutFor(ctx context.Context, rd contextReader) (*commands.OrganizationAbout, error) {
+	about, err := a.about.Get(ctx)
+	if err != nil || about == nil {
+		return nil, err
+	}
+	out := *about
+	out.EditedBy = rd.shown(out.EditedBy)
+	return &out, nil
+}
+
 func (a *API) handleContextOverview(w http.ResponseWriter, r *http.Request) {
 	rd, ok := a.readerOf(w, r)
 	if !ok {
@@ -139,7 +176,17 @@ func (a *API) handleContextOverview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := contextAnswer{Channels: []commands.ContextChannel{}, People: []contextPerson{}, RetentionDays: int(commands.UserContextTTL / (24 * time.Hour))}
+	about, err := a.aboutFor(r.Context(), rd)
+	if err != nil {
+		log.Printf("[api] what is written about the organization: %v", err)
+		apiError(w, http.StatusBadGateway, "could not read what is remembered")
+		return
+	}
+	out := contextAnswer{
+		Channels: []commands.ContextChannel{}, People: []contextPerson{},
+		RetentionDays: int(commands.UserContextTTL / (24 * time.Hour)), AboutMax: commands.OrganizationAboutMax,
+	}
+	out.Organization = organizationSummary{About: about, Repositories: []commands.ContextRepository{}}
 	if org == nil {
 		httpx.WriteJSON(w, http.StatusOK, out)
 		return
@@ -148,6 +195,10 @@ func (a *API) handleContextOverview(w http.ResponseWriter, r *http.Request) {
 	out.Organization = organizationSummary{
 		Askers: org.Askers, Metrics: org.Metrics, Places: org.Places, Updated: org.Updated,
 		Summary: org.Summary, SummaryAt: org.SummaryAt, Stale: org.Summary != "" && org.SummaryFor != org.Fingerprint,
+		About: about, Repositories: org.Repositories,
+	}
+	if out.Organization.Repositories == nil {
+		out.Organization.Repositories = []commands.ContextRepository{}
 	}
 	for _, c := range org.Channels {
 		if rd.whole || c.Public {
@@ -227,4 +278,51 @@ func (a *API) handlePersonContext(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteJSON(w, http.StatusOK, profile)
 	}
+}
+
+func (a *API) handleSetOrganizationAbout(w http.ResponseWriter, r *http.Request) {
+	if err := httpx.CheckSameOrigin(r); err != nil {
+		apiError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	p, ok := a.admin(w, r)
+	if !ok {
+		return
+	}
+	var body organizationAboutRequest
+	if !readJSON(w, r, maxAboutBytes, &body) {
+		return
+	}
+	about, err := a.o.UserContext.SetOrganizationAbout(r.Context(), commands.OrganizationAbout{Text: body.Text, EditedBy: p.ID, EditorName: p.Name})
+	switch {
+	case errors.Is(err, commands.ErrOrganizationAbout):
+		apiError(w, http.StatusBadRequest, fmt.Sprintf("write between 1 and %d characters about the organization", commands.OrganizationAboutMax))
+	case err != nil:
+		log.Printf("[api] writing about the organization by %s: %v", p.ID, err)
+		apiError(w, http.StatusBadGateway, "could not save what you wrote")
+	default:
+		a.about.Set(about)
+		a.audit.Record(access.Entry{Kind: access.AuditContext, Principal: p.ID, Allowed: true, Detail: fmt.Sprintf("wrote what every session is told about the organization (%d characters)", len([]rune(about.Text)))})
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, about)
+	}
+}
+
+func (a *API) handleClearOrganizationAbout(w http.ResponseWriter, r *http.Request) {
+	if err := httpx.CheckSameOrigin(r); err != nil {
+		apiError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	p, ok := a.admin(w, r)
+	if !ok {
+		return
+	}
+	if err := a.o.UserContext.ClearOrganizationAbout(r.Context()); err != nil {
+		log.Printf("[api] removing what is written about the organization by %s: %v", p.ID, err)
+		apiError(w, http.StatusBadGateway, "could not remove what is written")
+		return
+	}
+	a.about.Set(nil)
+	a.audit.Record(access.Entry{Kind: access.AuditContext, Principal: p.ID, Allowed: true, Detail: "removed what every session was told about the organization"})
+	w.WriteHeader(http.StatusNoContent)
 }

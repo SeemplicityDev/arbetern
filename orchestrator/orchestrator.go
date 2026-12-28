@@ -46,6 +46,10 @@ const (
 
 	personTTL       = 5 * time.Minute
 	maxCachedPeople = 1024
+
+	// A change to what is written about the organization reaches new sessions within this long.
+	organizationAboutTTL  = time.Minute
+	organizationAboutWait = 5 * time.Second
 )
 
 // AuditFlush is how often each replica writes its part of the audit log.
@@ -69,6 +73,7 @@ type Runtime struct {
 
 	auditDone <-chan struct{}
 	people    *ttlcache.Keyed[string, access.Identity]
+	about     *ttlcache.Cache[string]
 	compiler  *harness.Compiler
 	catalog   sessionCatalog
 	local     *supervisor.LocalRunner
@@ -143,6 +148,13 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 
 	box := d.Tools.Toolbox()
 	rt.catalog = sessionCatalog{box: box, skills: d.Skills}
+	rt.about = ttlcache.New(organizationAboutTTL, func(ctx context.Context) (string, error) {
+		about, found, err := d.Memory.OrganizationAbout(ctx)
+		if err != nil || !found {
+			return "", err
+		}
+		return about.Text, nil
+	})
 	rt.Planner = planner.New(planner.Config{
 		URL: cfg.PlannerURL, Model: cfg.PlannerModel, Slots: cfg.PlannerSlots,
 		RouteTimeout: cfg.PlannerRouteTimeout, PlanTimeout: cfg.PlannerPlanTimeout,
@@ -208,7 +220,8 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 
 	rt.Entry = entry.New(entry.Options{
 		BotUserID: botID, Slack: d.Slack, Sessions: rt.Sessions, Access: rt.Access, Compiler: rt.compiler, Catalog: rt.catalog,
-		Memory: personMemory{store: d.Memory}, Person: rt.person, CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
+		Memory: personMemory{store: d.Memory}, Person: rt.person, Organization: rt.organization,
+		CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
 	})
 	rt.Listener = slack.NewListener(d.Config.SlackAppToken, d.Config.SlackBotToken, cfg.SlackAPIURL, slack.Handlers{
 		OnMessage: func(ctx context.Context, m slack.Inbound) error {
@@ -265,6 +278,20 @@ func plannerCalls(record func(metrics.Call)) planner.Observer {
 			Read: max(t.PromptTokens-t.CachedTokens, 0), Cached: t.CachedTokens, Wrote: t.OutputTokens,
 		})
 	}
+}
+
+// organization returns what an admin wrote about the organization; a session starts without it when it cannot be read in time.
+func (rt *Runtime) organization(ctx context.Context) string {
+	if rt.about == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, organizationAboutWait)
+	defer cancel()
+	about, err := rt.about.Get(ctx)
+	if err != nil {
+		log.Printf("[sessions] what is written about the organization could not be read: %v", err)
+	}
+	return about
 }
 
 func (rt *Runtime) person(ctx context.Context, slackID string) harness.Person {

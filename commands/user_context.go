@@ -40,8 +40,24 @@ type ProfileEnricher interface {
 	Link(ctx context.Context, id string) []string
 	Person(ctx context.Context, ids []string) PersonFacts
 	Channel(ctx context.Context, id string) ChannelFacts
-	// Summarize folds turns, newest first, into the prose it is given about a person, a channel or the organization; ErrNoSummarizer means nothing writes prose here, ErrSummarizerBusy that it cannot take the work now.
-	Summarize(ctx context.Context, about, current string, turns []UserContextTurn) (string, error)
+	// Repositories says what the organization's repositories are; known is false when they could not be listed just now.
+	Repositories(ctx context.Context) (repos []RepositoryFacts, known bool)
+	// Summarize writes the prose of a person, a channel or the organization; ErrNoSummarizer means nothing writes prose here, ErrSummarizerBusy that it cannot take the work now.
+	Summarize(ctx context.Context, in SummaryInput) (string, error)
+}
+
+// SummaryInput is what prose is written from: the prose there is, the turns, newest first, and in Facts what else is known of the subject.
+type SummaryInput struct {
+	About   string
+	Current string
+	Turns   []UserContextTurn
+	Facts   []SummaryFact
+}
+
+// SummaryFact is one named piece of what is known of a subject besides its turns.
+type SummaryFact struct {
+	Name string
+	Text string
 }
 
 // The subjects prose is written about.
@@ -661,6 +677,17 @@ func knownLabels(m UserContextMetrics) map[string]string {
 	return out
 }
 
+// namedRepos lists the repositories a turn links to, each once.
+func namedRepos(t UserContextTurn) []string {
+	var out []string
+	for _, m := range repoRe.FindAllStringSubmatch(t.Question+"\n"+t.Answer, -1) {
+		if repo := m[1] + "/" + strings.TrimSuffix(m[2], ".git"); !slices.Contains(out, repo) {
+			out = append(out, repo)
+		}
+	}
+	return out
+}
+
 // countMetrics resolves no channel name itself, so it can run inside a conditional write.
 func countMetrics(turns []UserContextTurn, names map[string]string) UserContextMetrics {
 	m := UserContextMetrics{Turns: len(turns)}
@@ -673,13 +700,7 @@ func countMetrics(turns []UserContextTurn, names map[string]string) UserContextM
 		if t.Channel != "" {
 			channels[t.Channel]++
 		}
-		seen := map[string]bool{}
-		for _, m := range repoRe.FindAllStringSubmatch(t.Question+"\n"+t.Answer, -1) {
-			repo := m[1] + "/" + strings.TrimSuffix(m[2], ".git")
-			if seen[repo] {
-				continue
-			}
-			seen[repo] = true
+		for _, repo := range namedRepos(t) {
 			repos[repo]++
 		}
 		days[t.At.UTC().Format("2006-01-02")] = true
@@ -852,7 +873,7 @@ func summaryTurns(turns []UserContextTurn) []UserContextTurn {
 	return out
 }
 
-func (s *UserContextStore) summarize(ctx context.Context, d summarized, turns []UserContextTurn) error {
+func (s *UserContextStore) summarize(ctx context.Context, d summarized, turns []UserContextTurn, facts []SummaryFact) error {
 	e := s.enricher()
 	if e == nil {
 		return ErrNoSummarizer
@@ -860,7 +881,7 @@ func (s *UserContextStore) summarize(ctx context.Context, d summarized, turns []
 	ctx, cancel := context.WithTimeout(ctx, userProfileSummaryTimeout)
 	defer cancel()
 	p := d.prose()
-	text, err := e.Summarize(ctx, p.about, *p.summary, turns)
+	text, err := e.Summarize(ctx, SummaryInput{About: p.about, Current: *p.summary, Turns: turns, Facts: facts})
 	if err != nil {
 		return err
 	}
@@ -878,7 +899,7 @@ type summaryPass struct {
 	firstFailure                                   error
 }
 
-func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, d summarized, turns []UserContextTurn) {
+func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, d summarized, turns []UserContextTurn, facts ...SummaryFact) {
 	switch {
 	case sp.noSummarizer:
 		return
@@ -887,7 +908,7 @@ func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, d summari
 		return
 	}
 	sp.budget--
-	switch err := s.summarize(ctx, d, turns); {
+	switch err := s.summarize(ctx, d, turns, facts); {
 	case err == nil:
 		sp.written++
 		sp.failedInARow = 0

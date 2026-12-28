@@ -592,6 +592,9 @@ func main() {
 		profiles = nil
 	}
 	enricher := orchestrator.NewProfileEnricher(slackClient, profiles)
+	if clients.GitHub != nil {
+		enricher.ListRepositories(clients.GitHub)
+	}
 	userContextStore.SetEnricher(enricher)
 	billingStore.SetUserNameResolver(enricher.DisplayName)
 	userContextStore.SetSummaryBudget(cfg.Runtime.PlannerProfilesPerHour)

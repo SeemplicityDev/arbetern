@@ -313,6 +313,21 @@ export interface CommandsContextChannel {
   written: boolean;
 }
 
+export interface CommandsContextRepository {
+  description?: string;
+  language?: string;
+  name: string;
+  pushed_at: string;
+  turns: number;
+}
+
+export interface CommandsOrganizationAbout {
+  edited_at: string;
+  edited_by?: string;
+  editor_name?: string;
+  text: string;
+}
+
 export interface CommandsPersonFacts {
   name?: string;
   timezone?: string;
@@ -393,6 +408,7 @@ export interface ConfirmationsAnswer {
 }
 
 export interface ContextAnswer {
+  about_max: number;
   built: boolean;
   channels: CommandsContextChannel[] | null;
   hidden_channels: number;
@@ -920,10 +936,16 @@ export interface NamesAnswer {
   names: Record<string, string> | null;
 }
 
+export interface OrganizationAboutRequest {
+  text: string;
+}
+
 export interface OrganizationSummary {
+  about?: CommandsOrganizationAbout;
   askers: number;
   metrics: CommandsUserContextMetrics;
   places: CommandsPlaceCounts;
+  repositories: CommandsContextRepository[] | null;
   stale?: boolean;
   summary?: string;
   summary_at: string;
@@ -1998,6 +2020,7 @@ export interface WorkflowsWorkflow {
 /** Every operation of the API, by method and path. */
 export interface Operations {
   "DELETE /api/access/keys/{id}": { path: { id: string }; answer: null };
+  "DELETE /api/context/organization": { answer: null };
   "DELETE /api/dashboards/{label}/{id}": { path: { label: string; id: string }; answer: null };
   "DELETE /api/desktop/devices/{id}": { path: { id: string }; answer: null };
   "DELETE /api/mcp/{id}": { path: { id: string }; answer: null };
@@ -2095,5 +2118,6 @@ export interface Operations {
   "POST /api/workflows/_gitops/sync": { answer: GitOpsSyncAnswer };
   "POST /api/workflows/{label}/{id}/run": { path: { label: string; id: string }; body: WorkflowsRunRequest; answer: { accepted: boolean; id: string; label: string; message: string } };
   "PUT /api/access/policy": { body: AccessPolicy; answer: AccessPolicy };
+  "PUT /api/context/organization": { body: OrganizationAboutRequest; answer: CommandsOrganizationAbout };
   "PUT /api/sessions/{id}/share": { path: { id: string }; body: ShareRequest; answer: ShareAnswer };
 }

@@ -55,8 +55,18 @@ const inChannel = (id: string) => TURNS.filter(turn => turn.channel === id);
 const OVERVIEW: Made<Answer<'GET', '/api/context'>> = {
   built: true,
   retention_days: 30,
+  about_max: 4000,
   organization: {
     askers: 6,
+    about: {
+      text: `Acme makes checkout software for online shops: a web application, a billing service and the infrastructure both run on.
+
+Three teams work on it. Platform owns the infrastructure and the delivery pipeline, Payments owns billing, and Storefront owns the web application.
+A release goes out every second Thursday from the release branch.`,
+      edited_by: DANA,
+      editor_name: 'Dana Kim',
+      edited_at: at(-4350),
+    },
     summary: `The organization builds and runs a web application with a billing service and its own infrastructure. People ask mostly about delivery: why a build or a deploy failed, which pull requests wait for review, and what changed in a service since its last release.
 
 Requests about incidents come in bursts: a summary of the alerts of the last hour, who is on call, and a timeline for the write-up. Most answers are wanted short, with a link to the run, the pull request or the dashboard.`,
@@ -78,6 +88,15 @@ Requests about incidents come in bursts: a summary of the alerts of the last hou
       busiest_hour: 9,
     },
     places: { public: 97, private: 21, direct: 38, console: 28 },
+    repositories: [
+      { name: 'acme/web-app', description: 'The storefront and the checkout pages.', language: 'TypeScript', pushed_at: at(-52), turns: 41 },
+      { name: 'acme/infra-live', description: 'The clusters, queues and alarms of every environment.', language: 'HCL', pushed_at: at(-410), turns: 23 },
+      { name: 'acme/billing-service', description: 'Invoices, payment providers and refunds.', language: 'Go', pushed_at: at(-190), turns: 17 },
+      { name: 'acme/automation', language: 'Python', pushed_at: at(-2900), turns: 9 },
+      { name: 'acme/docs', description: 'The handbook and the runbooks.', language: 'Markdown', pushed_at: at(-7300), turns: 4 },
+      { name: 'acme/design-tokens', description: 'Colours, sizes and typefaces shared by the web application and the emails.', language: 'TypeScript', pushed_at: at(-11800), turns: 0 },
+      { name: 'acme/load-tests', language: 'JavaScript', pushed_at: at(-64000), turns: 0 },
+    ],
   },
   channels: [
     { id: HELP, label: '#platform-help', public: true, turns: 58, askers: 5, last_seen: at(-38), written: true },

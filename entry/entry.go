@@ -72,6 +72,8 @@ type Options struct {
 	Catalog   Catalog
 	Memory    Memory
 	Person    func(ctx context.Context, slackID string) harness.Person
+	// Organization returns what an admin wrote about the organization, for every session to be told.
+	Organization func(ctx context.Context) string
 	// CompileWait is how long a started pod is held back for its plan.
 	CompileWait time.Duration
 }
@@ -187,6 +189,9 @@ func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.
 		if p := e.o.Person(ctx, a.Speaker.ID); p.ID != "" {
 			r.Person = p
 		}
+	}
+	if e.o.Organization != nil {
+		r.Organization = e.o.Organization(ctx)
 	}
 	return r
 }

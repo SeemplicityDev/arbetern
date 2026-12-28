@@ -108,7 +108,7 @@ For `github`, a session may read a repository when the person has `github` read,
 
 | Role | Allows |
 |---|---|
-| `access_admin` | Reading and saving the policy, managing API keys, reading the audit log. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
+| `access_admin` | Reading and saving the policy, managing API keys, reading the audit log, and writing what every session is told about the organization on the **Context** page. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
 | `project_admin` | Creating, changing, running, pausing and deleting projects, and starting their GitOps sync. A project from git is changed in git. |
 | `connector_admin` | Creating and changing MCP connectors. |
 | `state_viewer` | The **Stored state** page, reading every session and every dashboard, not only one's own or those whose `viewers` include them, and on the **Context** page what arbetern remembers of every person and of the channels that are not public. |
@@ -349,7 +349,7 @@ How it works:
 
 ## Audit log
 
-Every tool call a session makes is recorded, and so is every call that was refused, every confirmation, every policy save, every change to an API key and every change a key makes through the API.
+Every tool call a session makes is recorded, and so is every call that was refused, every confirmation, every policy save, every change to an API key, every change a key makes through the API and every change to what sessions are told about the organization.
 
 | Kind | Recorded when |
 |---|---|
@@ -362,6 +362,7 @@ Every tool call a session makes is recorded, and so is every call that was refus
 | `device` | A desktop device was linked, signed out or removed, or was removed because an old refresh token was presented. Carries the person and the device's id and name. Never a token. |
 | `share` | The opener of a console session changed who it is shared with. Carries the session and the new list. |
 | `join` | A person other than the opener opened a session's live stream for the first time, with the role they hold. |
+| `context` | An access admin wrote or removed what sessions are told about the organization. Carries the admin and the length of the text, never the text. |
 
 An entry whose principal is an API key carries the key's name in `key`, next to its id in `principal`, as the key was called at that moment. The console shows it as "ci-deploy API key". A call a key was refused at the API is written to the server log, not to the audit log.
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/commands"
+	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/safego"
@@ -45,6 +46,7 @@ type ProfileEnricher struct {
 	planner  *planner.Client
 	people   *ttlcache.Keyed[string, slackPerson]
 	channels *ttlcache.Keyed[string, commands.ChannelFacts]
+	repos    *ttlcache.Cache[[]commands.RepositoryFacts]
 	hold     httpx.Window
 	waiting  sync.Map // ids with a lookup under way
 	slots    chan struct{}
@@ -58,6 +60,37 @@ func NewProfileEnricher(slackClient *slack.Client, plannerClient *planner.Client
 	p.people = ttlcache.NewKeyed(profileLookupTTL, lookupCacheMax, p.fetchPerson)
 	p.channels = ttlcache.NewKeyed(profileLookupTTL, lookupCacheMax, p.fetchChannel)
 	return p
+}
+
+// ListRepositories lets the enricher say what the organization's repositories are, asking GitHub once a day.
+func (p *ProfileEnricher) ListRepositories(gh *github.Client) {
+	p.repos = ttlcache.New(profileLookupTTL, func(ctx context.Context) ([]commands.RepositoryFacts, error) {
+		owner, err := gh.ResolveOwner(ctx)
+		if err != nil {
+			return nil, err
+		}
+		listed, err := gh.DescribeRepositories(ctx, owner)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]commands.RepositoryFacts, len(listed))
+		for i, r := range listed {
+			out[i] = commands.RepositoryFacts{Name: r.Name, Description: r.Description, Language: r.Language, PushedAt: r.PushedAt}
+		}
+		return out, nil
+	})
+}
+
+func (p *ProfileEnricher) Repositories(ctx context.Context) ([]commands.RepositoryFacts, bool) {
+	if p.repos == nil {
+		return nil, true
+	}
+	repos, err := p.repos.Get(ctx)
+	if err != nil {
+		log.Printf("[user-context] the organization's repositories could not be listed: %v", err)
+		return nil, false
+	}
+	return repos, true
 }
 
 func (p *ProfileEnricher) lookup(ctx context.Context, id string) slackPerson {
@@ -189,14 +222,17 @@ var profileSubjects = map[string]string{
 	commands.AboutOrganization: planner.AboutOrganization,
 }
 
-func (p *ProfileEnricher) Summarize(ctx context.Context, about, current string, turns []commands.UserContextTurn) (string, error) {
-	subject, known := profileSubjects[about]
+func (p *ProfileEnricher) Summarize(ctx context.Context, from commands.SummaryInput) (string, error) {
+	subject, known := profileSubjects[from.About]
 	if !known {
-		return "", fmt.Errorf("no profile is written about %q", about)
+		return "", fmt.Errorf("no profile is written about %q", from.About)
 	}
-	in := planner.ProfileInput{About: subject, Current: current, Turns: make([]planner.Turn, len(turns))}
-	for i, t := range turns {
+	in := planner.ProfileInput{About: subject, Current: from.Current, Turns: make([]planner.Turn, len(from.Turns))}
+	for i, t := range from.Turns {
 		in.Turns[i] = planner.Turn{At: t.At, Question: t.Question}
+	}
+	for _, f := range from.Facts {
+		in.Background = append(in.Background, planner.Block{Name: f.Name, Text: f.Text})
 	}
 	prose, _, err := p.planner.Profile(ctx, in)
 	switch {

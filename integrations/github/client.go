@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -818,38 +819,74 @@ type OrgRepository struct {
 
 // ListOrgRepositories lists an organization's repositories that are neither archived nor disabled and that the token can push to.
 func (c *Client) ListOrgRepositories(ctx context.Context, org string) ([]OrgRepository, error) {
+	repos, err := c.orgRepos(ctx, org)
+	if err != nil {
+		return nil, err
+	}
 	var out []OrgRepository
+	for _, r := range repos {
+		// A token's listing reports the caller's permissions; one it cannot push to could never get a branch or a pull request.
+		if c.app == nil && r.Permissions != nil && r.Permissions.Push != nil && !*r.Permissions.Push {
+			continue
+		}
+		out = append(out, OrgRepository{Name: r.GetName(), DefaultBranch: r.GetDefaultBranch()})
+	}
+	return out, nil
+}
+
+// RepositoryFacts is what GitHub says a repository is.
+type RepositoryFacts struct {
+	// Name is owner/name.
+	Name        string
+	Description string
+	Language    string
+	PushedAt    time.Time
+}
+
+// DescribeRepositories says what each repository of an organization is, leaving out archived and disabled ones.
+func (c *Client) DescribeRepositories(ctx context.Context, org string) ([]RepositoryFacts, error) {
+	repos, err := c.orgRepos(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RepositoryFacts, 0, len(repos))
+	for _, r := range repos {
+		out = append(out, RepositoryFacts{
+			Name: r.GetFullName(), Description: r.GetDescription(), Language: r.GetLanguage(), PushedAt: r.GetPushedAt().Time,
+		})
+	}
+	return out, nil
+}
+
+// orgRepos lists the repositories of an organization that are neither archived nor disabled.
+func (c *Client) orgRepos(ctx context.Context, org string) ([]*gh.Repository, error) {
+	var all []*gh.Repository
 	if c.app != nil {
 		// An App reaches exactly the repositories it is installed on, with the same permissions on each.
-		repos, err := c.installationRepos(ctx)
+		installed, err := c.installationRepos(ctx)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range repos {
-			if strings.EqualFold(r.GetOwner().GetLogin(), org) && !r.GetArchived() && !r.GetDisabled() {
-				out = append(out, OrgRepository{Name: r.GetName(), DefaultBranch: r.GetDefaultBranch()})
+		for _, r := range installed {
+			if strings.EqualFold(r.GetOwner().GetLogin(), org) {
+				all = append(all, r)
 			}
 		}
-		return out, nil
-	}
-	opts := &gh.RepositoryListByOrgOptions{ListOptions: gh.ListOptions{PerPage: 100}}
-	for {
-		repos, resp, err := c.api.Repositories.ListByOrg(ctx, org, opts)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list repositories for org %s: %w", org, err)
-		}
-		for _, r := range repos {
-			// A listing reports the caller's permissions; one it cannot push to could never get a branch or a pull request.
-			if r.GetArchived() || r.GetDisabled() || (r.Permissions != nil && r.Permissions.Push != nil && !*r.Permissions.Push) {
-				continue
+	} else {
+		opts := &gh.RepositoryListByOrgOptions{ListOptions: gh.ListOptions{PerPage: 100}}
+		for {
+			page, resp, err := c.api.Repositories.ListByOrg(ctx, org, opts)
+			if err != nil {
+				return nil, fmt.Errorf("failed to list repositories for org %s: %w", org, err)
 			}
-			out = append(out, OrgRepository{Name: r.GetName(), DefaultBranch: r.GetDefaultBranch()})
+			all = append(all, page...)
+			if resp.NextPage == 0 {
+				break
+			}
+			opts.Page = resp.NextPage
 		}
-		if resp.NextPage == 0 {
-			return out, nil
-		}
-		opts.Page = resp.NextPage
 	}
+	return slices.DeleteFunc(all, func(r *gh.Repository) bool { return r.GetArchived() || r.GetDisabled() }), nil
 }
 
 func (c *Client) installationRepos(ctx context.Context) ([]*gh.Repository, error) {

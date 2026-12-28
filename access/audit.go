@@ -28,6 +28,7 @@ const (
 	AuditDevice  = "device"
 	AuditShare   = "share"
 	AuditJoin    = "join"
+	AuditContext = "context"
 )
 
 const (
