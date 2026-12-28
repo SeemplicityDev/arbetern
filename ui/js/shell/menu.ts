@@ -54,6 +54,7 @@ export const MENU: { name: string; items: MenuItem[] }[] = [
   { name: 'Setup', items: [
     { key: 'skills', name: 'Skills', href: '/ui/skills', icon: 'skills' },
     { key: 'connections', name: 'Connections', href: '/ui/integrations', icon: 'connections' },
+    { key: 'context', name: 'Context', href: '/ui/context', icon: 'context' },
   ] },
   { name: 'Admin', items: [
     { key: 'usage', name: 'Usage', href: '/ui/billing', icon: 'usage' },
@@ -63,7 +64,7 @@ export const MENU: { name: string; items: MenuItem[] }[] = [
 ];
 
 export const PROFILE_LINKS = [
-  { name: 'Profile', href: '/ui/context' },
+  { name: 'Profile', href: '/ui/profile' },
   { name: 'What’s new', href: '/ui/changelog' },
   { name: 'API reference', href: '/ui/api' },
   { name: 'Architecture guide', href: ARCHITECTURE_PATH },

@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -94,8 +95,16 @@ type Turn struct {
 	Question string
 }
 
-// ProfileInput is a person's current profile and the requests to fold into it.
+// The subjects a profile can be about.
+const (
+	AboutPerson       = "person"
+	AboutChannel      = "channel"
+	AboutOrganization = "organization"
+)
+
+// ProfileInput is the current profile of a person, a channel or the organization, and the requests to fold into it; About left empty means a person.
 type ProfileInput struct {
+	About   string
 	Current string
 	Turns   []Turn
 }
@@ -262,10 +271,14 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 	return plan, tr, nil
 }
 
-// Profile folds a person's newest requests into their profile of at most 1200 characters; it runs only while no route or plan needs the planner.
+// Profile folds the newest requests into the profile of who or what they are about, at most 1200 characters; it runs only while no route or plan needs the planner.
 func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Trace, error) {
 	if !c.Enabled() {
 		return "", Trace{}, ErrDisabled
+	}
+	system, ok := profileSystems[cmp.Or(in.About, AboutPerson)]
+	if !ok {
+		return "", c.refused(TaskProfile), fmt.Errorf("%w: no profile is kept of %q", ErrInvalid, in.About)
 	}
 	turns := renderTurns(in.Turns)
 	if len(turns) == 0 {
@@ -279,7 +292,7 @@ func (c *Client) Profile(ctx context.Context, in ProfileInput) (string, Trace, e
 		kind:       TaskProfile,
 		timeout:    c.cfg.ProfileTimeout,
 		background: true,
-		system:     profileSystem,
+		system:     system,
 		input: data(
 			Block{"current profile", capRunes(clean(in.Current), maxProfileChars)},
 			Block{"requests, oldest first", strings.Join(turns, "\n")},

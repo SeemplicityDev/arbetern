@@ -426,18 +426,22 @@ func (c *Client) GetUserInfo(userID string) (*slack.User, error) {
 	return user, nil
 }
 
-// GetChannelName returns a channel's name, without the leading #. Requires a
-// conversations read scope for the channel type; a DM has no name and comes
-// back empty.
-func (c *Client) GetChannelName(channelID string) (string, error) {
+// Channel is what Slack says about a conversation: its name without the leading #, and whether every member of the workspace can read it.
+type Channel struct {
+	Name   string
+	Public bool
+}
+
+// GetChannel reads a conversation. It needs a conversations read scope for the channel's type; a DM has no name.
+func (c *Client) GetChannel(channelID string) (Channel, error) {
 	ch, err := c.api.GetConversationInfo(&slack.GetConversationInfoInput{ChannelID: channelID})
 	if err != nil {
-		return "", fmt.Errorf("failed to get channel info: %w", err)
+		return Channel{}, fmt.Errorf("failed to get channel info: %w", err)
 	}
 	if ch == nil {
-		return "", nil
+		return Channel{}, nil
 	}
-	return ch.Name, nil
+	return Channel{Name: ch.Name, Public: ch.IsChannel && !ch.IsPrivate && !ch.IsIM && !ch.IsMpIM}, nil
 }
 
 // GetUserByEmail looks up a Slack user by their email address.

@@ -196,7 +196,7 @@ func automationOps(kind, tag, role string) []apidoc.Op {
 
 // Ops describes every operation of the API.
 func Ops() []apidoc.Op {
-	const consoleTag, sessionsTag, accessTag, activityTag, desktopTag = "Console", "Sessions", "Access", "Activity", "Desktop app"
+	const consoleTag, sessionsTag, accessTag, activityTag, desktopTag, contextTag = "Console", "Sessions", "Access", "Activity", "Desktop app", "Context"
 	session, key := "/api/sessions/{id}", "/api/access/keys/{id}"
 	afterParam := apidoc.Param{Name: "after", Type: "integer", Doc: "The last sequence number already received; a reconnect sends it as Last-Event-ID instead."}
 	ops := []apidoc.Op{
@@ -255,6 +255,15 @@ func Ops() []apidoc.Op {
 		{Method: http.MethodGet, Path: session + "/confirmations", Tag: sessionsTag, Summary: "The writes waiting for their asker to confirm", Answer: confirmationsAnswer{}},
 		{Method: http.MethodPost, Path: session + "/confirmations/{confirmation}", Tag: sessionsTag, Summary: "Approve or deny a write",
 			Notes: "Only the person it was asked of may answer.", Body: confirmationRequest{}, Answer: sessions.Confirmation{}},
+
+		{Method: http.MethodGet, Path: "/api/context", Tag: contextTag, Summary: "What arbetern remembers of the organization, with the channels and the people it remembers",
+			Notes: "The organization's summary and counts are for everyone. Channels that are not public are listed for state viewers only, and each person says whether you may open their profile.", Answer: contextAnswer{}},
+		{Method: http.MethodGet, Path: "/api/context/requests", Tag: contextTag, Summary: "The newest remembered requests, newest first",
+			Notes: "Your own and those asked in public channels; every one of them for state viewers.", Answer: contextRequestsAnswer{}},
+		{Method: http.MethodGet, Path: "/api/context/channels/{id}", Tag: contextTag, Summary: "What arbetern remembers of one Slack channel: its summary, its counts and what was asked there",
+			Notes: "A channel that is not public answers 403 to everyone but state viewers.", Answer: commands.ChannelContext{}},
+		{Method: http.MethodGet, Path: "/api/context/people/{id}", Tag: contextTag, Summary: "What arbetern remembers of one person",
+			Notes: "For state viewers, and for the person themselves.", Answer: commands.UserContextProfile{}},
 
 		{Method: http.MethodPost, Path: "/api/desktop/authorizations", Tag: desktopTag, Summary: "Let the desktop app sign in as you",
 			Notes: "Called by the console's own page from a signed-in browser. The answer redirects to the app on 127.0.0.1 with a one-time code.",
@@ -331,6 +340,7 @@ func apiInfo(projectsOn bool) apidoc.Info {
 			{Name: "Projects", Doc: projectsDoc},
 			{Name: "Skills", Doc: "Instructions a session can be offered on top of the global ones."},
 			{Name: "Connectors", Doc: "MCP servers whose tools sessions can be offered."},
+			{Name: "Context", Doc: "What arbetern remembers: of the organization, of each Slack channel and of each person. Read-only, and closed to API keys."},
 			{Name: "Activity", Doc: "Pull requests and Jira tickets arbetern works on."},
 			{Name: "Usage", Doc: "Estimated model spend and response times."},
 			{Name: "Access", Doc: "The access policy, the API keys and the audit log."},
@@ -364,9 +374,9 @@ func checkCatalog(mux *apidoc.Mux) {
 }
 
 // closedToKeys reports the paths no key is meant to reach: access management, what belongs to a person (memory, notices,
-// devices) and the directory people share sessions from.
+// devices), what is remembered of everyone and the directory people share sessions from.
 func closedToKeys(path string) bool {
-	for _, prefix := range []string{"/api/access/", "/api/me/", "/api/desktop/", "/api/directory"} {
+	for _, prefix := range []string{"/api/access/", "/api/me/", "/api/desktop/", "/api/directory", "/api/context"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}

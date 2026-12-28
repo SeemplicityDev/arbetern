@@ -50,6 +50,8 @@ the access policy and the IAM role allow.
 | `mcp/<id>.json` | [MCP connectors](MCP.md), including literal header values |
 | `user-context/assistant/<user>.json` | Per-person memory: the turns a person had with the assistant (`{"entries":[{id,at,c,q,a}]}`, `c` = channel), keyed by Slack user id |
 | `user-profiles/<identity>.json` | The same person's turns merged across the identities they are recorded under, the counts taken from them and the profile the planner writes about the person. Safe to delete, rebuilt on the hour |
+| `context/organization.json` | What arbetern remembers of the organization as a whole: the counts over everyone's turns, the people and the channels with remembered turns, the newest turns, and the summary the planner writes from what was asked in public channels. Safe to delete, rebuilt on the hour |
+| `context/channels/<channel>.json` | The same for one Slack channel: the turns asked in it, the counts taken from them and the summary the planner writes of the channel. Safe to delete, rebuilt on the hour |
 | `preferences/<person>.json` | What one person picked for the console: the theme, and light, dark or system. Written when they change the pick, read when the console opens, in a browser or in the desktop app |
 | `billing/usage-YYYY-MM.json`, `billing/recent.json` | Usage ledger: tokens and cost by label, source, person, model and workflow, for the month and for each of its days |
 | `metrics/perf-YYYY-MM.json`, `metrics/recent.json` | Performance series: latency histograms and outcome counts, for the month and for each of its days. Carries no identity |
@@ -85,9 +87,10 @@ want them to expire.
   recorded as their shape only, for example `<3 items redacted>`.
 - `mcp/` holds connector headers that were entered as literal values.
 - `inbox/` holds the titles of sessions and the first 140 characters of answers.
-- `user-context/`, `user-profiles/` and `queue/user-context/` hold questions
-  and answers. `user-profiles/` also holds what the planner wrote about each
-  person.
+- `user-context/`, `user-profiles/`, `context/` and `queue/user-context/` hold
+  questions and answers. `user-profiles/` also holds what the planner wrote
+  about each person, and `context/` what it wrote about each channel and about
+  the organization.
 
 Read access to the bucket is read access to all of that. Keep the bucket
 private to the server's IAM role and encrypt it. The results of
@@ -115,7 +118,9 @@ header. The rest is shown as stored.
 
 A person's own memory needs no role. The **Profile** page (API
 `/api/me/context`) reads only the documents keyed to the identities the request
-signed in as, so anyone can read their own remembered turns and nobody else's.
+signed in as, so anyone can read their own remembered turns. What is remembered
+across people is on the **Context** page, which shows each person as much of it
+as [they may read](#shared-context).
 
 ## Per-person memory
 
@@ -128,8 +133,10 @@ first, to resolve what the new request refers to; the session is not handed
 them, and a follow-up in a running session needs none: it goes to the session
 as written. The written profile below goes to every session the
 person opens, with or without a planner. Without a planner the earlier requests
-are recorded and shown on the Profile page but not used. Memory belongs to one
-person and is never shown to another.
+are recorded and shown on the Profile page but not used. A person's memory is
+shown to that person and to state viewers, and never handed to another person's
+session. What they asked in a public channel also counts into the
+[shared context](#shared-context) of that channel and of the organization.
 
 Limits: a document keeps 50 entries (200 with a vector index), questions are cut
 at 800 characters and answers at 1,200, and a document that has had no new turn
@@ -160,6 +167,39 @@ already stored stay as they are. See [PLANNER.md](PLANNER.md#the-profile-of-a-pe
 A profile holds at most 300 turns and 256 KiB, dropping the oldest. Deleting
 the whole `user-profiles/` prefix is supported; it costs one rebuild, and the
 written profiles start again from the stored turns.
+
+## Shared context
+
+The same rebuild then puts everyone's turns together, by where they were asked.
+It runs when a replica takes the scheduling lease, so the first start after an
+upgrade fills it in from everything that is remembered, and then every hour.
+
+| Document | What it holds |
+|---|---|
+| `context/channels/<channel>.json` | One Slack channel: the turns asked in it, newest first, how many people asked, the counts taken from the turns (repositories named, first and last turn, active days, busiest hour) and a written summary of what the channel is for |
+| `context/organization.json` | Everything together: the same counts over every turn, how many turns were asked in public channels, in other channels, in direct messages and in the console, the people and the channels with remembered turns, the newest turns, and a written summary of what the organization works on |
+
+A direct message is a person's own and gets no channel document. The counts are
+written first, so they show before any summary is asked for. The planner then
+writes the summaries that are due, the organization's first and the busiest
+channels after it, under the same limits as a person's profile and with a count
+of `PLANNER_PROFILES_PER_HOUR` of its own. A document keeps at most 300 turns
+and 256 KiB, a channel nobody's turns name any more loses its document, and a
+pass that could not read every person leaves the shared context as it stands.
+Deleting the whole `context/` prefix costs one rebuild.
+
+Whether everyone can read a channel is what Slack says of it, asked once a day.
+From that follows what is shown, on the **Context** page and through
+`/api/context`:
+
+| What | Who reads it |
+|---|---|
+| The organization's summary and counts | Everyone who may use the console. The summary is written from what was asked in public channels only, and the repositories counted are those named there |
+| A public channel: its summary, its counts and what was asked in it | Everyone |
+| Any other channel | State viewers. Everyone else is told only how many such channels there are |
+| The list of people arbetern remembers, with how much each asked | Everyone |
+| A person's profile | That person, and state viewers |
+| The newest requests | A person's own and those asked in public channels; all of them for state viewers |
 
 ## How the cache works
 

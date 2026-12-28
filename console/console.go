@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/store"
@@ -29,9 +30,16 @@ var pages = map[string]bool{
 	"performance":  true,
 	"git":          true,
 	"context":      true,
+	"profile":      true,
 	"access":       true,
 	"api":          true,
 }
+
+// The ids a channel's page and a person's profile are opened by: a Slack channel id, and a key a person's memory is stored under.
+var (
+	channelIDRe = regexp.MustCompile(`^[A-Z0-9]{2,24}$`)
+	personIDRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+)
 
 // New serves the console from files, the ui folder: its pages, its modules and its icon. withProjects adds the pages of projects.
 func New(files fs.FS, withProjects bool) (http.Handler, error) {
@@ -50,6 +58,8 @@ func New(files fs.FS, withProjects bool) (http.Handler, error) {
 			case first == "project" && withProjects && store.IDRe.MatchString(second),
 				first == "skill" && store.IDRe.MatchString(second),
 				first == "session" && sessions.ValidID(second),
+				first == "channel" && channelIDRe.MatchString(second),
+				first == "profile" && personIDRe.MatchString(second),
 				first == "desktop" && second == "link":
 				serveShell(w)
 			default:

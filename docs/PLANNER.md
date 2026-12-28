@@ -110,6 +110,8 @@ The replica holding the scheduling lease writes profiles once an hour. For each 
 - A person whose profile failed is asked again once they have new turns, or after 24 hours. After three failures in a row the pass stops asking until the next hour. A planner that is busy or away counts against nobody. A profile that could not be written stays as it was.
 - Without `PLANNER_URL`, or with `PLANNER_PROFILES_PER_HOUR=0`, no profile is written. Profiles written earlier are kept, shown and handed to sessions.
 
+The same pass writes two more kinds of profile, for the console's Context page and for no session: one of each Slack channel in which requests are remembered, on what is asked there and what its answers have to be like, and one of the organization, on what it works on. They follow the rules above, with a count of `PLANNER_PROFILES_PER_HOUR` of their own, the organization first and then the busiest channels. A channel's is written from the requests asked in it, the organization's from the requests asked in public channels only, and both are told to name nobody. See [STATE.md](STATE.md#shared-context) for who reads them.
+
 ## When it is down or slow
 
 A request is stored as soon as it arrives, and its pod starts once the route has answered, about two seconds later. Planning runs beside the pod start, so a plan that is ready before the pod checks in adds no wait. A slower one holds the pod at check-in, up to the plan timeout plus 15 seconds.

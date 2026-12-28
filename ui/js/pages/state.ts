@@ -97,7 +97,7 @@ export default {
         ${message({
           kind: 'lock',
           title: 'This page is for state viewers',
-          note: html`You do not hold that role, so nothing was asked of the server. An access admin grants roles in the access policy; yours are listed on your <a href="/ui/context">profile</a>.`,
+          note: html`You do not hold that role, so nothing was asked of the server. An access admin grants roles in the access policy; yours are listed on your <a href="/ui/profile">profile</a>.`,
         })}
       </main>`);
       return undefined;

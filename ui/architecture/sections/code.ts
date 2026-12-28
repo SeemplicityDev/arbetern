@@ -42,6 +42,7 @@ const STATE: [prefix: string, holds: string][] = [
   ['workflows/, dashboards/, projects/, project-state/', 'Definitions, run history, the latest data of a dashboard, and a project’s ledger and notes'],
   ['skills/, mcp/', 'Stored skills and connectors'],
   ['user-context/, user-profiles/, preferences/, inbox/', 'What is kept of a person’s requests, the profile the planner wrote, their theme and their notices'],
+  ['context/', 'What is remembered of each channel and of the organization, put together from everyone’s requests'],
   ['billing/, metrics/, pulls/, budgets/', 'The ledgers behind the Usage page, and how many database rows each person looked up this hour'],
   ['queue/, journal/, locks/', 'Work that waits, work that is running, and the leases replicas share it by'],
   ['gitops/, catalog/', 'How the last reading from git went, and what the search index holds'],

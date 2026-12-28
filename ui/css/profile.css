@@ -21,24 +21,8 @@
 [data-page="profile"] .memory .tabs { margin: 6px 0 22px; }
 [data-page="profile"] .memory .section-head + .message,
 [data-page="profile"] .memory .section-head + .first-use { margin-top: 18px; }
-[data-page="profile"] .summary p { white-space: pre-line; }
-[data-page="profile"] .written { margin-top: 14px; }
 [data-page="profile"] .memory-counts { margin-top: 36px; }
 [data-page="profile"] .memory-counts > section { flex: 1 1 300px; }
-
-[data-page="profile"] .turns { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
-[data-page="profile"] .turn { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(90px, auto); gap: 0 18px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); }
-[data-page="profile"] .turn .fold { align-items: flex-start; width: 100%; padding: 8px 0; font-weight: 400; text-align: left; }
-[data-page="profile"] .turn .fold .icon { flex: none; margin-top: 3px; }
-[data-page="profile"] .turn .fold[aria-expanded="true"] { font-weight: 600; }
-[data-page="profile"] .turn-asked { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-page="profile"] .turn-where { text-align: right; }
-[data-page="profile"] .turn-more { padding: 2px 0 18px 22px; }
-[data-page="profile"] .turn-more > .small { margin-top: 12px; }
-[data-page="profile"] .turn-more > .small:first-child { margin-top: 0; }
-[data-page="profile"] .turn-question { max-width: 72ch; margin-top: 4px; }
-[data-page="profile"] .turn-more .prose { margin-top: 4px; }
-[data-page="profile"] .prose.slack { white-space: pre-wrap; }
 
 [data-page="changelog"] .page > * { max-width: 1120px; }
 [data-page="changelog"] .table th,

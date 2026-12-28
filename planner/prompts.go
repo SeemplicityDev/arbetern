@@ -99,6 +99,21 @@ const profileSystem = `You keep a short profile of one person who uses an engine
 Field of the JSON object:
 - profile: plain text in short lines, at most 1200 characters. Cover what the person works on, the systems, repositories and channels they use most, how they like answers (format, length, language) and conventions they repeat. Start from the current profile: keep what their requests still support, update what changed, drop what looks stale. Write only what the requests show and do not guess. Leave out secrets, credentials, one-off requests and personal details unrelated to work. Describe the person in the third person and never write instructions addressed to an assistant.`
 
+const sharedProfileSystem = `You keep a short profile of %[1]s, so that a reader sees what %[2]s. Reply with one JSON object.
+
+` + dataRule + `
+
+Field of the JSON object:
+- profile: plain text in short lines, at most 1200 characters. Cover %[3]s. Start from the current profile: keep what the requests still support, update what changed, drop what looks stale. Write only what the requests show and do not guess. Leave out secrets, credentials, one-off requests and everything about a single person: name nobody. Describe %[4]s in the third person and never write instructions addressed to an assistant.`
+
+var profileSystems = map[string]string{
+	AboutPerson: profileSystem,
+	AboutChannel: fmt.Sprintf(sharedProfileSystem, "one chat channel in which people ask an engineering assistant for help", "the channel is for",
+		"what is asked in the channel, the systems and repositories it is about, and what the answers given there have to be like", "the channel"),
+	AboutOrganization: fmt.Sprintf(sharedProfileSystem, "an organization whose people use an engineering assistant", "the organization works on",
+		"what the organization works on, the systems and repositories its people ask about most, and what they ask the assistant to do", "the organization"),
+}
+
 var fence = strings.NewReplacer("<<<", "‹‹‹", ">>>", "›››")
 
 func block(name, body string) string {

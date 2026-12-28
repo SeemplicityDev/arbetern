@@ -203,6 +203,7 @@ The desktop app's three scripts stay JavaScript, because the app compiles them i
 | The box that starts a session | `asker` in `parts/ask.ts` |
 | A status | `status`, `statusBlock` in `parts/marks.ts` |
 | A person, a group of people, a moment | `person`, `faces`, `ago` in `parts/people.ts` |
+| What arbetern remembers: the summary it wrote, and the list of remembered requests | `writtenProse`, `turnsList` in `parts/memory.ts` |
 | Loading, empty, failed and no-match states | `parts/states.ts` |
 | What an action did | `toast`, `act` in `lib/toast.ts` |
 | A chart or a small figure | `plot`, `splitBar`, `rankBars`, `spark` in `parts/figures.ts` |
@@ -243,6 +244,7 @@ The guide's Pages section shows every page of the console, drawn by the page's o
 | `activity.ts` | Pull requests, tickets and the latest commits |
 | `automation.ts` | Workflows, projects and dashboards |
 | `setup.ts` | Skills, the instructions, integrations and connectors |
+| `context.ts` | What is remembered of the organization, its channels, its people and their requests |
 | `usage.ts` | The figures for cost, performance and pull requests |
 | `access.ts` | The access policy, its catalogue, API keys and the audit log |
 | `state.ts` | The stored state |

@@ -55,7 +55,7 @@ export default {
         ${message({
           kind: 'lock',
           title: 'This page is for access admins',
-          note: html`You do not hold that role, so nothing was asked of the server. An access admin grants roles in the access policy; yours are listed on your <a href="/ui/context">profile</a>.${hasRole('state_viewer') ? html` You can still browse the <a href="/ui/backend">stored state</a>.` : nothing}`,
+          note: html`You do not hold that role, so nothing was asked of the server. An access admin grants roles in the access policy; yours are listed on your <a href="/ui/profile">profile</a>.${hasRole('state_viewer') ? html` You can still browse the <a href="/ui/backend">stored state</a>.` : nothing}`,
         })}
       </main>`);
       return undefined;

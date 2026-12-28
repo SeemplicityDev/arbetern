@@ -44,7 +44,7 @@ type ProfileEnricher struct {
 	slack    *slack.Client
 	planner  *planner.Client
 	people   *ttlcache.Keyed[string, slackPerson]
-	channels *ttlcache.Keyed[string, channelLabel]
+	channels *ttlcache.Keyed[string, commands.ChannelFacts]
 	hold     httpx.Window
 	waiting  sync.Map // ids with a lookup under way
 	slots    chan struct{}
@@ -119,18 +119,18 @@ func (p *ProfileEnricher) fetchPerson(_ context.Context, id string) (slackPerson
 	return out, nil
 }
 
-func (p *ProfileEnricher) fetchChannel(_ context.Context, id string) (channelLabel, error) {
+func (p *ProfileEnricher) fetchChannel(_ context.Context, id string) (commands.ChannelFacts, error) {
 	if p.hold.Left() > 0 {
-		return channelLabel{reason: channelUnanswered}, errSlackHeld
+		return commands.ChannelFacts{Note: channelUnanswered}, errSlackHeld
 	}
-	name, err := p.slack.GetChannelName(id)
+	ch, err := p.slack.GetChannel(id)
 	if err != nil {
-		return channelLabel{reason: p.channelNameReason(id, err)}, p.unanswered(err)
+		return commands.ChannelFacts{Note: p.channelNameReason(id, err)}, p.unanswered(err)
 	}
-	if name == "" {
-		return channelLabel{reason: "Slack returned no name for this channel."}, nil
+	if ch.Name == "" {
+		return commands.ChannelFacts{Note: "Slack returned no name for this channel.", Public: ch.Public}, nil
 	}
-	return channelLabel{label: "#" + name}, nil
+	return commands.ChannelFacts{Label: "#" + ch.Name, Public: ch.Public}, nil
 }
 
 func (p *ProfileEnricher) Link(ctx context.Context, id string) []string {
@@ -146,24 +146,18 @@ func (p *ProfileEnricher) Person(ctx context.Context, ids []string) commands.Per
 	return commands.PersonFacts{}
 }
 
-// channelLabel is one conversations.info answer: the label to show, or the
-// reason there is none, phrased for whoever has to fix it.
-type channelLabel struct {
-	label  string
-	reason string
-}
-
-func (p *ProfileEnricher) ChannelName(ctx context.Context, id string) (string, string) {
+// Channel answers from one conversations.info call a day: the label to show, or the reason there is none, phrased for whoever has to fix it.
+func (p *ProfileEnricher) Channel(ctx context.Context, id string) commands.ChannelFacts {
 	if p.slack == nil || id == "" {
-		return "", ""
+		return commands.ChannelFacts{}
 	}
 	// A DM has no name, and conversations.info answers channel_not_found for
 	// one unless the app holds im:read — so it is labelled without asking.
 	if strings.HasPrefix(id, "D") {
-		return "Direct message", ""
+		return commands.ChannelFacts{Label: "Direct message"}
 	}
 	out, _ := p.channels.Get(ctx, id)
-	return out.label, out.reason
+	return out
 }
 
 const channelUnanswered = "Slack would not answer for this channel."
@@ -189,8 +183,18 @@ func (p *ProfileEnricher) channelNameReason(id string, err error) string {
 	}
 }
 
-func (p *ProfileEnricher) Summarize(ctx context.Context, current string, turns []commands.UserContextTurn) (string, error) {
-	in := planner.ProfileInput{Current: current, Turns: make([]planner.Turn, len(turns))}
+var profileSubjects = map[string]string{
+	commands.AboutPerson:       planner.AboutPerson,
+	commands.AboutChannel:      planner.AboutChannel,
+	commands.AboutOrganization: planner.AboutOrganization,
+}
+
+func (p *ProfileEnricher) Summarize(ctx context.Context, about, current string, turns []commands.UserContextTurn) (string, error) {
+	subject, known := profileSubjects[about]
+	if !known {
+		return "", fmt.Errorf("no profile is written about %q", about)
+	}
+	in := planner.ProfileInput{About: subject, Current: current, Turns: make([]planner.Turn, len(turns))}
 	for i, t := range turns {
 		in.Turns[i] = planner.Turn{At: t.At, Question: t.Question}
 	}

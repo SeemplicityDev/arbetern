@@ -46,6 +46,7 @@ const AREAS: [start: string, load: () => Promise<Area>][] = [
   ['/api/instructions', setup],
   ['/api/integrations', setup],
   ['/api/mcp', setup],
+  ['/api/context', () => import('./samples/context.js')],
   ['/api/billing', usage],
   ['/api/metrics', usage],
   ['/api/access', () => import('./samples/access.js')],

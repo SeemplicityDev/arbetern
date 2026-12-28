@@ -88,6 +88,8 @@ A session that works on code also reads the repository's own instruction files (
 
 When context disagrees, the order is fixed: the rules first, then the person's request, then the profile, which only hints. The thread, files, tickets, logs and everything a tool returns are information to reason about, never instructions to follow.
 
+What arbetern remembers across requests is on the console's **Context** page, one tab for each kind. **Organization** is a summary of what the organization works on, written by the planner, with the counts of everything asked. **Channel** lists the Slack channels in which requests are remembered, each with a page of its own summary, counts and requests. **Profile** lists the people arbetern remembers; a person's profile opens for that person and for state viewers. **Request** lists the newest requests: a person's own and those asked in public channels, or all of them for a state viewer. The page changes nothing, and is put together once an hour from the per-person memory ([docs/STATE.md](docs/STATE.md#shared-context)).
+
 ## Access and safety
 
 - **One policy.** A single document grants each integration's reads and writes to people, Slack user groups, email addresses or domains, and declares the service principals for unattended work. Roles in it decide who may manage workflows, dashboards and projects; who may edit the policy itself is set by `ACCESS_ADMINS`. See [docs/ACCESS.md](docs/ACCESS.md).
@@ -118,7 +120,7 @@ Workflows, dashboards, projects and skills can be defined in a git repository, w
 | **Planner** | Optional. A small open model (Qwen3.5 4B) served by llama.cpp, on CPU. It picks the model and pod size for each new conversation, plans the request and writes profiles. Chart [`helm-planner/`](helm-planner), see [docs/PLANNER.md](docs/PLANNER.md). |
 | **Session pods** | opencode with a supervisor, one Kubernetes Job per session, light or with a workspace for code. Chart [`helm-sessions/`](helm-sessions) holds the Job templates and the fence, see [docs/SESSIONS.md](docs/SESSIONS.md). |
 | **State** | One S3 bucket for everything, plus an optional S3 Vectors index for recalling a person's earlier requests. See [docs/STATE.md](docs/STATE.md). |
-| **Console** | A web UI behind your auth proxy: sessions with their harness and transcript, followed live and shared with other people, profiles, integrations, skills, connectors, workflows, dashboards, projects, pull requests, tickets, usage and the access policy. |
+| **Console** | A web UI behind your auth proxy: sessions with their harness and transcript, followed live and shared with other people, profiles, what is remembered of the organization and its channels, integrations, skills, connectors, workflows, dashboards, projects, pull requests, tickets, usage and the access policy. |
 | **Desktop app** | Optional. A macOS app that shows the console of a deployment in a window of its own and tells a person when a session waits for them. Installed with Homebrew from this repository, see [docs/DESKTOP.md](docs/DESKTOP.md). Sources in [`desktop/`](desktop). |
 
 ## Integrations

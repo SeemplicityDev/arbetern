@@ -285,10 +285,45 @@ export interface CatalogTool {
   write?: boolean;
 }
 
+export interface CommandsChannelContext {
+  askers: number;
+  fingerprint?: string;
+  id: string;
+  label?: string;
+  metrics: CommandsUserContextMetrics;
+  note?: string;
+  public: boolean;
+  summary?: string;
+  summary_at: string;
+  summary_failed_at: string;
+  summary_failed_for?: string;
+  summary_for?: string;
+  turns: CommandsUserContextTurn[] | null;
+  updated: string;
+}
+
+export interface CommandsContextChannel {
+  askers: number;
+  id: string;
+  label?: string;
+  last_seen: string;
+  note?: string;
+  public: boolean;
+  turns: number;
+  written: boolean;
+}
+
 export interface CommandsPersonFacts {
   name?: string;
   timezone?: string;
   title?: string;
+}
+
+export interface CommandsPlaceCounts {
+  console: number;
+  direct: number;
+  private: number;
+  public: number;
 }
 
 export interface CommandsUserContextCount {
@@ -308,6 +343,24 @@ export interface CommandsUserContextMetrics {
   repos?: CommandsUserContextCount[];
   turns: number;
   unnamed_channels?: number;
+}
+
+export interface CommandsUserContextProfile {
+  bytes: number;
+  fingerprint?: string;
+  identities: string[] | null;
+  max_turns: number;
+  metrics: CommandsUserContextMetrics;
+  person: CommandsPersonFacts;
+  retention_days: number;
+  semantic: boolean;
+  summary?: string;
+  summary_at: string;
+  summary_failed_at: string;
+  summary_failed_for?: string;
+  summary_for?: string;
+  turns: CommandsUserContextTurn[] | null;
+  updated: string;
 }
 
 export interface CommandsUserContextTurn {
@@ -337,6 +390,31 @@ export interface ConfirmationRequest {
 
 export interface ConfirmationsAnswer {
   confirmations: SessionsConfirmation[] | null;
+}
+
+export interface ContextAnswer {
+  built: boolean;
+  channels: CommandsContextChannel[] | null;
+  hidden_channels: number;
+  organization: OrganizationSummary;
+  people: ContextPerson[] | null;
+  retention_days: number;
+}
+
+export interface ContextPerson {
+  id: string;
+  last_seen: string;
+  name?: string;
+  open: boolean;
+  title?: string;
+  turns: number;
+  written: boolean;
+  you?: boolean;
+}
+
+export interface ContextRequestsAnswer {
+  requests: CommandsUserContextTurn[] | null;
+  whole: boolean;
 }
 
 export interface CreatedKey {
@@ -840,6 +918,16 @@ export interface ModelsAnswer {
 
 export interface NamesAnswer {
   names: Record<string, string> | null;
+}
+
+export interface OrganizationSummary {
+  askers: number;
+  metrics: CommandsUserContextMetrics;
+  places: CommandsPlaceCounts;
+  stale?: boolean;
+  summary?: string;
+  summary_at: string;
+  updated: string;
 }
 
 export type OriginSource = 'slack' | 'chat' | 'workflow' | 'dashboard' | 'project';
@@ -1930,6 +2018,10 @@ export interface Operations {
   "GET /api/backend/vectors": { answer: BackendVectors };
   "GET /api/billing/summary": { query: { days?: number }; answer: BillingSummary };
   "GET /api/changes": { answer: GithubCommitSummary[] | null };
+  "GET /api/context": { answer: ContextAnswer };
+  "GET /api/context/channels/{id}": { path: { id: string }; answer: CommandsChannelContext };
+  "GET /api/context/people/{id}": { path: { id: string }; answer: CommandsUserContextProfile };
+  "GET /api/context/requests": { answer: ContextRequestsAnswer };
   "GET /api/dashboards": { query: { label?: string }; answer: DashboardsDashboard[] | null };
   "GET /api/dashboards/_gitops": { answer: GitOpsAnswer };
   "GET /api/dashboards/_search": { query: { q: string; label?: string }; answer: SearchAnswer };

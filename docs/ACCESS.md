@@ -111,7 +111,7 @@ For `github`, a session may read a repository when the person has `github` read,
 | `access_admin` | Reading and saving the policy, managing API keys, reading the audit log. Holds every other role. Comes only from `ACCESS_ADMINS`; the policy cannot grant it and a save that tries is refused. |
 | `project_admin` | Creating, changing, running, pausing and deleting projects, and starting their GitOps sync. A project from git is changed in git. |
 | `connector_admin` | Creating and changing MCP connectors. |
-| `state_viewer` | The **Stored state** page, and reading every session and every dashboard, not only one's own or those whose `viewers` include them. |
+| `state_viewer` | The **Stored state** page, reading every session and every dashboard, not only one's own or those whose `viewers` include them, and on the **Context** page what arbetern remembers of every person and of the channels that are not public. |
 | `workflow_admin` | Creating, changing, pausing, deleting and running workflows, and starting their GitOps sync. A workflow from git is changed in git. |
 | `dashboard_admin` | Changing, deleting, rendering and refreshing dashboards, and starting their GitOps sync. Dashboards are created from git or by a session's `create_dashboard` tool. A dashboard that names its `viewers` is shown only to them, whatever the role. |
 | `skill_admin` | Creating, changing and deleting stored skills, and starting their GitOps sync. A skill from git is changed in git. |
@@ -258,7 +258,7 @@ Unlike a person `use` lists, a key reads nothing it was not granted. The areas:
 | `usage` | `/api/billing`, `/api/metrics` | Estimated spend and response times. | |
 | `state` | `/api/backend` | What `state_viewer` allows: the state view and, together with `sessions`, every session rather than only its own. | |
 
-Every enabled key may call `/api/me`, which answers with what the key resolves to, `/api/settings` and `/api/openapi.json`. Everything under `/api/access` is closed to keys, and so are the paths under `/api/me/`, which hold what belongs to a person (their memory, their notices, the questions that wait for their answer, their console theme), and any path that belongs to no area. The API reference in the console says what a key needs for each endpoint.
+Every enabled key may call `/api/me`, which answers with what the key resolves to, `/api/settings` and `/api/openapi.json`. Everything under `/api/access` is closed to keys, and so are the paths under `/api/me/`, which hold what belongs to a person (their memory, their notices, the questions that wait for their answer, their console theme), the paths under `/api/context`, which hold what is remembered of everyone, and any path that belongs to no area. The API reference in the console says what a key needs for each endpoint.
 
 ### Sessions a key opens
 

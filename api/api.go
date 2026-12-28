@@ -30,6 +30,7 @@ import (
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
+	"github.com/justmike1/arbetern/internal/ttlcache"
 	"github.com/justmike1/arbetern/internal/vectors"
 	"github.com/justmike1/arbetern/live"
 	"github.com/justmike1/arbetern/llm"
@@ -100,6 +101,7 @@ type API struct {
 
 	sessionLists *dayCache[[]sessions.Summary]
 	auditDays    *dayCache[[]access.Entry]
+	organization *ttlcache.Cache[*commands.OrganizationContext]
 
 	// rooms serve the live streams of sessions, inbox holds each person's notices, joins dedupes the join audit.
 	rooms *live.Rooms

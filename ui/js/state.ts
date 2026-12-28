@@ -57,7 +57,7 @@ export const ROLE_LABELS: Readonly<Record<string, readonly [name: string, allows
   access_admin: ['Access admin', 'Edits the access policy and reads the audit log.'],
   project_admin: ['Project admin', 'Creates, edits and runs projects, and starts their GitOps sync.'],
   connector_admin: ['Connector admin', 'Adds, edits and tests connectors.'],
-  state_viewer: ['State viewer', 'Sees every session and every dashboard, and browses the stored state.'],
+  state_viewer: ['State viewer', 'Sees every session and every dashboard, browses the stored state, and reads what arbetern remembers of every person and channel.'],
   workflow_admin: ['Workflow admin', 'Creates, edits, pauses, runs and deletes workflows, and starts their GitOps sync.'],
   dashboard_admin: ['Dashboard admin', 'Edits, renders, refreshes and deletes dashboards, and starts their GitOps sync.'],
   skill_admin: ['Skill admin', 'Creates, edits and deletes stored skills, and starts their GitOps sync.'],

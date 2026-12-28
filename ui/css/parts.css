@@ -138,6 +138,25 @@ details.cell pre { margin-top: 6px; padding: 10px 12px; border-radius: var(--rad
 .fold .icon { color: var(--dim); }
 .fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
 
+.memory-prose p { white-space: pre-line; }
+.memory-written { margin-top: 14px; }
+.memory-turns { border-top: 1px solid var(--line); }
+.memory-turn { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(90px, auto); gap: 0 18px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.memory-turns.by-person .memory-turn { grid-template-columns: 150px minmax(110px, 150px) minmax(0, 1fr) minmax(90px, auto); }
+.memory-turns.by-person.one-place .memory-turn { grid-template-columns: 150px minmax(110px, 150px) minmax(0, 1fr); }
+.memory-turn .fold { align-items: flex-start; width: 100%; padding: 8px 0; font-weight: 400; text-align: left; }
+.memory-turn .fold .icon { flex: none; margin-top: 3px; }
+.memory-turn .fold[aria-expanded="true"] { font-weight: 600; }
+.memory-asked { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-where { text-align: right; }
+.memory-more { padding: 2px 0 18px 22px; }
+.memory-more > .small { margin-top: 12px; }
+.memory-more > .small:first-child { margin-top: 0; }
+.memory-question { max-width: 72ch; margin-top: 4px; }
+.memory-more .prose { margin-top: 4px; }
+.memory-more .prose.slack { white-space: pre-wrap; }
+
 fieldset.form-row { min-width: 0; border: 0; }
 .checks .check,
 .choices .check { padding: 4px 0; }

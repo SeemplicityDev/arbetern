@@ -1,26 +1,26 @@
 import * as api from '../api.js';
 import type { ApiError } from '../api.js';
-import type { CommandsPersonFacts, CommandsUserContextMetrics, CommandsUserContextTurn, MeAnswer, MeContextAnswer } from '../api.gen.js';
+import type { CommandsPersonFacts, CommandsUserContextMetrics, MeAnswer, MeContextAnswer } from '../api.gen.js';
 import { own } from '../data.js';
 import type { PageContext } from '../router.js';
-import { html, nothing, repeat, trusted } from '../view.js';
-import { fmtInt, fmtBytes, fmtDay, fmtDateTime, plural, hasTime, errorSentence } from '../format.js';
+import { html, nothing } from '../view.js';
+import { fmtInt, fmtBytes, fmtDay, plural, hasTime, errorSentence } from '../format.js';
 import { state, ROLE_LABELS, policyCards } from '../state.js';
 import type { PolicyCard } from '../state.js';
 import { isPersonId } from '../lib/people.js';
 import { logo } from '../lib/logos.js';
-import { renderMarkdownDoc, renderSlackMarkdown } from '../lib/markdown.js';
-import { pageHead, sectionHead, facts, tabs, outLink, fold } from '../parts/layout.js';
+import { pageHead, sectionHead, facts, tabs, outLink } from '../parts/layout.js';
 import { table } from '../parts/table.js';
 import type { Column } from '../parts/table.js';
-import { search } from '../parts/fields.js';
-import { loading, couldNotLoad, noMatch, firstUse, none, message } from '../parts/states.js';
-import { person, face, ago } from '../parts/people.js';
+import { loading, couldNotLoad, firstUse, none, message } from '../parts/states.js';
+import { person, face } from '../parts/people.js';
 import { rankBars } from '../parts/figures.js';
 import { devicesPanel } from '../parts/devices.js';
+import { turnsList, writtenProse } from '../parts/memory.js';
+import type { TurnsHandlers, TurnsState } from '../parts/memory.js';
 
-const SUMMARY = '/ui/context';
-const HISTORY = '/ui/context?tab=history';
+const SUMMARY = '/ui/profile';
+const HISTORY = '/ui/profile?tab=history';
 const CONNECTOR = 'mcp:';
 const SLACK_CHANNEL = 'https://slack.com/app_redirect?channel=';
 
@@ -40,21 +40,15 @@ interface Reach {
   write: boolean;
 }
 
-interface State {
+interface State extends TurnsState {
   tab: 'summary' | 'history';
-  query: string;
-  /** The ids of the turns that are unfolded. */
-  open: Set<string>;
   cards: Map<string, PolicyCard> | null;
   cardsError: ApiError | null;
   memory: Memory | null;
   memoryError: ApiError | null;
 }
 
-interface Handlers {
-  query: (value: string) => void;
-  clearQuery: () => void;
-  toggle: (id: string) => void;
+interface Handlers extends TurnsHandlers {
   retry: () => void;
 }
 
@@ -164,12 +158,12 @@ function summaryView(p: Memory) {
   const repos = m.repos || [];
   return html`<div class="split-columns memory-top">
       <div class="wide">
-        ${p.summary
-          ? html`<div class="prose summary">${p.summary.split(/\n\s*\n/).map(par => html`<p>${par.trim()}</p>`)}</div>
-            <p class="small dim written">Written ${ago(p.summary_at, 'at a time not recorded')} from your turns${stale ? ' as they stood then' : ''}.</p>`
-          : none(m.turns
+        ${writtenProse({
+          summary: p.summary, at: p.summary_at, stale: !!stale, from: 'your turns',
+          missing: m.turns
             ? 'No written profile yet. The planner writes one from your turns in the background; a deployment without a planner has none.'
-            : 'This profile has not been counted or written yet. The background pass counts it on its next run; the planner writes it, where there is one.')}
+            : 'This profile has not been counted or written yet. The background pass counts it on its next run; the planner writes it, where there is one.',
+        })}
       </div>
       <div>${memoryFacts(p)}</div>
     </div>
@@ -185,37 +179,13 @@ function summaryView(p: Memory) {
     </div>` : nothing}`;
 }
 
-function turnView(s: State, on: Handlers, t: CommandsUserContextTurn, places: Map<string, string | undefined>) {
-  const open = s.open.has(t.id);
-  const where = t.channel ? places.get(t.channel) || 'Slack' : 'Console';
-  return html`<li class="turn">
-    <div class="small dim">${fmtDateTime(t.at)}</div>
-    <div class="turn-main">
-      ${fold({ open, text: html`<span class="turn-asked ${t.question ? '' : 'dim'}">${t.question || 'No question was recorded'}</span>`, onToggle: () => on.toggle(t.id) })}
-      ${open ? html`<div class="turn-more">
-        ${t.question ? html`<p class="small dim">You asked</p><p class="turn-question as-written">${t.question}</p>` : nothing}
-        <p class="small dim">arbetern answered</p>
-        ${t.channel
-          ? html`<div class="prose slack">${trusted(renderSlackMarkdown(t.answer || ''))}</div>`
-          : html`<div class="prose">${trusted(renderMarkdownDoc(t.answer || ''))}</div>`}
-      </div>` : nothing}
-    </div>
-    <div class="small dim turn-where">${where}</div>
-  </li>`;
-}
-
 function historyView(s: State, on: Handlers, p: Memory) {
-  const turns = p.turns || [];
-  const q = s.query.trim().toLowerCase();
-  const hits = turns.filter(t => !q || (t.question || '').toLowerCase().includes(q) || (t.answer || '').toLowerCase().includes(q));
   const places = new Map((p.metrics?.channels || []).filter(c => c.label).map((c): [string, string | undefined] => [c.name, c.label]));
-  return html`<form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
-      ${search({ label: 'Search your turns', value: s.query, onInput: on.query })}
-      <p class="count small dim" aria-live="polite">${hits.length === turns.length ? plural(turns.length, 'turn') : `${fmtInt(hits.length)} of ${plural(turns.length, 'turn')}`}</p>
-    </form>
-    ${hits.length
-      ? html`<ul class="turns" aria-label="Remembered turns, the newest first">${repeat(hits, t => t.id, t => turnView(s, on, t, places))}</ul>`
-      : noMatch({ title: 'No remembered turn matches', note: 'The search looks in what you asked and in what arbetern answered.', clear: on.clearQuery, clearLabel: 'Clear the search' })}`;
+  return turnsList({
+    turns: p.turns || [], state: s, on,
+    words: { noun: 'turn', search: 'Search your turns', searched: 'you', asked: 'You asked' },
+    where: t => (t.channel ? places.get(t.channel) || 'Slack' : 'Console'),
+  });
 }
 
 function memoryView(s: State, on: Handlers) {

@@ -97,7 +97,7 @@ See [PLANNER.md](PLANNER.md).
 | `PLANNER_ROUTE_TIMEOUT` | Longest wait for the route of a new session, which picks its model and pod size. The pod is not started before it. | `15s` | `planner.routeTimeout` |
 | `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `30s` | `planner.planTimeout` |
 | `PLANNER_NARROW_TOOLS` | `true` lets the plan cut down the tools a session is offered. The session can still look up and call the others: see [Tools on request](PLANNER.md#tools-on-request). | `false` | `planner.narrowTools` |
-| `PLANNER_PROFILES_PER_HOUR` | Profiles the planner may write in one hourly pass; `0` writes none. | `6` | `planner.profilesPerHour` |
+| `PLANNER_PROFILES_PER_HOUR` | Profiles of people the planner may write in one hourly pass, and as many again of channels and the organization; `0` writes none. | `6` | `planner.profilesPerHour` |
 | `PLANNER_RULES` | Your own cases of how a request is routed to a model and an effort, as a JSON list; see [Rules of your own](PLANNER.md#rules-of-your-own). | none | `planner.rules` |
 | `MODEL_PROVIDER` | Where the session gateway sends model calls: `anthropic` (the Anthropic API with `ANTHROPIC_API_KEY`) or `databricks` (the AI Gateway of `DATABRICKS_HOST`, signed as the `DATABRICKS_CLIENT_ID` service principal; see [DATABRICKS.md](DATABRICKS.md#model-provider)). | `anthropic` | `models.provider` |
 | `DATABRICKS_MODEL_PREFIX` | With `MODEL_PROVIDER=databricks`, what goes before a model ID: `system.ai.` for Databricks' own model services, `databricks-` for its serving endpoints, `<catalog>.<schema>.` for model services of your own. An ID that already starts with the prefix or with `databricks-` is sent as it is. | `system.ai.` | `env.DATABRICKS_MODEL_PREFIX` |

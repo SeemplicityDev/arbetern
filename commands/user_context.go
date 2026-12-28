@@ -39,10 +39,23 @@ type ProfileEnricher interface {
 	// Link returns the other keys the same person is stored under.
 	Link(ctx context.Context, id string) []string
 	Person(ctx context.Context, ids []string) PersonFacts
-	// ChannelName returns the label to show for a channel, or the reason there is none.
-	ChannelName(ctx context.Context, id string) (label, reason string)
-	// Summarize folds turns, newest first, into the profile prose it is given; ErrNoSummarizer means nothing writes prose here, ErrSummarizerBusy that it cannot take the work now.
-	Summarize(ctx context.Context, current string, turns []UserContextTurn) (string, error)
+	Channel(ctx context.Context, id string) ChannelFacts
+	// Summarize folds turns, newest first, into the prose it is given about a person, a channel or the organization; ErrNoSummarizer means nothing writes prose here, ErrSummarizerBusy that it cannot take the work now.
+	Summarize(ctx context.Context, about, current string, turns []UserContextTurn) (string, error)
+}
+
+// The subjects prose is written about.
+const (
+	AboutPerson       = "person"
+	AboutChannel      = "channel"
+	AboutOrganization = "organization"
+)
+
+// ChannelFacts is what the workspace says about a channel: the label to show, or in Note the reason there is none, and whether everyone in the workspace can read it.
+type ChannelFacts struct {
+	Label  string `json:"label,omitempty"`
+	Note   string `json:"note,omitempty"`
+	Public bool   `json:"public"`
 }
 
 // The ways Summarize declines without blaming the person: nothing writes prose here, or the summarizer is busy or away.
@@ -440,19 +453,38 @@ type UserContextProfile struct {
 	MaxTurns      int  `json:"max_turns"`
 }
 
-func (p *UserContextProfile) trim() {
-	if len(p.Turns) > userProfileMaxTurns {
-		p.Turns = p.Turns[:userProfileMaxTurns]
+func (p *UserContextProfile) trim() { p.Turns = newestTurns(p.Turns) }
+
+// newestTurns cuts turns, newest first, to what one document keeps.
+func newestTurns(turns []UserContextTurn) []UserContextTurn {
+	if len(turns) > userProfileMaxTurns {
+		turns = turns[:userProfileMaxTurns]
 	}
 	size := 0
-	for _, t := range p.Turns {
+	for _, t := range turns {
 		size += len(t.Question) + len(t.Answer) + 128
 	}
-	for len(p.Turns) > 1 && size > userProfileMaxBytes {
-		last := p.Turns[len(p.Turns)-1]
+	for len(turns) > 1 && size > userProfileMaxBytes {
+		last := turns[len(turns)-1]
 		size -= len(last.Question) + len(last.Answer) + 128
-		p.Turns = p.Turns[:len(p.Turns)-1]
+		turns = turns[:len(turns)-1]
 	}
+	return turns
+}
+
+// prose points at the summary a document carries and at the record of what it was written from.
+type prose struct {
+	about                          string
+	summary, writtenFor, failedFor *string
+	at, failedAt                   *time.Time
+	fingerprint                    string
+}
+
+// summarized is a document whose prose is written from its turns.
+type summarized interface{ prose() prose }
+
+func (p *UserContextProfile) prose() prose {
+	return prose{AboutPerson, &p.Summary, &p.SummaryFor, &p.SummaryFailedFor, &p.SummaryAt, &p.SummaryFailedAt, p.Fingerprint}
 }
 
 func (p *UserContextProfile) stamp() {
@@ -601,7 +633,8 @@ func (s *UserContextStore) measure(ctx context.Context, turns []UserContextTurn,
 	if e := s.enricher(); e != nil {
 		for i := range m.Channels {
 			if m.Channels[i].Label == "" {
-				m.Channels[i].Label, m.Channels[i].Note = e.ChannelName(ctx, m.Channels[i].Name)
+				facts := e.Channel(ctx, m.Channels[i].Name)
+				m.Channels[i].Label, m.Channels[i].Note = facts.Label, facts.Note
 			}
 		}
 	}
@@ -787,18 +820,20 @@ func (s *UserContextStore) noteProfileTurn(ctx context.Context, userID string, e
 	return err
 }
 
-func staleSummary(p *UserContextProfile) bool {
-	if strings.TrimSpace(p.Summary) == "" {
+func staleSummary(d summarized) bool {
+	p := d.prose()
+	if strings.TrimSpace(*p.summary) == "" {
 		return true
 	}
-	return p.SummaryFor != p.Fingerprint && time.Since(p.SummaryAt) >= userProfileSummaryMinAge
+	return *p.writtenFor != p.fingerprint && time.Since(*p.at) >= userProfileSummaryMinAge
 }
 
-func summaryDue(p *UserContextProfile) bool {
-	if p.SummaryFailedFor == p.Fingerprint && time.Since(p.SummaryFailedAt) < userProfileSummaryBackoff {
+func summaryDue(d summarized) bool {
+	p := d.prose()
+	if *p.failedFor == p.fingerprint && time.Since(*p.failedAt) < userProfileSummaryBackoff {
 		return false
 	}
-	return staleSummary(p)
+	return staleSummary(d)
 }
 
 func summaryTurns(turns []UserContextTurn) []UserContextTurn {
@@ -817,22 +852,23 @@ func summaryTurns(turns []UserContextTurn) []UserContextTurn {
 	return out
 }
 
-func (s *UserContextStore) summarize(ctx context.Context, p *UserContextProfile, turns []UserContextTurn) error {
+func (s *UserContextStore) summarize(ctx context.Context, d summarized, turns []UserContextTurn) error {
 	e := s.enricher()
 	if e == nil {
 		return ErrNoSummarizer
 	}
 	ctx, cancel := context.WithTimeout(ctx, userProfileSummaryTimeout)
 	defer cancel()
-	prose, err := e.Summarize(ctx, p.Summary, turns)
+	p := d.prose()
+	text, err := e.Summarize(ctx, p.about, *p.summary, turns)
 	if err != nil {
 		return err
 	}
-	if prose = strings.TrimSpace(prose); prose == "" {
+	if text = strings.TrimSpace(text); text == "" {
 		return errors.New("the summarizer returned no text")
 	}
-	p.Summary, p.SummaryAt, p.SummaryFor = prose, time.Now().UTC(), p.Fingerprint
-	p.SummaryFailedAt, p.SummaryFailedFor = time.Time{}, ""
+	*p.summary, *p.at, *p.writtenFor = text, time.Now().UTC(), p.fingerprint
+	*p.failedAt, *p.failedFor = time.Time{}, ""
 	return nil
 }
 
@@ -842,7 +878,7 @@ type summaryPass struct {
 	firstFailure                                   error
 }
 
-func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, p *UserContextProfile, turns []UserContextTurn) {
+func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, d summarized, turns []UserContextTurn) {
 	switch {
 	case sp.noSummarizer:
 		return
@@ -851,7 +887,7 @@ func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, p *UserCo
 		return
 	}
 	sp.budget--
-	switch err := s.summarize(ctx, p, turns); {
+	switch err := s.summarize(ctx, d, turns); {
 	case err == nil:
 		sp.written++
 		sp.failedInARow = 0
@@ -863,7 +899,8 @@ func (sp *summaryPass) write(ctx context.Context, s *UserContextStore, p *UserCo
 	default:
 		sp.failed++
 		sp.failedInARow++
-		p.SummaryFailedAt, p.SummaryFailedFor = time.Now().UTC(), p.Fingerprint
+		p := d.prose()
+		*p.failedAt, *p.failedFor = time.Now().UTC(), p.fingerprint
 		if sp.firstFailure == nil {
 			sp.firstFailure = err
 		}
@@ -915,12 +952,14 @@ func (s *UserContextStore) groupIdentities(ctx context.Context, ids []string) []
 	return out
 }
 
-func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
+// rebuildProfiles returns everyone whose turns it read; complete is false when some could not be read, so that what is built from them is left as it stands.
+func (s *UserContextStore) rebuildProfiles(ctx context.Context) (askers []asker, complete bool) {
 	objs, err := s.b.List(ctx, userContextDocs)
 	if err != nil {
 		log.Printf("[user-context] profile rebuild list error: %v", err)
-		return
+		return nil, false
 	}
+	complete = true
 	has := map[string]bool{}
 	sources := make([]string, 0, len(objs))
 	for _, o := range objs {
@@ -935,7 +974,7 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
 	unnamed := map[string]string{}
 	for _, ids := range s.groupIdentities(ctx, sources) {
 		if ctx.Err() != nil {
-			return
+			return nil, false
 		}
 		prof, err := s.aggregate(ctx, ids, has)
 		if err != nil {
@@ -943,6 +982,7 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
 			for _, id := range ids {
 				expected[profileKey(id)] = true
 			}
+			complete = false
 			log.Printf("[user-context] profile rebuild failed for %d identity(ies): %v", len(ids), err)
 			continue
 		}
@@ -970,6 +1010,7 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
 			log.Printf("[user-context] profile write failed: %v", err)
 		}
 		written += n
+		askers = append(askers, askerOf(&prof))
 	}
 	if len(unnamed) > 0 {
 		ids := make([]string, 0, len(unnamed))
@@ -983,7 +1024,7 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
 	stale, err := s.b.List(ctx, userProfilePrefix)
 	if err != nil {
 		log.Printf("[user-context] profile sweep list error: %v", err)
-		return
+		return askers, complete
 	}
 	removed := 0
 	for _, o := range stale {
@@ -1006,6 +1047,7 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) {
 		line += fmt.Sprintf("; first summary failure: %v", summaries.firstFailure)
 	}
 	log.Print(line)
+	return askers, complete
 }
 
 // QueueTopic is the deferred-work topic a finished turn's memory is written through.
@@ -1182,7 +1224,7 @@ func updateDoc[T any](ctx context.Context, b *store.Backend, key string, fn func
 	return store.ErrConflict
 }
 
-// StartGC runs the sweep, the index repair and the profile rebuild, in that order, at start and then every interval until ctx ends. One replica should run it.
+// StartGC runs the sweep, the index repair, the profile rebuild and the rebuild of the shared context, in that order, at start and then every interval until ctx ends. One replica should run it.
 func (s *UserContextStore) StartGC(ctx context.Context, interval time.Duration) {
 	if s == nil {
 		return
@@ -1193,7 +1235,12 @@ func (s *UserContextStore) StartGC(ctx context.Context, interval time.Duration) 
 	sweep := func() {
 		safego.Run("user context: sweep", func() { s.sweep(ctx) })
 		safego.Run("user context: repair", func() { s.repair(ctx) })
-		safego.Run("user context: profiles", func() { s.rebuildProfiles(ctx) })
+		var askers []asker
+		complete := false
+		safego.Run("user context: profiles", func() { askers, complete = s.rebuildProfiles(ctx) })
+		if complete {
+			safego.Run("user context: shared", func() { s.rebuildShared(ctx, askers) })
+		}
 	}
 	safego.Go("user context: sweep loop", func() {
 		sweep()
