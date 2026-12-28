@@ -1,6 +1,6 @@
 cask "arbetern" do
-  version "0.1.2"
-  sha256 "43245cdc30388fd263ce952d4412d5b768f5e0a8b09b52078ca13c524a8e6fca"
+  version "0.1.3"
+  sha256 "a33d45a932fe556fa926e2d32b32d2fb6071d8a79e00ed727e0119ad1b681c4f"
 
   url "https://github.com/justmike1/arbetern/releases/download/desktop-v#{version}/Arbetern-#{version}-universal.dmg"
   name "Arbetern"
