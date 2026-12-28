@@ -60,6 +60,13 @@ impl Host {
         }
     }
 
+    /// Reads what a person typed or pasted: the address of a page names the host it is on.
+    pub fn from_address(input: &str) -> Result<Host, HostError> {
+        let start = input.find("://").map_or(0, |at| at + "://".len());
+        let page = input[start..].find(['/', '?', '#']);
+        Host::parse(page.map_or(input, |at| &input[..start + at]))
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

@@ -446,7 +446,8 @@ pub fn explain(app: &AppHandle, host: &str, error: &Error) -> Failure {
 
 /// Reads a typed address into a host, or says why it cannot be one.
 pub fn parse_host(app: &AppHandle, address: &str) -> Result<Host, Failure> {
-    Host::parse(address).map_err(|e| failure(address.trim(), &Error::Host(e), &hub(app).version))
+    Host::from_address(address)
+        .map_err(|e| failure(address.trim(), &Error::Host(e), &hub(app).version))
 }
 
 /// Checks that an arbetern answers at the host and accepts this app. Sends no credentials.

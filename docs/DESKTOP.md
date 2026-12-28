@@ -20,7 +20,7 @@ Update it with `brew upgrade --cask arbetern` (see [Updates](#updates)). To remo
 
 ## Connect and sign in
 
-1. Open the app and enter the address of the deployment, the one the console is opened at, such as `ai.example.com`.
+1. Open the app and enter the address of the deployment, the one the console is opened at, such as `ai.example.com`. The address of any console page, copied from the browser, works too.
 2. The app reads `/api/settings` there to check that an arbetern answers and accepts the app. It then opens the default browser.
 3. The browser shows a console page that names this Mac and asks to let it sign in. Sign in to the console as usual if the browser is not signed in already, and choose **Allow**.
 4. The browser hands over to the app, which is now signed in as that person.

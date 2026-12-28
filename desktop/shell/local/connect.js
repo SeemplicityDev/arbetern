@@ -80,22 +80,33 @@ function shown(address) {
   return address.replace(/^https:\/\//i, '');
 }
 
-function addressScreen() {
-  const input = el('input', {
-    id: 'address', type: 'text', value: shown(view.address), placeholder: 'ai.example.com', spellcheck: 'false',
-    autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'Deployment address', disabled: view.busy,
-    on: {
-      input: () => {
-        view.address = input.value.trim();
-        if (view.checked || view.failure) { view.checked = null; view.failure = null; render(); }
-      },
+// Made once and kept across redraws, so that a redraw never moves the caret of somebody typing.
+const scheme = el('span', null, 'https://');
+const input = el('input', {
+  id: 'address', type: 'text', placeholder: 'ai.example.com', spellcheck: 'false',
+  autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'Deployment address',
+  on: {
+    input: () => {
+      view.address = input.value.trim();
+      showScheme();
+      if (view.checked || view.failure) { update({ checked: null, failure: null }); render(); }
     },
-  });
-  const local = /^http:\/\//i.test(view.address);
+  },
+});
+const field = el('label', { class: 'field' }, scheme, input);
+
+function showScheme() {
+  scheme.hidden = /^https?:\/\//i.test(input.value.trim());
+}
+
+function addressScreen() {
+  input.value = shown(view.address);
+  input.disabled = view.busy;
+  showScheme();
   const checked = view.checked;
   const proceed = () => { if (!checked) check(); else if (checked.signed_in) open(checked.host); else signIn(); };
   const actions = !checked
-    ? [button(view.busy ? 'Checking…' : 'Continue', check, 'primary', view.busy || !view.address)]
+    ? [button(view.busy ? 'Checking…' : 'Continue', check, 'primary', view.busy)]
     : checked.signed_in
       ? [button('Open the console', () => open(checked.host), 'primary', view.busy), button('Sign in again', signIn, '', view.busy)]
       : [button('Sign in with your browser', signIn, 'primary', view.busy)];
@@ -107,7 +118,7 @@ function addressScreen() {
     el('h1', null, 'Connect to your arbetern'),
     el('p', null, 'Enter the address you open the console at. The app checks it, then your browser opens for the usual sign-in.'),
     view.note ? reason(view.note) : null,
-    el('label', { class: 'field' }, local ? null : el('span', null, 'https://'), input),
+    field,
     found ? el('div', { class: 'line ok' }, icon(CHECK), found) : null,
     view.failure ? reason(view.failure) : null,
     el('div', { class: 'actions' }, actions),
@@ -147,13 +158,8 @@ function savedList() {
 
 function render() {
   const screen = view.screen === 'waiting' ? waitingScreen() : view.screen === 'unreachable' ? unreachableScreen() : addressScreen();
-  const focus = document.activeElement && document.activeElement.id === 'address';
   stage.replaceChildren(screen, savedList() || '', el('div', { class: 'version' }, view.version ? `Arbetern ${view.version}` : ''));
-  const input = document.getElementById('address');
-  if (input instanceof HTMLInputElement && (focus || view.screen === 'address') && !view.busy) {
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
-  }
+  if (view.screen === 'address' && !view.busy) input.focus();
 }
 
 /**
@@ -181,7 +187,7 @@ function fail(failure, opening) {
 }
 
 async function check() {
-  if (view.busy || !view.address) return;
+  if (view.busy) return;
   update({ busy: true, failure: null, checked: null });
   render();
   try {
