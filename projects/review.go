@@ -12,6 +12,7 @@ import (
 
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/redact"
+	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -23,6 +24,7 @@ const (
 
 type prWatch struct {
 	taskID  string
+	change  string // the repository of the task's change, as the ledger names it
 	owner   string
 	repo    string
 	number  int
@@ -41,9 +43,26 @@ type prWatch struct {
 	ourAutoMerge bool
 }
 
+func (w prWatch) ref() prRef { return prRef{task: w.taskID, repo: w.change} }
+
 type roundWant struct {
 	watch   prWatch
 	trigger []Trigger
+}
+
+func taskRounds(wants []roundWant) [][]roundWant {
+	var out [][]roundWant
+	at := map[string]int{}
+	for _, want := range wants {
+		i, seen := at[want.watch.taskID]
+		if !seen {
+			i = len(out)
+			at[want.watch.taskID] = i
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], want)
+	}
+	return out
 }
 
 func ciState(checks []github.Check) (ciStatus, []github.Check) {
@@ -136,7 +155,7 @@ func ownComment(body string) bool {
 	return strings.Contains(body, commentMarker) || strings.Contains(body, footerPrefix) || strings.HasPrefix(body, "> ")
 }
 
-func (r *Registry) observePR(ctx context.Context, p *Project, led *Ledger, t Task, read prRead, out *tickOutcome) (*Ledger, error) {
+func (r *Registry) observePR(ctx context.Context, p *Project, led *Ledger, open openPull, read prRead, out *tickOutcome) (*Ledger, error) {
 	self := r.tokenLogin(ctx)
 	if self == "" {
 		return led, errors.New("the GitHub token's login is unknown, so the project's own comments cannot be told apart")
@@ -145,7 +164,8 @@ func (r *Registry) observePR(ctx context.Context, p *Project, led *Ledger, t Tas
 		return led, read.followErr
 	}
 	owner, repo, number, pr, discussion, checks := read.owner, read.repo, read.number, read.state, read.discussion, read.checks
-	rv := t.Review
+	t, ref := open.task, open.ref()
+	rv := open.change.Review
 	if rv == nil {
 		rv = &ReviewState{}
 	}
@@ -172,15 +192,15 @@ func (r *Registry) observePR(ctx context.Context, p *Project, led *Ledger, t Tas
 		return it.Kind != github.DiscussionReview || strings.EqualFold(it.Author, self)
 	})
 	now := time.Now().UTC()
-	next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.observe(t.ID, obs, now) })
+	next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.observe(ref, obs, now) })
 	if err != nil {
 		return led, err
 	}
 	w := prWatch{
-		taskID: t.ID, owner: owner, repo: repo, number: number, pr: pr, items: items, context: context, ci: ci, failed: failed, checks: checks, reviews: reviews,
+		taskID: t.ID, change: ref.repo, owner: owner, repo: repo, number: number, pr: pr, items: items, context: context, ci: ci, failed: failed, checks: checks, reviews: reviews,
 		ourAutoMerge: pr.AutoMerge && strings.EqualFold(pr.AutoMergeBy, self),
 	}
-	if _, nrv := next.review(t.ID); nrv != nil && nrv.ContentHead == pr.HeadSHA && nrv.ContentBase == pr.BaseRef {
+	if _, nrv := next.review(ref); nrv != nil && nrv.ContentHead == pr.HeadSHA && nrv.ContentBase == pr.BaseRef {
 		w.content, w.lineage, w.retargetedAt = nrv.Content, slices.Clone(nrv.Lineage), parseTime(nrv.RetargetedAt)
 	}
 	w.snapshot = mergeSnapshot(pr, w.content, checks, discussion, self, p.Review.effective().MergeMethod)
@@ -237,7 +257,7 @@ func (r *Registry) advanceReviews(ctx context.Context, p *Project, led *Ledger, 
 	review := p.Review.effective()
 	now := time.Now().UTC()
 	for _, w := range out.watches {
-		_, rv := led.review(w.taskID)
+		_, rv := led.review(w.ref())
 		// The watch was read before rounds that reported during this tick: skip a moved head, drop comments since answered.
 		if rv == nil || rv.active() != nil || rv.Head != w.pr.HeadSHA {
 			continue
@@ -248,7 +268,7 @@ func (r *Registry) advanceReviews(ctx context.Context, p *Project, led *Ledger, 
 		if led, ok = r.followAutoMerge(ctx, p, led, w, review, need, now); !ok {
 			continue
 		}
-		if _, rv = led.review(w.taskID); rv == nil {
+		if _, rv = led.review(w.ref()); rv == nil {
 			continue
 		}
 		switch {
@@ -271,14 +291,14 @@ func (r *Registry) advanceReviews(ctx context.Context, p *Project, led *Ledger, 
 
 func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w prWatch, now time.Time) *Ledger {
 	k := p.ID
-	_, rv := led.review(w.taskID)
+	_, rv := led.review(w.ref())
 	if takeOutOfDraft(rv, w) {
 		if err := r.gh.MarkReadyForReview(ctx, w.pr.NodeID); err != nil {
 			log.Printf("[projects] %s task %s: marking pull request #%d ready for review: %v", k, w.taskID, w.number, err)
 			return led
 		}
 		r.gh.RequestCopilotReview(ctx, w.owner, w.repo, w.number)
-		next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.markReady(w.taskID, now) })
+		next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.markReady(w.ref(), now) })
 		if err != nil {
 			log.Printf("[projects] %s task %s: recording pull request #%d as ready: %v", k, w.taskID, w.number, err)
 			return led
@@ -301,14 +321,14 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 	// The note is posted, so its record is written even when the tick is ending; without it the next tick posts the note again.
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	next, _, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.markDone(w.taskID, w.pr.HeadSHA, w.content, now) })
+	next, _, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.markDone(w.ref(), w.pr.HeadSHA, w.content, now) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording pull request #%d as done: %v", k, w.taskID, w.number, err)
 		return led
 	}
 	log.Printf("[projects] %s task %s: pull request #%d is done (head %s)", k, w.taskID, w.number, shortSHA(w.pr.HeadSHA))
-	if t := next.task(w.taskID); t != nil && !repeat {
-		r.notify(p, noteReady(t))
+	if t, c := next.pull(w.ref()); c != nil && !repeat {
+		r.notify(p, noteReady(t, c))
 	}
 	return next
 }
@@ -321,14 +341,14 @@ func (r *Registry) stopFollowing(ctx context.Context, p *Project, led *Ledger, w
 	}
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	next, _, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.exhaust(w.taskID) })
+	next, _, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.exhaust(w.ref()) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording that pull request #%d ran out of rounds: %v", k, w.taskID, w.number, err)
 		return led
 	}
 	log.Printf("[projects] %s task %s: pull request #%d used its %d follow-up rounds", k, w.taskID, w.number, rv.used())
-	if t := next.task(w.taskID); t != nil {
-		r.notify(p, noteExhausted(t, rv.used()))
+	if t, c := next.pull(w.ref()); c != nil {
+		r.notify(p, noteExhausted(t, c, rv.used()))
 	}
 	return next
 }
@@ -384,11 +404,11 @@ func annotationLine(a github.Annotation) string {
 	return head + " — " + a.Message
 }
 
-func (r *Registry) buildRound(ctx context.Context, want roundWant) Round {
+func (r *Registry) buildRound(ctx context.Context, want roundWant, most int) Round {
 	w := want.watch
 	rd := Round{Trigger: want.trigger, HeadBefore: w.pr.HeadSHA, Context: w.context}
 	if slices.Contains(want.trigger, triggerFeedback) {
-		rd.Items = w.items[:min(len(w.items), maxRoundItems)]
+		rd.Items = w.items[:min(len(w.items), most)]
 	}
 	if slices.Contains(want.trigger, triggerChecks) {
 		rd.Checks = r.checkFailures(ctx, w)
@@ -396,28 +416,51 @@ func (r *Registry) buildRound(ctx context.Context, want roundWant) Round {
 	return rd
 }
 
+func (r *Registry) buildRounds(ctx context.Context, wants []roundWant) map[string]Round {
+	// One work order and one report carry every pull request's comments, so together they bring what one alone may.
+	asked := 0
+	for _, want := range wants {
+		if slices.Contains(want.trigger, triggerFeedback) {
+			asked++
+		}
+	}
+	most := maxRoundItems / max(asked, 1)
+	built := make([]Round, len(wants))
+	safego.Each("projects: build a round", len(wants), prReadsAtOnce, func(i int) { built[i] = r.buildRound(ctx, wants[i], most) })
+	out := make(map[string]Round, len(wants))
+	for i, want := range wants {
+		out[strings.ToLower(want.watch.change)] = built[i]
+	}
+	return out
+}
+
 func (r *Registry) dispatchRounds(ctx context.Context, p *Project, limits Limits, out *tickOutcome) {
 	led := out.ledger
 	maxRounds := p.Review.effective().MaxRounds
-	for _, want := range out.rounds {
+	for _, wants := range taskRounds(out.rounds) {
 		if !led.roundCapacity(limits) {
 			break
 		}
+		taskID := wants[0].watch.taskID
 		now := time.Now().UTC()
-		rd := r.buildRound(ctx, want)
-		next, added, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.addRound(want.watch.taskID, rd, maxRounds, now) })
+		rounds := r.buildRounds(ctx, wants)
+		next, added, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.addRound(taskID, rounds, maxRounds, now) })
 		if err != nil {
 			out.fail("recording a follow-up round: %v", err)
 			break
 		}
 		led = next
-		_, rv := led.review(want.watch.taskID)
-		if !added || rv == nil || rv.active() == nil {
+		t := led.task(taskID)
+		if !added || t == nil || t.activeRound() == nil {
 			continue
 		}
-		r.alignBranch(ctx, p, want.watch)
+		for _, want := range wants {
+			if _, rv := led.review(want.watch.ref()); rv != nil && rv.active().triggered() {
+				r.alignBranch(ctx, p, want.watch)
+			}
+		}
 		var fired bool
-		led, fired = r.fireRound(ctx, p, led, want.watch.taskID, rv.active().N, out)
+		led, fired = r.fireRound(ctx, p, led, taskID, t.activeRound().N, out)
 		if !fired {
 			break
 		}
@@ -453,7 +496,7 @@ func (r *Registry) alignBranch(ctx context.Context, p *Project, w prWatch) {
 
 // alignBlocked merges the base into a blocked branch as the base moves, so a fix that lands there reaches its checks.
 func (r *Registry) alignBlocked(ctx context.Context, p *Project, led *Ledger, w prWatch, now time.Time) *Ledger {
-	_, rv := led.review(w.taskID)
+	_, rv := led.review(w.ref())
 	if w.ci != ciFailed || !rv.Blocker.alignDue(now) {
 		return led
 	}
@@ -461,7 +504,7 @@ func (r *Registry) alignBlocked(ctx context.Context, p *Project, led *Ledger, w 
 	if behind == 0 {
 		return led
 	}
-	next, claimed, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.claimAlign(w.taskID, w.pr.HeadSHA, now) })
+	next, claimed, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.claimAlign(w.ref(), w.pr.HeadSHA, now) })
 	if err != nil || !claimed {
 		if err != nil {
 			log.Printf("[projects] %s task %s: claiming the update of blocked pull request #%d: %v", p.ID, w.taskID, w.number, err)
@@ -507,8 +550,8 @@ func (r *Registry) fireRound(ctx context.Context, p *Project, led *Ledger, taskI
 	next, applied, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.roundRunning(taskID, n, st, now) })
 	if err == nil && !applied {
 		// The pod checked in first and its first call recorded the session.
-		if t := next.task(taskID); t != nil && t.Review != nil {
-			if rd := t.Review.round(n); rd != nil && rd.SessionID == st.SessionID {
+		if t := next.task(taskID); t != nil {
+			if rd := t.roundRecord(n); rd != nil && rd.SessionID == st.SessionID {
 				applied = true
 			}
 		}
@@ -537,7 +580,7 @@ func doneComment(p *Project, rv *ReviewState, head string) string {
 	rounds := 0
 	answered := 0
 	for _, rd := range rv.Rounds {
-		if rd.Status == RoundDone {
+		if rd.Status == RoundDone && rd.triggered() {
 			rounds++
 			answered += rd.Replies
 		}
@@ -590,11 +633,11 @@ func (r *Registry) settleRounds(ctx context.Context, led *Ledger, bound map[stri
 	unbound := map[string][]int{}
 	for id, ns := range bound {
 		t := led.task(id)
-		if t == nil || t.Review == nil {
+		if t == nil {
 			continue
 		}
 		for _, n := range ns {
-			rd := t.Review.round(n)
+			rd := t.roundRecord(n)
 			if rd == nil {
 				continue
 			}

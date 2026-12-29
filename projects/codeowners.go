@@ -55,7 +55,7 @@ func (r *Registry) mergePastCodeOwners(ctx context.Context, p *Project, led *Led
 			return r.updateBranch(ctx, p, led, w, review, now, func(context.Context, prWatch) (string, error) { return approval.Author, nil })
 		}
 	}
-	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimBypass(w.taskID, w.pr.HeadSHA, now) })
+	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimBypass(w.ref(), w.pr.HeadSHA, now) })
 	if err != nil || !claimed {
 		if err != nil {
 			log.Printf("[projects] %s task %s: claiming the merge of pull request #%d: %v", k, w.taskID, w.number, err)

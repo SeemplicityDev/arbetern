@@ -261,6 +261,22 @@ func (c *Client) BranchExists(ctx context.Context, owner, repo, branch string) (
 	return true, nil
 }
 
+// BranchNames lists branches whose names start with prefix, the first page of them.
+func (c *Client) BranchNames(ctx context.Context, owner, repo, prefix string) ([]string, error) {
+	refs, resp, err := c.api.Git.ListMatchingRefs(ctx, owner, repo, "heads/"+prefix)
+	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to list branches starting with %s: %w", prefix, err)
+	}
+	names := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		names = append(names, strings.TrimPrefix(ref.GetRef(), "refs/heads/"))
+	}
+	return names, nil
+}
+
 // IsMissingBranchError reports whether err is GitHub rejecting a write because
 // the target branch does not exist. The status code alone is not enough: a 404
 // from the contents API also covers a missing repo or path, so the branch has

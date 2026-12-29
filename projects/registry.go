@@ -857,12 +857,9 @@ func taskSessions(t *Task) []taskSession {
 		finished, _ := sessionFinished(t, 0)
 		out = append(out, taskSession{SessionID: t.SessionID, Status: t.Status, ExitReason: t.ExitReason, StartedAt: t.DispatchedAt, FinishedAt: finished})
 	}
-	if t.Review == nil {
-		return out
-	}
-	for _, rd := range t.Review.Rounds {
-		if rd.SessionID != "" {
-			out = append(out, taskSession{Round: rd.N, SessionID: rd.SessionID, Status: rd.Status, ExitReason: rd.ExitReason, StartedAt: rd.DispatchedAt, FinishedAt: rd.FinishedAt})
+	for _, n := range t.roundNumbers() {
+		if rd := t.roundRecord(n); rd.SessionID != "" {
+			out = append(out, taskSession{Round: n, SessionID: rd.SessionID, Status: rd.Status, ExitReason: rd.ExitReason, StartedAt: rd.DispatchedAt, FinishedAt: rd.FinishedAt})
 		}
 	}
 	return out
@@ -907,6 +904,7 @@ type projectSession struct {
 	TaskStatus Status `json:"task_status"`
 	Ticket     string `json:"ticket,omitempty"`
 	PR         *PR    `json:"pr,omitempty"`
+	MorePRs    []PR   `json:"more_prs,omitempty"` // the task's pull requests in further repositories
 }
 
 type sessionsAnswer struct {
@@ -921,8 +919,14 @@ func (r *Registry) sessionsOf(ctx context.Context, id string) (*sessionsAnswer, 
 	out := &sessionsAnswer{Sessions: []projectSession{}}
 	for i := range st.ledger.Tasks {
 		t := &st.ledger.Tasks[i]
+		var more []PR
+		for _, c := range t.More {
+			if c.PR != nil {
+				more = append(more, *c.PR)
+			}
+		}
 		for _, s := range taskSessions(t) {
-			out.Sessions = append(out.Sessions, projectSession{taskSession: s, Task: t.ID, TaskStatus: t.Status, Ticket: t.Ticket, PR: t.PR})
+			out.Sessions = append(out.Sessions, projectSession{taskSession: s, Task: t.ID, TaskStatus: t.Status, Ticket: t.Ticket, PR: t.PR, MorePRs: more})
 		}
 	}
 	return out, nil

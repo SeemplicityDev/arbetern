@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sync"
 
@@ -114,6 +115,10 @@ func (b workOrderBranches) Owns(_ context.Context, owner, repo, branch string) (
 	return !scope.Disabled && scope.Push != nil && scope.Push(owner, repo, branch, false) == nil, nil
 }
 
+func (workOrderBranches) MayOpen() error {
+	return errors.New("a project session's pull requests are opened by report_outcome, so commit and push with git, then report")
+}
+
 func (workOrderBranches) Record(context.Context, string, string, string) error { return nil }
 
 type conversationBranches struct {
@@ -124,6 +129,8 @@ type conversationBranches struct {
 func (b conversationBranches) Owns(ctx context.Context, owner, repo, branch string) (bool, error) {
 	return b.ctrl.OwnsBranch(ctx, b.conversation, owner, repo, branch)
 }
+
+func (conversationBranches) MayOpen() error { return nil }
 
 func (b conversationBranches) Record(ctx context.Context, owner, repo, branch string) error {
 	return b.ctrl.RecordBranch(ctx, b.conversation, owner, repo, branch)

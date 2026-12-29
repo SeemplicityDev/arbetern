@@ -153,7 +153,7 @@ func (r *Registry) sessionGit(ctx context.Context, s *sessions.Session) sessions
 			case branch == target.BaseBranch:
 				return fmt.Errorf("sessions may not push to the base branch %s", branch)
 			}
-			if err := wo.pushAllowed(branch); err != nil {
+			if err := wo.pushAllowed(target.Name, branch); err != nil {
 				return err
 			}
 			return r.pushRepo(ctx, wo, target)
@@ -168,16 +168,21 @@ func (r *Registry) sessionRepos(ctx context.Context, s *sessions.Session) []sess
 		log.Printf("[projects] session %s: no checkout: %v", s.ID, err)
 		return nil
 	}
-	repo := wo.project.repoFor(wo.task)
-	if repo.Name == "" {
-		return nil
+	if wo.roundN == 0 {
+		// A first session's branch does not exist yet, so it starts on the base branch and creates it.
+		repo := wo.project.repoFor(&wo.task.Change)
+		if repo.Name == "" {
+			return nil
+		}
+		return []sessions.Repo{{Owner: repo.Owner, Name: repo.Name, Base: repo.BaseBranch}}
 	}
-	// A first session's branch does not exist yet, so it starts on the base branch and creates it.
-	out := sessions.Repo{Owner: repo.Owner, Name: repo.Name, Base: repo.BaseBranch}
-	if wo.roundN > 0 {
-		out.Branch = wo.task.Branch
+	var out []sessions.Repo
+	for _, c := range wo.task.openPulls() {
+		if repo := wo.project.repoFor(c); repo.Name != "" {
+			out = append(out, sessions.Repo{Owner: repo.Owner, Name: repo.Name, Base: repo.BaseBranch, Branch: c.Branch})
+		}
 	}
-	return []sessions.Repo{out}
+	return out
 }
 
 func (r *Registry) lastOutcome(ctx context.Context, s *sessions.Session) string {

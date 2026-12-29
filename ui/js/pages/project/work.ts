@@ -15,8 +15,8 @@ import { none, message } from '../../parts/states.js';
 import { table } from '../../parts/table.js';
 import { plot } from '../../parts/figures.js';
 import { ago } from '../../parts/people.js';
-import { SIGNALS, signalOf, groupKind, limitOf, isFinished, checksWord, outcomeWord, taskStanding, pullOf, capacity } from './model.js';
-import type { PulledTask } from './model.js';
+import { SIGNALS, signalOf, groupKind, limitOf, isFinished, checksWord, outcomeWord, taskStanding, pullStanding, pullOf, pullsOf, taskPulls, pullLabel, ownRounds, capacity } from './model.js';
+import type { Pulled, TaskPull } from './model.js';
 
 /** What the work views read of the page: the rows that are open, and whether the finished tasks show. */
 export interface WorkState {
@@ -155,10 +155,10 @@ function sessionLinks(t: Task) {
 }
 
 function pullCell(t: Task) {
-  const pr = t.pr;
+  const pulls = pullsOf(t);
   const ticket = t.ticket ? outLink(safeExternalUrl(t.ticket_url), t.ticket) : nothing;
-  if (!pr || !pr.number) return t.ticket ? ticket : html`<span class="dim">None</span>`;
-  return html`${outLink(safeExternalUrl(pr.url), `${t.repo ? `${t.repo} ` : ''}#${plain(pr.number)}`)}${t.ticket ? html`<div>${ticket}</div>` : nothing}`;
+  if (!pulls.length) return t.ticket ? ticket : html`<span class="dim">None</span>`;
+  return html`${pulls.map(c => html`<div>${outLink(safeExternalUrl(c.pr.url), pullLabel(c))}</div>`)}${t.ticket ? html`<div>${ticket}</div>` : nothing}`;
 }
 
 function mergeLabel(am: MergeState) {
@@ -172,7 +172,7 @@ function mergeLabel(am: MergeState) {
 function roundRow(rd: Round) {
   const o = rd.outcome;
   const why = (rd.trigger || []).map(x => TRIGGERS[x] || x).join(' and ');
-  const said = [why ? `for ${why}` : '', rd.replies ? plural(rd.replies, 'answer') : '', rd.turns ? plural(rd.turns, 'turn') : ''].filter(Boolean).join(', ');
+  const said = [`for ${why || 'another pull request of its task'}`, rd.replies ? plural(rd.replies, 'answer') : '', rd.turns ? plural(rd.turns, 'turn') : ''].filter(Boolean).join(', ');
   const at = hasTime(rd.finished_at) ? html`ended ${ago(rd.finished_at)}` : hasTime(rd.dispatched_at) ? html`started ${ago(rd.dispatched_at)}` : nothing;
   const href = sessionPath(rd.session_id);
   return html`<li>
@@ -183,9 +183,9 @@ function roundRow(rd: Round) {
   </li>`;
 }
 
-function reviewDetail(rv: ReviewState) {
+function reviewDetail(rv: ReviewState, title: unknown = 'Follow-through') {
   const am: MergeState = rv.auto_merge || {}, rounds = rv.rounds || [];
-  return html`<h4 class="type-row">Follow-through</h4>
+  return html`<h4 class="type-row">${title}</h4>
     ${leftFacts([
       ['Checks', checksWord(rv.ci)],
       ['Failing checks', (rv.failed_checks || []).join(', ')],
@@ -202,29 +202,44 @@ function reviewDetail(rv: ReviewState) {
     ${rounds.length ? html`<h4 class="type-row">Follow-up rounds</h4><ul class="rounds">${rounds.map(roundRow)}</ul>` : nothing}`;
 }
 
+const linesOf = (pr: Partial<PR>) => (pr.additions || pr.deletions ? `+${fmtInt(pr.additions)} −${fmtInt(pr.deletions)}` : '');
+
+function pullDetail(task: Task, change: Pulled) {
+  const st = pullStanding({ task, change });
+  return html`<h4 class="type-row">${outLink(safeExternalUrl(change.pr.url), `Pull request ${pullLabel(change)}`)} <span class="small dim">${st.word}</span></h4>
+    ${leftFacts([
+      ['Title', change.pr.title],
+      ['Branch', code(change.branch)],
+      ['Base branch', change.base_branch],
+      ['Lines changed', linesOf(change.pr)],
+    ])}
+    ${change.review ? reviewDetail(change.review, `Follow-through of ${pullLabel(change)}`) : nothing}`;
+}
+
 function taskDetail(p: Project, t: Task) {
   const o = t.outcome, pr: Partial<PR> = t.pr || {}, g: Partial<Group> = t.group || {};
   const said = o ? [outcomeWord(o.status), when(o.reported_at)].filter(Boolean).join(', ') : '';
+  const pulls = pullsOf(t), several = pulls.length > 1;
   return html`<div class="detail">
     ${t.error ? block('Error', t.error) : nothing}
     ${o && (o.title || o.summary) ? html`<h4 class="type-row">Session report${said ? html` <span class="small dim">${said}</span>` : nothing}</h4>
       ${o.title ? html`<p class="title">${o.title}</p>` : nothing}${o.summary ? html`<p>${o.summary}</p>` : nothing}` : nothing}
     ${o && o.testing ? html`<h4 class="type-row">Testing</h4><p>${o.testing}</p>` : nothing}
     ${o && o.question ? html`<h4 class="type-row">Decision asked</h4><p>${o.question}</p>` : nothing}
-    ${t.review ? reviewDetail(t.review) : nothing}
+    ${several ? pulls.map(c => pullDetail(t, c)) : t.review ? reviewDetail(t.review) : nothing}
     <h4 class="type-row">Task</h4>
     ${leftFacts([
       ['Task ID', code(t.id)],
-      ['Repository', t.repo],
-      ['Base branch', t.repo ? t.base_branch : ''],
-      ['Branch', code(t.branch || (o && o.branch))],
+      ['Repository', several ? pulls.map(c => c.repo).filter(Boolean).join(', ') : t.repo],
+      ['Base branch', !several && t.repo ? t.base_branch : ''],
+      ['Branch', several ? '' : code(t.branch || (o && o.branch))],
       ['Ticket', t.ticket ? outLink(safeExternalUrl(t.ticket_url), t.ticket) : ''],
       ['Attempt', `${fmtInt(t.attempt || 1)} of ${fmtInt(limitOf(p.limits, 'max_attempts'))}`],
       ['First session ended with', t.exit_reason],
       ['Turns', t.turns ? fmtInt(t.turns) : ''],
       ['Started', when(t.dispatched_at)],
       ['Finished', when(t.finished_at)],
-      ['Lines changed', t.pr && (pr.additions || pr.deletions) ? `+${fmtInt(pr.additions)} −${fmtInt(pr.deletions)}` : ''],
+      ['Lines changed', several ? '' : linesOf(pr)],
       ['Lessons recorded', t.learnings ? fmtInt(t.learnings) : ''],
     ])}
     <h4 class="type-row">${SIGNALS[groupKind(g)].noun}</h4>
@@ -256,8 +271,8 @@ function taskTable(p: Project, tasks: Task[], s: WorkState, on: WorkHandlers, la
   </table></div>`;
 }
 
-/** The tasks whose pull request needs an answer from a person. */
-export const waitingTasks = (p: ProjectView) => (p.tasks || []).filter((t): t is PulledTask => !!t.pr && taskStanding(t).is === 'waiting');
+/** The pull requests that need an answer from a person. */
+export const waitingPulls = (p: ProjectView) => taskPulls(p.tasks || []).filter(pull => pull.task.status === 'pr_open' && pullStanding(pull).is === 'waiting');
 
 /** The tasks of a project: those still open, and behind a fold those that ended. */
 export function workView(p: ProjectView, s: WorkState, on: WorkHandlers) {
@@ -283,8 +298,8 @@ export function workView(p: ProjectView, s: WorkState, on: WorkHandlers) {
   </section>`;
 }
 
-function roundsCell(t: Task, p: Project) {
-  const used = (t.review?.rounds || []).length;
+function roundsCell(c: Pulled, p: Project) {
+  const used = ownRounds(c.review).length;
   return used ? `${fmtInt(used)} of ${fmtInt(p.review?.max_rounds || 5)}` : html`<span class="dim">None</span>`;
 }
 
@@ -293,8 +308,8 @@ export function pullsView(p: ProjectView) {
   const days = dailyOf(p, key => ({ key, opened: 0, merged: 0, closed: 0 }));
   const sum = (series: PullSeries) => days.reduce((n, d) => n + series.of(d), 0);
   const series = [OPENED, MERGED, CLOSED].filter(x => x !== CLOSED || sum(CLOSED) > 0);
-  const rows = (p.tasks || []).filter((t): t is PulledTask => !!(t.pr && t.pr.number))
-    .sort((a, b) => Number(isFinished(a)) - Number(isFinished(b)) || (Date.parse(b.pr.created_at) || 0) - (Date.parse(a.pr.created_at) || 0));
+  const rows: TaskPull[] = taskPulls(p.tasks || [])
+    .sort((a, b) => Number(isFinished(a.task)) - Number(isFinished(b.task)) || (Date.parse(b.change.pr.created_at) || 0) - (Date.parse(a.change.pr.created_at) || 0));
   return html`<section aria-labelledby="pulls-chart-title">
       ${sectionHead('Pull requests each day', `Last ${WINDOW_DAYS} days (UTC): ${fmtInt(sum(OPENED))} opened, ${fmtInt(sum(MERGED))} merged`, { id: 'pulls-chart-title' })}
       ${sum(OPENED) + sum(MERGED) + sum(CLOSED) > 0 ? plot({
@@ -305,13 +320,13 @@ export function pullsView(p: ProjectView) {
     <section aria-labelledby="pulls-title">
       ${sectionHead('Pull requests of its tasks', 'Opened for this project by its sessions', { id: 'pulls-title', end: html`<a class="link" href="/ui/pulls">Every open pull request</a>` })}
       ${rows.length ? html`<div class="table-scroll">${table({
-        label: 'Pull requests of this project', rows, key: t => t.id,
+        label: 'Pull requests of this project', rows, key: row => `${row.task.id}:${row.change.repo || ''}`,
         columns: [
-          { name: 'Pull request', head: true, cell: t => pullTitle(pullOf(t, p)) },
-          { name: 'Status', width: '30%', cell: t => { const st = taskStanding(t); return statusBlock(st.mark, st.word, short(st.more)) } },
-          { name: 'Rounds', width: '11%', cell: t => roundsCell(t, p) },
-          { name: 'Lines', width: '13%', num: true, cell: t => (t.pr.additions || t.pr.deletions ? `+${fmtInt(t.pr.additions)} −${fmtInt(t.pr.deletions)}` : html`<span class="dim">Not counted</span>`) },
-          { name: 'Opened', width: '14%', cell: t => ago(t.pr.created_at, 'Not recorded') },
+          { name: 'Pull request', head: true, cell: row => pullTitle(pullOf(row.change, p)) },
+          { name: 'Status', width: '30%', cell: row => { const st = pullStanding(row); return statusBlock(st.mark, st.word, short(st.more)) } },
+          { name: 'Rounds', width: '11%', cell: row => roundsCell(row.change, p) },
+          { name: 'Lines', width: '13%', num: true, cell: row => linesOf(row.change.pr) || html`<span class="dim">Not counted</span>` },
+          { name: 'Opened', width: '14%', cell: row => ago(row.change.pr.created_at, 'Not recorded') },
         ],
       })}</div>` : none(p.state_error ? 'The pull requests could not be read.' : 'None of its open or recent tasks has a pull request.')}
     </section>`;

@@ -18,7 +18,10 @@ the problem to measure how well the fixes land. With
 [follow-through](#following-the-pull-request) on, arbetern keeps working the
 pull request: follow-up sessions answer failing checks and review comments,
 every comment gets a reply saying what changed and why, and the pull request is
-marked ready once nothing is left.
+marked ready once nothing is left. A fix that needs changes in several
+repositories of an organization-scoped project stays one task, with one pull
+request in each repository
+([A fix across repositories](#a-fix-across-repositories)).
 
 A project is defined by its goal, its signal, the skills it is given and the
 repository or repositories it works on.
@@ -176,7 +179,7 @@ be set to zero.
 
 | Limit | Default | Range | Meaning |
 |---|---|---|---|
-| `max_open_prs` | 3 | 1–20 | Open pull requests plus active sessions |
+| `max_open_prs` | 3 | 1–20 | Open pull requests plus active sessions. Each open pull request counts, so a fix across three repositories takes three |
 | `max_active_sessions` | 1 | 1–5 | Sessions dispatching or running at once, follow-up rounds included |
 | `max_sessions_per_day` | 6 | 1–48 | Sessions started per UTC day, follow-up rounds included. Once it is reached only follow-up rounds start, so rounds can use up the day's budget for new work |
 | `max_attempts` | 2 | 1–5 | Sessions per error group. A fix whose error recurs gets a fresh budget |
@@ -189,7 +192,9 @@ be set to zero.
 The project page (`/ui/project/<id>`) shows the statistics, a 30-day chart of
 opened and merged pull requests, the configuration, the tasks with their
 follow-up rounds and pull request links (finished tasks folded into one line
-that opens them), the backlog, and the project memory.
+that opens them), the backlog, and the project memory. A task whose fix spans
+repositories names every pull request in its row and shows how each one is
+followed; the Pull requests tab lists each on a line of its own.
 Each task links to its sessions, the first run and every follow-up round, on
 the console's Sessions page.
 Admins also get **Run now**, **Pause** / **Resume**, **Edit**, **Delete**, and
@@ -213,8 +218,8 @@ are open to everyone who may use the console. Bodies are JSON of at most 64 KiB,
 | Method and path | Behaviour |
 |---|---|
 | `GET /api/projects` | All projects, sorted by name, without the daily series. `stats.waiting` holds each pull request that waits for a person: its repository, number, title and address, and the question |
-| `GET /api/projects/<id>` | The project, plus `tasks` (newest first), `backlog` (up to 20 groups that could be dispatched now) and `memory` (newest first), and `state_error` when they could not be read |
-| `GET /api/projects/<id>/sessions` | For scripts; the page reads the project instead. Every session of the project's tasks as one list, `sessions`: each task's first session (`round` 0) and every follow-up round, whether the task is open or finished, in the order of the tasks. Each carries its `session_id`, its `status` (a round's own; for a first session its task's), when it started and when its work ended, and its `task` with the task's status, ticket and pull request. A session itself is read through `GET /api/sessions/<session-id>`, by [whoever may see it](SESSIONS.md#reading-a-session-in-the-console). A finished task is listed until it leaves the ledger: after `task_retention_days`, or sooner once the ledger holds more than 200 tasks, when the oldest finished ones go |
+| `GET /api/projects/<id>` | The project, plus `tasks` (newest first), `backlog` (up to 20 groups that could be dispatched now) and `memory` (newest first), and `state_error` when they could not be read. A task holds its work in its first repository itself (`repo`, `base_branch`, `branch`, `pr`, `review`); a fix across repositories lists the others under `more`, each with the same fields |
+| `GET /api/projects/<id>/sessions` | For scripts; the page reads the project instead. Every session of the project's tasks as one list, `sessions`: each task's first session (`round` 0) and every follow-up round, whether the task is open or finished, in the order of the tasks. Each carries its `session_id`, its `status` (a round's own; for a first session its task's), when it started and when its work ended, and its `task` with the task's status, ticket and pull request; `more_prs` holds the pull requests of a fix in further repositories. A session itself is read through `GET /api/sessions/<session-id>`, by [whoever may see it](SESSIONS.md#reading-a-session-in-the-console). A finished task is listed until it leaves the ledger: after `task_retention_days`, or sooner once the ledger holds more than 200 tasks, when the oldest finished ones go |
 | `POST /api/projects` | Create; the fields above. 201 with the project |
 | `PATCH /api/projects/<id>` | Change only the keys sent. `repo`, `signal`, `session`, `review`, `notify`, `conventions`, `skills` and `connectors` replace the whole value; `limits` changes only the limits it names; `null` values are refused with 400. Changing what the signal finds (for a log signal its sites, query, pattern or group pattern; for a Dependabot signal its severities, ecosystems, pattern or the project's repositories; for a Jira signal its query) drops the collected candidates at the next scan. A project from git takes only `enabled`, and answers 403 to anything else |
 | `DELETE /api/projects/<id>` | Delete, as above. 204, or 403 for a project from git |
@@ -356,7 +361,8 @@ changed.
 - **The issue is the ticket.** `{ticket}` in `conventions.branch`,
   `conventions.title` and a session-written description is the issue's key, the
   pull request description links the issue, arbetern comments the pull
-  request's link on it, or the outcome when the session opens none, and the
+  request's link on it (one comment that names every pull request of a fix
+  across repositories), or the outcome when the session opens none, and the
   channel lines link it. `conventions.ticket` is refused: no second issue is
   filed. Every task of an issue shares its key, so a branch template without
   `{task}` gets the first six characters of the task id appended, such as
@@ -392,7 +398,7 @@ every check passes and every review comment has an answer.
 |---|---|---|
 | `review.follow_up` | false | Follow each pull request as described here |
 | `review.draft` | false | Open pull requests as drafts, and mark one ready for review once nothing is left. A session that asks a `question` always opens a draft |
-| `review.max_rounds` | 5 | Follow-up sessions per pull request, 1–10 |
+| `review.max_rounds` | 5 | Follow-up sessions per pull request, 1–10. A round that ran only for another pull request of the same task does not count |
 | `review.settle_minutes` | 15 | How long nothing may happen on the pull request (no push, new comment, round or ready mark) before it counts as ready, 5–240 |
 | `review.auto_merge` | false | Turn on GitHub's auto-merge once a pull request is ready and stays unchanged for the delay (see [Auto-merge](#auto-merge)). Needs `follow_up` |
 | `review.auto_merge_delay_minutes` | 30 | How long a ready pull request must stay unchanged before auto-merge goes on, 5–1440 |
@@ -502,6 +508,40 @@ long each time, up to once a day, and never with `review.merge_method: rebase`.
 A round whose session ends without a report, or that never starts, is failed,
 and the pull request waits 30 minutes before another one. A session that could not
 be started does not use up a round.
+
+#### Rounds of a fix across repositories
+
+A task with several open pull requests gets one session per round, for all of
+them. The round starts when any of them needs one, and no second round starts
+for the task while it runs.
+
+- **Checkout.** Every open pull request's repository is cloned, each in a
+  directory named after it and on its pull request's branch. The work order
+  lists them all: what each has to answer, or that it has nothing to answer and
+  is there because a fix may have to reach it. The pull requests share the 15
+  comments one round answers, evenly between those that have some; the rest
+  wait for the next round.
+- **Report.** `report_outcome` is called once. With `fixed`, arbetern takes the
+  pull requests whose head the round moved as the ones pushed to, so `branch`
+  is left out, and pushes go to each pull request's own branch. A merge of the
+  base that GitHub made, such as the one arbetern asks for before a round, is
+  not a push. `replies` answer the comments of every pull request. `title` and
+  `description` name their pull request in `repository`. When all but one of
+  the round's pull requests were decided meanwhile, the report may name the
+  branch it pushed for the one that is left, as a round for one does.
+- **Per pull request.** Replies, resolved threads, re-run checks and the summary
+  are posted on each pull request the round answered or changed, a few pull
+  requests at a time. One the round left alone hears nothing. A pull request
+  whose failing checks got no push is left *blocked*, as above, while another
+  one of the task moves on.
+- **Budget.** `max_rounds` counts, for each pull request, the rounds that ran
+  for it. A pull request that is out of rounds stays checked out in the
+  others' rounds.
+- **Questions.** A `question` holds every open pull request of the task, and
+  each description shows the callout. An answer on one of them, or
+  `question_resolved`, settles it on all. A pull request that is *blocked* on
+  its own checks and that the round left alone is the exception: it stays
+  blocked and is not asked.
 
 ### Ready, done or out of rounds
 
@@ -657,22 +697,26 @@ editing such a project fails when no repository matches.
 - **Choosing the repository.** A first session starts in an empty working
   directory. Its work order lists the matching repositories and asks the
   session to find the one that owns the code behind the problem (the GitHub
-  read tools reach all of them), clone it through the gateway into the working
-  directory with the command the work order gives, create its branch from that
-  repository's default branch, and read the repository's own agent instructions
+  read tools reach all of them), clone it through the gateway into a directory
+  of its own under the working directory with the command the work order
+  gives, create its branch from that repository's default branch, and read the
+  repository's own agent instructions
   (`AGENTS.md` or its equivalent), which nothing loaded at start. A task of a
   [Dependabot signal](#dependabot-signals) skips this: it is bound to the
   repository of its alerts when it is dispatched.
-- **One repository per work order.** The git proxy serves any matching
-  repository for reads. The first push binds the task to that repository on the
-  stored ledger, and every replica's proxy then refuses a push to any other,
-  unless the binding push never landed: when that repository holds no branch
-  of the task and no pull request is open, a push elsewhere moves the binding.
-  `report_outcome` with `fixed` names the repository in `repository`, which a
-  bound task may leave out; arbetern checks the branch there, files the ticket,
-  and opens the pull request in that repository against its default branch.
-- **Follow-up rounds** clone the task's repository at the pull request branch,
-  and their pushes reach only that repository.
+- **The repositories of a work order.** The git proxy serves any matching
+  repository for reads. Each repository a work order pushes to is bound to its
+  task on the stored ledger, five at most, and every replica's proxy then
+  refuses a push to any other. A push that bound a repository without landing a
+  branch there gives its place back when the work order would otherwise be out
+  of room. `report_outcome` with `fixed` names the repository in `repository`,
+  which a task bound to one repository may leave out; arbetern checks the
+  branch there, files the ticket, and opens the pull request in that repository
+  against its default branch. A task of a
+  [Dependabot signal](#dependabot-signals) keeps to the repository of its
+  alerts.
+- **Follow-up rounds** clone the repository of each open pull request of the
+  task at its branch, and their pushes reach only those.
 - **Text.** The work order, the in-flight list and the channel lines name
   pull requests as `<repository>#<number>`.
 - **Narrowing the patterns** stops new work in the repositories they no longer
@@ -682,6 +726,46 @@ editing such a project fails when no repository matches.
 - **One conventions block** (branch, title, ticket, description, labels) applies in
   every repository; say in `instructions` how repositories differ, such as a
   repository with its own pull request template.
+
+### A fix across repositories
+
+Some fixes need a change in more than one repository: a library and its
+caller, an API and its client. In an organization-scoped project such a fix is
+one task, worked by one session.
+
+- **First session.** The work order says how: clone each repository into a
+  directory of its own, create the work order's branch in each, commit and push
+  each. `report_outcome` names the repository that holds the main change in
+  `repository`, with `title` and `summary` for its pull request, and each
+  further repository in `more`, with a title and a summary of its own.
+- **One pull request per repository.** arbetern checks every branch, files the
+  ticket once, then opens the pull requests, a few repositories at a time, and
+  records them on the task together. Each follows the conventions on its own:
+  its title against the pattern, its branch from its own title, its summary
+  against its repository's pull request template, the labels its repository
+  has. A report that fails for one repository leaves no pull request behind:
+  the ones it had just opened are closed again with a note, and the next
+  report opens them anew.
+- **One ticket.** The issue the conventions file, or the issue of a
+  [Jira signal](#jira-signals), is the ticket of every pull request. arbetern
+  comments one list of them on it, and with `done_on_merge` moves it to Done
+  once the task is merged.
+- **Each names the others.** arbetern comments on every pull request which
+  others belong to the same change, so a reviewer of one finds the rest.
+- **Nothing is left out.** A report that leaves out a repository the work order
+  pushed to is refused while a pull request is open from the work order's
+  branch there. A branch that was pushed and has no pull request needs no
+  report and gets none.
+- **Followed alike.** Each pull request has its own checks, comments, ready
+  note, auto-merge and round budget. Rounds are shared: see
+  [Rounds of a fix across repositories](#rounds-of-a-fix-across-repositories).
+- **How the task ends.** It stays open while one of its pull requests is. Once
+  the last one is decided it is merged when at least one merged, with the last
+  merge as the start of its [verdict](#ticks-and-tasks), and closed when none
+  did. The statistics count each pull request; one that arbetern gives up as
+  unreadable counts as neither merged nor closed.
+- **Limits.** Five repositories per work order. A follow-up round works on the
+  pull requests its task has and opens none in a further repository.
 
 ## Repository conventions and tickets
 
@@ -727,7 +811,8 @@ The key is recorded on the task before anything else happens, even when Jira
 answers late, so a report that is retried reuses the issue. arbetern then
 creates the convention branch at the commit the session pushed, opens the pull
 request from it, comments the pull request's link on the issue and deletes the
-session's own branch. Follow-up rounds work on the convention branch. When the
+session's own branch. A [fix across repositories](#a-fix-across-repositories)
+gets one issue for all its pull requests. Follow-up rounds work on the convention branch. When the
 pull request is never opened and the session reports another status, arbetern
 comments that outcome on the issue, and the channel line links it.
 
@@ -774,7 +859,9 @@ Each line starts with a status (green for a pull request in review, blue for
 auto-merge, yellow for a decision, red for something that needs a person), then
 the session's `headline` (what failed, where and how much; the series or error
 group when it gave none), the pull request and ticket links, the question or the
-reason, and _(below threshold)_ for spare-capacity work.
+reason, and _(below threshold)_ for spare-capacity work. The line for a fix
+across repositories links every pull request it opened; a later line links the
+pull request it is about.
 
 GitHub sends no review requests for a draft, so a question on a draft pull
 request reaches people only through this channel, the project page and, for
@@ -798,7 +885,7 @@ pull request. Besides the integration tools its principal may reach, a project s
 | Tool | Arguments | What it does |
 |---|---|---|
 | `get_task` | none | Returns the work order |
-| `report_outcome` | `status`: `fixed`, `not_reproducible`, `cannot_fix` or `already_fixed` (a follow-up round takes `fixed`, `answered` or `cannot_fix`); `summary` (required, up to 4000, or 12,000 when the conventions make it the whole description); `title` (up to 120) and `branch`, both required for `fixed` in a first session, `branch` for `fixed` in a round, where a `title` renames the pull request (laid out by the conventions and checked against their pattern, and only while the title is still the one arbetern set); `repository`, required for `fixed` in an organization-scoped first session (the repository the branch was pushed to); `testing` (up to 2000); `question` (up to 1000, a decision for reviewers, with `fixed`); `headline` (up to 300, one line for the channel); `ticket` (`summary` up to 250, `description` up to 4000, and the `fields` the conventions let the session set), required for `fixed` when the project files tickets; in a round, `replies` (`id` and `body` up to 2000, one per comment), `rerun_checks`, `question_resolved` (the round settled the open question itself; not with `question` or `cannot_fix`), and `description` (up to 12,000, the whole corrected pull request description, only with `description: session`) | For `fixed`, arbetern checks the title against the conventions' pattern, checks that the branch is the one the work order named or a name derived from it (the same rule the git proxy enforces), is not the base branch, exists on GitHub and has commits ahead of the base, files the ticket, places the convention branch, then reuses an open pull request from that branch or opens one, as a draft with `review.draft` or a `question`. A problem comes back as a tool error the session can act on, such as a branch that is not pushed yet. A `fixed` report is checked at most 10 times per work order; after that the session must report another status. Any other status records the outcome and starts the group's cooldown. In a round, see [Rounds](#rounds). Calling it again returns what was recorded |
+| `report_outcome` | `status`: `fixed`, `not_reproducible`, `cannot_fix` or `already_fixed` (a follow-up round takes `fixed`, `answered` or `cannot_fix`); `summary` (required, up to 4000, or 12,000 when the conventions make it the whole description); `title` (up to 120) and `branch`, both required for `fixed` in a first session, `branch` for `fixed` in a round for one pull request (a round over several leaves it out), where a `title` renames the pull request (laid out by the conventions and checked against their pattern, and only while the title is still the one arbetern set); `repository`, required for `fixed` in an organization-scoped first session (the repository the branch was pushed to; with several, the one that holds the main change); `more`, in a first session of an organization-scoped project, up to four further repositories of the same fix, each with `repository`, `title`, `summary` and optionally `testing` and `branch` (see [A fix across repositories](#a-fix-across-repositories)); `testing` (up to 2000); `question` (up to 1000, a decision for reviewers, with `fixed`); `headline` (up to 300, one line for the channel); `ticket` (`summary` up to 250, `description` up to 4000, and the `fields` the conventions let the session set), required for `fixed` when the project files tickets; in a round, `replies` (`id` and `body` up to 2000, one per comment), `rerun_checks`, `question_resolved` (the round settled the open question itself; not with `question` or `cannot_fix`), and `description` (up to 12,000, the whole corrected pull request description, only with `description: session`) | For `fixed`, arbetern checks the title against the conventions' pattern, checks that the branch is the one the work order named or a name derived from it (the same rule the git proxy enforces), is not the base branch, exists on GitHub and has commits ahead of the base, files the ticket, places the convention branch, then reuses an open pull request from that branch or opens one, as a draft with `review.draft` or a `question`; with `more`, it does so in each repository and records the pull requests together. A problem comes back as a tool error the session can act on, such as a branch that is not pushed yet. A `fixed` report is checked at most 10 times per work order; after that the session must report another status. Any other status records the outcome and starts the group's cooldown. In a round, see [Rounds](#rounds). Calling it again returns what was recorded |
 | `record_learning` | `note`, 1–500 characters | Saves a durable fact into project memory for later sessions, at most five per work order. The note is redacted first. Refused once the session has read a [sensitive integration](SENSITIVE.md), whose data is never stored |
 | arbetern's integration tools | as on the Integrations page | The tools of the integrations the project's service principal may reach: reads for the ids in its `read` list, writes for those in its `write` list. See [ACCESS.md](ACCESS.md#service-principals-and-run_as) |
 | `pypi_release` | `package`; optional `version`, `requires_python` (the lockfile's), `upload_time` (default true) | Reads public release metadata from pypi.org. Without a version, it lists the newest releases with their dates and Requires-Python. With one, it returns the release's Requires-Python and Requires-Dist and its sdist and wheels as uv.lock lines: url, sha256 hash, size and upload time, sorted as uv sorts them. It keeps only the wheels for the Python versions `requires_python` admits, the same ones uv keeps. A session can then update a `uv.lock` entry without network access and without typing a hash. The host is fixed and names and versions are validated; answers are cached for ten minutes. It is an integration tool like the others: the service principal needs `pypi` in its `read` list |
@@ -857,7 +944,10 @@ A follow-up round gets its own work order: the round's header (pull request,
 branch, head commit, round N of M and why), the goal and instructions, what the
 pull request did so far, the failing checks, the review comments to answer with
 their ids, the conflict, the round's rules, the bot comments for context, the
-original problem and its evidence, the notes and the skills.
+original problem and its evidence, the notes and the skills. For a task with
+several open pull requests it lists each one with its directory, branch, head
+and reason, and heads the checks, comments and conflict of each with the pull
+request they belong to.
 
 Project memory holds up to 60 notes of up to 500 characters each: admin notes
 from the console, session notes from `record_learning`, and one review note per
@@ -879,12 +969,15 @@ and it is bounded to five minutes.
    with "session ended without a report"; one with no report at all after
    `session_timeout_minutes` plus 30 minutes fails with "session timed out".
    The sessions of failed tasks are closed at once.
-2. **Pull requests.** Up to 20 open pull requests are read from GitHub. A merge
-   records the time to merge and the lines changed; a close without merge starts
-   the group's cooldown and, when people left feedback, adds the review note. A
-   pull request GitHub answers 404 for is retried, and after three days of 404s
-   its task fails and frees its slot, since a lapsed token authorization looks
-   the same.
+2. **Pull requests.** About 20 open pull requests are read from GitHub, a few
+   at a time. A task's pull requests are read together, so the last task may
+   take the count past 20. A merge records the time to
+   merge and the lines changed; a close without merge adds the review note when
+   people left feedback, and starts the group's cooldown once the task ends
+   closed. A pull request GitHub answers 404 for is retried, and after three
+   days of 404s its task fails and frees its slot, since a lapsed token
+   authorization looks the same; when the task has other pull requests, only
+   that one is given up and the others decide how the task ends.
 3. **Scan.** For a log signal, Datadog is searched from the cursor to two
    minutes ago (ingestion lag). The first scan starts `signal.lookback` ago,
    and no scan starts more than seven days back. A tick reads at most 5000
@@ -932,6 +1025,9 @@ a shutdown or a lost lease keeps the previous last error and counts no failure.
       ├─ not started ──────────────────────────────────────────────────► failed
       └─ no session recorded after 15 minutes ─────────────────────────► failed
 ```
+
+A task with several pull requests stays `pr_open` until the last one is decided:
+it is then `merged` when at least one merged and `closed` when none did.
 
 A recurred group starts over with a fresh attempt budget. A resolved group that
 shows up again after its window is treated as new work. Groups that used every
@@ -1028,13 +1124,19 @@ covers what is specific to projects.
   on that pull request.
 - **The git proxy** serves the project's repository only (for an
   organization-scoped project: the matching repositories for reads, and pushes
-  to the one repository the task's first push bound it to), and reads the ref
-  updates of every push before forwarding it: a session may create or move
-  only the `arbetern/` branch its work order named (in a follow-up round, the
-  pull request's branch) and names starting with that branch and a dash.
-  Nothing can be deleted, no tag can be pushed, and neither the base branch
-  nor another task's branch can be touched, whatever the session runs in its
-  pod.
+  to the repositories the task's pushes bound it to, five at most), and reads
+  the ref updates of every push before forwarding it: a session may create or
+  move only the `arbetern/` branch its work order named (in a follow-up round,
+  the branch of each open pull request in its own repository) and names
+  starting with that branch and a dash. Nothing can be deleted, no tag can be pushed,
+  and neither the base branch nor another task's branch can be touched,
+  whatever the session runs in its pod.
+- **The file tools** (`commit_files` and the tools that write one file) and
+  `open_pull_request` open no pull request in a project session:
+  `report_outcome` opens them, so every pull request of a project is on its
+  task. There the file tools commit only onto a branch the work order may push
+  that already has its pull request, as in a follow-up round, and refuse any
+  other write.
 - **Merging.** arbetern never approves a pull request, and without
   `review.auto_merge` it never merges one: a person reviews and merges each,
   and the statistics measure exactly those decisions. With it, arbetern turns
@@ -1089,10 +1191,10 @@ covers what is specific to projects.
 ## Limitations
 
 - **Scope.** Datadog logs or metrics, Dependabot alerts, or a Jira query; one GitHub
-  repository per project, or one owner's matching repositories with one
-  repository per work order. A change that spans repositories is out of scope.
-  Sessions start from the base branch; follow-up rounds start on the pull
-  request branch.
+  repository per project, or one owner's matching repositories with up to five
+  per work order. A follow-up round opens no pull request in a repository its
+  task has none in. Sessions start from the base branch; follow-up rounds start
+  on the pull request branch.
 - **Offline sessions.** A session reaches nothing but the gateway, so a build
   or test that downloads dependencies at run time fails unless the session
   image holds them or `egress.extraCIDRs` of `helm-sessions` opens a mirror.

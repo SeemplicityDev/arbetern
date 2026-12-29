@@ -1031,6 +1031,14 @@ export interface ProjectsCause {
   value: string;
 }
 
+export interface ProjectsChange {
+  base_branch?: string;
+  branch?: string;
+  pr?: ProjectsPR;
+  repo?: string;
+  review?: ProjectsReviewState;
+}
+
 export interface ProjectsCheckFailure {
   annotations?: string[];
   conclusion: string;
@@ -1275,6 +1283,7 @@ export interface ProjectsProject {
 export interface ProjectsProjectSession {
   exit_reason?: string;
   finished_at?: string;
+  more_prs?: ProjectsPR[];
   pr?: ProjectsPR;
   round: number;
   session_id: string;
@@ -1482,6 +1491,7 @@ export interface ProjectsTaskView {
   group: ProjectsGroup;
   id: string;
   learnings?: number;
+  more?: ProjectsChange[];
   open_attempts?: number;
   opening?: string;
   outcome?: ProjectsOutcome;

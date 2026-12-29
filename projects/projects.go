@@ -111,6 +111,7 @@ const (
 	maxServiceChars    = 200
 	maxRepoPatterns    = 20
 	maxBriefRepos      = 60
+	maxTaskRepos       = 5
 	maxTicketCloses    = 5
 	ticketDoneWindow   = 14 * 24 * time.Hour
 	sampleMessageChars = 1000
@@ -554,20 +555,27 @@ func (r Repo) includes(name string) bool {
 	})
 }
 
-func (p *Project) repoFor(t *Task) Repo {
-	if t != nil && t.Repo != "" {
-		return Repo{Owner: p.Repo.Owner, Name: t.Repo, BaseBranch: t.BaseBranch}
+func (p *Project) repoFor(c *Change) Repo {
+	if c != nil && c.Repo != "" {
+		return Repo{Owner: p.Repo.Owner, Name: c.Repo, BaseBranch: c.BaseBranch}
 	}
 	if !p.Repo.org() {
 		return p.Repo
 	}
 	r := Repo{Owner: p.Repo.Owner}
-	if t != nil && t.PR != nil {
-		if _, name, _, err := github.ParsePRURL(t.PR.URL); err == nil {
+	if c != nil && c.PR != nil {
+		if _, name, _, err := github.ParsePRURL(c.PR.URL); err == nil {
 			r.Name = name
 		}
 	}
 	return r
+}
+
+func (p *Project) repoLimit(t *Task) int {
+	if !p.Repo.org() || t.Group.repo() != "" {
+		return 1
+	}
+	return maxTaskRepos
 }
 
 func (s *Signal) normalize() error {

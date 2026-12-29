@@ -198,12 +198,9 @@ func (r *Registry) closeSessions(ctx context.Context, projectID string, led *Led
 		if t.Bound || isActive(t.Status) {
 			stop(t, 0, t.SessionID, t.Status == StatusDispatching)
 		}
-		if t.Review == nil {
-			continue
-		}
-		for _, rd := range t.Review.Rounds {
-			if rd.Bound || isActive(rd.Status) {
-				stop(t, rd.N, rd.SessionID, rd.Status == StatusDispatching)
+		for _, n := range t.roundNumbers() {
+			if rd := t.roundRecord(n); rd.Bound || isActive(rd.Status) {
+				stop(t, n, rd.SessionID, rd.Status == StatusDispatching)
 			}
 		}
 	}

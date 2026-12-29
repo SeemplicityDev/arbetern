@@ -14,9 +14,10 @@ import (
 // ErrDuplicateOpenPR is returned by CommitAndPR when an equivalent pull request is already open; nothing was created.
 var ErrDuplicateOpenPR = errors.New("duplicate guard: a similar open PR already exists")
 
-// BranchOwnership knows which branches a session's conversation created, in any of its sessions.
+// BranchOwnership knows which branches a session's conversation created, in any of its sessions, and whether its writes may open pull requests.
 type BranchOwnership interface {
 	Owns(ctx context.Context, owner, repo, branch string) (bool, error)
+	MayOpen() error
 	Record(ctx context.Context, owner, repo, branch string) error
 }
 
@@ -58,6 +59,16 @@ func (bm *BranchManager) owns(ctx context.Context, owner, repo, branch string) (
 		return false, nil
 	}
 	return bm.ownership.Owns(ctx, owner, repo, branch)
+}
+
+func (bm *BranchManager) mayOpen(owner, repo, branch string) error {
+	if bm == nil || bm.ownership == nil {
+		return nil
+	}
+	if err := bm.ownership.MayOpen(); err != nil {
+		return fmt.Errorf("a pull request from %s in %s/%s cannot be opened here: %w", branch, owner, repo, err)
+	}
+	return nil
 }
 
 func (bm *BranchManager) noteCreated(ctx context.Context, owner, repo, branch string) {
@@ -195,6 +206,9 @@ func (bm *BranchManager) CommitAndPR(
 		t = WriteTarget{Branch: github.GenerateBranchName(), From: t.Base, Base: t.Base}
 	}
 
+	if err := bm.mayOpen(owner, repo, t.Branch); err != nil {
+		return nil, err
+	}
 	prTitle, err := bm.prTitle(description, prTitleOverride)
 	if err != nil {
 		return nil, err
@@ -235,7 +249,10 @@ func (bm *BranchManager) commitToExisting(
 	// on a branch nothing will review.
 	var prTitle string
 	if t.PrURL == "" {
-		var err error
+		err := bm.mayOpen(owner, repo, t.Branch)
+		if err != nil {
+			return nil, err
+		}
 		if prTitle, err = bm.prTitle(description, prTitleOverride); err != nil {
 			return nil, err
 		}

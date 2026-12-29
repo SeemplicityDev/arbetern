@@ -21,9 +21,9 @@ import { confirmer } from '../parts/confirm.js';
 import type { Confirmer } from '../parts/confirm.js';
 import { managedNote } from '../parts/gitops.js';
 import { ago } from '../parts/people.js';
-import { standing, signalOf, runsEvery, isFinished, pullOf } from './project/model.js';
+import { standing, signalOf, runsEvery, isFinished, pullOf, pullsOf } from './project/model.js';
 import { openProjectForm, loadPicks } from './project/form.js';
-import { workView, pullsView, backlogView, waitingTasks } from './project/work.js';
+import { workView, pullsView, backlogView, waitingPulls } from './project/work.js';
 import { setupView, memoryView, paneView } from './project/about.js';
 
 const POLL_WORKING_MS = 10000;
@@ -92,14 +92,14 @@ function alertsView(p: ProjectView, gitops: GitOpsAnswer | null) {
 
 // The one place on this page that waits for a person, so the one place in the signal colour.
 function waitsView(p: ProjectView, on: Handlers) {
-  const waiting = waitingTasks(p);
+  const waiting = waitingPulls(p);
   if (!waiting.length) return nothing;
   return html`<section class="band bleed waits" aria-labelledby="waits-title">
     <div class="waits-head">${mark('asks')}<h2 class="type-row" id="waits-title">${waiting.length === 1 ? 'A pull request waits for a person' : `${waiting.length} pull requests wait for a person`}</h2></div>
-    <ul>${waiting.map(t => html`<li>
-      <div class="pull">${pullTitle(pullOf(t, p))}</div>
-      <p class="small wrap">${t.review?.waiting || 'It needs an answer on the pull request.'}</p>
-      <div class="actions"><button type="button" class="button small" @click=${() => on.showTask(t)}>Show the task</button></div>
+    <ul>${waiting.map(({ task, change }) => html`<li>
+      <div class="pull">${pullTitle(pullOf(change, p))}</div>
+      <p class="small wrap">${change.review?.waiting || 'It needs an answer on the pull request.'}</p>
+      <div class="actions"><button type="button" class="button small" @click=${() => on.showTask(task)}>Show the task</button></div>
     </li>`)}</ul>
   </section>`;
 }
@@ -122,7 +122,7 @@ function pageView(s: State, on: Handlers, confirm: Confirmer) {
     <button type="button" class="button primary" ?disabled=${!p.enabled} @click=${on.run}>Run now</button>
     <button type="button" class="button" @click=${act(on.toggle, 'The project was not changed.')}>${p.enabled ? 'Pause' : 'Resume'}</button>
     ${p.source === 'gitops' ? nothing : html`<button type="button" class="button" @click=${on.edit}>Edit</button>`}` : undefined;
-  const count: Record<string, number> = { '': tasks.filter(t => !isFinished(t)).length, pulls: tasks.filter(t => t.pr && t.pr.number).length, backlog: p.stats?.backlog || 0, memory: (p.memory || []).length };
+  const count: Record<string, number> = { '': tasks.filter(t => !isFinished(t)).length, pulls: tasks.reduce((n, t) => n + pullsOf(t).length, 0), backlog: p.stats?.backlog || 0, memory: (p.memory || []).length };
   const view = s.tab === 'pulls' ? pullsView(p) : s.tab === 'backlog' ? backlogView(p, s, on) : s.tab === 'memory' ? memoryView(p, on, confirm)
     : s.tab === 'setup' ? setupView(p, s.names) : workView(p, s, on);
   return html`${pageHead({ title: nameOf(p), note: p.description, actions, back })}

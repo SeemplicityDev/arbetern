@@ -161,7 +161,7 @@ func (g *Group) trim() {
 	}
 }
 
-// PR is the pull request a task opened.
+// PR is a pull request a task opened.
 type PR struct {
 	Number          int    `json:"number"`
 	URL             string `json:"url"`
@@ -191,35 +191,121 @@ type Outcome struct {
 	Withheld         bool `json:"withheld,omitempty"` // its text is not kept: the session had read a sensitive integration
 }
 
+// Change is a task's work in one repository: its branch and, once one is open, its pull request.
+type Change struct {
+	Repo       string       `json:"repo,omitempty"`        // organization scope: the repository the branch and pull request live in
+	BaseBranch string       `json:"base_branch,omitempty"` // that repository's base branch
+	Branch     string       `json:"branch,omitempty"`
+	PR         *PR          `json:"pr,omitempty"`
+	Review     *ReviewState `json:"review,omitempty"` // follow-through of the pull request
+}
+
 // Task is one dispatched attempt at one group.
 type Task struct {
-	ID           string       `json:"id"`
-	Fingerprint  string       `json:"fingerprint"`
-	Group        Group        `json:"group"`
-	Status       Status       `json:"status"`
-	Attempt      int          `json:"attempt"`
-	SessionID    string       `json:"session_id,omitempty"`
-	Branch       string       `json:"branch,omitempty"`
-	Repo         string       `json:"repo,omitempty"`        // organization scope: the repository the branch and pull request live in
-	BaseBranch   string       `json:"base_branch,omitempty"` // that repository's base branch
-	Ticket       string       `json:"ticket,omitempty"`      // issue key filed with the pull request, or the Jira issue the task works on
-	TicketURL    string       `json:"ticket_url,omitempty"`
-	TicketDone   string       `json:"ticket_done,omitempty"` // when the issue was found or moved to Done after the merge
-	PR           *PR          `json:"pr,omitempty"`
-	Outcome      *Outcome     `json:"outcome,omitempty"`
-	ExitReason   string       `json:"exit_reason,omitempty"` // how the session process ended
-	Recurrence   string       `json:"recurrence,omitempty"`  // "" | resolved | recurred (merged tasks only)
-	Learnings    int          `json:"learnings,omitempty"`
-	OpenAttempts int          `json:"open_attempts,omitempty"`
-	Opening      string       `json:"opening,omitempty"` // guard while a PR is being opened; stale after 2m
-	Bound        bool         `json:"bound,omitempty"`   // the session may still be open
-	Review       *ReviewState `json:"review,omitempty"`  // follow-through of the pull request
-	Turns        int          `json:"turns,omitempty"`   // prompts the session ran
-	Error        string       `json:"error,omitempty"`
-	CreatedAt    string       `json:"created_at"`
-	DispatchedAt string       `json:"dispatched_at,omitempty"`
-	UpdatedAt    string       `json:"updated_at"`
-	FinishedAt   string       `json:"finished_at,omitempty"`
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+	Group       Group  `json:"group"`
+	Status      Status `json:"status"`
+	Attempt     int    `json:"attempt"`
+	SessionID   string `json:"session_id,omitempty"`
+	// The first repository is stored on the task itself, as it was before a fix could span several.
+	Change
+	More         []Change `json:"more,omitempty"`   // the further repositories of a fix that spans several
+	Ticket       string   `json:"ticket,omitempty"` // issue key filed with the pull requests, or the Jira issue the task works on
+	TicketURL    string   `json:"ticket_url,omitempty"`
+	TicketDone   string   `json:"ticket_done,omitempty"` // when the issue was found or moved to Done after the merge
+	Outcome      *Outcome `json:"outcome,omitempty"`
+	ExitReason   string   `json:"exit_reason,omitempty"` // how the session process ended
+	Recurrence   string   `json:"recurrence,omitempty"`  // "" | resolved | recurred (merged tasks only)
+	Learnings    int      `json:"learnings,omitempty"`
+	OpenAttempts int      `json:"open_attempts,omitempty"`
+	Opening      string   `json:"opening,omitempty"` // guard while the pull requests are being opened; stale after 2m
+	Bound        bool     `json:"bound,omitempty"`   // the session may still be open
+	Turns        int      `json:"turns,omitempty"`   // prompts the session ran
+	Error        string   `json:"error,omitempty"`
+	CreatedAt    string   `json:"created_at"`
+	DispatchedAt string   `json:"dispatched_at,omitempty"`
+	UpdatedAt    string   `json:"updated_at"`
+	FinishedAt   string   `json:"finished_at,omitempty"`
+}
+
+type prRef struct {
+	task string
+	repo string // as the ledger names it: empty in a single-repository project
+}
+
+func (pr *PR) open() bool {
+	return pr != nil && pr.State != prStateMerged && pr.State != prStateClosed
+}
+
+func (t *Task) changes() []*Change {
+	out := make([]*Change, 0, 1+len(t.More))
+	out = append(out, &t.Change)
+	for i := range t.More {
+		out = append(out, &t.More[i])
+	}
+	return out
+}
+
+func (t *Task) change(repo string) *Change {
+	for _, c := range t.changes() {
+		if strings.EqualFold(c.Repo, repo) {
+			return c
+		}
+	}
+	return nil
+}
+
+// By name, not by address: c may come from another reading of the ledger than t.
+func (t *Task) first(c *Change) bool { return strings.EqualFold(c.Repo, t.Repo) }
+
+func (t *Task) setChanges(list []Change) {
+	t.Change, t.More = Change{}, nil
+	if len(list) > 0 {
+		t.Change, t.More = list[0], slices.Clone(list[1:])
+	}
+}
+
+func (t *Task) pulls() []*Change {
+	var out []*Change
+	for _, c := range t.changes() {
+		if c.PR != nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (t *Task) openPulls() []*Change {
+	var out []*Change
+	for _, c := range t.changes() {
+		if c.PR.open() {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (t *Task) opened() bool { return len(t.pulls()) > 0 }
+
+func (t *Task) mergedAt() time.Time {
+	var at time.Time
+	for _, c := range t.pulls() {
+		if m := parseTime(c.PR.MergedAt); m.After(at) {
+			at = m
+		}
+	}
+	return at
+}
+
+func (t *Task) decidedAt() time.Time {
+	at := t.mergedAt()
+	for _, c := range t.pulls() {
+		if closed := parseTime(c.PR.ClosedAt); closed.After(at) {
+			at = closed
+		}
+	}
+	return at
 }
 
 // Candidate is a group waiting for a session.
@@ -386,11 +472,12 @@ func (l *Ledger) candidate(fp string) int {
 }
 
 func (l *Ledger) counts() (open, active, rounds int) {
-	for _, t := range l.Tasks {
+	for i := range l.Tasks {
+		t := &l.Tasks[i]
 		switch {
 		case t.Status == StatusPROpen:
-			open++
-			if t.Review != nil && t.Review.active() != nil {
+			open += max(len(t.openPulls()), 1)
+			if t.activeRound() != nil {
 				rounds++
 			}
 		case isActive(t.Status):
@@ -479,11 +566,23 @@ func (l *Ledger) recentOutcomes(exclude string, n int) []Task {
 	return out
 }
 
-func (l *Ledger) openPRTasks(n int) []Task {
-	var out []Task
+type openPull struct {
+	task   Task
+	change Change
+}
+
+func (o openPull) ref() prRef { return prRef{task: o.task.ID, repo: o.change.Repo} }
+
+// A task's pull requests stay together, so the list may run past n by one task's.
+func (l *Ledger) openPulls(n int) []openPull {
+	var out []openPull
 	for i := len(l.Tasks) - 1; i >= 0 && len(out) < n; i-- {
-		if t := l.Tasks[i]; t.Status == StatusPROpen && t.PR != nil {
-			out = append(out, t)
+		t := l.Tasks[i]
+		if t.Status != StatusPROpen {
+			continue
+		}
+		for _, c := range t.openPulls() {
+			out = append(out, openPull{task: t, change: *c})
 		}
 	}
 	return out
@@ -500,19 +599,23 @@ func (l *Ledger) finish(t *Task, status Status, now time.Time) {
 	t.UpdatedAt = t.FinishedAt
 	t.Opening = ""
 	t.Group.trim()
-	if t.Review != nil {
-		ended := "the task ended"
-		if status == StatusMerged || status == StatusClosed {
-			ended = "the pull request is " + string(status)
+	for _, c := range t.changes() {
+		rv := c.Review
+		if rv == nil {
+			continue
 		}
-		for i := range t.Review.Rounds {
-			rd := &t.Review.Rounds[i]
+		ended := "the task ended"
+		if c.PR != nil && !c.PR.open() {
+			ended = "the pull request is " + c.PR.State
+		}
+		for i := range rv.Rounds {
+			rd := &rv.Rounds[i]
 			if isActive(rd.Status) {
 				rd.Status, rd.Error, rd.FinishedAt = StatusFailed, ended, t.FinishedAt
 			}
 			dropRoundBodies(rd)
 		}
-		if m := t.Review.AutoMerge; m != nil {
+		if m := rv.AutoMerge; m != nil {
 			m.Note, m.NoteHead = "", ""
 		}
 	}
@@ -597,7 +700,7 @@ func (l *Ledger) reportNoFix(id string, o Outcome, limits Limits, now time.Time)
 
 func (l *Ledger) beginOpening(id, guard string, now time.Time) bool {
 	t := l.task(id)
-	if t == nil || t.Status != StatusRunning || t.PR != nil || t.Outcome != nil || openingFresh(t, now) || t.OpenAttempts >= maxOpenAttempts {
+	if t == nil || t.Status != StatusRunning || t.opened() || t.Outcome != nil || openingFresh(t, now) || t.OpenAttempts >= maxOpenAttempts {
 		return false
 	}
 	t.Opening = guard
@@ -629,7 +732,7 @@ func (l *Ledger) mergedTickets(now time.Time, n int) []Task {
 		if len(out) == n {
 			break
 		}
-		if t.Status == StatusMerged && t.Ticket != "" && t.TicketDone == "" && t.PR != nil && now.Sub(parseTime(t.PR.MergedAt)) < ticketDoneWindow {
+		if decided := t.decidedAt(); t.Status == StatusMerged && t.Ticket != "" && t.TicketDone == "" && !decided.IsZero() && now.Sub(decided) < ticketDoneWindow {
 			out = append(out, t)
 		}
 	}
@@ -645,12 +748,19 @@ func (l *Ledger) setTicketDone(id string, now time.Time) bool {
 	return true
 }
 
-func (l *Ledger) bindRepo(id string, repo Repo) bool {
+func (l *Ledger) bindRepo(id string, repo Repo, limit int) bool {
 	t := l.task(id)
-	if t == nil || t.Repo != "" || repo.Name == "" || isTerminal(t.Status) {
+	if t == nil || repo.Name == "" || isTerminal(t.Status) || t.opened() || t.change(repo.Name) != nil {
 		return false
 	}
-	t.Repo, t.BaseBranch = repo.Name, repo.BaseBranch
+	switch {
+	case t.Repo == "":
+		t.Repo, t.BaseBranch = repo.Name, repo.BaseBranch
+	case 1+len(t.More) < limit:
+		t.More = append(t.More, Change{Repo: repo.Name, BaseBranch: repo.BaseBranch, Branch: t.Branch})
+	default:
+		return false
+	}
 	return true
 }
 
@@ -665,39 +775,58 @@ func (l *Ledger) pinRepo(old Repo) bool {
 	return changed
 }
 
-func (l *Ledger) rebindRepo(id, from string, to Repo) bool {
+func (l *Ledger) freeRepos(id string, repos []string) bool {
 	t := l.task(id)
-	if t == nil || t.PR != nil || isTerminal(t.Status) || !strings.EqualFold(t.Repo, from) || to.Name == "" || t.Group.repo() != "" {
+	if t == nil || t.opened() || isTerminal(t.Status) || t.Group.repo() != "" {
 		return false
 	}
-	t.Repo, t.BaseBranch = to.Name, to.BaseBranch
+	branch := t.Branch
+	var kept []Change
+	for _, c := range t.changes() {
+		if c.Repo != "" && !slices.ContainsFunc(repos, func(r string) bool { return strings.EqualFold(r, c.Repo) }) {
+			kept = append(kept, *c)
+		}
+	}
+	if len(kept) == len(t.changes()) || kept == nil && t.Repo == "" {
+		return false
+	}
+	t.setChanges(kept)
+	if t.Branch == "" {
+		t.Branch = branch
+	}
 	return true
 }
 
-func (l *Ledger) openPR(id string, o Outcome, pr PR, chosen Repo, follow, draft bool, now time.Time) bool {
+// A change that names no repository keeps the task's; a repository the session bound and did not report leaves the task.
+func (l *Ledger) openPR(id string, o Outcome, opened []Change, follow, draft bool, now time.Time) bool {
 	t := l.task(id)
-	if t == nil || t.Status != StatusRunning || t.PR != nil || t.Outcome != nil {
+	if t == nil || t.Status != StatusRunning || t.opened() || t.Outcome != nil || len(opened) == 0 {
 		return false
 	}
-	if chosen.Name != "" {
-		if t.Repo != "" && !strings.EqualFold(t.Repo, chosen.Name) {
+	changes := slices.Clone(opened)
+	if changes[0].Repo == "" {
+		changes[0].Repo, changes[0].BaseBranch = t.Repo, t.BaseBranch
+	}
+	for i := range changes {
+		c := &changes[i]
+		if c.PR == nil || i > 0 && c.Repo == "" || slices.ContainsFunc(changes[:i], func(other Change) bool { return strings.EqualFold(other.Repo, c.Repo) }) {
 			return false
 		}
-		t.Repo, t.BaseBranch = chosen.Name, chosen.BaseBranch
+		pr := *c.PR
+		c.PR, c.Review = &pr, nil
+		if follow {
+			c.Review = &ReviewState{Waiting: o.Question, Draft: draft}
+			c.Review.settle()
+		}
 	}
+	t.setChanges(changes)
 	t.Outcome = &o
-	t.Branch = o.Branch
-	t.PR = &pr
 	t.Opening = ""
 	t.Status = StatusPROpen
 	t.UpdatedAt = stamp(now)
-	if follow {
-		t.Review = &ReviewState{Waiting: o.Question, Draft: draft}
-		t.Review.settle()
-	}
 	l.recordSessionTime(t, now)
-	l.Totals.PRsOpened++
-	l.day(now).Opened++
+	l.Totals.PRsOpened += len(changes)
+	l.day(now).Opened += len(changes)
 	return true
 }
 
@@ -709,9 +838,44 @@ type prSnapshot struct {
 	Deletions int
 }
 
-func (l *Ledger) mergePR(id string, st prSnapshot, now time.Time) bool {
-	t := l.task(id)
-	if t == nil || t.Status != StatusPROpen || t.PR == nil {
+func (l *Ledger) pull(ref prRef) (*Task, *Change) {
+	t := l.task(ref.task)
+	if t == nil {
+		return nil, nil
+	}
+	return t, t.change(ref.repo)
+}
+
+func (l *Ledger) openPull(ref prRef) (*Task, *Change) {
+	t, c := l.pull(ref)
+	if c == nil || t.Status != StatusPROpen || !c.PR.open() {
+		return nil, nil
+	}
+	return t, c
+}
+
+// A task ends with its last open pull request: merged when one of them merged, closed otherwise.
+func (l *Ledger) conclude(t *Task, limits Limits, now time.Time) {
+	if len(t.openPulls()) > 0 {
+		return
+	}
+	merged := t.mergedAt()
+	if merged.IsZero() {
+		l.finish(t, StatusClosed, now)
+		l.track(t.Fingerprint).CooldownUntil = stamp(now.Add(time.Duration(limits.CooldownHours) * time.Hour))
+		return
+	}
+	t.Recurrence = ""
+	l.finish(t, StatusMerged, now)
+	tr := l.track(t.Fingerprint)
+	tr.MergedAt = stamp(merged)
+	tr.Recurrence = ""
+	tr.LastTask = t.ID
+}
+
+func (l *Ledger) mergePR(ref prRef, st prSnapshot, limits Limits, now time.Time) bool {
+	t, c := l.openPull(ref)
+	if c == nil {
 		return false
 	}
 	mergedAt := st.MergedAt
@@ -720,60 +884,70 @@ func (l *Ledger) mergePR(id string, st prSnapshot, now time.Time) bool {
 	}
 	created := st.CreatedAt
 	if created.IsZero() {
-		created = parseTime(t.PR.CreatedAt)
+		created = parseTime(c.PR.CreatedAt)
 	}
-	t.PR.State = prStateMerged
-	t.PR.MergedAt = stamp(mergedAt)
-	t.PR.Additions, t.PR.Deletions = st.Additions, st.Deletions
-	t.Recurrence = ""
-	l.finish(t, StatusMerged, now)
+	c.PR.State = prStateMerged
+	c.PR.MergedAt = stamp(mergedAt)
+	c.PR.Additions, c.PR.Deletions = st.Additions, st.Deletions
+	t.UpdatedAt = stamp(now)
 	l.Totals.PRsMerged++
 	l.Totals.LinesChanged += st.Additions + st.Deletions
 	if !created.IsZero() && !mergedAt.Before(created) {
 		l.Totals.MergeHours = pushRing(l.Totals.MergeHours, mergedAt.Sub(created).Hours())
 	}
 	l.day(now).Merged++
-	tr := l.track(t.Fingerprint)
-	tr.MergedAt = stamp(mergedAt)
-	tr.Recurrence = ""
-	tr.LastTask = t.ID
+	l.conclude(t, limits, now)
 	return true
 }
 
-func (l *Ledger) closePR(id string, st prSnapshot, limits Limits, now time.Time) bool {
-	t := l.task(id)
-	if t == nil || t.Status != StatusPROpen || t.PR == nil {
+func (l *Ledger) closePR(ref prRef, st prSnapshot, limits Limits, now time.Time) bool {
+	t, c := l.openPull(ref)
+	if c == nil {
 		return false
 	}
 	closedAt := st.ClosedAt
 	if closedAt.IsZero() {
 		closedAt = now
 	}
-	t.PR.State = prStateClosed
-	t.PR.ClosedAt = stamp(closedAt)
-	t.PR.Additions, t.PR.Deletions = st.Additions, st.Deletions
-	l.finish(t, StatusClosed, now)
+	c.PR.State = prStateClosed
+	c.PR.ClosedAt = stamp(closedAt)
+	c.PR.Additions, c.PR.Deletions = st.Additions, st.Deletions
+	t.UpdatedAt = stamp(now)
 	l.Totals.PRsClosed++
 	l.day(now).Closed++
-	l.track(t.Fingerprint).CooldownUntil = stamp(now.Add(time.Duration(limits.CooldownHours) * time.Hour))
+	l.conclude(t, limits, now)
 	return true
 }
 
-func (l *Ledger) markUnreadable(id string, now time.Time) bool {
-	t := l.task(id)
-	if t == nil || t.Status != StatusPROpen || t.PR == nil || t.PR.UnreadableSince != "" {
+func (l *Ledger) markUnreadable(ref prRef, now time.Time) bool {
+	_, c := l.openPull(ref)
+	if c == nil || c.PR.UnreadableSince != "" {
 		return false
 	}
-	t.PR.UnreadableSince = stamp(now)
+	c.PR.UnreadableSince = stamp(now)
 	return true
 }
 
-func (l *Ledger) clearUnreadable(id string) bool {
-	t := l.task(id)
-	if t == nil || t.PR == nil || t.PR.UnreadableSince == "" {
+func (l *Ledger) clearUnreadable(ref prRef) bool {
+	_, c := l.pull(ref)
+	if c == nil || c.PR == nil || c.PR.UnreadableSince == "" {
 		return false
 	}
-	t.PR.UnreadableSince = ""
+	c.PR.UnreadableSince = ""
+	return true
+}
+
+func (l *Ledger) giveUpPull(ref prRef, reason string, limits Limits, now time.Time) bool {
+	t, c := l.openPull(ref)
+	if c == nil {
+		return false
+	}
+	if len(t.pulls()) == 1 {
+		return l.failTask(t.ID, []Status{StatusPROpen}, reason, now)
+	}
+	c.PR.State, c.PR.ClosedAt = prStateClosed, stamp(now)
+	t.UpdatedAt = c.PR.ClosedAt
+	l.conclude(t, limits, now)
 	return true
 }
 
@@ -861,10 +1035,7 @@ func (l *Ledger) unbind(ids []string) bool {
 func sessionFinished(t *Task, round int) (finishedAt string, running bool) {
 	ended := cmp.Or(t.FinishedAt, t.UpdatedAt)
 	if round > 0 {
-		var rd *Round
-		if t.Review != nil {
-			rd = t.Review.round(round)
-		}
+		rd := t.roundRecord(round)
 		switch {
 		case rd == nil || isTerminal(t.Status):
 			return ended, false
@@ -908,17 +1079,20 @@ func (l *Ledger) setLearnings(id string, round, n int) bool {
 	if t == nil {
 		return false
 	}
-	count := &t.Learnings
-	if round > 0 {
-		if t.Review == nil || t.Review.round(round) == nil {
+	if round == 0 {
+		if t.Learnings >= n {
 			return false
 		}
-		count = &t.Review.round(round).Learnings
+		t.Learnings = n
+		return true
 	}
-	if *count >= n {
+	parts := t.round(round)
+	if len(parts) == 0 || parts[0].rd.Learnings >= n {
 		return false
 	}
-	*count = n
+	for _, part := range parts {
+		part.rd.Learnings = n
+	}
 	return true
 }
 
@@ -1152,7 +1326,9 @@ func (l *Ledger) expired(t *Task, keep time.Duration, now time.Time) bool {
 	if !isTerminal(t.Status) || t.Bound || finished.IsZero() || now.Sub(finished) < keep {
 		return false
 	}
-	if t.Review != nil && slices.ContainsFunc(t.Review.Rounds, func(rd Round) bool { return rd.Bound }) {
+	if slices.ContainsFunc(t.changes(), func(c *Change) bool {
+		return c.Review != nil && slices.ContainsFunc(c.Review.Rounds, func(rd Round) bool { return rd.Bound })
+	}) {
 		return false
 	}
 	if t.Status != StatusMerged {

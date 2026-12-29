@@ -1673,6 +1673,9 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if strings.EqualFold(head, base) {
 			return fmt.Sprintf("Error: head and base are both %s; push the change to its own branch first.", base), true
 		}
+		if err := h.branchMgr.mayOpen(owner, args.Repo, head); err != nil {
+			return fmt.Sprintf("Error: %v.", err), true
+		}
 		pushed, err := h.ghClient.BranchExists(ctx, owner, args.Repo, head)
 		if err != nil {
 			return fmt.Sprintf("Error checking branch %s: %v", head, err), true

@@ -177,17 +177,16 @@ func (r *Registry) reconcileSessions(ctx context.Context, p *Project, led *Ledge
 		n             int
 	}
 	var running []ref
-	for _, t := range led.Tasks {
-		if t.Status == StatusRunning && t.Outcome == nil && t.ExitReason == "" && t.SessionID != "" && !openingFresh(&t, now) {
+	for i := range led.Tasks {
+		t := &led.Tasks[i]
+		if t.Status == StatusRunning && t.Outcome == nil && t.ExitReason == "" && t.SessionID != "" && !openingFresh(t, now) {
 			running = append(running, ref{t.ID, t.SessionID, 0})
 		}
-		if t.Status != StatusPROpen || t.Review == nil {
+		if t.Status != StatusPROpen {
 			continue
 		}
-		for _, rd := range t.Review.Rounds {
-			if rd.Status == StatusRunning && rd.Outcome == nil && rd.ExitReason == "" && rd.SessionID != "" && !roundReportFresh(&rd, now) {
-				running = append(running, ref{t.ID, rd.SessionID, rd.N})
-			}
+		if rd := t.activeRound(); rd != nil && rd.Status == StatusRunning && rd.Outcome == nil && rd.ExitReason == "" && rd.SessionID != "" && !roundReportFresh(rd, now) {
+			running = append(running, ref{t.ID, rd.SessionID, rd.N})
 		}
 	}
 	for _, ref := range running {
@@ -231,23 +230,20 @@ func lostDispatches(t *Task, now time.Time) []int {
 	if recent(t.Status, t.SessionID, t.FinishedAt) {
 		lost = append(lost, 0)
 	}
-	if t.Review == nil {
-		return lost
-	}
-	for _, rd := range t.Review.Rounds {
-		if recent(rd.Status, rd.SessionID, rd.FinishedAt) {
-			lost = append(lost, rd.N)
+	for _, n := range t.roundNumbers() {
+		if rd := t.roundRecord(n); recent(rd.Status, rd.SessionID, rd.FinishedAt) {
+			lost = append(lost, n)
 		}
 	}
 	return lost
 }
 
-func prCoordinates(p *Project, t *Task) (owner, repo string, number int) {
-	if o, n, num, err := github.ParsePRURL(t.PR.URL); err == nil {
+func prCoordinates(p *Project, c *Change) (owner, repo string, number int) {
+	if o, n, num, err := github.ParsePRURL(c.PR.URL); err == nil {
 		return o, n, num
 	}
-	r := p.repoFor(t)
-	return r.Owner, r.Name, t.PR.Number
+	r := p.repoFor(c)
+	return r.Owner, r.Name, c.PR.Number
 }
 
 // prRead has a discussion and checks only while the project follows the pull request.
@@ -261,18 +257,18 @@ type prRead struct {
 	followErr   error
 }
 
-func (r *Registry) readPRs(ctx context.Context, p *Project, tasks []Task) []prRead {
-	reads := make([]prRead, len(tasks))
-	safego.Each("projects: read a pull request", len(tasks), prReadsAtOnce, func(i int) {
+func (r *Registry) readPRs(ctx context.Context, p *Project, open []openPull) []prRead {
+	reads := make([]prRead, len(open))
+	safego.Each("projects: read a pull request", len(open), prReadsAtOnce, func(i int) {
 		reads[i].err = errPRUnread
-		reads[i] = r.readPR(ctx, p, &tasks[i])
+		reads[i] = r.readPR(ctx, p, &open[i].change)
 	})
 	return reads
 }
 
-func (r *Registry) readPR(ctx context.Context, p *Project, t *Task) prRead {
+func (r *Registry) readPR(ctx context.Context, p *Project, c *Change) prRead {
 	var read prRead
-	read.owner, read.repo, read.number = prCoordinates(p, t)
+	read.owner, read.repo, read.number = prCoordinates(p, c)
 	if read.repo == "" {
 		return read
 	}
@@ -288,7 +284,7 @@ func (r *Registry) readPR(ctx context.Context, p *Project, t *Task) prRead {
 }
 
 func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits Limits, out *tickOutcome) (*Ledger, error) {
-	open := led.openPRTasks(maxPRSync)
+	open := led.openPulls(maxPRSync)
 	if len(open) == 0 {
 		return led, nil
 	}
@@ -297,29 +293,30 @@ func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits 
 	}
 	var errs []error
 	reads := r.readPRs(ctx, p, open)
-	for i, t := range open {
+	for i, pull := range open {
 		read := reads[i]
+		t, ref := pull.task, pull.ref()
 		owner, repo, number := read.owner, read.repo, read.number
 		if repo == "" {
 			continue
 		}
 		st, err := read.state, read.err
 		if github.IsNotFound(err) {
-			led = r.unreadablePR(ctx, p, led, t, number)
+			led = r.unreadablePR(ctx, p, led, pull, limits, number)
 			continue
 		}
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if t.PR.UnreadableSince != "" {
-			if next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.clearUnreadable(t.ID) }); err == nil {
+		if pull.change.PR.UnreadableSince != "" {
+			if next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.clearUnreadable(ref) }); err == nil {
 				led = next
 			}
 		}
 		if st.State != github.PRStateClosed {
 			if p.Review.FollowUp {
-				next, err := r.observePR(ctx, p, led, t, read, out)
+				next, err := r.observePR(ctx, p, led, pull, read, out)
 				if err != nil {
 					errs = append(errs, fmt.Errorf("following pull request #%d: %w", number, err))
 				}
@@ -329,9 +326,9 @@ func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits 
 		}
 		snap := prSnapshot{CreatedAt: st.CreatedAt, MergedAt: st.MergedAt, ClosedAt: st.ClosedAt, Additions: st.Additions, Deletions: st.Deletions}
 		now := time.Now().UTC()
-		transition := func(l *Ledger) bool { return l.closePR(t.ID, snap, limits, now) }
+		transition := func(l *Ledger) bool { return l.closePR(ref, snap, limits, now) }
 		if st.Merged {
-			transition = func(l *Ledger) bool { return l.mergePR(t.ID, snap, now) }
+			transition = func(l *Ledger) bool { return l.mergePR(ref, snap, limits, now) }
 		}
 		next, changed, err := r.mergeLedger(ctx, p.ID, led, transition)
 		if err != nil {
@@ -343,11 +340,11 @@ func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits 
 		case !changed:
 		case st.Merged:
 			log.Printf("[projects] %s task %s: pull request #%d merged", p.ID, t.ID, number)
-			r.notify(p, noteClosed(&t, true))
+			r.notify(p, noteClosed(&t, &pull.change, true))
 		default:
 			log.Printf("[projects] %s task %s: pull request #%d closed without merging", p.ID, t.ID, number)
-			r.noteReviewFeedback(ctx, p, t.ID, owner, repo, number)
-			r.notify(p, noteClosed(&t, false))
+			r.noteReviewFeedback(ctx, p, pull, owner, repo, number)
+			r.notify(p, noteClosed(&t, &pull.change, false))
 		}
 	}
 	return led, errors.Join(errs...)
@@ -398,13 +395,14 @@ func (r *Registry) closeMergedTickets(ctx context.Context, p *Project, led *Ledg
 }
 
 // A lapsed token authorization also answers 404, so a pull request is given up only after unreadablePRGrace.
-func (r *Registry) unreadablePR(ctx context.Context, p *Project, led *Ledger, t Task, number int) *Ledger {
+func (r *Registry) unreadablePR(ctx context.Context, p *Project, led *Ledger, pull openPull, limits Limits, number int) *Ledger {
 	now := time.Now().UTC()
-	since := parseTime(t.PR.UnreadableSince)
-	transition := func(l *Ledger) bool { return l.markUnreadable(t.ID, now) }
+	t, ref := pull.task, pull.ref()
+	since := parseTime(pull.change.PR.UnreadableSince)
+	transition := func(l *Ledger) bool { return l.markUnreadable(ref, now) }
 	if !since.IsZero() && now.Sub(since) > unreadablePRGrace {
-		reason := fmt.Sprintf("pull request #%d has not been readable on GitHub since %s", number, t.PR.UnreadableSince)
-		transition = func(l *Ledger) bool { return l.failTask(t.ID, []Status{StatusPROpen}, reason, now) }
+		reason := fmt.Sprintf("pull request #%d has not been readable on GitHub since %s", number, pull.change.PR.UnreadableSince)
+		transition = func(l *Ledger) bool { return l.giveUpPull(ref, reason, limits, now) }
 	}
 	next, changed, err := r.mergeLedger(ctx, p.ID, led, transition)
 	if err != nil {
@@ -417,7 +415,17 @@ func (r *Registry) unreadablePR(ctx context.Context, p *Project, led *Ledger, t 
 	return next
 }
 
-func (r *Registry) noteReviewFeedback(ctx context.Context, p *Project, taskID, owner, repo string, number int) {
+// Notes are kept once per id, so a pull request in a further repository of the task gets its own.
+func reviewNoteID(t *Task, c *Change) string {
+	id := "review-" + t.ID
+	if t.first(c) {
+		return id
+	}
+	id += "-" + store.Slugify(c.Repo, "repo")
+	return strings.TrimRight(id[:min(len(id), 64)], "-")
+}
+
+func (r *Registry) noteReviewFeedback(ctx context.Context, p *Project, pull openPull, owner, repo string, number int) {
 	fb, err := r.gh.PullRequestFeedback(ctx, owner, repo, number, r.tokenLogin(ctx))
 	if err != nil {
 		log.Printf("[projects] %s reading feedback on pull request #%d: %v", p.ID, number, err)
@@ -427,7 +435,7 @@ func (r *Registry) noteReviewFeedback(ctx context.Context, p *Project, taskID, o
 	if body == "" {
 		return
 	}
-	n := Note{ID: "review-" + taskID, Text: body, Source: noteReview, Task: taskID, At: stamp(time.Now())}
+	n := Note{ID: reviewNoteID(&pull.task, &pull.change), Text: body, Source: noteReview, Task: pull.task.ID, At: stamp(time.Now())}
 	if _, _, err := r.mergeMemory(ctx, p.ID, func(m *Memory) bool { return m.add(n) }); err != nil {
 		log.Printf("[projects] %s saving review feedback: %v", p.ID, err)
 	}
@@ -594,7 +602,7 @@ func (r *Registry) dispatch(ctx context.Context, p *Project, limits Limits, out 
 			out.fail("creating a task id: %v", err)
 			break
 		}
-		draft := Task{ID: taskID, Fingerprint: cand.Group.Fingerprint, Group: group, Repo: repo.Name, BaseBranch: repo.BaseBranch}
+		draft := Task{ID: taskID, Fingerprint: cand.Group.Fingerprint, Group: group, Change: Change{Repo: repo.Name, BaseBranch: repo.BaseBranch}}
 		if is := group.Issue; is != nil {
 			draft.Ticket, draft.TicketURL = is.Key, is.URL
 		}

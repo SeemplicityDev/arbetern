@@ -1,7 +1,7 @@
 import type {
-  ProjectsCiStatus as CiStatus, ProjectsGroup as Group, ProjectsLimits as Limits, ProjectsMergeState as MergeState, ProjectsNotify as Notify,
+  ProjectsChange as Change, ProjectsCiStatus as CiStatus, ProjectsGroup as Group, ProjectsLimits as Limits, ProjectsMergeState as MergeState, ProjectsNotify as Notify,
   ProjectsOutcome as Outcome, ProjectsOutcomeStatus as OutcomeStatus, ProjectsPR as PR, ProjectsProject as Project, ProjectsRepo as Repo,
-  ProjectsReview as Review, ProjectsSession as Session, ProjectsSignal as Signal, ProjectsSignalType as SignalType, ProjectsStats as Stats,
+  ProjectsReview as Review, ProjectsReviewState as ReviewState, ProjectsSession as Session, ProjectsSignal as Signal, ProjectsSignalType as SignalType, ProjectsStats as Stats,
   ProjectsStatus as Status, ProjectsTaskView as Task,
 } from '../../api.gen.js';
 import { keysOf, own } from '../../data.js';
@@ -111,13 +111,37 @@ export const outcomeWord = (status: string | undefined) => own(OUTCOMES, status)
 const FINISHED = new Set<Status>(['merged', 'closed', 'no_fix', 'failed']);
 export const isFinished = (t: Task) => FINISHED.has(t.status);
 export const inFlight = (t: Task) => t.status === 'dispatching' || t.status === 'running';
-export const isDraft = (t: Task) => !!(t.review && t.review.draft && !t.review.ready_at);
+export const isDraft = (c: Change) => !!(c.review && c.review.draft && !c.review.ready_at);
+
+/** A change of a task that has its pull request. */
+export type Pulled = Change & { pr: PR };
+
+/** One pull request of a task, with the task it belongs to. */
+export interface TaskPull {
+  task: Task;
+  change: Pulled;
+}
+
+/** A task's work per repository: its first repository, which the task itself holds, then the further ones of a fix that spans several. */
+export const changesOf = (t: Task): Change[] => [t, ...(t.more || [])];
+
+/** The pull requests of a task, one per repository it changed. */
+export const pullsOf = (t: Task) => changesOf(t).filter((c): c is Pulled => !!(c.pr && c.pr.number));
+export const taskPulls = (tasks: Task[]): TaskPull[] => tasks.flatMap(task => pullsOf(task).map(change => ({ task, change })));
+
+const isOpenPull = (c: Change) => !!c.pr && c.pr.state !== 'merged' && c.pr.state !== 'closed';
+
+/** A pull request by its repository and number, as short as the page names it. */
+export const pullLabel = (c: Pulled) => `${c.repo ? `${c.repo} ` : ''}#${String(Number(c.pr.number) || 0)}`;
+
+/** The rounds that ran for a pull request; one that ran for another pull request of its task takes none of its budget. */
+export const ownRounds = (rv: ReviewState | undefined) => (rv?.rounds || []).filter(rd => (rd.trigger || []).length > 0);
 
 const CHECKS: Record<CiStatus, string> = { pending: 'Checks are running', passed: 'Checks pass', failed: 'Checks fail', none: 'No checks' };
 export const checksWord = (ci: string | undefined) => own(CHECKS, ci) || '';
 
-function openStanding(t: Task): Standing {
-  const rv = t.review;
+function changeStanding(c: Change): Standing {
+  const rv = c.review;
   if (!rv) return { is: 'open', mark: 'review', word: 'Pull request open', more: 'Not followed after it opened' };
   const rounds = rv.rounds || [];
   const auto: MergeState = rv.auto_merge || {};
@@ -126,13 +150,23 @@ function openStanding(t: Task): Standing {
     case 'blocked': return { is: 'blocked', mark: 'stopped', word: 'Blocked by failing checks', more: (rv.failed_checks || []).join(', ') };
     case 'fixing': return { is: 'working', mark: 'working', word: 'Fixing', more: rounds.length ? `Round ${rounds[rounds.length - 1]?.n} is working on the pull request` : 'A follow-up round is working on the pull request' };
     case 'done': return { is: 'ready', mark: 'done', word: 'Ready to merge', more: auto.on ? 'Auto-merge is on' : auto.held ? 'Auto-merge was turned off' : '' };
-    case 'exhausted': return { is: 'exhausted', mark: 'stopped', word: 'Out of rounds', more: `All ${plural(rounds.length, 'follow-up round')} are used up` };
+    case 'exhausted': return { is: 'exhausted', mark: 'stopped', word: 'Out of rounds', more: `All ${plural(ownRounds(rv).length, 'follow-up round')} are used up` };
     default: {
       const more = rv.ci === 'passed' ? (rv.pending ? `${plural(rv.pending, 'review comment')} to answer` : 'Checks pass; waiting out the quiet time')
         : rv.ci === 'failed' ? 'Checks fail; a round takes them on' : checksWord(rv.ci) || 'Waiting for checks and review';
-      return isDraft(t) ? { is: 'open', mark: 'paused', word: 'Draft pull request', more } : { is: 'open', mark: 'review', word: 'Pull request open', more };
+      return isDraft(c) ? { is: 'open', mark: 'paused', word: 'Draft pull request', more } : { is: 'open', mark: 'review', word: 'Pull request open', more };
     }
   }
+}
+
+const URGENCY = ['working', 'waiting', 'blocked', 'exhausted', 'open', 'ready'];
+
+// Of several open pull requests the one that most needs a look speaks for the task, and the line under the word says which.
+function openStanding(t: Task): Standing {
+  const open = pullsOf(t).filter(isOpenPull);
+  const [first] = open.map(c => ({ c, st: changeStanding(c) })).sort((a, b) => URGENCY.indexOf(a.st.is) - URGENCY.indexOf(b.st.is));
+  if (!first || open.length < 2) return changeStanding(first ? first.c : t);
+  return { ...first.st, more: [pullLabel(first.c), first.st.more].filter(Boolean).join(': ') };
 }
 
 /** How a task stands: what it counts as, the mark, the word and a line under it. */
@@ -153,17 +187,23 @@ export function taskStanding(t: Task): Standing {
   }
 }
 
-/** A task that has its pull request. */
-export type PulledTask = Task & { pr: PR };
+/** How one pull request of a task stands; a task's only pull request stands as the task does. */
+export function pullStanding({ task, change }: TaskPull): Standing {
+  if (task.status === 'pr_open' && isOpenPull(change)) return changeStanding(change);
+  if (pullsOf(task).length < 2) return taskStanding(task);
+  if (change.pr.state === 'closed') return { is: 'closed', mark: 'stopped', word: 'Closed without a merge' };
+  if (change.pr.state === 'merged' && task.status !== 'merged') return { is: 'merged', mark: 'done', word: 'Merged', more: 'The other pull requests of its task are still open' };
+  return taskStanding(task);
+}
 
-/** The pull request of a task in the shape the shared pull request parts take. */
-export function pullOf(t: PulledTask, p: Project) {
-  const pr = t.pr;
+/** A pull request of a task in the shape the shared pull request parts take. */
+export function pullOf(c: Pulled, p: Project) {
+  const pr = c.pr;
   const r: Partial<Repo> = p.repo || {};
-  const repo = t.repo || r.name || '';
+  const repo = c.repo || r.name || '';
   return {
     url: pr.url, title: pr.title || `Pull request ${pr.number}`, number: pr.number, repo: r.owner && repo ? `${r.owner}/${repo}` : repo,
-    draft: isDraft(t), merged_at: pr.merged_at || (pr.state === 'merged' ? pr.created_at : ''), closed_at: pr.closed_at || (pr.state === 'closed' ? pr.created_at : ''),
+    draft: isDraft(c), merged_at: pr.merged_at || (pr.state === 'merged' ? pr.created_at : ''), closed_at: pr.closed_at || (pr.state === 'closed' ? pr.created_at : ''),
     created_at: pr.created_at, origin: { kind: 'project', id: p.id, name: p.name },
   };
 }

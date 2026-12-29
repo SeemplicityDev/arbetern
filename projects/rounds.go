@@ -3,6 +3,7 @@ package projects
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -66,11 +67,11 @@ type Blocker struct {
 	Aligns    int      `json:"aligns,omitempty"`
 }
 
-// Round is one follow-up session on an open pull request.
+// Round is one follow-up session as a pull request records it; a task with several open ones records the same session on each.
 type Round struct {
 	N            int            `json:"n"`
-	Trigger      []Trigger      `json:"trigger"`
-	Status       Status         `json:"status"` // dispatching | running | done | failed
+	Trigger      []Trigger      `json:"trigger"` // empty when the round ran for another pull request of the task
+	Status       Status         `json:"status"`  // dispatching | running | done | failed
 	SessionID    string         `json:"session_id,omitempty"`
 	Turns        int            `json:"turns,omitempty"`
 	HeadBefore   string         `json:"head_before,omitempty"`
@@ -137,13 +138,98 @@ type changeRead struct {
 }
 
 type roundResult struct {
-	outcome   Outcome
 	head      string
 	replies   int
 	rerun     bool
 	described *Outcome
 	bodySHA   string
 	title     string // the pull request's new title, when the round renamed it
+}
+
+type roundReport struct {
+	outcome Outcome
+	pulls   map[string]roundResult // by the lower-cased repository of each change
+}
+
+func (r roundReport) of(c *Change) roundResult { return r.pulls[strings.ToLower(c.Repo)] }
+
+type roundPart struct {
+	c  *Change
+	rd *Round
+}
+
+func (t *Task) round(n int) []roundPart {
+	var out []roundPart
+	for _, c := range t.changes() {
+		if c.Review == nil {
+			continue
+		}
+		if rd := c.Review.round(n); rd != nil {
+			out = append(out, roundPart{c: c, rd: rd})
+		}
+	}
+	return out
+}
+
+// Every pull request of a round records its session alike, so the first record speaks for the round.
+func (t *Task) roundRecord(n int) *Round {
+	if parts := t.round(n); len(parts) > 0 {
+		return parts[0].rd
+	}
+	return nil
+}
+
+func (t *Task) activeRound() *Round {
+	for _, c := range t.changes() {
+		if c.Review == nil {
+			continue
+		}
+		if rd := c.Review.active(); rd != nil {
+			return rd
+		}
+	}
+	return nil
+}
+
+func (t *Task) roundNumbers() []int {
+	var out []int
+	for _, c := range t.changes() {
+		if c.Review == nil {
+			continue
+		}
+		for _, rd := range c.Review.Rounds {
+			if !slices.Contains(out, rd.N) {
+				out = append(out, rd.N)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (t *Task) waiting() string {
+	for _, c := range t.openPulls() {
+		if c.Review != nil && c.Review.Waiting != "" {
+			return c.Review.Waiting
+		}
+	}
+	return ""
+}
+
+func (r *Round) triggered() bool { return r != nil && len(r.Trigger) > 0 }
+
+// A pull request the round pushed nothing to was not fixed by it, and one it left blocked on its own checks is not asked its question.
+func (part roundPart) outcome(o Outcome, moved bool) Outcome {
+	if moved {
+		return o
+	}
+	if o.Status == OutcomeFixed {
+		o.Status = OutcomeAnswered
+	}
+	if !part.rd.triggered() && part.c.Review.Blocker != nil {
+		o.Question = ""
+	}
+	return o
 }
 
 // personSpoke reports whether a person, not a bot, commented in the round: only a person can answer an open question.
@@ -195,10 +281,11 @@ func (r *ReviewState) active() *Round {
 	return nil
 }
 
+// A round that ran only for another pull request of the task takes none of this one's budget.
 func (r *ReviewState) used() int {
 	n := 0
 	for _, rd := range r.Rounds {
-		if rd.SessionID != "" && !rd.Interrupted {
+		if rd.SessionID != "" && !rd.Interrupted && rd.triggered() {
 			n++
 		}
 	}
@@ -251,24 +338,24 @@ func dropRoundBodies(rd *Round) {
 	rd.Context, rd.Checks = nil, nil
 }
 
-func (l *Ledger) review(id string) (*Task, *ReviewState) {
-	t := l.task(id)
-	if t == nil || t.Status != StatusPROpen || t.Review == nil {
+func (l *Ledger) review(ref prRef) (*Task, *ReviewState) {
+	t, c := l.openPull(ref)
+	if c == nil || c.Review == nil {
 		return nil, nil
 	}
-	return t, t.Review
+	return t, c.Review
 }
 
-func (l *Ledger) observe(id string, o observation, now time.Time) bool {
-	t := l.task(id)
-	if t == nil || t.Status != StatusPROpen {
+func (l *Ledger) observe(ref prRef, o observation, now time.Time) bool {
+	_, c := l.openPull(ref)
+	if c == nil {
 		return false
 	}
-	started := t.Review == nil
+	started := c.Review == nil
 	if started {
-		t.Review = &ReviewState{}
+		c.Review = &ReviewState{}
 	}
-	rv := t.Review
+	rv := c.Review
 	before := *rv
 	// A round that reported after the read may have moved the head on; an older read must not move it back.
 	if o.head != "" && o.head != rv.Head && (o.seenHead == "" || rv.Head == o.seenHead) {
@@ -308,32 +395,61 @@ func (l *Ledger) observe(id string, o observation, now time.Time) bool {
 		!slices.Equal(rv.FailedChecks, before.FailedChecks) || rv.LastFeedbackAt != before.LastFeedbackAt || rv.Phase != before.Phase
 }
 
-func (l *Ledger) addRound(id string, rd Round, maxRounds int, now time.Time) bool {
-	_, rv := l.review(id)
-	if rv == nil || rv.active() != nil || rv.used() >= maxRounds || rv.Phase == PhaseExhausted || parseTime(rv.NextRoundAfter).After(now) {
+// Every followed open pull request records the round, also one the tick wants nothing for: the round's session may change it.
+func (l *Ledger) addRound(id string, wants map[string]Round, maxRounds int, now time.Time) bool {
+	t := l.task(id)
+	if t == nil || t.Status != StatusPROpen || t.activeRound() != nil {
 		return false
 	}
-	if slices.Contains(rd.Trigger, triggerFeedback) {
-		rd.Items = slices.DeleteFunc(slices.Clone(rd.Items), func(f Feedback) bool { return rv.isHandled(f.ID) })
-		if len(rd.Items) == 0 {
-			rd.Trigger = slices.DeleteFunc(slices.Clone(rd.Trigger), func(t Trigger) bool { return t == triggerFeedback })
-			if len(rd.Trigger) == 0 {
-				return false
+	var parts []roundPart
+	wanted := false
+	for _, c := range t.openPulls() {
+		rv := c.Review
+		if rv == nil {
+			continue
+		}
+		rd := wants[strings.ToLower(c.Repo)]
+		if rv.used() >= maxRounds || rv.Phase == PhaseExhausted || parseTime(rv.NextRoundAfter).After(now) {
+			rd = Round{}
+		}
+		if slices.Contains(rd.Trigger, triggerFeedback) {
+			rd.Items = slices.DeleteFunc(slices.Clone(rd.Items), func(f Feedback) bool { return rv.isHandled(f.ID) })
+			if len(rd.Items) == 0 {
+				rd.Trigger = slices.DeleteFunc(slices.Clone(rd.Trigger), func(t Trigger) bool { return t == triggerFeedback })
 			}
 		}
+		if !rd.triggered() {
+			rd = Round{}
+		}
+		rd.HeadBefore = cmp.Or(rd.HeadBefore, rv.Head)
+		wanted = wanted || rd.triggered()
+		parts = append(parts, roundPart{c: c, rd: &rd})
 	}
-	rv.Rounds = slices.DeleteFunc(rv.Rounds, func(r Round) bool { return r.Status == StatusFailed && r.SessionID == "" })
-	rd.N = len(rv.Rounds) + 1
-	rd.Status = StatusDispatching
-	rd.CreatedAt = stamp(now)
-	rv.Rounds = append(rv.Rounds, rd)
-	rv.AutoMerge.disarm()
-	rv.settle()
+	if !wanted {
+		return false
+	}
+	for _, part := range parts {
+		rv := part.c.Review
+		rv.Rounds = slices.DeleteFunc(rv.Rounds, func(r Round) bool { return r.Status == StatusFailed && r.SessionID == "" })
+	}
+	n := 1
+	if seen := t.roundNumbers(); len(seen) > 0 {
+		n = seen[len(seen)-1] + 1
+	}
+	for _, part := range parts {
+		rd, rv := *part.rd, part.c.Review
+		rd.N = n
+		rd.Status = StatusDispatching
+		rd.CreatedAt = stamp(now)
+		rv.Rounds = append(rv.Rounds, rd)
+		rv.AutoMerge.disarm()
+		rv.settle()
+	}
 	return true
 }
 
-func (l *Ledger) claimAlign(id, head string, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) claimAlign(ref prRef, head string, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.Blocker == nil || rv.active() != nil || rv.Head != head || !rv.Blocker.alignDue(now) {
 		return false
 	}
@@ -342,20 +458,28 @@ func (l *Ledger) claimAlign(id, head string, now time.Time) bool {
 	return true
 }
 
+func (l *Ledger) openRound(id string, n int) (*Task, []roundPart) {
+	t := l.task(id)
+	if t == nil || t.Status != StatusPROpen {
+		return nil, nil
+	}
+	return t, t.round(n)
+}
+
 func (l *Ledger) roundRunning(id string, n int, st *started, now time.Time) bool {
-	t, rv := l.review(id)
-	if rv == nil {
+	t, parts := l.openRound(id, n)
+	if len(parts) == 0 || parts[0].rd.Status != StatusDispatching {
 		return false
 	}
-	rd := rv.round(n)
-	if rd == nil || rd.Status != StatusDispatching {
-		return false
+	at := stamp(now)
+	for _, part := range parts {
+		rd := part.rd
+		rd.Status = StatusRunning
+		rd.SessionID = st.SessionID
+		rd.DispatchedAt = at
+		rd.Bound = true
 	}
-	rd.Status = StatusRunning
-	rd.SessionID = st.SessionID
-	rd.DispatchedAt = stamp(now)
-	rd.Bound = true
-	t.UpdatedAt = rd.DispatchedAt
+	t.UpdatedAt = at
 	l.Totals.Sessions++
 	l.Totals.Rounds++
 	l.day(now).Sessions++
@@ -363,22 +487,22 @@ func (l *Ledger) roundRunning(id string, n int, st *started, now time.Time) bool
 }
 
 func (l *Ledger) failRound(id string, n int, from []Status, reason string, now time.Time) bool {
-	t, rv := l.review(id)
-	if rv == nil {
+	t, parts := l.openRound(id, n)
+	if len(parts) == 0 || !slices.Contains(from, parts[0].rd.Status) {
 		return false
 	}
-	rd := rv.round(n)
-	if rd == nil || !slices.Contains(from, rd.Status) {
-		return false
+	at := stamp(now)
+	for _, part := range parts {
+		rd, rv := part.rd, part.c.Review
+		rd.Status = StatusFailed
+		rd.Error = reason
+		rd.Reporting = ""
+		rd.FinishedAt = at
+		dropRoundBodies(rd)
+		rv.NextRoundAfter = stamp(now.Add(roundFailedCooldown))
+		rv.settle()
 	}
-	rd.Status = StatusFailed
-	rd.Error = reason
-	rd.Reporting = ""
-	rd.FinishedAt = stamp(now)
-	dropRoundBodies(rd)
-	rv.NextRoundAfter = stamp(now.Add(roundFailedCooldown))
-	rv.settle()
-	t.UpdatedAt = rd.FinishedAt
+	t.UpdatedAt = at
 	l.Totals.FailedSessions++
 	return true
 }
@@ -389,71 +513,72 @@ func roundReportFresh(rd *Round, now time.Time) bool {
 }
 
 func (l *Ledger) beginRoundReport(id string, n int, guard string, now time.Time) bool {
-	_, rv := l.review(id)
-	if rv == nil {
+	_, parts := l.openRound(id, n)
+	if len(parts) == 0 {
 		return false
 	}
-	rd := rv.round(n)
-	if rd == nil || rd.Status != StatusRunning || rd.Outcome != nil || roundReportFresh(rd, now) {
+	if rd := parts[0].rd; rd.Status != StatusRunning || rd.Outcome != nil || roundReportFresh(rd, now) {
 		return false
 	}
-	rd.Reporting = guard
+	for _, part := range parts {
+		part.rd.Reporting = guard
+	}
 	return true
 }
 
 func (l *Ledger) clearRoundReport(id string, n int, guard string) bool {
-	_, rv := l.review(id)
-	if rv == nil {
+	_, parts := l.openRound(id, n)
+	if len(parts) == 0 || parts[0].rd.Reporting == "" || parts[0].rd.Reporting != guard {
 		return false
 	}
-	rd := rv.round(n)
-	if rd == nil || rd.Reporting == "" || rd.Reporting != guard {
-		return false
+	for _, part := range parts {
+		part.rd.Reporting = ""
 	}
-	rd.Reporting = ""
 	return true
 }
 
-func (l *Ledger) finishRound(id string, n int, res roundResult, now time.Time) bool {
-	t, rv := l.review(id)
-	if rv == nil {
+func (l *Ledger) finishRound(id string, n int, report roundReport, now time.Time) bool {
+	t, parts := l.openRound(id, n)
+	if len(parts) == 0 {
 		return false
 	}
-	rd := rv.round(n)
-	if rd == nil || rd.Status != StatusRunning || rd.Outcome != nil {
+	if rd := parts[0].rd; rd.Status != StatusRunning || rd.Outcome != nil {
 		return false
 	}
-	o := res.outcome
-	rd.Outcome = &o
-	rd.Status = RoundDone
-	rd.Reporting = ""
-	rd.FinishedAt = stamp(now)
-	recordRoundResult(t, rv, rd, res, now)
-	if at := parseTime(rd.DispatchedAt); !at.IsZero() && !now.Before(at) {
-		l.Totals.SessionMinutes = pushRing(l.Totals.SessionMinutes, now.Sub(at).Minutes())
+	dispatched := parseTime(parts[0].rd.DispatchedAt)
+	settled := settledWaits(parts)
+	for _, part := range parts {
+		rd := part.rd
+		rd.Status = RoundDone
+		rd.Reporting = ""
+		rd.FinishedAt = stamp(now)
+		o := recordRoundResult(t, part, report, settled, now)
+		rd.Outcome = &o
+	}
+	if !dispatched.IsZero() && !now.Before(dispatched) {
+		l.Totals.SessionMinutes = pushRing(l.Totals.SessionMinutes, now.Sub(dispatched).Minutes())
 	}
 	return true
 }
 
 func (l *Ledger) roundEnded(id string, n int, reason string, turns int, now time.Time) bool {
-	_, rv := l.review(id)
-	if rv == nil {
-		return false
-	}
-	rd := rv.round(n)
-	if rd == nil {
+	_, parts := l.openRound(id, n)
+	if len(parts) == 0 {
 		return false
 	}
 	changed := false
-	if rd.ExitReason == "" && reason != "" {
-		rd.ExitReason = reason
-		changed = true
+	for _, part := range parts {
+		rd := part.rd
+		if rd.ExitReason == "" && reason != "" {
+			rd.ExitReason = reason
+			changed = true
+		}
+		if turns > 0 && rd.Turns != turns {
+			rd.Turns = turns
+			changed = true
+		}
 	}
-	if turns > 0 && rd.Turns != turns {
-		rd.Turns = turns
-		changed = true
-	}
-	if rd.Status == StatusRunning && rd.Outcome == nil && !roundReportFresh(rd, now) {
+	if rd := parts[0].rd; rd.Status == StatusRunning && rd.Outcome == nil && !roundReportFresh(rd, now) {
 		l.failRound(id, n, []Status{StatusRunning}, "session ended without a report (exit: "+cmp.Or(reason, "unknown")+")", now)
 		changed = true
 	}
@@ -461,20 +586,18 @@ func (l *Ledger) roundEnded(id string, n int, reason string, turns int, now time
 }
 
 func (l *Ledger) roundInterrupted(id string, n int, reason, detail string, now time.Time) bool {
-	_, rv := l.review(id)
-	if rv == nil {
-		return false
-	}
-	rd := rv.round(n)
-	if rd == nil {
+	_, parts := l.openRound(id, n)
+	if len(parts) == 0 {
 		return false
 	}
 	changed := false
-	if rd.ExitReason == "" && reason != "" {
-		rd.ExitReason = reason
-		changed = true
+	for _, part := range parts {
+		if part.rd.ExitReason == "" && reason != "" {
+			part.rd.ExitReason = reason
+			changed = true
+		}
 	}
-	if rd.Status != StatusRunning || rd.Outcome != nil || roundReportFresh(rd, now) {
+	if rd := parts[0].rd; rd.Status != StatusRunning || rd.Outcome != nil || roundReportFresh(rd, now) {
 		return changed
 	}
 	return l.postponeRound(id, n, []Status{StatusRunning}, interruptedError(reason, detail), now)
@@ -484,16 +607,18 @@ func (l *Ledger) postponeRound(id string, n int, from []Status, reason string, n
 	if !l.failRound(id, n, from, reason, now) {
 		return false
 	}
-	_, rv := l.review(id)
-	rv.round(n).Interrupted = true
-	rv.NextRoundAfter = stamp(now.Add(interruptedRetry))
+	_, parts := l.openRound(id, n)
+	for _, part := range parts {
+		part.rd.Interrupted = true
+		part.c.Review.NextRoundAfter = stamp(now.Add(interruptedRetry))
+	}
 	// failRound counted a failure, and this is none.
 	l.Totals.FailedSessions--
 	return true
 }
 
-func (l *Ledger) markReady(id string, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) markReady(ref prRef, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.ReadyAt != "" {
 		return false
 	}
@@ -501,8 +626,8 @@ func (l *Ledger) markReady(id string, now time.Time) bool {
 	return true
 }
 
-func (l *Ledger) markDone(id, head, content string, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) markDone(ref prRef, head, content string, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil || head == "" || rv.Head != head || rv.DoneHead == head {
 		return false
 	}
@@ -511,8 +636,8 @@ func (l *Ledger) markDone(id, head, content string, now time.Time) bool {
 	return true
 }
 
-func (l *Ledger) exhaust(id string) bool {
-	_, rv := l.review(id)
+func (l *Ledger) exhaust(ref prRef) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.Phase == PhaseExhausted || rv.active() != nil {
 		return false
 	}
@@ -522,58 +647,67 @@ func (l *Ledger) exhaust(id string) bool {
 
 func (l *Ledger) reconcileRounds(timeout time.Duration, now time.Time) bool {
 	type ref struct {
-		task string
-		n    int
+		task   string
+		n      int
+		reason string
+		from   Status
 	}
-	var lost, ended, expired []ref
-	for _, t := range l.Tasks {
-		if t.Status != StatusPROpen || t.Review == nil {
+	var stale []ref
+	for i := range l.Tasks {
+		t := &l.Tasks[i]
+		if t.Status != StatusPROpen {
 			continue
 		}
-		for _, rd := range t.Review.Rounds {
-			switch {
-			case rd.Status == StatusDispatching && rd.SessionID == "" && now.Sub(parseTime(rd.CreatedAt)) > dispatchLostAfter:
-				lost = append(lost, ref{t.ID, rd.N})
-			case rd.Status == StatusRunning && rd.Outcome == nil && rd.ExitReason != "" && !roundReportFresh(&rd, now):
-				ended = append(ended, ref{t.ID, rd.N})
-			case rd.Status == StatusRunning && rd.Outcome == nil && !roundReportFresh(&rd, now) && now.Sub(parseTime(cmp.Or(rd.DispatchedAt, rd.CreatedAt))) > timeout:
-				expired = append(expired, ref{t.ID, rd.N})
-			}
+		rd := t.activeRound()
+		if rd == nil {
+			continue
+		}
+		switch {
+		case rd.Status == StatusDispatching && rd.SessionID == "" && now.Sub(parseTime(rd.CreatedAt)) > dispatchLostAfter:
+			stale = append(stale, ref{t.ID, rd.N, lostDispatch, StatusDispatching})
+		case rd.Status == StatusRunning && rd.Outcome == nil && rd.ExitReason != "" && !roundReportFresh(rd, now):
+			stale = append(stale, ref{t.ID, rd.N, "session ended without a report (exit: " + rd.ExitReason + ")", StatusRunning})
+		case rd.Status == StatusRunning && rd.Outcome == nil && !roundReportFresh(rd, now) && now.Sub(parseTime(cmp.Or(rd.DispatchedAt, rd.CreatedAt))) > timeout:
+			stale = append(stale, ref{t.ID, rd.N, "session timed out", StatusRunning})
 		}
 	}
-	for _, r := range lost {
-		l.failRound(r.task, r.n, []Status{StatusDispatching}, lostDispatch, now)
+	for _, r := range stale {
+		l.failRound(r.task, r.n, []Status{r.from}, r.reason, now)
 	}
-	for _, r := range ended {
-		_, rv := l.review(r.task)
-		l.failRound(r.task, r.n, []Status{StatusRunning}, "session ended without a report (exit: "+rv.round(r.n).ExitReason+")", now)
-	}
-	for _, r := range expired {
-		l.failRound(r.task, r.n, []Status{StatusRunning}, "session timed out", now)
-	}
-	return len(lost)+len(ended)+len(expired) > 0
+	return len(stale) > 0
 }
 
 func (l *Ledger) boundRoundSessions() map[string][]int {
 	out := map[string][]int{}
-	for _, t := range l.Tasks {
-		if t.Review == nil {
-			continue
-		}
-		for _, rd := range t.Review.Rounds {
-			if rd.Bound {
-				out[t.ID] = append(out[t.ID], rd.N)
+	for i := range l.Tasks {
+		t := &l.Tasks[i]
+		for _, n := range t.roundNumbers() {
+			if rd := t.roundRecord(n); rd != nil && rd.Bound {
+				out[t.ID] = append(out[t.ID], n)
 			}
 		}
 	}
 	return out
 }
 
+// An answer on one pull request settles the same question on the task's others.
+func settledWaits(parts []roundPart) []string {
+	var out []string
+	for _, part := range parts {
+		if w := part.c.Review.Waiting; w != "" && personSpoke(part.rd) && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
 // recordRoundResult applies what a round posted: the comments answered, the head it left, and the marks that keep the same checks or conflict from starting another round.
-func recordRoundResult(t *Task, rv *ReviewState, rd *Round, res roundResult, now time.Time) {
-	o := res.outcome
+func recordRoundResult(t *Task, part roundPart, report roundReport, settled []string, now time.Time) Outcome {
+	c, rd, rv := part.c, part.rd, part.c.Review
+	res := report.of(c)
 	rd.Replies = res.replies
 	rd.HeadAfter = cmp.Or(res.head, rd.HeadBefore)
+	o := part.outcome(report.outcome, rd.HeadAfter != rd.HeadBefore)
 	ids := make([]string, 0, len(rd.Items))
 	for _, it := range rd.Items {
 		ids = append(ids, it.ID)
@@ -590,20 +724,26 @@ func recordRoundResult(t *Task, rv *ReviewState, rd *Round, res roundResult, now
 	if res.rerun {
 		rv.RerunHead = rd.HeadAfter
 	}
-	if d := res.described; d != nil && t.Outcome != nil && t.PR != nil {
-		t.Outcome.Summary, t.Outcome.Question, t.Outcome.Withheld = d.Summary, d.Question, d.Withheld
-		t.PR.BodySHA = res.bodySHA
+	if d := res.described; d != nil && c.PR != nil {
+		c.PR.BodySHA = res.bodySHA
+		if t.first(c) && t.Outcome != nil {
+			t.Outcome.Summary, t.Outcome.Question, t.Outcome.Withheld = d.Summary, d.Question, d.Withheld
+		}
 	}
-	if res.title != "" && t.PR != nil {
-		t.PR.Title = res.title
+	if res.title != "" && c.PR != nil {
+		c.PR.Title = res.title
 	}
+	// The round ran for this pull request when it had a reason of its own; any other hears only the round's question, or its answer.
+	ranFor := rd.triggered()
 	switch {
 	case o.Question != "":
 		rv.Waiting, rv.Blocker = o.Question, nil
-	case o.Status == OutcomeCannotFix || roundBlocks(rd, o):
+	case ranFor && (o.Status == OutcomeCannotFix || roundBlocks(rd, o)):
 		rv.Waiting, rv.Blocker = oneLine(o.Summary, maxQuestionChars), newBlocker(rd, now)
-	case personSpoke(rd) || o.QuestionResolved || rv.Blocker != nil && o.Status == OutcomeFixed:
+	case personSpoke(rd) || rv.Blocker != nil && o.Status == OutcomeFixed || o.QuestionResolved && (ranFor || rv.Blocker == nil):
 		rv.Waiting, rv.Blocker = "", nil
+	case rv.Blocker == nil && rv.Waiting != "" && slices.Contains(settled, rv.Waiting):
+		rv.Waiting = ""
 	}
 	if rd.HeadAfter != rv.Head {
 		rv.Head, rv.HeadAt = rd.HeadAfter, stamp(now)
@@ -611,19 +751,19 @@ func recordRoundResult(t *Task, rv *ReviewState, rd *Round, res roundResult, now
 	dropRoundBodies(rd)
 	rv.settle()
 	t.UpdatedAt = stamp(now)
+	return o
 }
 
 // recordRoundReplies keeps what a round posted when arbetern had ended it before its report landed, so the next round does not answer the same comments again.
-func (l *Ledger) recordRoundReplies(id string, n int, res roundResult, now time.Time) bool {
-	t, rv := l.review(id)
-	if rv == nil {
+func (l *Ledger) recordRoundReplies(id string, n int, report roundReport, now time.Time) bool {
+	t, parts := l.openRound(id, n)
+	if len(parts) == 0 || parts[0].rd.Outcome != nil {
 		return false
 	}
-	rd := rv.round(n)
-	if rd == nil || rd.Outcome != nil {
-		return false
+	settled := settledWaits(parts)
+	for _, part := range parts {
+		recordRoundResult(t, part, report, settled, now)
 	}
-	recordRoundResult(t, rv, rd, res, now)
 	return true
 }
 
@@ -631,13 +771,15 @@ func (l *Ledger) unbindRounds(done map[string][]int) bool {
 	changed := false
 	for id, ns := range done {
 		t := l.task(id)
-		if t == nil || t.Review == nil {
+		if t == nil {
 			continue
 		}
 		for _, n := range ns {
-			if rd := t.Review.round(n); rd != nil && rd.Bound {
-				rd.Bound = false
-				changed = true
+			for _, part := range t.round(n) {
+				if part.rd.Bound {
+					part.rd.Bound = false
+					changed = true
+				}
 			}
 		}
 	}

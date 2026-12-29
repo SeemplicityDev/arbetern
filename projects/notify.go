@@ -44,12 +44,12 @@ func subjectLabel(g Group) string {
 	return slackText(strings.Join(values, " / ")+" ("+strings.ToUpper(g.Site)+")", 200)
 }
 
-func prLink(t *Task) string {
-	pr := t.PR
+func prLink(c *Change) string {
+	pr := c.PR
 	if pr == nil || !strings.HasPrefix(pr.URL, "https://") {
 		return "its pull request"
 	}
-	return fmt.Sprintf("<%s|PR %s#%d>", pr.URL, slackText(t.Repo, 100), pr.Number)
+	return fmt.Sprintf("<%s|PR %s#%d>", pr.URL, slackText(c.Repo, 100), pr.Number)
 }
 
 // headline names the task the way its session put it for the channel, else by its group.
@@ -60,9 +60,18 @@ func headline(t *Task) string {
 	return "*" + subjectLabel(t.Group) + "*"
 }
 
-// links are the task's pull request and ticket, as the channel shows them.
-func links(t *Task) string {
-	parts := []string{prLink(t)}
+// links are the pull requests a line is about, all of the task's when it names none, and its ticket, as the channel shows them.
+func links(t *Task, about ...*Change) string {
+	if len(about) == 0 {
+		about = t.pulls()
+	}
+	parts := make([]string, 0, len(about)+1)
+	for _, c := range about {
+		parts = append(parts, prLink(c))
+	}
+	if len(parts) == 0 {
+		parts = append(parts, prLink(&t.Change))
+	}
 	if t.Ticket != "" {
 		parts = append(parts, ticketLink(t))
 	}
@@ -102,36 +111,37 @@ func noteNoFix(t *Task, o Outcome) string {
 }
 
 func noteRound(t *Task, o Outcome) string {
+	open := links(t, t.openPulls()...)
 	switch {
 	case o.Question != "":
-		return fmt.Sprintf(":large_yellow_circle: %s — %s — need a call: %s", headline(t), links(t), slackText(o.Question, maxQuestionChars))
+		return fmt.Sprintf(":large_yellow_circle: %s — %s — need a call: %s", headline(t), open, slackText(o.Question, maxQuestionChars))
 	case o.Status == OutcomeCannotFix:
-		return fmt.Sprintf(":red_circle: %s — %s — need your review: %s", headline(t), links(t), slackText(o.Summary, 300))
+		return fmt.Sprintf(":red_circle: %s — %s — need your review: %s", headline(t), open, slackText(o.Summary, 300))
 	}
 	return ""
 }
 
-func noteReady(t *Task) string {
-	return fmt.Sprintf(":eyes: %s — %s is ready for review: every check passes and every comment has an answer.", headline(t), links(t))
+func noteReady(t *Task, c *Change) string {
+	return fmt.Sprintf(":eyes: %s — %s is ready for review: every check passes and every comment has an answer.", headline(t), links(t, c))
 }
 
-func noteExhausted(t *Task, rounds int) string {
-	return fmt.Sprintf(":warning: %s — %s stopped after %s; over to a person.", headline(t), links(t), plural(rounds, "follow-up round"))
+func noteExhausted(t *Task, c *Change, rounds int) string {
+	return fmt.Sprintf(":warning: %s — %s stopped after %s; over to a person.", headline(t), links(t, c), plural(rounds, "follow-up round"))
 }
 
-func noteAutoMerge(t *Task, method string) string {
-	return fmt.Sprintf(":large_blue_circle: %s — %s: auto-merge is on (%s).", headline(t), links(t), method)
+func noteAutoMerge(t *Task, c *Change, method string) string {
+	return fmt.Sprintf(":large_blue_circle: %s — %s: auto-merge is on (%s).", headline(t), links(t, c), method)
 }
 
-func noteMergeWaits(t *Task, note string) string {
-	return fmt.Sprintf(":warning: %s — %s: %s", headline(t), links(t), slackText(note, maxMergeNoteChars))
+func noteMergeWaits(t *Task, c *Change, note string) string {
+	return fmt.Sprintf(":warning: %s — %s: %s", headline(t), links(t, c), slackText(note, maxMergeNoteChars))
 }
 
-func noteClosed(t *Task, merged bool) string {
+func noteClosed(t *Task, c *Change, merged bool) string {
 	if merged {
-		return fmt.Sprintf(":white_check_mark: %s — %s merged.", headline(t), links(t))
+		return fmt.Sprintf(":white_check_mark: %s — %s merged.", headline(t), links(t, c))
 	}
-	return fmt.Sprintf(":x: %s — %s was closed without merging.", headline(t), links(t))
+	return fmt.Sprintf(":x: %s — %s was closed without merging.", headline(t), links(t, c))
 }
 
 func notePaused(p *Project, reason string) string {

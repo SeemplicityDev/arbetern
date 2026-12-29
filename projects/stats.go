@@ -29,16 +29,20 @@ func computeStats(l *Ledger, p *Project, now time.Time) Stats {
 	}
 	open, active, rounds := l.counts()
 	s.PRsOpen, s.ActiveSessions = open, active+rounds
-	for _, task := range l.Tasks {
-		if task.Status != StatusPROpen || task.Review == nil {
+	for i := range l.Tasks {
+		task := &l.Tasks[i]
+		if task.Status != StatusPROpen {
 			continue
 		}
-		switch task.Review.Phase {
-		case PhaseDone:
-			s.PRsDone++
-		case PhaseWaiting:
-			if task.PR != nil {
-				s.Waiting = append(s.Waiting, waitingPR(p, &task))
+		for _, c := range task.openPulls() {
+			if c.Review == nil {
+				continue
+			}
+			switch c.Review.Phase {
+			case PhaseDone:
+				s.PRsDone++
+			case PhaseWaiting:
+				s.Waiting = append(s.Waiting, waitingPR(p, c))
 			}
 		}
 	}
@@ -57,9 +61,9 @@ func computeStats(l *Ledger, p *Project, now time.Time) Stats {
 	return s
 }
 
-func waitingPR(p *Project, t *Task) WaitingPR {
-	w := WaitingPR{Number: t.PR.Number, URL: t.PR.URL, Title: t.PR.Title, Question: t.Review.Waiting}
-	if repo := p.repoFor(t); repo.Name != "" {
+func waitingPR(p *Project, c *Change) WaitingPR {
+	w := WaitingPR{Number: c.PR.Number, URL: c.PR.URL, Title: c.PR.Title, Question: c.Review.Waiting}
+	if repo := p.repoFor(c); repo.Name != "" {
 		w.Repo = repo.String()
 	}
 	return w

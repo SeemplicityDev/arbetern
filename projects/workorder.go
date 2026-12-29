@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,6 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
-	"github.com/justmike1/arbetern/internal/provenance"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -35,10 +35,20 @@ type workOrder struct {
 }
 
 func (s *workOrder) round() *Round {
-	if s.roundN == 0 || s.task.Review == nil {
+	if s.roundN == 0 {
 		return nil
 	}
-	return s.task.Review.round(s.roundN)
+	return s.task.roundRecord(s.roundN)
+}
+
+// name is the repository's on GitHub, which the ledger leaves out in a single-repository project.
+func (s *workOrder) changeIn(name string) *Change {
+	for _, c := range s.task.changes() {
+		if strings.EqualFold(s.project.repoFor(c).Name, name) {
+			return c
+		}
+	}
+	return nil
 }
 
 func (s *workOrder) learningKey() string {
@@ -76,16 +86,16 @@ func (r *Registry) getTask(ctx context.Context, s *workOrder, raw json.RawMessag
 	}
 	skills := r.skillsFor(s.project.Skills)
 	if s.roundN > 0 {
-		rd := s.round()
-		if rd == nil {
+		if s.round() == nil {
 			return "This follow-up round is no longer in the ledger.", true, nil
 		}
-		return renderRoundBrief(s.project, r.recalled(ctx, s), rd, mem.Notes, skills), false, nil
+		t := r.recalled(ctx, s)
+		return renderRoundBrief(s.project, t, t.round(s.roundN), r.descriptions(ctx, s), mem.Notes, skills), false, nil
 	}
 	recent := s.ledger.recentOutcomes(s.task.ID, recentOutcomeCount)
 	inflight := s.ledger.inFlight(s.task.ID)
 	var repos []github.OrgRepository
-	if s.project.Repo.org() && s.project.repoFor(s.task).Name == "" {
+	if s.project.repoLimit(s.task) > 1 || s.project.Repo.org() && s.project.repoFor(&s.task.Change).Name == "" {
 		// Without the list the work order still names the patterns, and the session's git scope and report_outcome check the choice.
 		if repos, err = r.scopeRepos(ctx, s.project.Repo); err != nil {
 			log.Printf("[projects] %s task %s: %v", s.project.ID, s.task.ID, err)
@@ -97,6 +107,14 @@ func (r *Registry) getTask(ctx context.Context, s *workOrder, raw json.RawMessag
 type replyArg struct {
 	ID   string `json:"id"`
 	Body string `json:"body"`
+}
+
+type moreArg struct {
+	Repository string `json:"repository"`
+	Title      string `json:"title"`
+	Summary    string `json:"summary"`
+	Testing    string `json:"testing"`
+	Branch     string `json:"branch"`
 }
 
 type reportArgs struct {
@@ -112,8 +130,16 @@ type reportArgs struct {
 	RerunChecks bool       `json:"rerun_checks"`
 	Description string     `json:"description"`
 	Repository  string     `json:"repository"`
+	More        []moreArg  `json:"more"`
 
 	QuestionResolved bool `json:"question_resolved"`
+}
+
+func summaryLimit(p *Project) int {
+	if p.Conventions.Description == descriptionSession {
+		return maxSessionSummary
+	}
+	return 4000
 }
 
 func (a reportArgs) common(now time.Time, maxSummary int) (o Outcome, problem string) {
@@ -154,11 +180,7 @@ func checkPushBranch(branch, base string) (string, string) {
 }
 
 func (a reportArgs) outcome(p *Project, base string, now time.Time) (o Outcome, problem string) {
-	maxSummary := 4000
-	if p.Conventions.Description == descriptionSession {
-		maxSummary = maxSessionSummary
-	}
-	o, problem = a.common(now, maxSummary)
+	o, problem = a.common(now, summaryLimit(p))
 	switch {
 	case problem != "":
 		return o, problem
@@ -169,8 +191,11 @@ func (a reportArgs) outcome(p *Project, base string, now time.Time) (o Outcome, 
 		return o, "status must be one of " + orList(taskOutcomes) + "."
 	}
 	if o.Status != OutcomeFixed {
-		if o.Question != "" {
+		switch {
+		case o.Question != "":
 			return o, "question goes with status fixed: push your best option and ask about the alternatives."
+		case len(a.More) > 0:
+			return o, "more goes with status fixed: it lists the further repositories you pushed a fix to."
 		}
 		return o, ""
 	}
@@ -191,21 +216,43 @@ func titleProblem(p *Project, title string) string {
 	return ""
 }
 
-func (r *Registry) boundRepo(ctx context.Context, s *workOrder) (name, base string) {
-	if s.task.Repo != "" || !s.project.Repo.org() {
-		return s.task.Repo, s.task.BaseBranch
+// Read again from the store while the task shows no repository: another replica may have taken the push that bound one.
+func (r *Registry) boundRepos(ctx context.Context, s *workOrder) []Repo {
+	t := s.task
+	if t.Repo == "" && s.project.Repo.org() {
+		led, err := r.readLedger(ctx, s.project.ID)
+		if err != nil {
+			return nil
+		}
+		if t = led.task(s.task.ID); t == nil {
+			return nil
+		}
 	}
-	led, err := r.readLedger(ctx, s.project.ID)
-	if err != nil {
-		return "", ""
+	var out []Repo
+	for _, c := range t.changes() {
+		if c.Repo != "" {
+			out = append(out, Repo{Owner: s.project.Repo.Owner, Name: c.Repo, BaseBranch: c.BaseBranch})
+		}
 	}
-	if t := led.task(s.task.ID); t != nil {
-		return t.Repo, t.BaseBranch
-	}
-	return "", ""
+	return out
 }
 
-func (r *Registry) reportRepo(ctx context.Context, s *workOrder, named string) (Repo, string) {
+func repoNames(repos []Repo) string {
+	names := make([]string, len(repos))
+	for i, r := range repos {
+		names[i] = r.Owner + "/" + r.Name
+	}
+	return andList(names)
+}
+
+func andList(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
+
+func (r *Registry) reportRepo(ctx context.Context, s *workOrder, named string, bound []Repo) (Repo, string) {
 	p := s.project
 	named = strings.TrimSpace(named)
 	if owner, name, ok := strings.Cut(named, "/"); ok {
@@ -214,20 +261,25 @@ func (r *Registry) reportRepo(ctx context.Context, s *workOrder, named string) (
 		}
 		named = name
 	}
-	// A task its first push bound keeps that repository even if the patterns changed since, so the report needs no name.
-	if bound, base := r.boundRepo(ctx, s); bound != "" {
-		if named != "" && !strings.EqualFold(named, bound) {
-			return Repo{}, "This work order pushed to " + p.Repo.Owner + "/" + bound + "; report that repository."
+	// A task its pushes bound keeps those repositories even if the patterns changed since, so a report of one needs no name.
+	for _, b := range bound {
+		if strings.EqualFold(named, b.Name) || named == "" && len(bound) == 1 {
+			return b, ""
 		}
-		return Repo{Owner: p.Repo.Owner, Name: bound, BaseBranch: base}, ""
 	}
-	if !p.Repo.org() {
+	switch {
+	case len(bound) > 0 && named == "":
+		return Repo{}, "repository is required: this work order pushed to " + repoNames(bound) + ". Name the one that holds the main change, and list each other one under more."
+	case len(bound) > 0 && p.repoLimit(s.task) == 1:
+		return Repo{}, "This work order pushed to " + repoNames(bound) + "; report that repository."
+	case len(bound) > 0:
+		return Repo{}, "This work order pushed to " + repoNames(bound) + ", and not to " + p.Repo.Owner + "/" + oneLine(named, 140) + ": push your branch there first, or leave that repository out."
+	case !p.Repo.org():
 		if named != "" && !strings.EqualFold(named, p.Repo.Name) {
 			return Repo{}, "This project changes only " + p.Repo.String() + "; leave repository out."
 		}
 		return p.Repo, ""
-	}
-	if named == "" {
+	case named == "":
 		return Repo{}, "repository is required with status fixed: name the repository of " + p.Repo.Owner + " your branch is in."
 	}
 	found, ok, err := r.scopeRepo(ctx, p.Repo, named)
@@ -243,13 +295,114 @@ func (r *Registry) reportRepo(ctx context.Context, s *workOrder, named string) (
 func strconvQuote(s string) string { return strconv.Quote(oneLine(s, 200)) }
 
 func reported(t *Task) (string, bool) {
-	switch {
-	case t.PR != nil:
-		return "Opened pull request " + t.PR.URL + ". You can stop now.", true
+	switch pulls := t.pulls(); {
+	case len(pulls) == 1:
+		return "Opened pull request " + pulls[0].PR.URL + ". You can stop now.", true
+	case len(pulls) > 1:
+		urls := make([]string, len(pulls))
+		for i, c := range pulls {
+			urls[i] = c.PR.URL
+		}
+		return "Opened pull requests " + andList(urls) + ". You can stop now.", true
 	case t.Outcome != nil:
 		return "An outcome (" + string(t.Outcome.Status) + ") was already recorded for this work order. You can stop now.", true
 	}
 	return "", false
+}
+
+type changePlan struct {
+	repo    Repo
+	outcome Outcome
+	several bool // the report has more than one repository, so its problems name theirs
+}
+
+func (pl changePlan) problem(text string) string {
+	if !pl.several || text == "" {
+		return text
+	}
+	return pl.repo.Owner + "/" + pl.repo.Name + ": " + text
+}
+
+func (r *Registry) planMore(ctx context.Context, s *workOrder, own changePlan, more []moreArg, bound []Repo) ([]changePlan, string) {
+	p := s.project
+	limit := p.repoLimit(s.task)
+	switch {
+	case len(more) == 0:
+		return []changePlan{own}, r.unreported(ctx, s, []changePlan{own}, bound)
+	case limit == 1:
+		return nil, "This work order changes one repository, " + own.repo.Owner + "/" + own.repo.Name + "; leave more out."
+	case 1+len(more) > limit:
+		return nil, fmt.Sprintf("more lists %d repositories, and one work order changes at most %d with its own; put the rest into a question or the summary.", len(more), limit)
+	}
+	own.several = true
+	plans := []changePlan{own}
+	for _, m := range more {
+		if strings.TrimSpace(m.Repository) == "" {
+			return nil, "Every entry of more needs its repository."
+		}
+		repo, problem := r.reportRepo(ctx, s, m.Repository, bound)
+		if problem != "" {
+			return nil, problem
+		}
+		plan := changePlan{repo: repo, several: true}
+		if slices.ContainsFunc(plans, func(other changePlan) bool { return strings.EqualFold(other.repo.Name, repo.Name) }) {
+			return nil, plan.problem("it is reported twice; one repository gets one pull request.")
+		}
+		o := Outcome{
+			Status:     OutcomeFixed,
+			Summary:    strings.TrimSpace(stripControl(m.Summary)),
+			Testing:    strings.TrimSpace(stripControl(m.Testing)),
+			Title:      oneLine(m.Title, 4*120),
+			Question:   own.outcome.Question,
+			ReportedAt: own.outcome.ReportedAt,
+		}
+		for _, c := range []error{
+			checkText("summary", o.Summary, 1, summaryLimit(p)),
+			checkText("testing", o.Testing, 0, 2000),
+			checkText("title", o.Title, 1, 120),
+		} {
+			if c != nil {
+				return nil, plan.problem(c.Error() + ".")
+			}
+		}
+		if problem = titleProblem(p, o.Title); problem == "" {
+			o.Branch, problem = checkPushBranch(cmp.Or(m.Branch, own.outcome.Branch), repo.BaseBranch)
+		}
+		if problem == "" {
+			if err := s.pushAllowed(repo.Name, o.Branch); err != nil {
+				problem = "Report the branch your work order named: " + err.Error() + "."
+			}
+		}
+		if problem == "" {
+			problem = r.placeholderProblem(ctx, p, repo, "summary", o.Summary)
+		}
+		if problem != "" {
+			return nil, plan.problem(problem)
+		}
+		plan.outcome = o
+		plans = append(plans, plan)
+	}
+	return plans, r.unreported(ctx, s, plans, bound)
+}
+
+// Every pull request from a work order's branch is on its task, so one in a repository the report leaves out refuses the report.
+func (r *Registry) unreported(ctx context.Context, s *workOrder, plans []changePlan, bound []Repo) string {
+	if r.gh == nil {
+		return ""
+	}
+	for _, b := range bound {
+		if slices.ContainsFunc(plans, func(pl changePlan) bool { return strings.EqualFold(pl.repo.Name, b.Name) }) {
+			continue
+		}
+		found, err := r.gh.FindOpenPullRequestByHead(ctx, b.Owner, b.Name, s.branchIn(b.Name))
+		switch {
+		case err != nil:
+			return "Could not look for open pull requests in " + b.Owner + "/" + b.Name + " (" + githubProblem(err) + "); call report_outcome again in a minute."
+		case found != nil:
+			return b.Owner + "/" + b.Name + " has an open pull request from your branch (" + found.URL + "), and the report leaves that repository out. List it under more with its own title and summary, so that arbetern follows it with the rest."
+		}
+	}
+	return ""
 }
 
 func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.RawMessage) (string, bool, error) {
@@ -264,21 +417,28 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 		return reply, false, nil
 	}
 	now := time.Now().UTC()
-	repo := s.project.repoFor(s.task)
-	if OutcomeStatus(strings.TrimSpace(a.Status)) == OutcomeFixed {
+	fixed := OutcomeStatus(strings.TrimSpace(a.Status)) == OutcomeFixed
+	repo := s.project.repoFor(&s.task.Change)
+	var bound []Repo
+	if fixed {
 		var problem string
-		if repo, problem = r.reportRepo(ctx, s, a.Repository); problem != "" {
+		bound = r.boundRepos(ctx, s)
+		if repo, problem = r.reportRepo(ctx, s, a.Repository, bound); problem != "" {
 			return problem, true, nil
 		}
 	}
 	o, problem := a.outcome(s.project, repo.BaseBranch, now)
+	var plans []changePlan
 	var ticket *TicketRequest
-	if problem == "" && o.Status == OutcomeFixed {
-		if err := s.pushAllowed(o.Branch); err != nil {
+	if problem == "" && fixed {
+		if err := s.pushAllowed(repo.Name, o.Branch); err != nil {
 			problem = "Report the branch your work order named: " + err.Error() + "."
 		}
 		if problem == "" {
 			problem = r.placeholderProblem(ctx, s.project, repo, "summary", o.Summary)
+		}
+		if problem == "" {
+			plans, problem = r.planMore(ctx, s, changePlan{repo: repo, outcome: o}, a.More, bound)
 		}
 		if tc := s.project.Conventions.Ticket; problem == "" && tc != nil {
 			var summary, description string
@@ -298,8 +458,8 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 		return "This work order is already finished (" + string(s.task.Status) + ").", true, nil
 	case s.task.Status != StatusRunning:
 		return "This work order is not running.", true, nil
-	case o.Status == OutcomeFixed:
-		return r.openPullRequest(ctx, s, repo, o, ticket, now)
+	case fixed:
+		return r.openPullRequests(ctx, s, plans, ticket, now)
 	}
 	taskID, limits, kept := s.task.ID, s.project.Limits.effective(), s.kept(o)
 	changed, err := r.apply(ctx, s, func(l *Ledger) bool { return l.reportNoFix(taskID, kept, limits, now) })
@@ -329,7 +489,18 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 	return "Recorded. You can stop now.", false, nil
 }
 
-func (r *Registry) openPullRequest(ctx context.Context, s *workOrder, repo Repo, o Outcome, ticket *TicketRequest, now time.Time) (string, bool, error) {
+type openedPull struct {
+	plan          changePlan
+	url           string
+	number        int
+	branch        string
+	sessionBranch string
+	body          string
+	created       bool // by this report, not found open already
+	problem       string
+}
+
+func (r *Registry) openPullRequests(ctx context.Context, s *workOrder, plans []changePlan, ticket *TicketRequest, now time.Time) (string, bool, error) {
 	p, taskID := s.project, s.task.ID
 	guard := now.Format(time.RFC3339Nano)
 	if _, err := r.apply(ctx, s, func(l *Ledger) bool { return l.beginOpening(taskID, guard, now) }); err != nil {
@@ -345,31 +516,29 @@ func (r *Registry) openPullRequest(ctx context.Context, s *workOrder, repo Repo,
 	default:
 		return "A pull request is already being opened for this work order; call report_outcome again in a minute if it does not appear.", true, nil
 	}
-	url, branch, body, problem := r.pullRequestFor(ctx, s, repo, o, ticket)
+	pulls, problem := r.pullRequestsFor(ctx, s, plans, ticket)
 	if problem != "" {
 		r.releaseOpening(s, guard)
 		return problem, true, nil
 	}
-	sessionBranch := o.Branch
-	o.Branch = branch
-	_, _, number, err := github.ParsePRURL(url)
-	if err != nil {
-		r.releaseOpening(s, guard)
-		return "", false, fmt.Errorf("GitHub returned an unexpected pull request URL: %w", err)
-	}
 	opened := time.Now().UTC()
-	pr := PR{Number: number, URL: url, Title: prTitle(p, s.task, o.Title), State: prStateOpen, CreatedAt: stamp(opened), BodySHA: bodySHA(body)}
-	follow, draft := p.Review.FollowUp, opensDraft(p, o)
-	var chosen Repo
-	if p.Repo.org() {
-		chosen = repo
+	changes := make([]Change, len(pulls))
+	for i, pull := range pulls {
+		pr := PR{Number: pull.number, URL: pull.url, Title: prTitle(p, s.task, pull.plan.outcome.Title), State: prStateOpen, CreatedAt: stamp(opened), BodySHA: bodySHA(pull.body)}
+		changes[i] = Change{Branch: pull.branch, PR: &pr}
+		if p.Repo.org() {
+			changes[i].Repo, changes[i].BaseBranch = pull.plan.repo.Name, pull.plan.repo.BaseBranch
+		}
 	}
+	o := plans[0].outcome
+	o.Branch = pulls[0].branch
+	follow, draft := p.Review.FollowUp, opensDraft(p, o)
 	kept := s.kept(o)
-	changed, err := r.apply(ctx, s, func(l *Ledger) bool { return l.openPR(taskID, kept, pr, chosen, follow, draft, opened) })
+	changed, err := r.apply(ctx, s, func(l *Ledger) bool { return l.openPR(taskID, kept, changes, follow, draft, opened) })
 	if err != nil {
 		r.releaseOpening(s, guard)
-		log.Printf("[projects] %s task %s: recording pull request %s: %v", p.ID, taskID, url, err)
-		return "Opened pull request " + url + " but could not record it; call report_outcome again with the same arguments.", true, nil
+		log.Printf("[projects] %s task %s: recording %s: %v", p.ID, taskID, pulledURLs(pulls), err)
+		return "Opened " + pulledURLs(pulls) + " but could not record it; call report_outcome again with the same arguments.", true, nil
 	}
 	if !changed {
 		if reply, done := reported(s.task); done {
@@ -377,39 +546,82 @@ func (r *Registry) openPullRequest(ctx context.Context, s *workOrder, repo Repo,
 		}
 		return "The work order changed while the pull request was being opened (it is now " + string(s.task.Status) + ").", true, nil
 	}
-	log.Printf("[projects] %s task %s opened %s", p.ID, taskID, url)
+	log.Printf("[projects] %s task %s opened %s", p.ID, taskID, pulledURLs(pulls))
 	r.refreshStats(p.ID, s.ledger)
 	r.notify(p, noteOpened(s.task.withOutcome(o), o))
-	key, labels, mark := s.task.Ticket, slices.Clone(p.Conventions.Labels), r.mark(p, taskID)
-	safego.Go("projects: after opening "+taskID, func() {
-		r.afterOpening(mark, repo, key, sessionBranch, branch, url, number, labels)
-	})
-	return "Opened pull request " + url + ". You can stop now.", false, nil
+	key, labels := s.task.Ticket, slices.Clone(p.Conventions.Labels)
+	safego.Go("projects: after opening "+taskID, func() { r.afterOpening(p, taskID, key, pulls, labels) })
+	reply, _ := reported(s.task)
+	return reply, false, nil
 }
 
-func (r *Registry) afterOpening(mark provenance.Mark, repo Repo, ticket, sessionBranch, branch, url string, number int, labels []string) {
-	projectID, taskID := mark.ProjectID, mark.TaskID
+func pulledURLs(pulls []openedPull) string {
+	urls := make([]string, len(pulls))
+	for i, pull := range pulls {
+		urls[i] = pull.url
+	}
+	noun := "pull request "
+	if len(urls) > 1 {
+		noun = "pull requests "
+	}
+	return noun + andList(urls)
+}
+
+func (r *Registry) afterOpening(p *Project, taskID, ticket string, pulls []openedPull, labels []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	if ticket != "" && r.deps.Tickets != nil {
-		if err := r.deps.Tickets.CommentTicket(ctx, ticket, mark.SignMarkdown("Pull request: "+url)); err != nil {
-			log.Printf("[projects] %s task %s: linking %s from %s: %v", projectID, taskID, url, ticket, err)
+		if err := r.deps.Tickets.CommentTicket(ctx, ticket, r.mark(p, taskID).SignMarkdown(ticketLinks(pulls))); err != nil {
+			log.Printf("[projects] %s task %s: linking %s from %s: %v", p.ID, taskID, pulledURLs(pulls), ticket, err)
 		}
 	}
 	if r.gh == nil {
 		return
 	}
-	if len(labels) > 0 {
-		r.labelPullRequest(ctx, projectID, taskID, repo, url, number, labels)
+	safego.Each("projects: after opening "+taskID, len(pulls), prReadsAtOnce, func(i int) {
+		pull := pulls[i]
+		repo := pull.plan.repo
+		if len(labels) > 0 {
+			r.labelPullRequest(ctx, p.ID, taskID, repo, pull.url, pull.number, labels)
+		}
+		if note := siblingNote(pulls, i); note != "" {
+			if err := r.comment(ctx, p, taskID, repo.Owner, repo.Name, pull.number, note); err != nil {
+				log.Printf("[projects] %s task %s: naming the other pull requests on %s: %v", p.ID, taskID, pull.url, err)
+			}
+		}
+		if pull.sessionBranch == pull.branch {
+			return
+		}
+		if other, err := r.gh.FindOpenPullRequestByHead(ctx, repo.Owner, repo.Name, pull.sessionBranch); err == nil && other == nil {
+			if err := r.gh.DeleteBranch(ctx, repo.Owner, repo.Name, pull.sessionBranch); err != nil {
+				log.Printf("[projects] %s task %s: deleting the session branch %s: %v", p.ID, taskID, pull.sessionBranch, err)
+			}
+		}
+	})
+}
+
+func ticketLinks(pulls []openedPull) string {
+	if len(pulls) == 1 {
+		return "Pull request: " + pulls[0].url
 	}
-	if sessionBranch == branch {
-		return
+	lines := make([]string, len(pulls))
+	for i, pull := range pulls {
+		lines[i] = "- " + pull.url
 	}
-	if other, err := r.gh.FindOpenPullRequestByHead(ctx, repo.Owner, repo.Name, sessionBranch); err == nil && other == nil {
-		if err := r.gh.DeleteBranch(ctx, repo.Owner, repo.Name, sessionBranch); err != nil {
-			log.Printf("[projects] %s task %s: deleting the session branch %s: %v", projectID, taskID, sessionBranch, err)
+	return "Pull requests, one per repository of the change:\n" + strings.Join(lines, "\n")
+}
+
+func siblingNote(pulls []openedPull, i int) string {
+	if len(pulls) < 2 {
+		return ""
+	}
+	var others []string
+	for j, pull := range pulls {
+		if j != i {
+			others = append(others, fmt.Sprintf("- %s/%s#%d", pull.plan.repo.Owner, pull.plan.repo.Name, pull.number))
 		}
 	}
+	return fmt.Sprintf("**One change across %d repositories.** The same work order opened these as well, and they belong together:\n\n%s", len(pulls), strings.Join(others, "\n"))
 }
 
 func (r *Registry) labelPullRequest(ctx context.Context, projectID, taskID string, repo Repo, url string, number int, labels []string) {
@@ -442,55 +654,115 @@ func githubProblem(err error) string {
 	return oneLine(redact.Text(err.Error()), 300)
 }
 
-func (r *Registry) pullRequestFor(ctx context.Context, s *workOrder, target Repo, o Outcome, ticket *TicketRequest) (url, branch, body, problem string) {
-	gh := r.gh
-	if gh == nil {
-		return "", "", "", "GitHub is not configured in this deployment, so no pull request can be opened."
+// The ticket is filed once, after every branch is checked and before any pull request opens; one already open on a branch is taken as it is.
+func (r *Registry) pullRequestsFor(ctx context.Context, s *workOrder, plans []changePlan, ticket *TicketRequest) ([]openedPull, string) {
+	if r.gh == nil {
+		return nil, "GitHub is not configured in this deployment, so no pull request can be opened."
 	}
-	p := s.project
-	owner, repo, base := target.Owner, target.Name, target.BaseBranch
-	exists, err := gh.BranchExists(ctx, owner, repo, o.Branch)
-	if err != nil {
-		return "", "", "", "Could not check branch " + o.Branch + " on GitHub (" + githubProblem(err) + "); call report_outcome again in a minute."
-	}
-	if !exists {
-		return "", "", "", "Branch " + o.Branch + " is not on GitHub yet — push it and call report_outcome again."
-	}
-	ahead, err := gh.CommitsAhead(ctx, owner, repo, base, o.Branch)
-	if err != nil {
-		return "", "", "", "Could not compare " + o.Branch + " with " + base + " on GitHub (" + githubProblem(err) + "); call report_outcome again in a minute."
-	}
-	if ahead == 0 {
-		return "", "", "", "Branch " + o.Branch + " has no commits ahead of base " + base + " — commit and push your change, then call report_outcome again."
+	const interrupted = "arbetern failed while it prepared this pull request; call report_outcome again in a minute."
+	problems := make([]string, len(plans))
+	safego.Each("projects: check a pushed branch", len(plans), prReadsAtOnce, func(i int) {
+		problems[i] = plans[i].problem(interrupted)
+		problems[i] = plans[i].problem(r.unpushedProblem(ctx, plans[i]))
+	})
+	if i := slices.IndexFunc(problems, func(problem string) bool { return problem != "" }); i >= 0 {
+		return nil, problems[i]
 	}
 	if ticket != nil {
-		if problem = r.fileTaskTicket(ctx, s, *ticket); problem != "" {
-			return "", "", "", problem
+		if problem := r.fileTaskTicket(ctx, s, *ticket); problem != "" {
+			return nil, problem
 		}
 	}
-	branch = prBranch(p, s.task, o)
-	if branch != o.Branch {
-		if problem = r.placeBranch(ctx, target, o.Branch, branch); problem != "" {
-			return "", "", "", problem
+	pulls := make([]openedPull, len(plans))
+	safego.Each("projects: open a pull request", len(plans), prReadsAtOnce, func(i int) {
+		pulls[i] = openedPull{plan: plans[i], problem: plans[i].problem(interrupted)}
+		pulls[i] = r.pullRequestFor(ctx, s, plans[i])
+	})
+	if i := slices.IndexFunc(pulls, func(pull openedPull) bool { return pull.problem != "" }); i >= 0 {
+		if r.withdraw(ctx, s, pulls) {
+			return nil, pulls[i].problem + " The pull requests this report had opened in the other repositories are closed again; the next report opens them anew."
 		}
+		return nil, pulls[i].problem
 	}
-	existing, err := gh.FindOpenPullRequestByHead(ctx, owner, repo, branch)
+	return pulls, ""
+}
+
+// A report that fails for one repository must leave no pull request open that is on no task.
+func (r *Registry) withdraw(ctx context.Context, s *workOrder, pulls []openedPull) bool {
+	opened := slices.DeleteFunc(slices.Clone(pulls), func(pull openedPull) bool { return !pull.created || pull.number == 0 })
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+	defer cancel()
+	p, taskID := s.project, s.task.ID
+	closed := make([]bool, len(opened))
+	safego.Each("projects: withdraw a pull request", len(opened), prReadsAtOnce, func(i int) {
+		pull, repo := opened[i], opened[i].plan.repo
+		if err := r.gh.ClosePullRequest(ctx, repo.Owner, repo.Name, pull.number); err != nil {
+			log.Printf("[projects] %s task %s: closing %s after another repository's pull request failed to open: %v", p.ID, taskID, pull.url, err)
+			return
+		}
+		closed[i] = true
+		note := "Closed again: this is one part of a change across repositories, and its pull request in another repository could not be opened. The work order's next report opens this one anew."
+		if err := r.comment(ctx, p, taskID, repo.Owner, repo.Name, pull.number, note); err != nil {
+			log.Printf("[projects] %s task %s: saying why %s was closed: %v", p.ID, taskID, pull.url, err)
+		}
+	})
+	return slices.Contains(closed, true)
+}
+
+func (r *Registry) unpushedProblem(ctx context.Context, plan changePlan) string {
+	owner, repo, base, branch := plan.repo.Owner, plan.repo.Name, plan.repo.BaseBranch, plan.outcome.Branch
+	exists, err := r.gh.BranchExists(ctx, owner, repo, branch)
 	if err != nil {
-		return "", "", "", "Could not look for an open pull request on GitHub (" + githubProblem(err) + "); call report_outcome again in a minute."
+		return "Could not check branch " + branch + " on GitHub (" + githubProblem(err) + "); call report_outcome again in a minute."
+	}
+	if !exists {
+		return "Branch " + branch + " is not on GitHub yet — push it and call report_outcome again."
+	}
+	ahead, err := r.gh.CommitsAhead(ctx, owner, repo, base, branch)
+	if err != nil {
+		return "Could not compare " + branch + " with " + base + " on GitHub (" + githubProblem(err) + "); call report_outcome again in a minute."
+	}
+	if ahead == 0 {
+		return "Branch " + branch + " has no commits ahead of base " + base + " — commit and push your change, then call report_outcome again."
+	}
+	return ""
+}
+
+func (r *Registry) pullRequestFor(ctx context.Context, s *workOrder, plan changePlan) openedPull {
+	gh, p, o := r.gh, s.project, plan.outcome
+	owner, repo, base := plan.repo.Owner, plan.repo.Name, plan.repo.BaseBranch
+	out := openedPull{plan: plan, sessionBranch: o.Branch, branch: prBranch(p, s.task, o)}
+	fail := func(problem string) openedPull {
+		out.problem = plan.problem(problem)
+		return out
+	}
+	if out.branch != o.Branch {
+		if problem := r.placeBranch(ctx, plan.repo, o.Branch, out.branch); problem != "" {
+			return fail(problem)
+		}
+	}
+	existing, err := gh.FindOpenPullRequestByHead(ctx, owner, repo, out.branch)
+	if err != nil {
+		return fail("Could not look for an open pull request on GitHub (" + githubProblem(err) + "); call report_outcome again in a minute.")
 	}
 	if existing != nil && existing.URL != "" {
-		return existing.URL, branch, existing.Body, ""
+		out.url, out.body = existing.URL, existing.Body
+	} else {
+		create := gh.CreatePullRequest
+		if opensDraft(p, o) {
+			create = gh.CreateDraftPullRequest
+		}
+		out.body = prBody(p, s.task, o, r.repoMark(ctx, p, s.task.ID, owner, repo))
+		if out.url, err = create(ctx, owner, repo, base, out.branch, prTitle(p, s.task, o.Title), out.body); err != nil {
+			return fail("GitHub did not open the pull request (" + githubProblem(err) + "); call report_outcome again in a minute, and report cannot_fix if it keeps failing.")
+		}
+		out.created = true
 	}
-	create := gh.CreatePullRequest
-	if opensDraft(p, o) {
-		create = gh.CreateDraftPullRequest
+	if _, _, out.number, err = github.ParsePRURL(out.url); err != nil {
+		log.Printf("[projects] %s task %s: GitHub returned an unexpected pull request URL: %v", p.ID, s.task.ID, err)
+		return fail("GitHub answered with a pull request address arbetern cannot read; call report_outcome again in a minute.")
 	}
-	body = prBody(p, s.task, o, r.repoMark(ctx, p, s.task.ID, owner, repo))
-	url, err = create(ctx, owner, repo, base, branch, prTitle(p, s.task, o.Title), body)
-	if err != nil {
-		return "", "", "", "GitHub did not open the pull request (" + githubProblem(err) + "); call report_outcome again in a minute, and report cannot_fix if it keeps failing."
-	}
-	return url, branch, body, ""
+	return out
 }
 
 func (r *Registry) fileTaskTicket(ctx context.Context, s *workOrder, req TicketRequest) string {
@@ -616,85 +888,120 @@ func (r *Registry) recordLearning(ctx context.Context, s *workOrder, raw json.Ra
 	return "Saved.", false, nil
 }
 
+// Each repository a work order pushes to is bound on the stored ledger, so every replica refuses the ones past its limit.
 func (r *Registry) pushRepo(ctx context.Context, s *workOrder, target Repo) error {
-	if !s.project.Repo.org() || strings.EqualFold(s.task.Repo, target.Name) {
+	if !s.project.Repo.org() || s.task.change(target.Name) != nil {
 		return nil
 	}
-	// A work order pushes to one repository: the first push binds it on the stored ledger, so every replica refuses the others.
-	taskID := s.task.ID
+	taskID, limit := s.task.ID, s.project.repoLimit(s.task)
+	bind := func(l *Ledger) bool { return l.bindRepo(taskID, target, limit) }
 	led, err := r.readLedger(ctx, s.project.ID)
 	if err == nil {
-		if t := led.task(taskID); t != nil && t.Repo == "" {
-			led, _, err = r.mergeLedger(ctx, s.project.ID, nil, func(l *Ledger) bool { return l.bindRepo(taskID, target) })
-		} else if t != nil && t.PR == nil && !strings.EqualFold(t.Repo, target.Name) && r.noBranchIn(ctx, s, t) {
-			// The push that bound it never landed there, so the work order may still choose another repository.
-			from := t.Repo
-			led, _, err = r.mergeLedger(ctx, s.project.ID, nil, func(l *Ledger) bool { return l.rebindRepo(taskID, from, target) })
+		led, _, err = r.mergeLedger(ctx, s.project.ID, led, bind)
+	}
+	if err == nil {
+		// A push that bound a repository and never landed there must not keep the work order from the one it chooses instead.
+		if t := led.task(taskID); t != nil && t.change(target.Name) == nil {
+			if dead := r.unpushed(ctx, s, t); len(dead) > 0 {
+				led, _, err = r.mergeLedger(ctx, s.project.ID, led, func(l *Ledger) bool {
+					freed := l.freeRepos(taskID, dead)
+					return bind(l) || freed
+				})
+			}
 		}
 	}
 	if err != nil {
 		log.Printf("[projects] %s task %s: git scope: reading the ledger: %v", s.project.ID, taskID, err)
 		return errors.New("the push could not be checked; try again shortly")
 	}
-	switch t := led.task(taskID); {
-	case t == nil:
+	t := led.task(taskID)
+	if t == nil {
 		return errors.New("this work order is no longer in the ledger")
-	case t.Repo == "":
-		return errors.New("this work order has finished, so nothing more can be pushed")
-	case !strings.EqualFold(t.Repo, target.Name):
-		return fmt.Errorf("this work order already pushed to %s/%s; push only there", target.Owner, t.Repo)
 	}
-	return nil
+	if t.change(target.Name) != nil {
+		return nil
+	}
+	var bound []Repo
+	for _, c := range t.changes() {
+		if c.Repo != "" {
+			bound = append(bound, Repo{Owner: target.Owner, Name: c.Repo})
+		}
+	}
+	switch {
+	case len(bound) == 0:
+		return errors.New("this work order has finished, so nothing more can be pushed")
+	case t.opened() || limit == 1:
+		return fmt.Errorf("this work order already pushed to %s; push only there", repoNames(bound))
+	}
+	return fmt.Errorf("this work order already pushed to %s, and one work order changes at most %d repositories", repoNames(bound), limit)
 }
 
-func (r *Registry) noBranchIn(ctx context.Context, s *workOrder, t *Task) bool {
-	if r.gh == nil {
-		return false
+func (r *Registry) unpushed(ctx context.Context, s *workOrder, t *Task) []string {
+	if r.gh == nil || t.opened() {
+		return nil
 	}
-	branch := t.Branch
-	if branch == "" {
-		branch = taskBranch(s.project, t)
+	var out []string
+	for _, c := range t.changes() {
+		if c.Repo == "" {
+			continue
+		}
+		own := cmp.Or(c.Branch, t.Branch, taskBranch(s.project, t))
+		names, err := r.gh.BranchNames(ctx, s.project.Repo.Owner, c.Repo, own)
+		if err == nil && !slices.ContainsFunc(names, func(name string) bool { return namedAfter(own, name) }) {
+			out = append(out, c.Repo)
+		}
 	}
-	exists, err := r.gh.BranchExists(ctx, s.project.Repo.Owner, t.Repo, branch)
-	return err == nil && !exists
+	return out
 }
 
 func (r *Registry) gitTarget(ctx context.Context, s *workOrder, owner, name string) (Repo, error) {
 	if !ownerRe.MatchString(owner) || !repoNameRe.MatchString(name) || name == "." || name == ".." {
 		return Repo{}, errors.New("not a repository path")
 	}
-	repo := s.project.repoFor(s.task)
-	if !strings.EqualFold(owner, repo.Owner) {
-		return Repo{}, fmt.Errorf("this session may only reach repositories of %s", repo.Owner)
+	p := s.project
+	if !strings.EqualFold(owner, p.Repo.Owner) {
+		return Repo{}, fmt.Errorf("this session may only reach repositories of %s", p.Repo.Owner)
 	}
-	if repo.Name != "" && strings.EqualFold(name, repo.Name) {
-		return repo, nil
+	if c := s.changeIn(name); c != nil {
+		return p.repoFor(c), nil
 	}
-	if !s.project.Repo.org() {
-		return Repo{}, fmt.Errorf("this session may only reach %s/%s", repo.Owner, repo.Name)
+	if !p.Repo.org() {
+		return Repo{}, fmt.Errorf("this session may only reach %s/%s", p.Repo.Owner, p.repoFor(&s.task.Change).Name)
 	}
-	found, ok, err := r.scopeRepo(ctx, s.project.Repo, name)
+	found, ok, err := r.scopeRepo(ctx, p.Repo, name)
 	switch {
 	case err != nil:
-		log.Printf("[projects] %s task %s: git scope: %v", s.project.ID, s.task.ID, err)
+		log.Printf("[projects] %s task %s: git scope: %v", p.ID, s.task.ID, err)
 		return Repo{}, errors.New("the repositories this project may change could not be listed; try again shortly")
 	case !ok:
-		return Repo{}, fmt.Errorf("%s/%s is not one of the repositories this project may change", repo.Owner, name)
+		return Repo{}, fmt.Errorf("%s/%s is not one of the repositories this project may change", p.Repo.Owner, name)
 	}
-	return Repo{Owner: repo.Owner, Name: found.Name, BaseBranch: found.DefaultBranch}, nil
+	return Repo{Owner: p.Repo.Owner, Name: found.Name, BaseBranch: found.DefaultBranch}, nil
+}
+
+func (s *workOrder) branchIn(repo string) string {
+	c := s.changeIn(repo)
+	if c == nil {
+		c = &s.task.Change
+	}
+	return cmp.Or(c.Branch, taskBranch(s.project, s.task))
 }
 
 // pushAllowed limits a session to the branch its work order named and names derived from it: the task's branch from dispatch time,
-// which becomes the pull request's branch once one is open, so a renamed project does not move it.
-func (s *workOrder) pushAllowed(branch string) error {
-	own := s.task.Branch
-	if own == "" {
-		own = taskBranch(s.project, s.task)
+// which becomes each pull request's branch once one is open, so a renamed project does not move it.
+func (s *workOrder) pushAllowed(repo, branch string) error {
+	if c := s.changeIn(repo); s.roundN > 0 && (c == nil || !c.PR.open()) {
+		return fmt.Errorf("a follow-up round pushes only to its task's open pull requests, and %s has none", repo)
 	}
-	if branch == own || strings.HasPrefix(branch, own+"-") {
+	own := s.branchIn(repo)
+	if namedAfter(own, branch) {
 		return nil
 	}
 	return fmt.Errorf("this session may push only %s or a name starting with %s-, not %s", own, own, branch)
+}
+
+func namedAfter(own, branch string) bool {
+	return branch == own || strings.HasPrefix(branch, own+"-")
 }
 
 func objectSchema(props map[string]any, required ...string) json.RawMessage {
@@ -722,9 +1029,20 @@ var workOrderTools = []sessions.Tool{
 			"status":  map[string]any{"type": "string", "enum": reportStatuses(), "description": "answered is for follow-up rounds only; not_reproducible and already_fixed are for first sessions only."},
 			"summary": map[string]any{"type": "string", "maxLength": maxSessionSummary, "description": "What you found and, for fixed, what you changed and why; 4000 characters unless the work order makes it the whole pull request description. In a follow-up round it is posted on the pull request."},
 			"title":   map[string]any{"type": "string", "maxLength": 120, "description": "Pull request title; required for fixed in a first session. In a follow-up round, pass it only when the round changed what the pull request does: arbetern renames the pull request unless someone renamed it on GitHub."},
-			"branch":  map[string]any{"type": "string", "maxLength": 200, "description": "The branch you pushed, as the work order names it; required for fixed."},
+			"branch":  map[string]any{"type": "string", "maxLength": 200, "description": "The branch you pushed, as the work order names it; required for fixed, except in a follow-up round of a task with several pull requests, where arbetern finds the ones you pushed to."},
 			"repository": map[string]any{"type": "string", "maxLength": 140,
-				"description": "The repository your branch is in, by name; required for fixed when the work order has you choose the repository."},
+				"description": "The repository your branch is in, by name; required for fixed when the work order has you choose the repository. In a follow-up round of a task with several pull requests, the one that title, description or branch is about."},
+			"more": map[string]any{
+				"type": "array", "maxItems": maxTaskRepos - 1,
+				"description": "First sessions, when the work order allows a fix across repositories: one entry for each further repository you pushed your branch to. Each gets a pull request of its own on the same task and ticket.",
+				"items": json.RawMessage(objectSchema(map[string]any{
+					"repository": map[string]any{"type": "string", "maxLength": 140},
+					"title":      map[string]any{"type": "string", "minLength": 1, "maxLength": 120, "description": "That pull request's title."},
+					"summary":    map[string]any{"type": "string", "minLength": 1, "maxLength": maxSessionSummary, "description": "What you changed in that repository and why; it becomes that pull request's description, under the same rules as summary."},
+					"testing":    map[string]any{"type": "string", "maxLength": 2000},
+					"branch":     map[string]any{"type": "string", "maxLength": 200, "description": "The branch you pushed there; leave it out when it is the one in branch."},
+				}, "repository", "title", "summary")),
+			},
 			"testing": map[string]any{"type": "string", "maxLength": 2000, "description": "How you verified the change."},
 			"question": map[string]any{"type": "string", "maxLength": maxQuestionChars,
 				"description": "A decision only a person can make, with the options named so a one-line reply picks one. A first session's pull request opens as a draft and stays one until a reviewer answers in it."},

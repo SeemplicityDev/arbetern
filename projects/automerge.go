@@ -317,8 +317,8 @@ func contentMoved(m *MergeState, w prWatch) bool {
 	return m.OnHead != w.pr.HeadSHA && !slices.Contains(w.lineage, m.OnHead)
 }
 
-func (l *Ledger) armMerge(id, snapshot string, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) armMerge(ref prRef, snapshot string, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil {
 		return false
 	}
@@ -331,8 +331,8 @@ func (l *Ledger) armMerge(id, snapshot string, now time.Time) bool {
 	return true
 }
 
-func (l *Ledger) disarmMerge(id string) bool {
-	_, rv := l.review(id)
+func (l *Ledger) disarmMerge(ref prRef) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.AutoMerge == nil || rv.AutoMerge.ArmedAt == "" {
 		return false
 	}
@@ -340,8 +340,8 @@ func (l *Ledger) disarmMerge(id string) bool {
 	return true
 }
 
-func (l *Ledger) claimMerge(id, head, snapshot string) bool {
-	_, rv := l.review(id)
+func (l *Ledger) claimMerge(ref prRef, head, snapshot string) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.active() != nil || rv.Phase != PhaseDone || rv.Head != head || rv.DoneHead != head || rv.AutoMerge == nil {
 		return false
 	}
@@ -353,8 +353,8 @@ func (l *Ledger) claimMerge(id, head, snapshot string) bool {
 	return true
 }
 
-func (l *Ledger) mergeWaits(id, snapshot, note string, warn bool, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) mergeWaits(ref prRef, snapshot, note string, warn bool, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.AutoMerge == nil || rv.AutoMerge.Snapshot != snapshot {
 		return false
 	}
@@ -363,8 +363,8 @@ func (l *Ledger) mergeWaits(id, snapshot, note string, warn bool, now time.Time)
 	return true
 }
 
-func (l *Ledger) mergeOn(id, content, head, base string, enabled bool, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) mergeOn(ref prRef, content, head, base string, enabled bool, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil {
 		return false
 	}
@@ -380,8 +380,8 @@ func (l *Ledger) mergeOn(id, content, head, base string, enabled bool, now time.
 	return true
 }
 
-func (l *Ledger) withdrawMerge(id string) bool {
-	_, rv := l.review(id)
+func (l *Ledger) withdrawMerge(ref prRef) bool {
+	_, rv := l.review(ref)
 	if rv == nil {
 		return false
 	}
@@ -394,8 +394,8 @@ func (l *Ledger) withdrawMerge(id string) bool {
 	return true
 }
 
-func (l *Ledger) mergeOff(id, heldBy string) bool {
-	_, rv := l.review(id)
+func (l *Ledger) mergeOff(ref prRef, heldBy string) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.AutoMerge == nil {
 		return false
 	}
@@ -410,8 +410,8 @@ func (l *Ledger) mergeOff(id, heldBy string) bool {
 	return changed
 }
 
-func (l *Ledger) claimUpdate(id, head string, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) claimUpdate(ref prRef, head string, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.active() != nil || rv.Head != head || rv.AutoMerge == nil {
 		return false
 	}
@@ -423,8 +423,8 @@ func (l *Ledger) claimUpdate(id, head string, now time.Time) bool {
 	return true
 }
 
-func (l *Ledger) claimBypass(id, head string, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) claimBypass(ref prRef, head string, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.active() != nil || rv.Head != head || rv.AutoMerge == nil {
 		return false
 	}
@@ -436,8 +436,8 @@ func (l *Ledger) claimBypass(id, head string, now time.Time) bool {
 	return true
 }
 
-func (l *Ledger) branchUpdated(id, head string) bool {
-	_, rv := l.review(id)
+func (l *Ledger) branchUpdated(ref prRef, head string) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.AutoMerge == nil || rv.Head != head {
 		return false
 	}
@@ -445,8 +445,8 @@ func (l *Ledger) branchUpdated(id, head string) bool {
 	return true
 }
 
-func (l *Ledger) noteMerge(id, note, head string, warn bool) bool {
-	_, rv := l.review(id)
+func (l *Ledger) noteMerge(ref prRef, note, head string, warn bool) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.AutoMerge == nil {
 		return false
 	}
@@ -455,8 +455,8 @@ func (l *Ledger) noteMerge(id, note, head string, warn bool) bool {
 	return rv.AutoMerge.setNote(note, warn) || changed
 }
 
-func (l *Ledger) mergedByArbetern(id string, now time.Time) bool {
-	_, rv := l.review(id)
+func (l *Ledger) mergedByArbetern(ref prRef, now time.Time) bool {
+	_, rv := l.review(ref)
 	if rv == nil || rv.AutoMerge == nil || rv.AutoMerge.MergedAt != "" {
 		return false
 	}
@@ -467,7 +467,7 @@ func (l *Ledger) mergedByArbetern(id string, now time.Time) bool {
 // followAutoMerge reports false when auto-merge could not be turned off, so nothing else may act on the pull request this tick.
 func (r *Registry) followAutoMerge(ctx context.Context, p *Project, led *Ledger, w prWatch, review Review, need []Trigger, now time.Time) (*Ledger, bool) {
 	k := p.ID
-	_, rv := led.review(w.taskID)
+	_, rv := led.review(w.ref())
 	m := cmp.Or(rv.AutoMerge, &MergeState{})
 	// Auto-merge a person turned on stays theirs; arbetern withdraws only its own.
 	if w.pr.AutoMerge && w.ourAutoMerge && (m.Withdrawing || !review.AutoMerge || mergeHold(rv, w, need) || contentMoved(m, w)) {
@@ -476,7 +476,7 @@ func (r *Registry) followAutoMerge(ctx context.Context, p *Project, led *Ledger,
 	var change func(l *Ledger) bool
 	switch {
 	case m.Withdrawing:
-		change = func(l *Ledger) bool { return l.mergeOff(w.taskID, "") }
+		change = func(l *Ledger) bool { return l.mergeOff(w.ref(), "") }
 	case m.On && !w.pr.AutoMerge:
 		by, err := r.heldBy(ctx, w)
 		if err != nil {
@@ -488,11 +488,11 @@ func (r *Registry) followAutoMerge(ctx context.Context, p *Project, led *Ledger,
 		} else {
 			log.Printf("[projects] %s task %s: auto-merge on pull request #%d was turned off, not by a person, so the delay starts over", k, w.taskID, w.number)
 		}
-		change = func(l *Ledger) bool { return l.mergeOff(w.taskID, by) }
+		change = func(l *Ledger) bool { return l.mergeOff(w.ref(), by) }
 	case review.AutoMerge && w.pr.AutoMerge && !m.On:
-		change = func(l *Ledger) bool { return l.mergeOn(w.taskID, w.content, w.pr.HeadSHA, w.pr.BaseRef, false, now) }
+		change = func(l *Ledger) bool { return l.mergeOn(w.ref(), w.content, w.pr.HeadSHA, w.pr.BaseRef, false, now) }
 	case m.ArmedAt != "" && (mergeHold(rv, w, need) || len(w.failed) > 0):
-		change = func(l *Ledger) bool { return l.disarmMerge(w.taskID) }
+		change = func(l *Ledger) bool { return l.disarmMerge(w.ref()) }
 	default:
 		return led, true
 	}
@@ -516,7 +516,7 @@ func (r *Registry) heldBy(ctx context.Context, w prWatch) (string, error) {
 func (r *Registry) withdrawAutoMerge(ctx context.Context, p *Project, led *Ledger, w prWatch) (*Ledger, bool) {
 	k := p.ID
 	// Recorded first, so a failed call is retried and a lost record is not taken for someone else turning it off.
-	next, _, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.withdrawMerge(w.taskID) })
+	next, _, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.withdrawMerge(w.ref()) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording that auto-merge on pull request #%d goes off: %v", k, w.taskID, w.number, err)
 		return led, false
@@ -528,7 +528,7 @@ func (r *Registry) withdrawAutoMerge(ctx context.Context, p *Project, led *Ledge
 	log.Printf("[projects] %s task %s: auto-merge off on pull request #%d", k, w.taskID, w.number)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	done, _, err := r.mergeLedger(pctx, k, next, func(l *Ledger) bool { return l.mergeOff(w.taskID, "") })
+	done, _, err := r.mergeLedger(pctx, k, next, func(l *Ledger) bool { return l.mergeOff(w.ref(), "") })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording auto-merge off on pull request #%d: %v", k, w.taskID, w.number, err)
 		return next, true
@@ -538,7 +538,7 @@ func (r *Registry) withdrawAutoMerge(ctx context.Context, p *Project, led *Ledge
 
 func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prWatch, review Review, now time.Time) *Ledger {
 	k := p.ID
-	_, rv := led.review(w.taskID)
+	_, rv := led.review(w.ref())
 	m := cmp.Or(rv.AutoMerge, &MergeState{})
 	switch {
 	case m.Held || m.Withdrawing || m.MergedAt != "":
@@ -548,7 +548,7 @@ func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prW
 	case w.pr.AutoMerge:
 		return r.keepUpToDate(ctx, p, led, w, review, now)
 	case m.Snapshot != w.snapshot || m.ArmedAt == "":
-		next, armed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.armMerge(w.taskID, w.snapshot, now) })
+		next, armed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.armMerge(w.ref(), w.snapshot, now) })
 		if err != nil {
 			log.Printf("[projects] %s task %s: starting the auto-merge delay of pull request #%d: %v", k, w.taskID, w.number, err)
 			return led
@@ -565,7 +565,7 @@ func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prW
 		return led
 	}
 	// The stored ledger must still hold this armed state: a round or another replica may have moved on since the read.
-	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimMerge(w.taskID, w.pr.HeadSHA, w.snapshot) })
+	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimMerge(w.ref(), w.pr.HeadSHA, w.snapshot) })
 	if err != nil || !claimed {
 		if err != nil {
 			log.Printf("[projects] %s task %s: claiming the auto-merge of pull request #%d: %v", k, w.taskID, w.number, err)
@@ -601,13 +601,13 @@ func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prW
 	log.Printf("[projects] %s task %s: auto-merge on for pull request #%d (head %s, %s)", k, w.taskID, w.number, shortSHA(w.pr.HeadSHA), review.MergeMethod)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	next, _, err = r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergeOn(w.taskID, w.content, w.pr.HeadSHA, w.pr.BaseRef, true, now) })
+	next, _, err = r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergeOn(w.ref(), w.content, w.pr.HeadSHA, w.pr.BaseRef, true, now) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording auto-merge on pull request #%d: %v", k, w.taskID, w.number, err)
 		next = led
 	}
-	if t := next.task(w.taskID); t != nil {
-		r.notify(p, noteAutoMerge(t, review.MergeMethod))
+	if t, c := next.pull(w.ref()); c != nil {
+		r.notify(p, noteAutoMerge(t, c, review.MergeMethod))
 	}
 	return next
 }
@@ -639,7 +639,7 @@ func (r *Registry) merge(ctx context.Context, p *Project, led *Ledger, w prWatch
 	if err := r.comment(pctx, p, w.taskID, w.owner, w.repo, w.number, comment); err != nil {
 		log.Printf("[projects] %s task %s: posting the merge note on pull request #%d: %v", k, w.taskID, w.number, err)
 	}
-	next, _, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergedByArbetern(w.taskID, now) })
+	next, _, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergedByArbetern(w.ref(), now) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording the merge of pull request #%d: %v", k, w.taskID, w.number, err)
 		return led, nil
@@ -652,7 +652,7 @@ func (r *Registry) mergeWaits(ctx context.Context, p *Project, led *Ledger, w pr
 	note = oneLine(note, maxMergeNoteChars)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	next, _, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergeWaits(w.taskID, w.snapshot, note, warn, now) })
+	next, _, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergeWaits(w.ref(), w.snapshot, note, warn, now) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording why auto-merge for pull request #%d waits: %v", k, w.taskID, w.number, err)
 		return led
@@ -667,7 +667,7 @@ func (r *Registry) noteMerge(ctx context.Context, p *Project, led *Ledger, w prW
 	note = oneLine(note, maxMergeNoteChars)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	next, changed, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.noteMerge(w.taskID, note, head, warn) })
+	next, changed, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.noteMerge(w.ref(), note, head, warn) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording an auto-merge note on pull request #%d: %v", k, w.taskID, w.number, err)
 		return led
@@ -680,12 +680,13 @@ func (r *Registry) noteMerge(ctx context.Context, p *Project, led *Ledger, w prW
 }
 
 func (r *Registry) warnMerge(p *Project, before, after *Ledger, w prWatch, note string) {
-	_, was := before.review(w.taskID)
-	t, rv := after.review(w.taskID)
+	_, was := before.review(w.ref())
+	_, rv := after.review(w.ref())
 	if rv == nil || rv.AutoMerge == nil || rv.AutoMerge.Warned != note || was != nil && was.AutoMerge != nil && was.AutoMerge.Warned == note {
 		return
 	}
-	r.notify(p, noteMergeWaits(t, note))
+	t, c := after.pull(w.ref())
+	r.notify(p, noteMergeWaits(t, c, note))
 }
 
 func (r *Registry) keepUpToDate(ctx context.Context, p *Project, led *Ledger, w prWatch, review Review, now time.Time) *Ledger {
@@ -697,7 +698,7 @@ func (r *Registry) keepUpToDate(ctx context.Context, p *Project, led *Ledger, w 
 
 func (r *Registry) updateBranch(ctx context.Context, p *Project, led *Ledger, w prWatch, review Review, now time.Time, approver func(context.Context, prWatch) (string, error)) *Ledger {
 	k := p.ID
-	_, rv := led.review(w.taskID)
+	_, rv := led.review(w.ref())
 	m := rv.AutoMerge
 	if m == nil || now.Sub(parseTime(m.UpdateTriedAt)) < branchUpdateRetry {
 		return led
@@ -711,7 +712,7 @@ func (r *Registry) updateBranch(ctx context.Context, p *Project, led *Ledger, w 
 	if who, _ := approver(ctx, w); who == "" {
 		return led
 	}
-	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimUpdate(w.taskID, w.pr.HeadSHA, now) })
+	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimUpdate(w.ref(), w.pr.HeadSHA, now) })
 	if err != nil || !claimed {
 		if err != nil {
 			log.Printf("[projects] %s task %s: claiming the update of pull request #%d: %v", k, w.taskID, w.number, err)
@@ -725,7 +726,7 @@ func (r *Registry) updateBranch(ctx context.Context, p *Project, led *Ledger, w 
 	log.Printf("[projects] %s task %s: asked GitHub to bring pull request #%d up to date with its base", k, w.taskID, w.number)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	done, _, err := r.mergeLedger(pctx, k, next, func(l *Ledger) bool { return l.branchUpdated(w.taskID, w.pr.HeadSHA) })
+	done, _, err := r.mergeLedger(pctx, k, next, func(l *Ledger) bool { return l.branchUpdated(w.ref(), w.pr.HeadSHA) })
 	if err != nil {
 		log.Printf("[projects] %s task %s: recording the update of pull request #%d: %v", k, w.taskID, w.number, err)
 		return next
