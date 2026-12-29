@@ -209,7 +209,10 @@ Each of the two lists stops at 3,000 characters, on a whole line, so the last
 repositories of a long list are left out.
 
 It is written again, six hours after the last time at the earliest, once any of
-the four changes.
+the four changes. What the access admin wrote does not wait: the first pass
+after the text is changed or removed writes the summary again, whatever its
+age. Until then the **Context** page says the summary is written from things as
+they stood then.
 
 ### What sessions are told about the organization
 

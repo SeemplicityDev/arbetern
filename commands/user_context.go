@@ -841,20 +841,22 @@ func (s *UserContextStore) noteProfileTurn(ctx context.Context, userID string, e
 	return err
 }
 
-func staleSummary(d summarized) bool {
+func staleSummary(d summarized, minAge time.Duration) bool {
 	p := d.prose()
 	if strings.TrimSpace(*p.summary) == "" {
 		return true
 	}
-	return *p.writtenFor != p.fingerprint && time.Since(*p.at) >= userProfileSummaryMinAge
+	return *p.writtenFor != p.fingerprint && time.Since(*p.at) >= minAge
 }
 
-func summaryDue(d summarized) bool {
+func summaryDue(d summarized) bool { return dueAfter(d, userProfileSummaryMinAge) }
+
+func dueAfter(d summarized, minAge time.Duration) bool {
 	p := d.prose()
 	if *p.failedFor == p.fingerprint && time.Since(*p.failedAt) < userProfileSummaryBackoff {
 		return false
 	}
-	return staleSummary(d)
+	return staleSummary(d, minAge)
 }
 
 func summaryTurns(turns []UserContextTurn) []UserContextTurn {

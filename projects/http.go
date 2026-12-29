@@ -35,6 +35,7 @@ func (r *Registry) RegisterRoutes(apiMux httpx.Router, authorize func(*http.Requ
 	apiMux.HandleFunc("GET /api/projects", api.list)
 	apiMux.HandleFunc("POST /api/projects", api.create)
 	apiMux.HandleFunc("GET /api/projects/{id}", api.get)
+	apiMux.HandleFunc("GET /api/projects/{id}/sessions", api.sessions)
 	apiMux.HandleFunc("PATCH /api/projects/{id}", api.update)
 	apiMux.HandleFunc("DELETE /api/projects/{id}", api.remove)
 	apiMux.HandleFunc("POST /api/projects/{id}/run", api.run)
@@ -158,6 +159,26 @@ func (a *consoleAPI) get(w http.ResponseWriter, req *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, v)
+}
+
+func (a *consoleAPI) sessions(w http.ResponseWriter, req *http.Request) {
+	const action = "list the project's sessions"
+	id, ok := projectID(w, req)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), viewTimeout)
+	defer cancel()
+	if _, ok := a.find(ctx, w, id, action); !ok {
+		return
+	}
+	out, err := a.r.sessionsOf(ctx, id)
+	if err != nil {
+		a.fail(w, action, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type createRequest struct {

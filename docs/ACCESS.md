@@ -251,7 +251,7 @@ Unlike a person `use` lists, a key reads nothing it was not granted. The areas:
 | `sessions` | `/api/sessions` | The sessions it opened. | Opening sessions, sending them requests and stopping them. |
 | `workflows` | `/api/workflows` | Workflows, their run history and their GitOps status. | What `workflow_admin` allows. |
 | `dashboards` | `/api/dashboards` | Dashboards with their data, and their GitOps status. | What `dashboard_admin` allows. |
-| `projects` | `/api/projects` | Projects with their tasks and notes, and their GitOps status. | What `project_admin` allows. |
+| `projects` | `/api/projects` | Projects with their tasks and notes, the list of their sessions, and their GitOps status. | What `project_admin` allows. |
 | `skills` | `/api/skills` | The built-in and the stored skills, and their GitOps status. | What `skill_admin` allows. |
 | `connectors` | `/api/mcp` | Connectors, with their secrets masked. | What `connector_admin` allows. |
 | `activity` | `/api/pulls`, `/api/tickets` | Open pull requests and Jira tickets, and the figures of every pull request arbetern opened. | |

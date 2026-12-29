@@ -370,6 +370,8 @@ export default {
       if (!s.data) return;
       s.data = { ...s.data, organization: s.data.organization && { ...s.data.organization, about } };
       draw();
+      // Whether arbetern's own summary still fits the text is the server's to say.
+      load(true);
     };
 
     const on: Handlers = {
@@ -385,7 +387,7 @@ export default {
       },
       removeAbout: () => confirm.ask('about', {
         title: 'Remove what sessions are told about the organization?',
-        note: 'New sessions are told nothing about the organization until an access admin writes it again. What arbetern wrote itself stays.',
+        note: 'New sessions are told nothing about the organization until an access admin writes it again. What arbetern wrote itself stays, and is written again without this text.',
         yes: 'Remove it',
         failed: 'The text was not removed.',
         run: async () => {

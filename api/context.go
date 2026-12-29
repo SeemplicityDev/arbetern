@@ -196,9 +196,14 @@ func (a *API) handleContextOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Built = true
+	var edited time.Time
+	if about != nil {
+		edited = about.EditedAt
+	}
 	out.Organization = organizationSummary{
 		Askers: org.Askers, Metrics: org.Metrics, Places: org.Places, Updated: org.Updated,
-		Summary: org.Summary, SummaryAt: org.SummaryAt, Stale: org.Summary != "" && org.SummaryFor != org.Fingerprint,
+		Summary: org.Summary, SummaryAt: org.SummaryAt,
+		Stale: org.Summary != "" && (org.SummaryFor != org.Fingerprint || org.AboutChanged(edited)),
 		About: about, Repositories: org.Repositories,
 	}
 	if out.Organization.Repositories == nil {

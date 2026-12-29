@@ -1272,6 +1272,19 @@ export interface ProjectsProject {
   updated_at?: string;
 }
 
+export interface ProjectsProjectSession {
+  exit_reason?: string;
+  finished_at?: string;
+  pr?: ProjectsPR;
+  round: number;
+  session_id: string;
+  started_at?: string;
+  status: ProjectsStatus;
+  task: string;
+  task_status: ProjectsStatus;
+  ticket?: string;
+}
+
 export interface ProjectsProjectView {
   backlog: ProjectsCandidate[] | null;
   connectors?: string[];
@@ -1391,6 +1404,10 @@ export interface ProjectsSample {
 export interface ProjectsSession {
   max_turns?: number;
   model?: string;
+}
+
+export interface ProjectsSessionsAnswer {
+  sessions: ProjectsProjectSession[] | null;
 }
 
 export interface ProjectsSignal {
@@ -2070,6 +2087,7 @@ export interface Operations {
   "GET /api/projects": { answer: ProjectsProject[] | null };
   "GET /api/projects/_gitops": { answer: GitOpsAnswer };
   "GET /api/projects/{id}": { path: { id: string }; answer: ProjectsProjectView };
+  "GET /api/projects/{id}/sessions": { path: { id: string }; answer: ProjectsSessionsAnswer };
   "GET /api/pulls": { answer: GithubAutomatedPR[] | null };
   "GET /api/pulls/summary": { query: { days?: number }; answer: PullstatsSummary };
   "GET /api/sessions": { query: { day?: string }; answer: SessionsAnswer };

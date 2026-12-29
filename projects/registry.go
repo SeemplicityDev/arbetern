@@ -839,10 +839,10 @@ func (r *Registry) list() []*Project {
 type taskSession struct {
 	Round      int    `json:"round"` // 0 is the task's first session
 	SessionID  string `json:"session_id"`
-	Status     Status `json:"status"`
+	Status     Status `json:"status"` // a round's own; for the first session, its task's
 	ExitReason string `json:"exit_reason,omitempty"`
 	StartedAt  string `json:"started_at,omitempty"`
-	FinishedAt string `json:"finished_at,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"` // when the session's work order ended
 }
 
 type taskView struct {
@@ -850,20 +850,21 @@ type taskView struct {
 	Sessions []taskSession `json:"sessions"`
 }
 
-func viewTask(t Task) taskView {
-	v := taskView{Task: t, Sessions: []taskSession{}}
+func taskSessions(t *Task) []taskSession {
+	out := []taskSession{}
 	if t.SessionID != "" {
-		v.Sessions = append(v.Sessions, taskSession{SessionID: t.SessionID, Status: t.Status, ExitReason: t.ExitReason, StartedAt: t.DispatchedAt, FinishedAt: t.FinishedAt})
+		finished, _ := sessionFinished(t, 0)
+		out = append(out, taskSession{SessionID: t.SessionID, Status: t.Status, ExitReason: t.ExitReason, StartedAt: t.DispatchedAt, FinishedAt: finished})
 	}
 	if t.Review == nil {
-		return v
+		return out
 	}
 	for _, rd := range t.Review.Rounds {
 		if rd.SessionID != "" {
-			v.Sessions = append(v.Sessions, taskSession{Round: rd.N, SessionID: rd.SessionID, Status: rd.Status, ExitReason: rd.ExitReason, StartedAt: rd.DispatchedAt, FinishedAt: rd.FinishedAt})
+			out = append(out, taskSession{Round: rd.N, SessionID: rd.SessionID, Status: rd.Status, ExitReason: rd.ExitReason, StartedAt: rd.DispatchedAt, FinishedAt: rd.FinishedAt})
 		}
 	}
-	return v
+	return out
 }
 
 type projectView struct {
@@ -892,11 +893,38 @@ func (r *Registry) view(id string) (*projectView, bool) {
 		return v, true
 	}
 	for _, t := range st.ledger.Tasks {
-		v.Tasks = append(v.Tasks, viewTask(t))
+		v.Tasks = append(v.Tasks, taskView{Task: t, Sessions: taskSessions(&t)})
 	}
 	v.Backlog = st.ledger.backlog(p.signalKey(), p.Limits.effective(), time.Now().UTC(), backlogViewSize)
 	v.Memory = append(v.Memory, st.memory.Notes...)
 	return v, true
+}
+
+type projectSession struct {
+	taskSession
+	Task       string `json:"task"`
+	TaskStatus Status `json:"task_status"`
+	Ticket     string `json:"ticket,omitempty"`
+	PR         *PR    `json:"pr,omitempty"`
+}
+
+type sessionsAnswer struct {
+	Sessions []projectSession `json:"sessions"`
+}
+
+func (r *Registry) sessionsOf(ctx context.Context, id string) (*sessionsAnswer, error) {
+	st, err := r.states.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := &sessionsAnswer{Sessions: []projectSession{}}
+	for i := range st.ledger.Tasks {
+		t := &st.ledger.Tasks[i]
+		for _, s := range taskSessions(t) {
+			out.Sessions = append(out.Sessions, projectSession{taskSession: s, Task: t.ID, TaskStatus: t.Status, Ticket: t.Ticket, PR: t.PR})
+		}
+	}
+	return out, nil
 }
 
 func (r *Registry) fetchState(ctx context.Context, id string) (*projectState, error) {

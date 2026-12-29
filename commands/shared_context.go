@@ -136,6 +136,8 @@ type PlaceCounts struct {
 // OrganizationContext is the shared context of everything asked, with who asked and where, and the organization's repositories. Its prose is written from the repositories and the public channels only.
 type OrganizationContext struct {
 	SharedContext
+	// SummaryAbout is the EditedAt of what an admin had written when the summary was written; zero when nothing was.
+	SummaryAbout time.Time           `json:"summary_about,omitzero"`
 	Places       PlaceCounts         `json:"places"`
 	People       []ContextPerson     `json:"people"`
 	Channels     []ContextChannel    `json:"channels"`
@@ -143,6 +145,19 @@ type OrganizationContext struct {
 }
 
 func (o *OrganizationContext) prose() prose { return o.proseAbout(AboutOrganization) }
+
+// AboutChanged reports whether the summary was written from another text of an admin than the one written at edited.
+func (o *OrganizationContext) AboutChanged(edited time.Time) bool {
+	return !o.SummaryAbout.Equal(edited)
+}
+
+func (o *OrganizationContext) due(edited time.Time) bool {
+	// The minimum age spaces out rewrites for requests that keep arriving; what an admin wrote is taken up by the next pass.
+	if o.AboutChanged(edited) {
+		return dueAfter(o, 0)
+	}
+	return summaryDue(o)
+}
 
 // PublicChannels returns the ids of the channels everyone in the workspace can read.
 func (o *OrganizationContext) PublicChannels() map[string]bool {
@@ -446,6 +461,7 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	switch was, _, err := store.GetJSON[OrganizationContext](ctx, s.b, organizationKey); {
 	case err == nil:
 		org.keepProse(&was.SharedContext)
+		org.SummaryAbout = was.SummaryAbout
 		out.holds[organizationKey] = was.content()
 		// A listing that failed costs the repositories nothing: the ones listed before stand.
 		for i := 0; !known && i < len(was.Repositories); i++ {
@@ -462,8 +478,9 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 		return
 	}
 	var written string
+	var edited time.Time
 	if about != nil {
-		written = about.Text
+		written, edited = about.Text, about.EditedAt
 	}
 	// The organization's prose rests on what the channels' prose says, so its evidence is read again once theirs is written.
 	asked := org.Fingerprint
@@ -492,7 +509,7 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	summaries := summaryPass{budget: s.summaryBudget()}
 	// One piece of prose is kept back for the organization when its own is due, or the channels would use up every pass.
 	kept := 0
-	if writable := len(public) > 0 || len(facts) > 0; writable && summaries.budget > 0 && summaryDue(org) {
+	if writable := len(public) > 0 || len(facts) > 0; writable && summaries.budget > 0 && org.due(edited) {
 		kept = 1
 	}
 	summaries.budget -= kept
@@ -511,8 +528,12 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	}
 	summaries.budget += kept
 	weigh()
-	if turns := summaryTurns(spread(everyone, userProfileSummaryTurns)); (len(turns) > 0 || len(facts) > 0) && summaryDue(org) {
+	if turns := summaryTurns(spread(everyone, userProfileSummaryTurns)); (len(turns) > 0 || len(facts) > 0) && org.due(edited) {
 		summaries.write(ctx, s, org, turns, facts...)
+	}
+	// The fingerprint covers the admin's text, so a summary written from this evidence was written from this text.
+	if org.SummaryFor == org.Fingerprint {
+		org.SummaryAbout = edited
 	}
 	putOrganization()
 
