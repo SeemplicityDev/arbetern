@@ -218,15 +218,19 @@ func (t *Task) waiting() string {
 
 func (r *Round) triggered() bool { return r != nil && len(r.Trigger) > 0 }
 
-// A pull request the round pushed nothing to was not fixed by it, and one it left blocked on its own checks is not asked its question.
+// A pull request the round pushed nothing to was not fixed by it. It has a question settled only when it waits for one, and none asked while it stays blocked on its own checks.
 func (part roundPart) outcome(o Outcome, moved bool) Outcome {
 	if moved {
 		return o
 	}
+	rv := part.c.Review
 	if o.Status == OutcomeFixed {
 		o.Status = OutcomeAnswered
 	}
-	if !part.rd.triggered() && part.c.Review.Blocker != nil {
+	if rv.Waiting == "" {
+		o.QuestionResolved = false
+	}
+	if !part.rd.triggered() && rv.Blocker != nil {
 		o.Question = ""
 	}
 	return o
@@ -546,7 +550,7 @@ func (l *Ledger) finishRound(id string, n int, report roundReport, now time.Time
 		return false
 	}
 	dispatched := parseTime(parts[0].rd.DispatchedAt)
-	settled := settledWaits(parts)
+	settled := settledWaits(parts, report.outcome)
 	for _, part := range parts {
 		rd := part.rd
 		rd.Status = RoundDone
@@ -690,8 +694,11 @@ func (l *Ledger) boundRoundSessions() map[string][]int {
 	return out
 }
 
-// An answer on one pull request settles the same question on the task's others.
-func settledWaits(parts []roundPart) []string {
+// An answer on one pull request settles the same question on the task's others, unless the round ends needing a person.
+func settledWaits(parts []roundPart, o Outcome) []string {
+	if o.Status == OutcomeCannotFix {
+		return nil
+	}
 	var out []string
 	for _, part := range parts {
 		if w := part.c.Review.Waiting; w != "" && personSpoke(part.rd) && !slices.Contains(out, w) {
@@ -760,7 +767,7 @@ func (l *Ledger) recordRoundReplies(id string, n int, report roundReport, now ti
 	if len(parts) == 0 || parts[0].rd.Outcome != nil {
 		return false
 	}
-	settled := settledWaits(parts)
+	settled := settledWaits(parts, report.outcome)
 	for _, part := range parts {
 		recordRoundResult(t, part, report, settled, now)
 	}

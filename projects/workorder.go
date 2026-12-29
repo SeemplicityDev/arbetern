@@ -518,7 +518,9 @@ func (r *Registry) openPullRequests(ctx context.Context, s *workOrder, plans []c
 	}
 	pulls, problem := r.pullRequestsFor(ctx, s, plans, ticket)
 	if problem != "" {
-		r.releaseOpening(s, guard)
+		if r.withdraw(ctx, s, guard, pulls) {
+			problem += " The pull requests this report had opened in the other repositories are closed again; the next report opens them anew."
+		}
 		return problem, true, nil
 	}
 	opened := time.Now().UTC()
@@ -679,20 +681,30 @@ func (r *Registry) pullRequestsFor(ctx context.Context, s *workOrder, plans []ch
 		pulls[i] = r.pullRequestFor(ctx, s, plans[i])
 	})
 	if i := slices.IndexFunc(pulls, func(pull openedPull) bool { return pull.problem != "" }); i >= 0 {
-		if r.withdraw(ctx, s, pulls) {
-			return nil, pulls[i].problem + " The pull requests this report had opened in the other repositories are closed again; the next report opens them anew."
-		}
-		return nil, pulls[i].problem
+		return pulls, pulls[i].problem
 	}
 	return pulls, ""
 }
 
-// A report that fails for one repository must leave no pull request open that is on no task.
-func (r *Registry) withdraw(ctx context.Context, s *workOrder, pulls []openedPull) bool {
+// A failed report closes the pull requests it created, and only under a guard taken anew: a retry that took over a stale guard may have recorded them.
+func (r *Registry) withdraw(ctx context.Context, s *workOrder, guard string, pulls []openedPull) bool {
 	opened := slices.DeleteFunc(slices.Clone(pulls), func(pull openedPull) bool { return !pull.created || pull.number == 0 })
+	if len(opened) == 0 {
+		r.releaseOpening(s, guard)
+		return false
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	p, taskID := s.project, s.task.ID
+	fresh := time.Now().UTC().Format(time.RFC3339Nano)
+	switch held, err := r.apply(ctx, s, func(l *Ledger) bool { return l.renewOpening(taskID, guard, fresh) }); {
+	case err != nil:
+		log.Printf("[projects] %s task %s: %s left open after a failed report: taking the guard: %v", p.ID, taskID, pulledURLs(opened), err)
+		return false
+	case !held:
+		log.Printf("[projects] %s task %s: %s left open after a failed report: another report took over", p.ID, taskID, pulledURLs(opened))
+		return false
+	}
 	closed := make([]bool, len(opened))
 	safego.Each("projects: withdraw a pull request", len(opened), prReadsAtOnce, func(i int) {
 		pull, repo := opened[i], opened[i].plan.repo
@@ -706,6 +718,7 @@ func (r *Registry) withdraw(ctx context.Context, s *workOrder, pulls []openedPul
 			log.Printf("[projects] %s task %s: saying why %s was closed: %v", p.ID, taskID, pull.url, err)
 		}
 	})
+	r.releaseOpening(s, fresh)
 	return slices.Contains(closed, true)
 }
 
@@ -979,8 +992,9 @@ func (r *Registry) gitTarget(ctx context.Context, s *workOrder, owner, name stri
 	return Repo{Owner: p.Repo.Owner, Name: found.Name, BaseBranch: found.DefaultBranch}, nil
 }
 
-func (s *workOrder) branchIn(repo string) string {
-	c := s.changeIn(repo)
+func (s *workOrder) branchIn(repo string) string { return s.branchOf(s.changeIn(repo)) }
+
+func (s *workOrder) branchOf(c *Change) string {
 	if c == nil {
 		c = &s.task.Change
 	}
@@ -990,10 +1004,22 @@ func (s *workOrder) branchIn(repo string) string {
 // pushAllowed limits a session to the branch its work order named and names derived from it: the task's branch from dispatch time,
 // which becomes each pull request's branch once one is open, so a renamed project does not move it.
 func (s *workOrder) pushAllowed(repo, branch string) error {
-	if c := s.changeIn(repo); s.roundN > 0 && (c == nil || !c.PR.open()) {
+	c := s.changeIn(repo)
+	if s.roundN > 0 && (c == nil || !c.PR.open()) {
 		return fmt.Errorf("a follow-up round pushes only to its task's open pull requests, and %s has none", repo)
 	}
-	own := s.branchIn(repo)
+	return s.branchAllowed(c, branch)
+}
+
+func (s *workOrder) branchAllowed(c *Change, branch string) error {
+	own := s.branchOf(c)
+	// A branch beside a pull request's own is moved onto it by the report, which names only one branch.
+	if s.roundN > 0 && len(s.task.openPulls()) > 1 {
+		if branch == own {
+			return nil
+		}
+		return fmt.Errorf("while its task has several pull requests open, this session may push only %s here, not %s", own, branch)
+	}
 	if namedAfter(own, branch) {
 		return nil
 	}

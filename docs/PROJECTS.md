@@ -516,16 +516,20 @@ them. The round starts when any of them needs one, and no second round starts
 for the task while it runs.
 
 - **Checkout.** Every open pull request's repository is cloned, each in a
-  directory named after it and on its pull request's branch. The work order
+  directory named after it and on its pull request's branch. Only the branches
+  of the pull requests the round answers are brought up to date with their
+  base first. The work order
   lists them all: what each has to answer, or that it has nothing to answer and
   is there because a fix may have to reach it. The pull requests share the 15
   comments one round answers, evenly between those that have some; the rest
   wait for the next round.
 - **Report.** `report_outcome` is called once. With `fixed`, arbetern takes the
   pull requests whose head the round moved as the ones pushed to, so `branch`
-  is left out, and pushes go to each pull request's own branch. A merge of the
-  base that GitHub made, such as the one arbetern asks for before a round, is
-  not a push. `replies` answer the comments of every pull request. `title` and
+  is left out, and the git proxy takes pushes to each pull request's own branch
+  only. A merge of the base that GitHub made, such as the one arbetern asks for
+  before a round, is not a push; a commit someone else pushes to one of them
+  while the round runs is taken for the round's. `replies` answer the comments
+  of every pull request. `title` and
   `description` name their pull request in `repository`. When all but one of
   the round's pull requests were decided meanwhile, the report may name the
   branch it pushed for the one that is left, as a round for one does.
@@ -539,9 +543,12 @@ for the task while it runs.
   others' rounds.
 - **Questions.** A `question` holds every open pull request of the task, and
   each description shows the callout. An answer on one of them, or
-  `question_resolved`, settles it on all. A pull request that is *blocked* on
-  its own checks and that the round left alone is the exception: it stays
-  blocked and is not asked.
+  `question_resolved`, settles it on all that wait for it and takes the callout
+  off every description that shows it. A round that ends `cannot_fix` settles
+  nothing on the others. A pull request that is *blocked* on its own checks and
+  that the round left alone is the exception: it stays blocked and is not
+  asked, and `question_resolved` does not excuse failing checks on a pull
+  request that had no question open.
 
 ### Ready, done or out of rounds
 
@@ -1128,7 +1135,8 @@ covers what is specific to projects.
   the ref updates of every push before forwarding it: a session may create or
   move only the `arbetern/` branch its work order named (in a follow-up round,
   the branch of each open pull request in its own repository) and names
-  starting with that branch and a dash. Nothing can be deleted, no tag can be pushed,
+  starting with that branch and a dash, which a round takes only while its
+  task has one pull request open. Nothing can be deleted, no tag can be pushed,
   and neither the base branch nor another task's branch can be touched,
   whatever the session runs in its pod.
 - **The file tools** (`commit_files` and the tools that write one file) and

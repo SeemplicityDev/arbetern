@@ -20,7 +20,6 @@ type plannedReply struct {
 	body string
 }
 
-// rd holds what the round has to answer over all its pull requests; with several, the heads that moved tell where it pushed, so no branch is asked for.
 func (a reportArgs) roundOutcome(rd *Round, base, waiting string, byBranch bool, now time.Time) (Outcome, []plannedReply, string) {
 	o, problem := a.common(now, 4000)
 	if problem != "" {
@@ -112,7 +111,7 @@ type pullReport struct {
 	branch      string // a branch the session pushed beside the pull request's own; "" is its own
 	description string
 	title       string
-	settles     bool // the round settles what this pull request waits for
+	settles     bool // the round settles the question its description shows
 
 	landing landing
 	said    Outcome // the round's outcome as this pull request records it
@@ -213,7 +212,7 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 		problem = titleProblem(s.project, o.Title)
 	}
 	if problem == "" && o.Status == OutcomeFixed && o.Branch != "" {
-		if err := s.pushAllowed(target.repo, o.Branch); err != nil {
+		if err := s.branchAllowed(target.c, o.Branch); err != nil {
 			problem = "Report the pull request's branch or a name derived from it: " + err.Error() + "."
 		}
 	}
@@ -283,10 +282,12 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 
 func (s *workOrder) pullReports(about *pullReport, description string, o Outcome, replies []plannedReply) (pulls []*pullReport, target *pullReport) {
 	pulls = s.roundPulls()
-	settled := settledWaits(s.task.round(s.roundN))
+	settled := settledWaits(s.task.round(s.roundN), o)
 	for _, pl := range pulls {
 		rv := pl.c.Review
-		pl.settles = personSpoke(pl.rd) || o.QuestionResolved || rv.Blocker == nil && rv.Waiting != "" && slices.Contains(settled, rv.Waiting)
+		// An answered question leaves every description, also one whose pull request got blocked since; only another question of its own stays.
+		another := rv.Blocker == nil && rv.Waiting != "" && !slices.Contains(settled, rv.Waiting)
+		pl.settles = personSpoke(pl.rd) || o.QuestionResolved || len(settled) > 0 && !another
 		for _, reply := range replies {
 			if slices.ContainsFunc(pl.rd.Items, func(f Feedback) bool { return f.ID == reply.item.ID }) {
 				pl.replies = append(pl.replies, reply)

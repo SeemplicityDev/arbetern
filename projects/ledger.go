@@ -717,6 +717,15 @@ func (l *Ledger) setTicket(id, key, url string) bool {
 	return true
 }
 
+func (l *Ledger) renewOpening(id, guard, fresh string) bool {
+	t := l.task(id)
+	if t == nil || t.Status != StatusRunning || t.opened() || t.Opening == "" || t.Opening != guard {
+		return false
+	}
+	t.Opening = fresh
+	return true
+}
+
 func (l *Ledger) clearOpening(id, guard string) bool {
 	t := l.task(id)
 	if t == nil || t.Opening == "" || t.Opening != guard {

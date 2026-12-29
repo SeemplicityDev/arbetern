@@ -471,7 +471,7 @@ func severalRules(p *Project, pulls []roundPart) string {
 		rules = slices.Insert(rules, 6, "Pass one entry in `replies` for every review comment above, whichever pull request it is on: its `id` and a short answer saying what you changed and why, or why you changed nothing. Each answer is posted as a reply to that comment.")
 	}
 	if !rebase {
-		rules = slices.Insert(rules, 1, "arbetern asked GitHub to merge each base branch into its pull request's branch before this round when it was behind. Before you push to one, make sure it still contains the latest base: run `git fetch origin <its base branch>`, and when `git merge-base --is-ancestor origin/<its base branch> HEAD` fails, run `git merge --no-edit origin/<its base branch>` and resolve any conflicts keeping both sides' intent. Never rebase.")
+		rules = slices.Insert(rules, 1, "arbetern asked GitHub to merge the base branch into the branch of each pull request this round answers, when it was behind. Before you push to any of them, make sure it still contains the latest base: run `git fetch origin <its base branch>`, and when `git merge-base --is-ancestor origin/<its base branch> HEAD` fails, run `git merge --no-edit origin/<its base branch>` and resolve any conflicts keeping both sides' intent. Never rebase.")
 	}
 	return "## Rules for this round\n\n- " + strings.Join(rules, "\n- ")
 }
@@ -734,7 +734,7 @@ func briefRepository(p *Project, t *Task, repos []github.OrgRepository) string {
 		"```sh\ngit clone --quiet --no-tags --filter=blob:none https://github.com/" + p.Repo.Owner + "/<repository>.git\ncd <repository>\ngit checkout -b " + branch + "\n```\n\n" +
 		"The gateway serves only the repositories above. " +
 		"Pass the repository's name as `repository` when you call `report_outcome` with status `fixed`."
-	if limit := p.repoLimit(t); limit > 1 {
+	if limit := p.repoLimit(t); limit > 1 && len(repos) != 1 {
 		section += "\n\n" +
 			"A fix that needs changes in more than one of these repositories is still this one work order. Clone each one the same way, create the same branch in each, and commit and push each. " +
 			"Then report them together: `repository` names the one that holds the main change, with `title` and `summary` for its pull request, and every other one goes into `more` with a title and a summary of its own, saying what changed in that repository. " +
