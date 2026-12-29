@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,8 +98,8 @@ func launchEngine(cfg Config, env []string) (string, string, process, error) {
 	cmd.Dir = cfg.Workspace
 	// Its own process group, so the shells the engine starts are stopped with it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	out := &lineWriter{log: cfg.Logger}
-	cmd.Stdout, cmd.Stderr = out, out
+	cmd.Stdout = &lineWriter{log: cfg.Logger, fallback: slog.LevelInfo}
+	cmd.Stderr = &lineWriter{log: cfg.Logger, fallback: slog.LevelWarn}
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		return "", "", nil, fmt.Errorf("start the engine: %w", err)
@@ -120,10 +121,22 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
+var engineLevelRe = regexp.MustCompile(`\blevel=(DEBUG|INFO|WARN|ERROR)\b`)
+
+// The engine names a level in each line of its own log; anything else it prints is logged at the level of its stream.
+func engineLevel(line string, fallback slog.Level) slog.Level {
+	level := fallback
+	if m := engineLevelRe.FindStringSubmatch(line); m != nil {
+		_ = level.UnmarshalText([]byte(m[1]))
+	}
+	return level
+}
+
 type lineWriter struct {
-	log *slog.Logger
-	mu  sync.Mutex
-	buf []byte
+	log      *slog.Logger
+	fallback slog.Level
+	mu       sync.Mutex
+	buf      []byte
 }
 
 func (w *lineWriter) Write(b []byte) (int, error) {
@@ -136,7 +149,7 @@ func (w *lineWriter) Write(b []byte) (int, error) {
 			break
 		}
 		if line := strings.TrimSpace(string(w.buf[:i])); line != "" {
-			w.log.Warn("engine output", lineAttr(clip(line, 2000)))
+			w.log.LogAttrs(context.Background(), engineLevel(line, w.fallback), "engine output", lineAttr(clip(line, 2000)))
 		}
 		w.buf = w.buf[i+1:]
 	}

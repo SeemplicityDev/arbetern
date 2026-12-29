@@ -42,11 +42,13 @@ What `logging` reaches in each chart:
 |---|---|---|
 | `helm` | `arbetern`, the server | Writes JSON itself. The Go standard log of the libraries it uses goes through the same writer, at `INFO`. |
 | `helm` | `oauth2-proxy`, when enabled | The proxy has no JSON switch: `oauth2-proxy.extraArgs` gives its three kinds of line (standard, sign-in, request) a JSON template. Set `oauth2-proxy.extraArgs: []` for the proxy's own format. |
-| `helm-sessions` | `session` | The supervisor writes JSON itself and wraps each line opencode prints in one. |
+| `helm-sessions` | `session` | The supervisor writes JSON itself and wraps each line opencode prints in one, at the level the line names. |
 | `helm-sessions` | `containers`, the container engine of a code session | Starts the engine with `--log-format json` and the level. |
 | `helm-planner` | `planner` | Starts llama.cpp with `--log-jsonl`, and the weights fetch before it writes JSON lines too. `level` sets llama.cpp's verbosity: `error` 1, `warn` 2, `info` 3, `debug` 4. See [PLANNER.md](PLANNER.md#the-planners-own-log). |
 
 The three third-party programs keep their own keys. llama.cpp writes `{"type":"log","time":…,"level":…,"msg":…}` with `time` counted from its start, the container engine writes `time`, `level` and `msg`, and the proxy's lines carry `time`, `msg`, `component` and, for a request, `method`, `path`, `http_status`, `bytes`, `duration_seconds`, `user`, `client`, `request_id`, `upstream` and `user_agent`.
+
+Two of them write one line in their own format each time they start, before they have read these settings: the proxy's notice that it runs on its alpha configuration, and the notice of the container engine's containerd about the version of its configuration.
 
 ## Attributes
 
