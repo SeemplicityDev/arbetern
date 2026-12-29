@@ -5,7 +5,12 @@ use url::Url;
 use crate::host::Host;
 
 /// Request headers a console page may pass to the server.
-pub const REQUEST_HEADERS: [&str; 3] = ["accept", "content-type", "if-none-match"];
+pub const REQUEST_HEADERS: [&str; 4] = [
+    "accept",
+    "content-type",
+    "if-none-match",
+    "x-arbetern-after-write",
+];
 /// Response headers the server may pass to a console page.
 pub const RESPONSE_HEADERS: [&str; 6] = [
     "content-type",

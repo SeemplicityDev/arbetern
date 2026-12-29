@@ -180,17 +180,17 @@ func (p *ProfileEnricher) Person(ctx context.Context, ids []string) commands.Per
 }
 
 // Channel answers from one conversations.info call a day: the label to show, or the reason there is none, phrased for whoever has to fix it.
-func (p *ProfileEnricher) Channel(ctx context.Context, id string) commands.ChannelFacts {
+func (p *ProfileEnricher) Channel(ctx context.Context, id string) (commands.ChannelFacts, bool) {
 	if p.slack == nil || id == "" {
-		return commands.ChannelFacts{}
+		return commands.ChannelFacts{}, true
 	}
 	// A DM has no name, and conversations.info answers channel_not_found for
 	// one unless the app holds im:read — so it is labelled without asking.
 	if strings.HasPrefix(id, "D") {
-		return commands.ChannelFacts{Label: "Direct message"}
+		return commands.ChannelFacts{Label: "Direct message"}, true
 	}
-	out, _ := p.channels.Get(ctx, id)
-	return out
+	out, err := p.channels.Get(ctx, id)
+	return out, err == nil
 }
 
 const channelUnanswered = "Slack would not answer for this channel."

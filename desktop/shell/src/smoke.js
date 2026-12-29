@@ -79,6 +79,10 @@
     const r = await fetch('/api/echo/thing', { method: 'DELETE' });
     return { status: r.status, body: await r.json() };
   });
+  await step('after_write_mark', async () => {
+    const r = await fetch('/api/echo?kind=marked', { headers: { 'X-Arbetern-After-Write': '1' } });
+    return (await r.json()).after_write;
+  });
   await step('outside_origin', async () => {
     const r = await fetch('/elsewhere');
     return { status: r.status };

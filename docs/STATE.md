@@ -230,6 +230,8 @@ since, so nobody overwrites what they have not seen. Writing and removing the
 text are recorded in the [audit log](ACCESS.md#audit) without the text.
 
 Whether everyone can read a channel is what Slack says of it, asked once a day.
+When Slack cannot be asked, what it said of the channel before stands; a channel
+it has never answered for counts as not public until it does.
 From that follows what is shown, on the **Context** page and through
 `/api/context`:
 

@@ -39,7 +39,8 @@ type ProfileEnricher interface {
 	// Link returns the other keys the same person is stored under.
 	Link(ctx context.Context, id string) []string
 	Person(ctx context.Context, ids []string) PersonFacts
-	Channel(ctx context.Context, id string) ChannelFacts
+	// Channel says what the workspace knows of a channel; known is false when it could not be asked just now.
+	Channel(ctx context.Context, id string) (facts ChannelFacts, known bool)
 	// Repositories says what the organization's repositories are; known is false when they could not be listed just now.
 	Repositories(ctx context.Context) (repos []RepositoryFacts, known bool)
 	// Summarize writes the prose of a person, a channel or the organization; ErrNoSummarizer means nothing writes prose here, ErrSummarizerBusy that it cannot take the work now.
@@ -649,7 +650,7 @@ func (s *UserContextStore) measure(ctx context.Context, turns []UserContextTurn,
 	if e := s.enricher(); e != nil {
 		for i := range m.Channels {
 			if m.Channels[i].Label == "" {
-				facts := e.Channel(ctx, m.Channels[i].Name)
+				facts, _ := e.Channel(ctx, m.Channels[i].Name)
 				m.Channels[i].Label, m.Channels[i].Note = facts.Label, facts.Note
 			}
 		}

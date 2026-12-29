@@ -376,6 +376,18 @@ func (w *sharedWriter) put(ctx context.Context, key string, doc any, content []b
 // rebuildShared builds the context of the organization and of each channel from everyone's turns. It writes the counts first, so they show before any prose is asked for, and removes the channels nobody's turns name any more.
 func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	e := s.enricher()
+	was, _, err := store.GetJSON[OrganizationContext](ctx, s.b, organizationKey)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		// Written without what is stored, the document would lose its prose.
+		log.Printf("[user-context] shared context read %s: %v", organizationKey, err)
+		return
+	}
+	before := map[string]ChannelFacts{}
+	if was != nil {
+		for _, c := range was.Channels {
+			before[c.ID] = c.ChannelFacts
+		}
+	}
 	type place struct {
 		facts  ChannelFacts
 		turns  []UserContextTurn
@@ -401,7 +413,12 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 			if p == nil {
 				p = &place{askers: map[string]bool{}}
 				if e != nil {
-					p.facts = e.Channel(ctx, t.Channel)
+					facts, answered := e.Channel(ctx, t.Channel)
+					// A lookup that failed costs the channel nothing: what was known of it stands.
+					if known, seen := before[t.Channel]; !answered && seen {
+						facts = known
+					}
+					p.facts = facts
 				}
 				places[t.Channel] = p
 			}
@@ -458,8 +475,7 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	if e != nil {
 		listed, known = e.Repositories(ctx)
 	}
-	switch was, _, err := store.GetJSON[OrganizationContext](ctx, s.b, organizationKey); {
-	case err == nil:
+	if was != nil {
 		org.keepProse(&was.SharedContext)
 		org.SummaryAbout = was.SummaryAbout
 		out.holds[organizationKey] = was.content()
@@ -467,9 +483,6 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 		for i := 0; !known && i < len(was.Repositories); i++ {
 			listed = append(listed, was.Repositories[i].RepositoryFacts)
 		}
-	case !errors.Is(err, store.ErrNotFound):
-		log.Printf("[user-context] shared context read %s: %v", organizationKey, err)
-		return
 	}
 	org.Repositories = organizationRepositories(listed, public, time.Now())
 	about, _, err := s.OrganizationAbout(ctx)
