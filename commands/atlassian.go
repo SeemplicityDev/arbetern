@@ -1237,8 +1237,9 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		result, err := h.jiraClient.CreateConfluencePage(atlassian.CreateConfluencePageInput{
 			SpaceKey: args.SpaceKey,
 			Title:    args.Title,
-			Body:     h.mark(userID).SignHTML(args.Body),
+			Body:     args.Body,
 			ParentID: args.ParentID,
+			Mark:     h.mark(userID),
 		})
 		if err != nil {
 			return fmt.Sprintf("Error creating Confluence page: %v", err), true

@@ -15,6 +15,9 @@ var (
 	markerRe       = regexp.MustCompile(`<!-- arbetern((?: [a-z]+=[^\s>]+)*) -->`)
 	ownCommentRe   = regexp.MustCompile(`<!-- arbetern[^>]*-->`)
 	footerRe       = regexp.MustCompile(`(?m)(?:^---[ \t]*\r?\n)?^_Automated via .*_[ \t]*\r?$`)
+	fenceRe        = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+	codeSpanRe     = regexp.MustCompile("`[^`\n]*`")
+	detailsRe      = regexp.MustCompile(`(?i)<(/?)details\b`)
 	requesterRe    = regexp.MustCompile(`(?:Automated|requested) via [A-Za-z][A-Za-z ]{0,40}? by (.+?)(?: in (?:\[` + provenance.Product + `\]\([^)\s]*\)|` + provenance.Product + `))?[._]*(?:\r?\n|$)`)
 	itemPhraseRe   = regexp.MustCompile(`via the "([^"\n]{1,200})" (?:workflow|dashboard)`)
 	slackMentionRe = regexp.MustCompile(`\s*\(?<@([A-Z0-9]+)(?:\|[^>]*)?>\)?`)
@@ -36,7 +39,9 @@ func Line(m provenance.Mark) string {
 	if m.IsZero() {
 		return ""
 	}
-	m.UserName = requester(m)
+	if !m.Public {
+		m.UserName = requester(m)
+	}
 	return "_" + m.Markdown() + "_"
 }
 
@@ -61,17 +66,50 @@ func unsigned(text string) string {
 	for ownCommentRe.MatchString(text) {
 		text = ownCommentRe.ReplaceAllString(text, "")
 	}
-	return strings.TrimSpace(footerRe.ReplaceAllString(text, ""))
+	return Closed(strings.TrimSpace(footerRe.ReplaceAllString(text, "")))
 }
 
-// MarkFor returns the mark as a repository may show it: without the console's address when the repository is public or its visibility cannot be read.
+// Closed ends what Markdown text leaves open, so that what follows it is neither shown as code nor hidden: a code fence, an HTML comment, a details element.
+func Closed(text string) string {
+	var prose strings.Builder
+	fence := ""
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, "\r")
+		found := fenceRe.FindStringSubmatch(line)
+		switch {
+		case fence == "" && found != nil && (found[1][0] != '`' || !strings.Contains(found[2], "`")):
+			fence = found[1]
+		case fence == "":
+			prose.WriteString(codeSpanRe.ReplaceAllString(line, "") + "\n")
+		case found != nil && strings.HasPrefix(found[1], fence) && strings.TrimSpace(found[2]) == "":
+			fence = ""
+		}
+	}
+	if fence != "" {
+		text += "\n" + fence
+	}
+	outside := prose.String()
+	if open := strings.LastIndex(outside, "<!--"); open >= 0 && !strings.Contains(outside[open:], "-->") {
+		text += "\n-->"
+	}
+	depth := 0
+	for _, tag := range detailsRe.FindAllStringSubmatch(outside, -1) {
+		if tag[1] == "" {
+			depth++
+		} else if depth > 0 {
+			depth--
+		}
+	}
+	return text + strings.Repeat("\n\n</details>", depth)
+}
+
+// MarkFor returns the mark as a repository may show it: as a public write when the repository is public or its visibility cannot be read.
 func (c *Client) MarkFor(ctx context.Context, owner, repo string, m provenance.Mark) provenance.Mark {
-	if m.Console == "" {
+	if !m.Private() {
 		return m
 	}
-	if public, err := c.IsPublic(ctx, owner, repo); err != nil || public {
-		m.Console = ""
-	}
+	public, err := c.IsPublic(ctx, owner, repo)
+	m.Public = public || err != nil
 	return m
 }
 

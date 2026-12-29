@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/justmike1/arbetern/internal/provenance"
 )
 
 // Confluence REST API v2
@@ -273,6 +275,7 @@ type CreateConfluencePageInput struct {
 	Title    string // Page title
 	Body     string // Page body in Confluence storage format (XHTML)
 	ParentID string // Optional parent page ID for nesting under a specific page
+	Mark     provenance.Mark
 }
 
 // CreateConfluencePageResult holds the output of a successful page creation.
@@ -298,7 +301,7 @@ func (c *Client) CreateConfluencePage(input CreateConfluencePageInput) (*CreateC
 		"title":   input.Title,
 		"body": map[string]interface{}{
 			"representation": "storage",
-			"value":          input.Body,
+			"value":          signStorage(input.Body, input.Mark),
 		},
 	}
 	if input.ParentID != "" {
@@ -361,6 +364,18 @@ func (c *Client) CreateConfluencePage(input CreateConfluencePageInput) (*CreateC
 		Title:  raw.Title,
 		WebURL: webURL,
 	}, nil
+}
+
+const layoutEnd = "</ac:layout>"
+
+// A page with a layout keeps the layout as its top-level element, so there the line goes into a last row of its own.
+func signStorage(body string, mark provenance.Mark) string {
+	line := mark.SignHTML("")
+	laidOut := strings.TrimRight(body, " \t\r\n")
+	if line == "" || !strings.HasSuffix(laidOut, layoutEnd) {
+		return body + line
+	}
+	return strings.TrimSuffix(laidOut, layoutEnd) + `<ac:layout-section ac:type="single"><ac:layout-cell>` + line + `</ac:layout-cell></ac:layout-section>` + layoutEnd
 }
 
 // resolveConfluenceSpaceID maps a space key (e.g. "DO") to its numeric space ID.

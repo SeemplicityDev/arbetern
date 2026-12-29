@@ -19,7 +19,7 @@ func (r *Registry) repoMark(ctx context.Context, p *Project, taskID, owner, repo
 }
 
 func (r *Registry) signComment(ctx context.Context, p *Project, taskID, owner, repo, body string) string {
-	return body + "\n\n" + github.Line(r.repoMark(ctx, p, taskID, owner, repo)) + "\n" + commentMarker
+	return github.Closed(body) + "\n\n" + github.Line(r.repoMark(ctx, p, taskID, owner, repo)) + "\n" + commentMarker
 }
 
 func (r *Registry) comment(ctx context.Context, p *Project, taskID, owner, repo string, number int, body string) error {

@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/justmike1/arbetern/internal/provenance"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
@@ -198,7 +199,22 @@ func marshalNodes(nodes []adfNode) json.RawMessage {
 
 // textToADF converts markdown-like text into a proper Atlassian Document Format document.
 // Supports: # headings, - bullet lists, 1) ordered lists, **bold**, `code`, and plain paragraphs.
+// The line arbetern ends a text with is converted on its own, so a block the text leaves open cannot take it in.
 func textToADF(text string) *adfDoc {
+	body, closing := provenance.CutClosing(text)
+	doc := blocksToADF(body)
+	if closing == "" {
+		return doc
+	}
+	end := blocksToADF(closing)
+	if doc == nil {
+		return end
+	}
+	doc.Content = append(doc.Content, end.Content...)
+	return doc
+}
+
+func blocksToADF(text string) *adfDoc {
 	if text == "" {
 		return nil
 	}

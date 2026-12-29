@@ -503,7 +503,7 @@ func (r *Registry) fileTaskTicket(ctx context.Context, s *workOrder, req TicketR
 	if req.Description == "" {
 		req.Description = req.Summary
 	}
-	req.Summary, req.Description = defuseMentions(req.Summary), r.mark(s.project, s.task.ID).SignMarkdown(defuseMentions(req.Description))
+	req.Summary, req.Description = defuseMentions(req.Summary), r.mark(s.project, s.task.ID).SignMarkdown(defuseMentions(req.Description))+" | task "+s.task.ID
 	key, url, dropped, err := fileTicket(ctx, r.deps.Tickets, req)
 	var refused *refusedFieldsError
 	switch {

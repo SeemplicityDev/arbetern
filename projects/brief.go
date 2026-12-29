@@ -755,6 +755,9 @@ func prBody(p *Project, t *Task, o Outcome, mark provenance.Mark) string {
 			b.WriteString("\n\n**Testing**\n\n" + testing)
 		}
 	}
+	said := github.Closed(b.String())
+	b.Reset()
+	b.WriteString(said)
 	g := t.Group
 	switch g.kind() {
 	case SignalDatadogMetrics:

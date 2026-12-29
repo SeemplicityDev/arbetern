@@ -37,6 +37,8 @@ type Mark struct {
 	SessionID    string
 	// Console is the console's address; without it the line carries no link.
 	Console string
+	// Public marks a write that anyone can read: its line names no person and has no link, and it records no session.
+	Public bool
 }
 
 // Attr is one fact a mark records for programs.
@@ -45,8 +47,16 @@ type Attr struct{ Key, Value string }
 // IsZero reports whether the mark names nothing; nothing is written for such a mark.
 func (m Mark) IsZero() bool { return m == Mark{} }
 
+// Private reports whether the mark carries what a public write leaves out: a person, the console's address or a session.
+func (m Mark) Private() bool {
+	return !m.IsZero() && !m.Public && (m.Console != "" || m.SessionID != "" || m.forPerson())
+}
+
 // Attrs lists what the mark records for programs, in a fixed order; a value that is empty, or holds a space or a ">", is left out.
 func (m Mark) Attrs() []Attr {
+	if m.Public {
+		m.SessionID = ""
+	}
 	var out []Attr
 	for _, a := range []Attr{
 		{"label", m.Label}, {"source", string(m.Source)}, {"user", m.UserID},
@@ -78,7 +88,7 @@ func FromAttrs(attrs map[string]string) Mark {
 // Page is where the console shows what the mark names: the workflow, the dashboard or the project, else the session.
 func (m Mark) Page() string {
 	base := strings.TrimRight(strings.TrimSpace(m.Console), "/")
-	if base == "" {
+	if base == "" || m.Public {
 		return ""
 	}
 	switch {
@@ -119,6 +129,11 @@ func (m Mark) Slack() string {
 	return m.line(slackEscape.Replace, func(page string) string { return "<" + page + "|" + Product + ">" })
 }
 
+// SlackText is the line for the text of a Slack message, the page after it as an address Slack links by itself.
+func (m Mark) SlackText() string {
+	return m.line(slackEscape.Replace, func(page string) string { return Product + " (" + page + ")" })
+}
+
 // Text is the line as plain text, the page after it.
 func (m Mark) Text() string {
 	return m.line(asIs, func(page string) string { return Product + " (" + page + ")" })
@@ -134,6 +149,19 @@ func (m Mark) SignMarkdown(text string) string {
 		line += strings.TrimRight(earlier[len(earlier)-1][1], " \t")
 	}
 	return below(signedRe.ReplaceAllString(text, ""), line)
+}
+
+// CutClosing splits text that ends with the line into what comes before it and the rule and line, so a converter can render the two apart.
+func CutClosing(text string) (body, closing string) {
+	found := signedRe.FindAllStringIndex(text, -1)
+	if len(found) == 0 {
+		return text, ""
+	}
+	last := found[len(found)-1]
+	if strings.TrimSpace(text[last[1]:]) != "" {
+		return text, ""
+	}
+	return text[:last[0]], strings.TrimSpace(text[last[0]:])
 }
 
 // SignHTML ends an HTML fragment with a rule and the line.
@@ -169,9 +197,16 @@ func (m Mark) via() string {
 	case origin.Project:
 		return named(m.ProjectName, "project")
 	case origin.Chat:
-		return "the console by " + m.Person()
+		return "the console" + m.by()
 	}
-	return "Slack by " + m.Person()
+	return "Slack" + m.by()
+}
+
+func (m Mark) by() string {
+	if m.Public {
+		return ""
+	}
+	return " by " + m.Person()
 }
 
 func (m Mark) line(escape func(string) string, link func(page string) string) string {

@@ -26,25 +26,32 @@ func (h *GeneralHandler) resolveUploadChannel(channelID, argChannelID string) st
 	return strings.TrimSpace(h.currentChannelID)
 }
 
+func (h *GeneralHandler) ownThread(channelID, threadTS string) bool {
+	return h.currentThreadTS != "" && strings.TrimSpace(channelID) == h.currentChannelID && strings.TrimSpace(threadTS) == h.currentThreadTS
+}
+
+// The thread a session answers in is where it was asked, so a post or a file there needs no line saying so.
 func (h *GeneralHandler) slackFooter(channelID, threadTS, userID string) string {
-	// The thread a session answers in is where it was asked, so a post there needs no line saying so.
-	if h.currentThreadTS != "" && strings.TrimSpace(channelID) == h.currentChannelID && strings.TrimSpace(threadTS) == h.currentThreadTS {
+	if h.ownThread(channelID, threadTS) {
 		return ""
 	}
 	return h.mark(userID).Slack()
 }
 
 func (h *GeneralHandler) uploadComment(channelID, threadTS, userID string) string {
-	footer := h.slackFooter(channelID, threadTS, userID)
-	if footer == "" {
+	if h.ownThread(channelID, threadTS) {
 		return ""
 	}
-	return "_" + footer + "_"
+	return h.mark(userID).SlackText()
 }
 
-func (h *GeneralHandler) resolveUploadThread(argThreadTS string) string {
+func (h *GeneralHandler) resolveUploadThread(channelID, argThreadTS string) string {
 	if t := strings.TrimSpace(argThreadTS); t != "" {
 		return t
+	}
+	// The session's thread belongs to its own channel; a file sent elsewhere starts at the top.
+	if channelID != strings.TrimSpace(h.currentChannelID) {
+		return ""
 	}
 	return strings.TrimSpace(h.currentThreadTS)
 }
@@ -440,7 +447,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if targetChannel == "" {
 			return "Error: no Slack channel to upload to. This session was not started from a Slack thread, so there is no current channel: pass an explicit 'channel_id' (the same channel you post the report to).", true
 		}
-		threadTS := h.resolveUploadThread(args.ThreadTS)
+		threadTS := h.resolveUploadThread(targetChannel, args.ThreadTS)
 		fileID, err := h.slackClient.UploadFileSnippet(targetChannel, threadTS, args.Filename, args.Title, args.Content, args.Filetype, h.uploadComment(targetChannel, threadTS, userID))
 		if err != nil {
 			return fmt.Sprintf("Error uploading snippet: %v", err), true
@@ -475,7 +482,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if buildErr != "" {
 			return buildErr, true
 		}
-		threadTS := h.resolveUploadThread(args.ThreadTS)
+		threadTS := h.resolveUploadThread(targetChannel, args.ThreadTS)
 		title := args.Title
 		if title == "" {
 			title = args.Filename
