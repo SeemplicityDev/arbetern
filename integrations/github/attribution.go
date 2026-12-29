@@ -13,6 +13,7 @@ const markerPrefix = "<!-- arbetern"
 
 var (
 	markerRe       = regexp.MustCompile(`<!-- arbetern((?: [a-z]+=[^\s>]+)*) -->`)
+	ownCommentRe   = regexp.MustCompile(`<!-- arbetern[^>]*-->`)
 	footerRe       = regexp.MustCompile(`(?m)(?:^---[ \t]*\r?\n)?^_Automated via .*_[ \t]*\r?$`)
 	requesterRe    = regexp.MustCompile(`(?:Automated|requested) via [A-Za-z][A-Za-z ]{0,40}? by (.+?)(?: in (?:\[` + provenance.Product + `\]\([^)\s]*\)|` + provenance.Product + `))?[._]*(?:\r?\n|$)`)
 	itemPhraseRe   = regexp.MustCompile(`via the "([^"\n]{1,200})" (?:workflow|dashboard)`)
@@ -30,24 +31,37 @@ func Marker(m provenance.Mark) string {
 	return b.String()
 }
 
-// Line is the visible sentence naming what a pull request or a comment was written for.
+// Line is the visible sentence that ends a pull request description; a person's name keeps the Slack mention that descriptions without a marker are read back by.
 func Line(m provenance.Mark) string {
+	if m.IsZero() {
+		return ""
+	}
 	m.UserName = requester(m)
 	return "_" + m.Markdown() + "_"
 }
 
 // Sign ends a pull request description with a rule, the line and the marker, in place of any it already carries.
-func Sign(description string, m provenance.Mark) string { return sign(description, "---\n", m) }
-
-// SignComment ends a comment with the line and the marker, in place of any it already carries.
-func SignComment(body string, m provenance.Mark) string { return sign(body, "", m) }
-
-func sign(text, rule string, m provenance.Mark) string {
+func Sign(description string, m provenance.Mark) string {
 	if m.IsZero() {
-		return text
+		return description
 	}
-	text = footerRe.ReplaceAllString(markerRe.ReplaceAllString(text, ""), "")
-	return strings.TrimSpace(text) + "\n\n" + rule + Line(m) + "\n" + Marker(m)
+	return unsigned(description) + "\n\n---\n" + Line(m) + "\n" + Marker(m)
+}
+
+// SignComment ends a comment with the line, in place of any it already carries.
+func SignComment(body string, m provenance.Mark) string {
+	if m.IsZero() {
+		return body
+	}
+	return unsigned(body) + "\n\n_" + m.Markdown() + "_"
+}
+
+func unsigned(text string) string {
+	// Removing one comment can leave another that was written around it.
+	for ownCommentRe.MatchString(text) {
+		text = ownCommentRe.ReplaceAllString(text, "")
+	}
+	return strings.TrimSpace(footerRe.ReplaceAllString(text, ""))
 }
 
 // MarkFor returns the mark as a repository may show it: without the console's address when the repository is public or its visibility cannot be read.
@@ -78,14 +92,19 @@ func requester(m provenance.Mark) string {
 // ParseMark reads back what Sign wrote into a pull request description; descriptions older than the marker yield the requester only.
 func ParseMark(body string) provenance.Mark {
 	m := provenance.FromAttrs(markerAttrs(body))
+	said := body
+	// The line arbetern wrote is the last one; a description from before the line names what it ran for in its opening sentence.
+	if lines := footerRe.FindAllString(body, -1); len(lines) > 0 {
+		said = strings.TrimSpace(lines[len(lines)-1])
+	}
 	switch m.Source {
 	case origin.Project:
 	case origin.Workflow, origin.Dashboard:
-		if found := itemPhraseRe.FindStringSubmatch(body); found != nil {
+		if found := itemPhraseRe.FindStringSubmatch(said); found != nil {
 			m.WorkflowName = strings.TrimSpace(found[1])
 		}
 	default:
-		name, id := parseRequester(body)
+		name, id := parseRequester(said)
 		m.UserName = name
 		if m.UserID == "" {
 			m.UserID = id
@@ -96,11 +115,11 @@ func ParseMark(body string) provenance.Mark {
 
 func markerAttrs(body string) map[string]string {
 	attrs := map[string]string{}
-	m := markerRe.FindStringSubmatch(body)
-	if m == nil {
+	found := markerRe.FindAllStringSubmatch(body, -1)
+	if len(found) == 0 {
 		return attrs
 	}
-	for _, kv := range strings.Fields(m[1]) {
+	for _, kv := range strings.Fields(found[len(found)-1][1]) {
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			attrs[k] = v
 		}

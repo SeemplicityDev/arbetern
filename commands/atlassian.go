@@ -684,11 +684,11 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		given(len(args.RemoveLabels) > 0, "labels", atlassian.EditRemove, args.RemoveLabels)
 		given(args.Priority != "", "priority", atlassian.EditSet, args.Priority)
 		given(args.AccountID != "", "assignee", atlassian.EditSet, args.AccountID)
-		edits = h.signDescription(append(edits, jiraFieldEdits(args.Fields)...), userID)
+		edits = append(edits, jiraFieldEdits(args.Fields)...)
 		if len(edits) == 0 {
 			return "Error: nothing to change; pass summary, description, labels, remove_labels, priority, account_id or fields.", true
 		}
-		res, err := h.jiraClient.UpdateIssue(args.IssueKey, edits)
+		res, err := h.jiraClient.UpdateIssue(args.IssueKey, edits, h.mark(userID))
 		if rejected, ok := errors.AsType[*atlassian.EditRejected](err); ok {
 			return fmt.Sprintf("Error: %s was not changed: %v", cmp.Or(args.IssueKey, "the issue"), rejected), true
 		}
@@ -828,7 +828,11 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if errMsg != "" {
 			return errMsg, true
 		}
-		comment, err := h.jiraClient.AddComment(args.IssueKey, h.mark(userID).SignMarkdown(args.Body))
+		body := args.Body
+		if strings.TrimSpace(body) != "" {
+			body = h.mark(userID).SignMarkdown(body)
+		}
+		comment, err := h.jiraClient.AddComment(args.IssueKey, body)
 		if err != nil {
 			return fmt.Sprintf("Error adding comment to %s: %v", args.IssueKey, err), true
 		}
@@ -1319,15 +1323,6 @@ func jiraFieldLine(f atlassian.FieldValue) string {
 		return label + ": (empty)"
 	}
 	return label + ": " + text.Truncate(value, 300)
-}
-
-func (h *GeneralHandler) signDescription(edits []atlassian.FieldEdit, userID string) []atlassian.FieldEdit {
-	for i, e := range edits {
-		if text, ok := e.Value.(string); ok && text != "" && strings.EqualFold(strings.TrimSpace(e.Field), "description") {
-			edits[i].Value = h.mark(userID).SignMarkdown(text)
-		}
-	}
-	return edits
 }
 
 func jiraFieldEdits(fields map[string]any) []atlassian.FieldEdit {

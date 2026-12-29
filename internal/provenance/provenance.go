@@ -18,7 +18,7 @@ const Product = "arbetern"
 const Unresolved = "an unresolved user"
 
 var (
-	signedRe    = regexp.MustCompile(`(?m)(?:^---[ \t]*\r?\n)?^Automated via [^\n]* in (?:\[` + Product + `\]\([^)\n]*\)|` + Product + `)(?: \|[^\n]*)?[ \t]*\r?$`)
+	signedRe    = regexp.MustCompile(`(?m)(?:^---[ \t]*\r?\n)?^Automated via [^\n]* in (?:\[` + Product + `\]\([^)\n]*\)|` + Product + `)((?: \|[^\r\n]*)?)[ \t]*\r?$`)
 	quoteRepl   = strings.NewReplacer(`"`, "'")
 	slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 )
@@ -124,12 +124,16 @@ func (m Mark) Text() string {
 	return m.line(asIs, func(page string) string { return Product + " (" + page + ")" })
 }
 
-// SignMarkdown ends text with a rule and the line, in place of a line it already carries.
+// SignMarkdown ends text with a rule and the line, in place of a line it already carries; what followed that line on its row stays.
 func (m Mark) SignMarkdown(text string) string {
 	if m.IsZero() {
 		return text
 	}
-	return below(signedRe.ReplaceAllString(text, ""), "---\n"+m.Markdown())
+	line := "---\n" + m.Markdown()
+	if earlier := signedRe.FindAllStringSubmatch(text, -1); len(earlier) > 0 {
+		line += strings.TrimRight(earlier[len(earlier)-1][1], " \t")
+	}
+	return below(signedRe.ReplaceAllString(text, ""), line)
 }
 
 // SignHTML ends an HTML fragment with a rule and the line.

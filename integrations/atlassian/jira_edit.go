@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/justmike1/arbetern/internal/provenance"
 )
 
 // EditOp is how a FieldEdit changes its field; EditAuto adds to a list field and sets any other.
@@ -57,8 +60,8 @@ const (
 	maxLabelLength   = 255
 )
 
-// UpdateIssue applies the edits in one write and reads the edited fields back; list fields are added to and removed from, never replaced.
-func (c *Client) UpdateIssue(issueKey string, edits []FieldEdit) (*IssueUpdate, error) {
+// UpdateIssue applies the edits in one write and reads the edited fields back; list fields are added to and removed from, never replaced. A new description and an added comment end with the mark's line.
+func (c *Client) UpdateIssue(issueKey string, edits []FieldEdit, mark provenance.Mark) (*IssueUpdate, error) {
 	issueKey = strings.TrimSpace(issueKey)
 	if issueKey == "" {
 		return nil, &EditRejected{[]string{"an issue key is required"}}
@@ -103,7 +106,7 @@ func (c *Client) UpdateIssue(issueKey string, edits []FieldEdit) (*IssueUpdate, 
 		m, editable := before.meta[id]
 		f := newEditField(id, m, editable, cat)
 		cur, returned := before.values[id]
-		p := f.plan(byID[id], cur)
+		p := f.plan(f.signed(byID[id], mark), cur)
 		problems = append(problems, p.problems...)
 		switch {
 		case p.hasSet:
@@ -269,6 +272,60 @@ func (f editField) autoOp(v any) EditOp {
 		return EditAdd
 	}
 	return EditSet
+}
+
+// The field is known only once Jira resolved its name, so the text it takes is signed here and not by the caller.
+func (f editField) signed(edits []FieldEdit, mark provenance.Mark) []FieldEdit {
+	description, comment := f.system() == "description", f.system() == "comment"
+	if mark.IsZero() || !description && !comment {
+		return edits
+	}
+	out := slices.Clone(edits)
+	for i, e := range out {
+		switch {
+		case description:
+			out[i].Value = signRichText(e.Value, mark)
+		case e.Op == EditAdd:
+			added := slices.Clone(listOf(e.Value))
+			for j, v := range added {
+				if c, ok := v.(map[string]any); ok {
+					c = maps.Clone(c)
+					c["body"] = signRichText(c["body"], mark)
+					added[j] = c
+				}
+			}
+			out[i].Value = added
+		}
+	}
+	return out
+}
+
+func signRichText(v any, mark provenance.Mark) any {
+	switch t := v.(type) {
+	case string:
+		if strings.TrimSpace(t) != "" {
+			return mark.SignMarkdown(t)
+		}
+	case map[string]any:
+		if t["type"] == "doc" {
+			nodes, _ := t["content"].([]any)
+			doc := maps.Clone(t)
+			doc["content"] = append(slices.Clone(nodes), documentNodes("---\n"+mark.Markdown())...)
+			return doc
+		}
+	}
+	return v
+}
+
+func documentNodes(text string) []any {
+	doc := textToADF(text)
+	if doc == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(doc.Content)
+	var nodes []any
+	_ = json.Unmarshal(raw, &nodes)
+	return nodes
 }
 
 type fieldPlan struct {

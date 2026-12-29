@@ -172,11 +172,11 @@ arbetern adds the line itself, so it does not depend on the skills, the organiza
 | Written | Where the line goes |
 |---|---|
 | Pull request description | Under a rule at the end, followed by a hidden marker, `<!-- arbetern source=… -->`, that records the same for programs: the label, the source, the person's Slack id, the workflow or the project and its task, and the session. |
-| Pull request comment, reply in a review thread | The last line, followed by the hidden marker. |
-| Jira issue description, new or replaced; Jira comment | Under a rule at the end. An issue created from a Slack thread also links the message. |
+| Pull request comment, reply in a review thread | The last line. It names a person without their Slack id and has no hidden marker. |
+| Jira issue description, new or replaced; Jira comment | Under a rule at the end, also when it is written through `fields` of `update_jira_issue`, as text or as a document. An issue created from a Slack thread also links the message, and keeps that link when its description is rewritten. |
 | Confluence page | Under a rule at the end. |
 | Freshdesk private note | Under a rule at the end. |
-| Slack message, file upload | A line of secondary text under the message; for a file, the comment beside it. A post into the thread the session answers in has none, since the thread is where it was asked. |
+| Slack message, file upload | A line of secondary text under the message; for a file, the comment beside it. A post into the thread the session answers in has none, since the thread is where it was asked. A session that reads the message back sees the line as text. |
 | Datadog On-Call page | The last line of the description, with the link after it. |
 | S3 object | The object's metadata (`arbetern-source`, `arbetern-workflow` and so on). The content is not touched. |
 
@@ -184,7 +184,7 @@ Projects end what they write themselves with the same line: pull request descrip
 
 In a public GitHub repository the line has no link, so the console's address is not published.
 
-Some writes have nowhere to carry a line and stay unmarked: rows appended to a Google Sheet, a copied Drive file, Chorus fields, Freshdesk tags, Jira transitions and sprint, team and link changes, commits (their pull request carries the line), and the tools of MCP connectors, whose arguments arbetern does not interpret.
+Some writes have nowhere to carry a line and stay unmarked: titles, rows appended to a Google Sheet, a copied Drive file, Chorus fields, Freshdesk tags, Jira fields other than the description, Jira transitions and sprint, team and link changes, commits (their pull request carries the line), and the tools of MCP connectors, whose arguments arbetern does not interpret.
 
 ## The session image
 

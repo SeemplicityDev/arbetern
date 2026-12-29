@@ -225,6 +225,10 @@ func (h *GeneralHandler) updatePullRequest(ctx context.Context, channelID, userI
 		return fmt.Sprintf("Error: %s belongs to a project, which keeps its title and description itself, so it was left as it is. A person can ask for the change in a comment on the pull request; a project session passes it to report_outcome.", ref)
 	}
 	if body != "" {
+		// A marker that records nothing reads as a request from Slack, as an unset source does.
+		if opened.IsZero() {
+			opened.Source = origin.Slack
+		}
 		opened.Console = h.appURL
 		body = github.Sign(body, h.ghClient.MarkFor(ctx, ref.owner, ref.repo, opened))
 	}

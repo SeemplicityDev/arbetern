@@ -58,6 +58,7 @@ func MessageText(msg slack.Message) string {
 				attParts = append(attParts, action.Text+": "+action.URL)
 			}
 		}
+		attParts = append(attParts, contextTexts(att.Blocks.BlockSet)...)
 		attParts = append(attParts, extractBlockURLs(att.Blocks.BlockSet)...)
 		if len(attParts) == 0 && att.Fallback != "" {
 			attParts = append(attParts, expandSlackLinks(att.Fallback))
@@ -70,6 +71,22 @@ func MessageText(msg slack.Message) string {
 	parts = append(parts, extractBlockURLs(msg.Blocks.BlockSet)...)
 
 	return strings.Join(parts, "\n---\n")
+}
+
+func contextTexts(blocks []slack.Block) []string {
+	var texts []string
+	for _, block := range blocks {
+		note, ok := block.(*slack.ContextBlock)
+		if !ok {
+			continue
+		}
+		for _, element := range note.ContextElements.Elements {
+			if text, ok := element.(*slack.TextBlockObject); ok && text.Text != "" {
+				texts = append(texts, expandSlackLinks(text.Text))
+			}
+		}
+	}
+	return texts
 }
 
 func extractBlockURLs(blocks []slack.Block) []string {
