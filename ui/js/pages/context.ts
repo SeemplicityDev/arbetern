@@ -117,6 +117,12 @@ function aboutView(about: CommandsOrganizationAbout | undefined, on: Handlers, c
     </div>`) : nothing}`;
 }
 
+function withAbout(d: Remembered, on: Handlers, confirm: Confirmer, below: unknown) {
+  return d.organization?.about || hasRole('access_admin')
+    ? html`<section class="early" aria-label="About the organization">${aboutView(d.organization?.about, on, confirm)}</section>${below}`
+    : below;
+}
+
 function repositoriesView(d: Remembered, s: State, on: Handlers) {
   const all = d.organization?.repositories || [];
   if (!all.length) return nothing;
@@ -148,11 +154,11 @@ function organizationView(d: Remembered, s: State, on: Handlers, confirm: Confir
   const m: Partial<CommandsUserContextMetrics> = o?.metrics || {};
   const listed = (o?.repositories || []).length > 0;
   if (!m.turns && !o?.about && !listed) {
-    return firstUse({
+    return withAbout(d, on, confirm, firstUse({
       title: 'Nothing is remembered yet',
       note: 'Ask arbetern something in Slack or in a session. What it remembers of everyone is put together here within the hour.',
       action: html`<a class="button" href="/ui/sessions">Go to sessions</a>`,
-    });
+    }));
   }
   const places = placeRows(d);
   const repos = m.repos || [];
@@ -205,7 +211,7 @@ function openAboutForm(d: Remembered, onSaved: (about: CommandsOrganizationAbout
     async save(values) {
       const text = textOf(values, 'text');
       if (!text) throw new Error('Write what the organization is.');
-      const saved = await api.put('/api/context/organization', { text });
+      const saved = await api.put('/api/context/organization', { text, replaces: o?.about?.edited_at });
       return () => onSaved(saved);
     },
   });
@@ -303,9 +309,7 @@ function bodyView(kind: Kind, s: State, on: Handlers, confirm: Confirmer) {
       kind: 'clock', title: 'Nothing is put together yet',
       note: 'arbetern counts what it remembers when it starts, and then once an hour. This page fills in after the first count.',
     });
-    return kind === 'organization' && (d.organization?.about || hasRole('access_admin'))
-      ? html`<section class="early" aria-label="About the organization">${aboutView(d.organization?.about, on, confirm)}</section>${waiting}`
-      : waiting;
+    return kind === 'organization' ? withAbout(d, on, confirm, waiting) : waiting;
   }
   if (kind === 'channel') return channelsView(d, s, on);
   if (kind === 'profile') return peopleView(d, s, on);
@@ -385,7 +389,9 @@ export default {
         yes: 'Remove it',
         failed: 'The text was not removed.',
         run: async () => {
-          await api.del('/api/context/organization');
+          const about = s.data?.organization?.about;
+          if (!about) return;
+          await api.del(api.to('/api/context/organization', { replaces: about.edited_at }));
           if (!ctx.alive()) return;
           setAbout(undefined);
           toast('Removed. New sessions are told nothing about the organization.');

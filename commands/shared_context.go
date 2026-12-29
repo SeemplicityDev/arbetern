@@ -31,6 +31,8 @@ const (
 	organizationFactRepos    = 30
 	organizationFactChannels = 10
 	organizationFactLine     = 240
+	// The summarizer reads 4,000 characters of a fact and cuts the rest off mid-line, so a list ends on a whole line before that.
+	organizationFactList = 3000
 	// A repository pushed to within this long counts as in use.
 	repositoryInUse = 90 * 24 * time.Hour
 )
@@ -40,6 +42,9 @@ const OrganizationAboutMax = 4000
 
 // ErrOrganizationAbout means a text about the organization is empty or longer than OrganizationAboutMax.
 var ErrOrganizationAbout = errors.New("the text about the organization is empty or too long")
+
+// ErrOrganizationAboutChanged means the stored text about the organization is not the one a change was made from.
+var ErrOrganizationAboutChanged = errors.New("the text about the organization changed in the meantime")
 
 // SharedContext is what the turns of many people say about the place they were asked in: the turns, newest first, the counts taken from all of them and the prose written from them.
 type SharedContext struct {
@@ -240,6 +245,16 @@ func factLine(line string) string {
 	return text.Truncate(strings.Join(strings.Fields(line), " "), organizationFactLine)
 }
 
+func factList(lines []string) string {
+	size := -1
+	for i, line := range lines {
+		if size += utf8.RuneCountInString(line) + 1; size > organizationFactList {
+			return strings.Join(lines[:i], "\n")
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // organizationFacts is what the organization's prose is written from besides a spread of its turns: what an admin wrote, its repositories and what each public channel is for.
 func organizationFacts(about string, repos []ContextRepository, channels []*ChannelContext) []SummaryFact {
 	var facts []SummaryFact
@@ -264,7 +279,7 @@ func organizationFacts(about string, repos []ContextRepository, channels []*Chan
 		lines = append(lines, "- "+factLine(line))
 	}
 	if len(lines) > 0 {
-		facts = append(facts, SummaryFact{Name: "its repositories, the most asked about first", Text: strings.Join(lines, "\n")})
+		facts = append(facts, SummaryFact{Name: "its repositories, the most asked about first", Text: factList(lines)})
 	}
 	lines = nil
 	for _, c := range channels {
@@ -281,7 +296,7 @@ func organizationFacts(about string, repos []ContextRepository, channels []*Chan
 		lines = append(lines, "- "+factLine(line))
 	}
 	if len(lines) > 0 {
-		facts = append(facts, SummaryFact{Name: "its public channels, the busiest first", Text: strings.Join(lines, "\n")})
+		facts = append(facts, SummaryFact{Name: "its public channels, the busiest first", Text: factList(lines)})
 	}
 	return facts
 }
@@ -475,10 +490,9 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	putOrganization()
 
 	summaries := summaryPass{budget: s.summaryBudget()}
-	// One piece of prose is kept back for the organization while it may be due, or the channels would use up every pass.
+	// One piece of prose is kept back for the organization when its own is due, or the channels would use up every pass.
 	kept := 0
-	if writable := len(public) > 0 || len(facts) > 0; writable && summaries.budget > 0 &&
-		(strings.TrimSpace(org.Summary) == "" || time.Since(org.SummaryAt) >= userProfileSummaryMinAge) {
+	if writable := len(public) > 0 || len(facts) > 0; writable && summaries.budget > 0 && summaryDue(org) {
 		kept = 1
 	}
 	summaries.budget -= kept
@@ -552,25 +566,50 @@ func (s *UserContextStore) OrganizationAbout(ctx context.Context) (about *Organi
 	return about, err == nil, err
 }
 
-// SetOrganizationAbout stores what an admin wrote about the organization, in place of what was stored.
-func (s *UserContextStore) SetOrganizationAbout(ctx context.Context, about OrganizationAbout) (*OrganizationAbout, error) {
+// SetOrganizationAbout stores what an admin wrote about the organization in place of the text written at replaces, the zero time when none was.
+func (s *UserContextStore) SetOrganizationAbout(ctx context.Context, about OrganizationAbout, replaces time.Time) (*OrganizationAbout, error) {
 	about.Text = strings.TrimSpace(about.Text)
 	if about.Text == "" || utf8.RuneCountInString(about.Text) > OrganizationAboutMax {
 		return nil, ErrOrganizationAbout
 	}
+	cond := store.Condition{IfNoneMatch: true}
+	switch was, tag, err := store.GetJSON[OrganizationAbout](ctx, s.b, organizationAboutKey); {
+	case errors.Is(err, store.ErrNotFound):
+		if !replaces.IsZero() {
+			return nil, ErrOrganizationAboutChanged
+		}
+	case err != nil:
+		return nil, err
+	case !was.EditedAt.Equal(replaces):
+		return nil, ErrOrganizationAboutChanged
+	default:
+		cond = store.Condition{IfMatch: tag}
+	}
 	about.EditedAt = time.Now().UTC()
-	if _, err := store.PutJSON(ctx, s.b, organizationAboutKey, about, store.Condition{}); err != nil {
+	switch _, err := store.PutJSON(ctx, s.b, organizationAboutKey, about, cond); {
+	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrNotFound):
+		return nil, ErrOrganizationAboutChanged
+	case err != nil:
 		return nil, err
 	}
 	return &about, nil
 }
 
-// ClearOrganizationAbout removes what an admin wrote about the organization.
-func (s *UserContextStore) ClearOrganizationAbout(ctx context.Context) error {
-	if err := s.b.Delete(ctx, organizationAboutKey, ""); err != nil && !errors.Is(err, store.ErrNotFound) {
+// ClearOrganizationAbout removes the text about the organization written at replaces; a text already gone is no error.
+func (s *UserContextStore) ClearOrganizationAbout(ctx context.Context, replaces time.Time) error {
+	was, tag, err := store.GetJSON[OrganizationAbout](ctx, s.b, organizationAboutKey)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil
+	case err != nil:
 		return err
+	case !was.EditedAt.Equal(replaces):
+		return ErrOrganizationAboutChanged
 	}
-	return nil
+	if err = s.b.Delete(ctx, organizationAboutKey, tag); errors.Is(err, store.ErrConflict) {
+		return ErrOrganizationAboutChanged
+	}
+	return err
 }
 
 // ChannelContext returns the stored context of one channel; found is false when no turn was asked there.

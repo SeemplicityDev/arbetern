@@ -185,7 +185,7 @@ written first, so they show before any summary is asked for. The planner then
 writes the summaries that are due, the busiest channels first and the
 organization's after them, under the same limits as a person's profile and with
 a count of `PLANNER_PROFILES_PER_HOUR` of its own, one of which is kept back
-for the organization while its summary may be due. A document keeps at most
+for the organization in a pass that finds its summary due. A document keeps at most
 300 turns and 256 KiB, a channel nobody's turns name any more loses its
 document, and a pass that could not read every person leaves the shared
 context as it stands. Deleting `context/organization.json` and
@@ -205,6 +205,9 @@ its busiest channel. It is written from four things instead:
   was asked in it and what its own summary says
 - 20 turns asked in public channels, the newest of each channel in turn
 
+Each of the two lists stops at 3,000 characters, on a whole line, so the last
+repositories of a long list are left out.
+
 It is written again, six hours after the last time at the earliest, once any of
 the four changes.
 
@@ -216,8 +219,10 @@ told what an access admin writes on the **Context** page under
 **Organization**: up to 4,000 characters, kept in
 `context/organization-about.json`, and put into the context of every new
 session, whoever or whatever starts it, within a minute of the change. The form
-starts from arbetern's summary, for the admin to correct. Writing and removing
-the text are recorded in the [audit log](ACCESS.md#audit) without the text.
+starts from arbetern's summary, for the admin to correct. A change names the
+text it was made from, and is refused when another admin has changed the text
+since, so nobody overwrites what they have not seen. Writing and removing the
+text are recorded in the [audit log](ACCESS.md#audit) without the text.
 
 Whether everyone can read a channel is what Slack says of it, asked once a day.
 From that follows what is shown, on the **Context** page and through

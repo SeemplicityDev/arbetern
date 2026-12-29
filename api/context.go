@@ -37,7 +37,11 @@ type organizationSummary struct {
 
 type organizationAboutRequest struct {
 	Text string `json:"text"`
+	// Replaces is the edited_at of the text this one was written from; left out when there was none.
+	Replaces time.Time `json:"replaces,omitzero"`
 }
+
+const aboutChanged = "someone else changed what is written about the organization since you loaded it; reload the page and apply your change again"
 
 type contextPerson struct {
 	ID       string    `json:"id"`
@@ -293,10 +297,13 @@ func (a *API) handleSetOrganizationAbout(w http.ResponseWriter, r *http.Request)
 	if !readJSON(w, r, maxAboutBytes, &body) {
 		return
 	}
-	about, err := a.o.UserContext.SetOrganizationAbout(r.Context(), commands.OrganizationAbout{Text: body.Text, EditedBy: p.ID, EditorName: p.Name})
+	about, err := a.o.UserContext.SetOrganizationAbout(r.Context(), commands.OrganizationAbout{Text: body.Text, EditedBy: p.ID, EditorName: p.Name}, body.Replaces)
 	switch {
 	case errors.Is(err, commands.ErrOrganizationAbout):
 		apiError(w, http.StatusBadRequest, fmt.Sprintf("write between 1 and %d characters about the organization", commands.OrganizationAboutMax))
+	case errors.Is(err, commands.ErrOrganizationAboutChanged):
+		a.about.Invalidate()
+		apiError(w, http.StatusConflict, aboutChanged)
 	case err != nil:
 		log.Printf("[api] writing about the organization by %s: %v", p.ID, err)
 		apiError(w, http.StatusBadGateway, "could not save what you wrote")
@@ -317,7 +324,20 @@ func (a *API) handleClearOrganizationAbout(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if err := a.o.UserContext.ClearOrganizationAbout(r.Context()); err != nil {
+	var replaces time.Time
+	if v := r.URL.Query().Get("replaces"); v != "" {
+		var err error
+		if replaces, err = time.Parse(time.RFC3339Nano, v); err != nil {
+			apiError(w, http.StatusBadRequest, "replaces is not the edited_at of a text")
+			return
+		}
+	}
+	switch err := a.o.UserContext.ClearOrganizationAbout(r.Context(), replaces); {
+	case errors.Is(err, commands.ErrOrganizationAboutChanged):
+		a.about.Invalidate()
+		apiError(w, http.StatusConflict, aboutChanged)
+		return
+	case err != nil:
 		log.Printf("[api] removing what is written about the organization by %s: %v", p.ID, err)
 		apiError(w, http.StatusBadGateway, "could not remove what is written")
 		return

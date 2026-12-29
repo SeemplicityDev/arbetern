@@ -937,6 +937,7 @@ export interface NamesAnswer {
 }
 
 export interface OrganizationAboutRequest {
+  replaces?: string;
   text: string;
 }
 
@@ -2020,7 +2021,7 @@ export interface WorkflowsWorkflow {
 /** Every operation of the API, by method and path. */
 export interface Operations {
   "DELETE /api/access/keys/{id}": { path: { id: string }; answer: null };
-  "DELETE /api/context/organization": { answer: null };
+  "DELETE /api/context/organization": { query: { replaces: string }; answer: null };
   "DELETE /api/dashboards/{label}/{id}": { path: { label: string; id: string }; answer: null };
   "DELETE /api/desktop/devices/{id}": { path: { id: string }; answer: null };
   "DELETE /api/mcp/{id}": { path: { id: string }; answer: null };
