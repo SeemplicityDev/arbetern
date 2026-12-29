@@ -528,8 +528,15 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	}
 	summaries.budget += kept
 	weigh()
-	if turns := summaryTurns(spread(everyone, userProfileSummaryTurns)); (len(turns) > 0 || len(facts) > 0) && org.due(edited) {
-		summaries.write(ctx, s, org, turns, facts...)
+	switch turns := summaryTurns(spread(everyone, userProfileSummaryTurns)); {
+	case len(turns) > 0 || len(facts) > 0:
+		if org.due(edited) {
+			summaries.write(ctx, s, org, turns, facts...)
+		}
+	case org.AboutChanged(edited):
+		// Nothing is left to write from, so prose that rests on a text its admin took back goes with the text.
+		org.keepProse(&SharedContext{})
+		org.SummaryAbout = edited
 	}
 	// The fingerprint covers the admin's text, so a summary written from this evidence was written from this text.
 	if org.SummaryFor == org.Fingerprint {

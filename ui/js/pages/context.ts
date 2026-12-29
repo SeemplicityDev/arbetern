@@ -368,10 +368,10 @@ export default {
 
     const setAbout = (about: CommandsOrganizationAbout | undefined) => {
       if (!s.data) return;
-      s.data = { ...s.data, organization: s.data.organization && { ...s.data.organization, about } };
+      const o = s.data.organization;
+      // Marked here, not re-read: a replica that has not seen the change yet would answer with the text before it.
+      s.data = { ...s.data, organization: o && { ...o, about, stale: Boolean(o.summary) } };
       draw();
-      // Whether arbetern's own summary still fits the text is the server's to say.
-      load(true);
     };
 
     const on: Handlers = {
@@ -387,7 +387,7 @@ export default {
       },
       removeAbout: () => confirm.ask('about', {
         title: 'Remove what sessions are told about the organization?',
-        note: 'New sessions are told nothing about the organization until an access admin writes it again. What arbetern wrote itself stays, and is written again without this text.',
+        note: 'New sessions are told nothing about the organization until an access admin writes it again. What arbetern wrote itself is written again without this text.',
         yes: 'Remove it',
         failed: 'The text was not removed.',
         run: async () => {

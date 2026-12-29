@@ -15,7 +15,7 @@ func APIOps(adminRole string) []apidoc.Op {
 		{Method: http.MethodGet, Path: "/api/projects/{id}", Tag: tag, Summary: "Read a project with its tasks, backlog and notes", Answer: projectView{}},
 		{Method: http.MethodGet, Path: "/api/projects/{id}/sessions", Tag: tag, Summary: "Every session of a project: the first run and each follow-up round of its open and finished tasks",
 			Notes: "In the order of the tasks, the newest first. Round 0 is a task's first session, and its status is the task's. Each names its task, with the task's status, ticket and pull request. " +
-				"A session itself is read through /api/sessions/{id}, by whoever may see it. A finished task stays in the list for as long as the project keeps it: its limit task_retention_days.",
+				"A session itself is read through /api/sessions/{id}, by whoever may see it. Finished tasks stay in the list for as long as the project keeps them: its limit task_retention_days, and the 200 newest tasks at most.",
 			Answer: sessionsAnswer{}},
 		{Method: http.MethodPatch, Path: "/api/projects/{id}", Tag: tag, Summary: "Change a project", Notes: "Send only the fields to change; null and unknown fields are refused. A project managed via GitOps takes only enabled.", Role: adminRole, Body: createRequest{}, Answer: Project{}},
 		{Method: http.MethodDelete, Path: "/api/projects/{id}", Tag: tag, Summary: "Delete a project and its state", Notes: "Answers 409 while a run is in progress, and 403 for a project managed via GitOps.", Role: adminRole, Status: http.StatusNoContent},

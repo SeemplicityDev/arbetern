@@ -212,7 +212,9 @@ It is written again, six hours after the last time at the earliest, once any of
 the four changes. What the access admin wrote does not wait: the first pass
 after the text is changed or removed writes the summary again, whatever its
 age. Until then the **Context** page says the summary is written from things as
-they stood then.
+they stood then. A summary that rested on the removed text alone, with no
+repository and no request in a public channel to write it from, is removed
+with the text.
 
 ### What sessions are told about the organization
 
