@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -138,7 +138,7 @@ func (a *consoleAPI) fail(w http.ResponseWriter, action string, err error) {
 	case errors.Is(err, store.ErrConflict):
 		writeError(w, http.StatusConflict, "the project changed while it was being saved; try again")
 	default:
-		log.Printf("[projects] %s: %v", action, err)
+		logger.Error("a project request failed", logs.OperationAttr(action), logs.ErrAttr(err))
 		writeError(w, http.StatusInternalServerError, "could not "+action)
 	}
 }

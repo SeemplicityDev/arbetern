@@ -5,12 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const (
@@ -162,7 +163,7 @@ func (r *Roster) note(id, word string) {
 	if r.answered[id] = word == ""; r.noted[id] != word {
 		r.noted[id] = word
 		if word != "" {
-			log.Printf("[llm] %s %s", id, word)
+			logger.Warn("a model release did not pass its check", logs.ModelAttr(id), logs.DetailAttr(word))
 		}
 	}
 }
@@ -180,11 +181,11 @@ func (r *Roster) report(prev, next *rosterState) {
 		switch {
 		case known && was == now:
 		case now == "":
-			log.Printf("[llm] %s is left out: %s serves no release of it that runs", e.ID, r.provider.Name())
+			logger.Warn("a model is left out: the provider serves no release of it that runs", logs.ModelAttr(e.ID), logs.ProviderAttr(r.provider.Name()))
 		case was == "":
-			log.Printf("[llm] %s runs on %s", e.ID, now)
+			logger.Info("a model runs on a release", logs.ModelAttr(e.ID), releaseAttr(now))
 		default:
-			log.Printf("[llm] %s moved from %s to %s", e.ID, was, now)
+			logger.Info("a model moved to another release", logs.ModelAttr(e.ID), previousReleaseAttr(was), releaseAttr(now))
 		}
 	}
 }

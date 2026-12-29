@@ -44,16 +44,27 @@ spec:
             - /bin/sh
             - -ec
             - |
+              say() {
+                if [ "$LOG_FORMAT" = json ]; then
+                  printf '{"time":"%s","level":"%s","msg":"%s","component":"planner"}\n' "$(date -u +%FT%TZ)" "$1" "$(printf '%s' "$2" | tr '\000-\037' ' ' | sed 's/[\\"]/\\&/g')"
+                else
+                  echo "$2"
+                fi
+              }
               f="/models/${MODEL_DIGEST#sha256:}.gguf"
               if [ ! -s "$f" ]; then
-                echo "fetching $MODEL_REPOSITORY@$MODEL_DIGEST from Docker Hub"
-                token=$(curl -fsS --retry 3 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$MODEL_REPOSITORY:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-                [ -n "$token" ] || { echo "no pull token from auth.docker.io" >&2; exit 1; }
+                say info "fetching $MODEL_REPOSITORY@$MODEL_DIGEST from Docker Hub"
+                token=$(curl -fsS --retry 3 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$MODEL_REPOSITORY:pull" 2>/tmp/fetch.err | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+                [ -n "$token" ] || { say error "no pull token from auth.docker.io: $(cat /tmp/fetch.err)"; exit 1; }
                 rm -f "$f.part"
-                curl -fsSL --retry 5 -H "Authorization: Bearer $token" -o "$f.part" "https://registry-1.docker.io/v2/$MODEL_REPOSITORY/blobs/$MODEL_DIGEST"
-                echo "${MODEL_DIGEST#sha256:}  $f.part" | sha256sum -c - || { rm -f "$f.part"; exit 1; }
+                curl -fsSL --retry 5 -H "Authorization: Bearer $token" -o "$f.part" "https://registry-1.docker.io/v2/$MODEL_REPOSITORY/blobs/$MODEL_DIGEST" 2>/tmp/fetch.err \
+                  || { say error "the weights could not be fetched: $(cat /tmp/fetch.err)"; exit 1; }
+                echo "${MODEL_DIGEST#sha256:}  $f.part" | sha256sum -c - >/dev/null 2>&1 \
+                  || { rm -f "$f.part"; say error "the fetched weights do not match $MODEL_DIGEST"; exit 1; }
                 mv "$f.part" "$f"
               fi
+              # The image sets both; the arguments below win, and llama-server says so in plain text for each.
+              unset LLAMA_ARG_HOST LLAMA_ARG_PORT
               exec /app/llama-server --model "$f" "$@"
             - llama-server
           args:
@@ -79,6 +90,11 @@ spec:
             - "off"
             - "--no-webui"
             - "--metrics"
+            {{- if eq .Values.logging.format "json" }}
+            - "--log-jsonl"
+            {{- end }}
+            - "--log-verbosity"
+            - {{ get (dict "error" "1" "warn" "2" "info" "3" "debug" "4") .Values.logging.level | quote }}
             {{- with .Values.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -91,6 +107,8 @@ spec:
               value: {{ .Values.model.repository | quote }}
             - name: MODEL_DIGEST
               value: {{ .Values.model.digest | quote }}
+            - name: LOG_FORMAT
+              value: {{ .Values.logging.format | quote }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}

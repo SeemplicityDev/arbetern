@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/integrations/slack"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -366,7 +366,7 @@ func (w *sharedWriter) put(ctx context.Context, key string, doc any, content []b
 	wctx, cancel := context.WithTimeout(ctx, userProfileWriteTimeout)
 	defer cancel()
 	if _, err := store.PutJSON(wctx, w.s.b, key, doc, store.Condition{}); err != nil {
-		log.Printf("[user-context] shared context write %s: %v", key, err)
+		contextLogger.Warn("shared context not written", logs.ObjectAttr(key), logs.ErrAttr(err))
 		return
 	}
 	w.holds[key] = content
@@ -379,7 +379,7 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	was, _, err := store.GetJSON[OrganizationContext](ctx, s.b, organizationKey)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		// Written without what is stored, the document would lose its prose.
-		log.Printf("[user-context] shared context read %s: %v", organizationKey, err)
+		contextLogger.Warn("shared context not read", logs.ObjectAttr(organizationKey), logs.ErrAttr(err))
 		return
 	}
 	before := map[string]ChannelFacts{}
@@ -455,7 +455,7 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 			out.holds[key] = was.content()
 		case !errors.Is(err, store.ErrNotFound):
 			// Written without what is stored, a document would lose its prose.
-			log.Printf("[user-context] shared context read %s: %v", key, err)
+			contextLogger.Warn("shared context not read", logs.ObjectAttr(key), logs.ErrAttr(err))
 			return
 		}
 		channels = append(channels, c)
@@ -487,7 +487,7 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 	org.Repositories = organizationRepositories(listed, public, time.Now())
 	about, _, err := s.OrganizationAbout(ctx)
 	if err != nil {
-		log.Printf("[user-context] shared context read %s: %v", organizationAboutKey, err)
+		contextLogger.Warn("shared context not read", logs.ObjectAttr(organizationAboutKey), logs.ErrAttr(err))
 		return
 	}
 	var written string
@@ -559,28 +559,20 @@ func (s *UserContextStore) rebuildShared(ctx context.Context, askers []asker) {
 
 	removed := 0
 	if objs, err := s.b.List(ctx, channelContextPrefix); err != nil {
-		log.Printf("[user-context] shared context sweep list error: %v", err)
+		contextLogger.Warn("shared context sweep: the documents could not be listed", logs.ErrAttr(err))
 	} else {
 		for _, o := range objs {
 			if expected[o.Key] || !strings.HasSuffix(o.Key, ".json") {
 				continue
 			}
 			if err := s.b.Delete(ctx, o.Key, ""); err != nil {
-				log.Printf("[user-context] shared context delete %s: %v", o.Key, err)
+				contextLogger.Warn("a stale shared context document could not be deleted", logs.ObjectAttr(o.Key), logs.ErrAttr(err))
 				continue
 			}
 			removed++
 		}
 	}
-	line := fmt.Sprintf("[user-context] shared context: %d person(s), %d channel(s), %d document(s) written, %d summarised (%d failed, %d waiting), %d stale removed",
-		len(askers), len(channels), len(out.written), summaries.written, summaries.failed, summaries.waiting, removed)
-	if summaries.busy {
-		line += "; the summarizer was busy or away, so the rest wait for the next pass"
-	}
-	if summaries.firstFailure != nil {
-		line += fmt.Sprintf("; first summary failure: %v", summaries.firstFailure)
-	}
-	log.Print(line)
+	contextLogger.Info("shared context pass done", peopleAttr(len(askers)), channelCountAttr(len(channels)), writtenAttr(len(out.written)), summarisedAttr(summaries.written), summaryFailuresAttr(summaries.failed), summariesWaitingAttr(summaries.waiting), staleRemovedAttr(removed), summarizerBusyAttr(summaries.busy), logs.ErrAttr(summaries.firstFailure))
 }
 
 // Organization returns the stored context of the organization; found is false until the first pass has written it.

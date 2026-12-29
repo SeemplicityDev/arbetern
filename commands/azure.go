@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 
 	"github.com/justmike1/arbetern/integrations/azure"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -100,8 +100,7 @@ func (h *GeneralHandler) executeAzureTool(ctx context.Context, userID, channelID
 		if err != nil {
 			return fmt.Sprintf("Error fetching Azure cost and usage: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] azure cost_and_usage (%s→%s, gran=%s, metric=%s, group_by=%s, filter=%q)",
-			userID, channelID, res.Start, res.End, res.Granularity, res.Metric, res.GroupBy, args.ServiceFilter)
+		callLogger(userID, channelID).Info("read Azure cost and usage", logs.FromAttr(res.Start), logs.UntilAttr(res.End), granularityAttr(res.Granularity), logs.MetricAttr(res.Metric), groupByAttr(res.GroupBy), filterAttr(args.ServiceFilter))
 		return azure.FormatCostAndUsage(res), true
 
 	case ToolAzureGetCostForecast:
@@ -126,8 +125,7 @@ func (h *GeneralHandler) executeAzureTool(ctx context.Context, userID, channelID
 		if err != nil {
 			return fmt.Sprintf("Error fetching Azure cost forecast: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] azure cost_forecast (%s→%s, gran=%s, metric=%s)",
-			userID, channelID, res.Start, res.End, res.Granularity, res.Metric)
+		callLogger(userID, channelID).Info("read an Azure cost forecast", logs.FromAttr(res.Start), logs.UntilAttr(res.End), granularityAttr(res.Granularity), logs.MetricAttr(res.Metric))
 		return azure.FormatForecast(res), true
 
 	case ToolAzureListDimensionValues:
@@ -153,8 +151,7 @@ func (h *GeneralHandler) executeAzureTool(ctx context.Context, userID, channelID
 		if err != nil {
 			return fmt.Sprintf("Error listing Azure dimension values: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] azure list_dimension_values (%s, %d values)",
-			userID, channelID, res.Dimension, len(res.Values))
+		callLogger(userID, channelID).Info("listed the values of an Azure cost dimension", dimensionAttr(res.Dimension), logs.CountAttr(len(res.Values)))
 		return azure.FormatDimensionValues(res), true
 
 	default:

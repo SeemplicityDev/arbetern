@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -18,6 +17,7 @@ import (
 
 	gh "github.com/google/go-github/v93/github"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -58,7 +58,7 @@ func NewClient(token string) *Client {
 	if err != nil {
 		// WithAuthToken only fails on an empty token, which is a
 		// configuration error the caller has already validated.
-		log.Printf("[github] client setup failed: %v", err)
+		logger.Error("the client could not be set up", logs.ErrAttr(err))
 		api, _ = gh.NewClient(gh.WithTimeout(apiTimeout))
 	}
 	return (&Client{api: api, token: token}).withCaches()
@@ -435,7 +435,7 @@ func (c *Client) CommitFiles(ctx context.Context, owner, repo, branch, message s
 		if err == nil || attempt == commitAttempts || !isNotFastForward(err) {
 			return err
 		}
-		log.Printf("[github] %s/%s: branch %s moved during a commit, building it again", owner, repo, branch)
+		logger.Info("a branch moved during a commit, building it again", logs.RepoAttr(owner, repo), logs.BranchAttr(branch))
 	}
 }
 
@@ -592,18 +592,18 @@ func (c *Client) requestCopilotReviewer(ctx context.Context, owner, repo string,
 	req := gh.ReviewersRequest{Reviewers: []string{"Copilot"}}
 	_, resp, err := c.api.PullRequests.RequestReviewers(ctx, owner, repo, number, req)
 	if err == nil {
-		log.Printf("[github] requested copilot review on %s/%s#%d (REST)", owner, repo, number)
+		logger.Info("requested a Copilot review", logs.RepoAttr(owner, repo), logs.PullRequestAttr(number), apiAttr("rest"))
 		return
 	}
 	restStatus, restBody := describeHTTPError(resp, err)
-	log.Printf("[github] copilot REST request failed for %s/%s#%d: %s body=%s", owner, repo, number, restStatus, restBody)
+	logger.Warn("a Copilot review could not be requested", logs.RepoAttr(owner, repo), logs.PullRequestAttr(number), apiAttr("rest"), logs.DetailAttr(restStatus), responseBodyAttr(restBody))
 
 	// Attempt 2: GraphQL fallback.
 	if err := c.requestCopilotReviewerGraphQL(ctx, owner, repo, number); err != nil {
-		log.Printf("[github] copilot GraphQL request failed for %s/%s#%d: %v", owner, repo, number, err)
+		logger.Warn("a Copilot review could not be requested", logs.RepoAttr(owner, repo), logs.PullRequestAttr(number), apiAttr("graphql"), logs.ErrAttr(err))
 		return
 	}
-	log.Printf("[github] requested copilot review on %s/%s#%d (GraphQL)", owner, repo, number)
+	logger.Info("requested a Copilot review", logs.RepoAttr(owner, repo), logs.PullRequestAttr(number), apiAttr("graphql"))
 }
 
 // describeHTTPError extracts a short status + body from a go-github response,
@@ -1777,8 +1777,7 @@ func (c *Client) searchCodePage(ctx context.Context, q string, opts *gh.SearchOp
 		if !isRateLimit || wait > searchRateLimitCeiling || attempt == searchRateLimitRetries {
 			return nil, resp, err
 		}
-		log.Printf("[github] code search rate-limited (attempt %d/%d), waiting %s: %v",
-			attempt+1, searchRateLimitRetries, wait.Round(time.Second), err)
+		logger.Warn("code search is rate limited, waiting", logs.AttemptAttr(attempt+1), logs.LimitAttr(searchRateLimitRetries), logs.DelayAttr(wait), logs.ErrAttr(err))
 		select {
 		case <-ctx.Done():
 			return nil, resp, ctx.Err()

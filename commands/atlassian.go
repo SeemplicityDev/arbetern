@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/atlassian"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/llm"
 )
@@ -386,22 +386,22 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		var assigneeID string
 		if args.AccountID != "" {
 			assigneeID = args.AccountID
-			log.Printf("[user=%s channel=%s] using provided assignee account_id %s", userID, channelID, assigneeID)
+			callLogger(userID, channelID).Info("using the assignee account id that was given", accountAttr(assigneeID))
 		} else if args.Assignee != "" {
 			project := args.Project
 			users, err := h.jiraClient.SearchAssignableUsers(args.Assignee, project)
 			if err != nil {
-				log.Printf("[user=%s channel=%s] Jira user search failed for %q: %v", userID, channelID, args.Assignee, err)
+				callLogger(userID, channelID).Warn("Jira user search failed", logs.QueryAttr(args.Assignee), logs.ErrAttr(err))
 			} else if len(users) > 0 {
 				best, isGood := atlassian.BestUserMatch(users, args.Assignee)
 				if isGood {
 					assigneeID = best.AccountID
-					log.Printf("[user=%s channel=%s] resolved assignee %q to user %s (%s)", userID, channelID, args.Assignee, best.DisplayName, assigneeID)
+					callLogger(userID, channelID).Info("assignee resolved to a Jira user", logs.QueryAttr(args.Assignee), logs.NameAttr(best.DisplayName), accountAttr(assigneeID))
 				} else {
-					log.Printf("[user=%s channel=%s] user search for %q returned %d results but none matched well (top: %s)", userID, channelID, args.Assignee, len(users), users[0].DisplayName)
+					callLogger(userID, channelID).Info("Jira user search found nobody who matches well", logs.QueryAttr(args.Assignee), logs.CountAttr(len(users)), logs.NameAttr(users[0].DisplayName))
 				}
 			} else {
-				log.Printf("[user=%s channel=%s] no Jira user found for %q", userID, channelID, args.Assignee)
+				callLogger(userID, channelID).Info("no Jira user found", logs.QueryAttr(args.Assignee))
 			}
 		}
 
@@ -412,12 +412,12 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if args.Team != "" {
 			fid, tid, dname, err := h.jiraClient.ResolveTeam(args.Team)
 			if err != nil {
-				log.Printf("[user=%s channel=%s] team resolution failed for %q: %v", userID, channelID, args.Team, err)
+				callLogger(userID, channelID).Warn("Jira team could not be resolved", logs.QueryAttr(args.Team), logs.ErrAttr(err))
 			} else {
 				teamFieldID = fid
 				teamID = tid
 				teamDisplayName = dname
-				log.Printf("[user=%s channel=%s] resolved %q to team %s (field: %s)", userID, channelID, args.Team, teamDisplayName, teamFieldID)
+				callLogger(userID, channelID).Info("Jira team resolved", logs.QueryAttr(args.Team), teamAttr(teamDisplayName), logs.FieldAttr(teamFieldID))
 			}
 		}
 
@@ -427,9 +427,9 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if !h.unattended {
 			reporterID, reporterName = h.resolveRequesterReporter(userID)
 			if reporterID != "" {
-				log.Printf("[user=%s channel=%s] setting Jira reporter to requester %s (%s)", userID, channelID, reporterName, reporterID)
+				callLogger(userID, channelID).Info("setting the Jira reporter to the requester", logs.NameAttr(reporterName), accountAttr(reporterID))
 			} else {
-				log.Printf("[user=%s channel=%s] could not resolve requester to a Jira account; reporter defaults to the Arbetern service account", userID, channelID)
+				callLogger(userID, channelID).Info("the requester could not be resolved to a Jira account, so the reporter is the service account")
 			}
 		}
 
@@ -451,7 +451,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			// request: the ticket is still created (reporter defaults to the
 			// service account) and the gap is logged so an operator can grant
 			// the permission to restore human attribution.
-			log.Printf("[user=%s channel=%s] Jira rejected reporter on create (%v); retrying without reporter — grant the service account 'Modify Reporter' to attribute tickets to the requester", userID, channelID, err)
+			callLogger(userID, channelID).Warn("Jira rejected the reporter on create, retrying without it: the service account needs Modify Reporter to attribute tickets to the requester", logs.ErrAttr(err))
 			createInput.ReporterID = ""
 			reporterName = ""
 			issue, err = h.jiraClient.CreateIssue(createInput)
@@ -463,9 +463,9 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		// Set team if resolved (update after creation since team is a custom field).
 		if teamFieldID != "" && teamID != "" {
 			if err := h.jiraClient.SetTeamField(issue.Key, teamFieldID, teamID); err != nil {
-				log.Printf("[user=%s channel=%s] failed to set team %s on %s: %v", userID, channelID, teamDisplayName, issue.Key, err)
+				callLogger(userID, channelID).Warn("the team could not be set on a Jira issue", teamAttr(teamDisplayName), logs.TicketAttr(issue.Key), logs.ErrAttr(err))
 			} else {
-				log.Printf("[user=%s channel=%s] set team %s on %s", userID, channelID, teamDisplayName, issue.Key)
+				callLogger(userID, channelID).Info("team set on a Jira issue", teamAttr(teamDisplayName), logs.TicketAttr(issue.Key))
 			}
 		}
 
@@ -478,23 +478,23 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			sprint, which, err := h.lookupJiraSprint(args.Project, 0, args.UseNextSprint)
 			switch {
 			case err != nil:
-				log.Printf("[user=%s channel=%s] %s sprint lookup failed for %s: %v", userID, channelID, which, issue.Key, err)
+				callLogger(userID, channelID).Warn("sprint lookup failed", logs.KindAttr(which), logs.TicketAttr(issue.Key), logs.ErrAttr(err))
 				sprintLine = fmt.Sprintf("\nSprint: not set, the %s sprint lookup failed: %v", which, err)
 			case sprint == nil:
-				log.Printf("[user=%s channel=%s] no %s sprint found for project of %s", userID, channelID, which, issue.Key)
+				callLogger(userID, channelID).Info("no sprint found for the project of a Jira issue", logs.KindAttr(which), logs.TicketAttr(issue.Key))
 				sprintLine = fmt.Sprintf("\nSprint: not set, the project has no %s sprint", which)
 			default:
 				if err := h.jiraClient.SetSprintField(issue.Key, sprint.ID); err != nil {
-					log.Printf("[user=%s channel=%s] failed to set sprint %d on %s: %v", userID, channelID, sprint.ID, issue.Key, err)
+					callLogger(userID, channelID).Warn("the sprint could not be set on a Jira issue", sprintAttr(sprint.ID), logs.TicketAttr(issue.Key), logs.ErrAttr(err))
 					sprintLine = fmt.Sprintf("\nSprint: not set, adding it to %s sprint %q failed: %v", which, sprint.Name, err)
 				} else {
-					log.Printf("[user=%s channel=%s] added %s to %s sprint %q (id %d)", userID, channelID, issue.Key, which, sprint.Name, sprint.ID)
+					callLogger(userID, channelID).Info("Jira issue added to a sprint", logs.TicketAttr(issue.Key), logs.KindAttr(which), logs.NameAttr(sprint.Name), sprintAttr(sprint.ID))
 					sprintLine = fmt.Sprintf("\nSprint: %s (the %s sprint)", sprint.Name, which)
 				}
 			}
 		}
 
-		log.Printf("[user=%s channel=%s] created Jira ticket %s: %s", userID, channelID, issue.Key, issue.Browse)
+		callLogger(userID, channelID).Info("Jira ticket created", logs.TicketAttr(issue.Key), logs.URLAttr(issue.Browse))
 		result := fmt.Sprintf("Jira ticket created: *%s* — %s\nSummary: %s", issue.Key, issue.Browse, args.Summary)
 		if reporterName != "" {
 			result += fmt.Sprintf("\nReporter: %s (the requesting user)", reporterName)
@@ -512,7 +512,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if len(projects) == 0 {
 			return "No Jira projects found.", true
 		}
-		log.Printf("[user=%s channel=%s] listed %d Jira projects", userID, channelID, len(projects))
+		callLogger(userID, channelID).Info("listed Jira projects", logs.CountAttr(len(projects)))
 		return fmt.Sprintf("Jira projects (%d):\n%s", len(projects), strings.Join(projects, "\n")), true
 
 	case ToolSearchJiraIssues:
@@ -557,7 +557,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			}
 			sb.WriteString("\n")
 		}
-		log.Printf("[user=%s channel=%s] searched Jira issues with JQL, found %d", userID, channelID, len(issues))
+		callLogger(userID, channelID).Info("searched Jira issues", logs.CountAttr(len(issues)))
 		return sb.String(), true
 
 	case ToolGetJiraIssue:
@@ -598,7 +598,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		} else {
 			fmt.Fprintf(&sb, "\nDescription: (empty)\n")
 		}
-		log.Printf("[user=%s channel=%s] fetched Jira issue %s", userID, channelID, args.IssueKey)
+		callLogger(userID, channelID).Info("fetched a Jira issue", logs.TicketAttr(args.IssueKey))
 		return sb.String(), true
 
 	case ToolGetJiraLabelAuthor:
@@ -652,7 +652,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		} else {
 			fmt.Fprintf(&sb, "\nNo ADD entry found (only removals). Leave the author unresolved rather than guessing.\n")
 		}
-		log.Printf("[user=%s channel=%s] fetched Jira label history for %s (%d changes)", userID, channelID, args.IssueKey, len(changes))
+		callLogger(userID, channelID).Info("fetched the label history of a Jira issue", logs.TicketAttr(args.IssueKey), logs.CountAttr(len(changes)))
 		return sb.String(), true
 
 	case ToolUpdateJiraIssue:
@@ -699,7 +699,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		for i, f := range res.Fields {
 			ids[i] = f.ID
 		}
-		log.Printf("[user=%s channel=%s] updated Jira issue %s (%s, changed=%t)", userID, channelID, res.Key, strings.Join(ids, ", "), res.Changed)
+		callLogger(userID, channelID).Info("updated a Jira issue", logs.TicketAttr(res.Key), logs.FieldsAttr(ids), changedAttr(res.Changed))
 		return jiraUpdateText(res), true
 
 	case ToolTransitionJiraIssue:
@@ -738,7 +738,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if err := h.jiraClient.TransitionIssue(issueKey, t.ID, resolution); err != nil {
 			return fmt.Sprintf("Error moving %s to %s: %v", issueKey, t.To.Name, err), true
 		}
-		log.Printf("[user=%s channel=%s] moved Jira issue %s from %s to %s via %q", userID, channelID, issueKey, current.Name, t.To.Name, t.Name)
+		callLogger(userID, channelID).Info("moved a Jira issue", logs.TicketAttr(issueKey), fromStateAttr(current.Name), logs.StateAttr(t.To.Name), transitionAttr(t.Name))
 		moved := fmt.Sprintf("Moved %s from %s to %s", issueKey, current.Name, t.To.Name)
 		if !strings.EqualFold(t.Name, t.To.Name) {
 			moved += " through " + t.Name
@@ -787,7 +787,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if err := h.jiraClient.SetSprintField(issueKey, sprint.ID); err != nil {
 			return fmt.Sprintf("Error assigning %s to %s sprint %q (id %d): %v", issueKey, which, sprint.Name, sprint.ID, err), true
 		}
-		log.Printf("[user=%s channel=%s] assigned %s to %s sprint %q (id %d) on project %s", userID, channelID, issueKey, which, sprint.Name, sprint.ID, project)
+		callLogger(userID, channelID).Info("Jira issue assigned to a sprint", logs.TicketAttr(issueKey), logs.KindAttr(which), logs.NameAttr(sprint.Name), sprintAttr(sprint.ID), logs.JiraProjectAttr(project))
 		return fmt.Sprintf("Assigned %s to %s sprint %q (id %d).", issueKey, which, sprint.Name, sprint.ID), true
 
 	case ToolAssignJiraTeam:
@@ -814,7 +814,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if err := h.jiraClient.SetTeamField(issueKey, fieldID, teamID); err != nil {
 			return fmt.Sprintf("Error setting team %s on %s: %v", teamID, issueKey, err), true
 		}
-		log.Printf("[user=%s channel=%s] assigned %s to team %s (field %s)", userID, channelID, issueKey, teamID, fieldID)
+		callLogger(userID, channelID).Info("Jira issue assigned to a team", logs.TicketAttr(issueKey), teamAttr(teamID), logs.FieldAttr(fieldID))
 		return fmt.Sprintf("Assigned %s to team %s.", issueKey, teamID), true
 
 	case ToolAddJiraComment:
@@ -836,7 +836,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error adding comment to %s: %v", args.IssueKey, err), true
 		}
-		log.Printf("[user=%s channel=%s] added Jira comment %s on %s", userID, channelID, comment.ID, args.IssueKey)
+		callLogger(userID, channelID).Info("added a Jira comment", logs.CommentAttr(comment.ID), logs.TicketAttr(args.IssueKey))
 		return fmt.Sprintf("Comment added to %s (id %s) by %s.", args.IssueKey, comment.ID, comment.Author.DisplayName), true
 
 	case ToolListJiraComments:
@@ -866,7 +866,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			}
 			fmt.Fprintf(&sb, "\n— %s (%s) [%s]\n%s\n", c.Author.DisplayName, c.Created, c.ID, body)
 		}
-		log.Printf("[user=%s channel=%s] listed %d comments on %s", userID, channelID, len(comments), args.IssueKey)
+		callLogger(userID, channelID).Info("listed the comments of a Jira issue", logs.CountAttr(len(comments)), logs.TicketAttr(args.IssueKey))
 		return sb.String(), true
 
 	case ToolGetJiraComment:
@@ -884,7 +884,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error reading comment %s on %s: %v", args.CommentID, args.IssueKey, err), true
 		}
-		log.Printf("[user=%s channel=%s] read comment %s on %s", userID, channelID, c.ID, args.IssueKey)
+		callLogger(userID, channelID).Info("read a Jira comment", logs.CommentAttr(c.ID), logs.TicketAttr(args.IssueKey))
 		return fmt.Sprintf("Comment %s on %s by %s (%s):\n%s", c.ID, args.IssueKey, c.Author.DisplayName, c.Created, c.Body), true
 
 	case ToolLinkJiraIssues:
@@ -902,7 +902,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if err := h.jiraClient.LinkIssues(args.InwardKey, args.OutwardKey, args.LinkType); err != nil {
 			return fmt.Sprintf("Error linking %s → %s as %q: %v", args.InwardKey, args.OutwardKey, args.LinkType, err), true
 		}
-		log.Printf("[user=%s channel=%s] linked %s -> %s as %q", userID, channelID, args.InwardKey, args.OutwardKey, args.LinkType)
+		callLogger(userID, channelID).Info("linked two Jira issues", logs.TicketAttr(args.InwardKey), linkedTicketAttr(args.OutwardKey), logs.KindAttr(args.LinkType))
 		return fmt.Sprintf("Linked %s → %s as %q.", args.InwardKey, args.OutwardKey, args.LinkType), true
 
 	case ToolResolveJiraTeam:
@@ -926,7 +926,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error resolving team %q: %v. Try a different team name spelling.", args.TeamName, err), true
 		}
-		log.Printf("[user=%s channel=%s] resolved Jira team %q → %s (clause: %s)", userID, channelID, args.TeamName, teamID, jqlClause)
+		callLogger(userID, channelID).Info("Jira team resolved", logs.QueryAttr(args.TeamName), teamAttr(teamID), clauseAttr(jqlClause))
 		return fmt.Sprintf("Team resolved:\n  Display Name: %s\n  Team UUID: %s\n  JQL Clause: %s\n\nUse in JQL: \"%s\" = \"%s\"\nExample: \"%s\" = \"%s\" AND status = \"In Progress\" ORDER BY priority DESC", displayName, teamID, jqlClause, jqlClause, teamID, jqlClause, teamID), true
 
 	case ToolResolveJiraUser:
@@ -968,30 +968,30 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		for _, a := range attempts {
 			result, err := h.jiraClient.SearchUsersGeneral(a.query)
 			if err != nil {
-				log.Printf("[user=%s channel=%s] Jira user search by %s (%q) failed: %v", userID, channelID, a.label, a.query, err)
+				callLogger(userID, channelID).Warn("Jira user search failed", strategyAttr(a.label), logs.QueryAttr(a.query), logs.ErrAttr(err))
 				continue
 			}
 			if len(result) > 0 {
 				users = result
 				matchLabel = a.label
-				log.Printf("[user=%s channel=%s] Jira user search by %s (%q) returned %d result(s)", userID, channelID, a.label, a.query, len(result))
+				callLogger(userID, channelID).Info("Jira user search answered", strategyAttr(a.label), logs.QueryAttr(a.query), logs.CountAttr(len(result)))
 				break
 			}
-			log.Printf("[user=%s channel=%s] Jira user search by %s (%q) returned 0 results, trying next strategy", userID, channelID, a.label, a.query)
+			callLogger(userID, channelID).Info("Jira user search found nobody, trying the next strategy", strategyAttr(a.label), logs.QueryAttr(a.query))
 		}
 
 		if len(users) == 0 {
 			// Final fallback: reverse-lookup via project issues. This works even when
 			// the service account lacks "Browse users and groups" global permission,
 			// because the issue search endpoint returns assignee accountIds.
-			log.Printf("[user=%s channel=%s] all /user/search strategies failed, trying issue-based reverse lookup for %q", userID, channelID, args.Name)
+			callLogger(userID, channelID).Info("every user search found nobody, looking through issues instead", logs.QueryAttr(args.Name))
 			issueUsers, err := h.jiraClient.ResolveUserViaIssues(args.Name)
 			if err != nil {
-				log.Printf("[user=%s channel=%s] issue-based user lookup failed: %v", userID, channelID, err)
+				callLogger(userID, channelID).Warn("looking for a user through issues failed", logs.ErrAttr(err))
 			} else if len(issueUsers) > 0 {
 				users = issueUsers
 				matchLabel = "issue assignee reverse lookup"
-				log.Printf("[user=%s channel=%s] issue-based reverse lookup found %d match(es) for %q", userID, channelID, len(users), args.Name)
+				callLogger(userID, channelID).Info("looked for a user through issues", logs.CountAttr(len(users)), logs.QueryAttr(args.Name))
 			}
 		}
 
@@ -1008,7 +1008,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			fmt.Fprintf(&sb, "  • %s (accountId: %s, active: %v)\n", u.DisplayName, u.AccountID, u.Active)
 		}
 		fmt.Fprintf(&sb, "\nUse the accountId in JQL queries like: assignee = \"%s\"\n", users[0].AccountID)
-		log.Printf("[user=%s channel=%s] resolved Jira user %q -> %s (%s) via %s", userID, channelID, args.Name, users[0].DisplayName, users[0].AccountID, matchLabel)
+		callLogger(userID, channelID).Info("Jira user resolved", logs.QueryAttr(args.Name), logs.NameAttr(users[0].DisplayName), accountAttr(users[0].AccountID), strategyAttr(matchLabel))
 		return sb.String(), true
 
 	// ---- Dashboard & Filter tools ----
@@ -1063,7 +1063,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 				sb2.WriteString("\n")
 			}
 		}
-		log.Printf("[user=%s channel=%s] fetched Jira dashboard %s (%s, %d gadgets)", userID, channelID, args.DashboardID, dash.Name, len(gadgets))
+		callLogger(userID, channelID).Info("fetched a Jira dashboard", jiraDashboardAttr(args.DashboardID), logs.NameAttr(dash.Name), logs.CountAttr(len(gadgets)))
 		return sb2.String(), true
 
 	case ToolGetJiraFilter:
@@ -1126,7 +1126,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 				}
 			}
 		}
-		log.Printf("[user=%s channel=%s] fetched Jira filter %s (%s, jql=%q)", userID, channelID, args.FilterID, filter.Name, filter.JQL)
+		callLogger(userID, channelID).Info("fetched a Jira filter", jiraFilterAttr(args.FilterID), logs.NameAttr(filter.Name), logs.QueryAttr(filter.JQL))
 		return sb3.String(), true
 
 	// ---- Confluence tools ----
@@ -1155,7 +1155,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if len(results) == 0 {
 			return fmt.Sprintf("No Confluence pages found matching CQL: %s", args.CQL), true
 		}
-		log.Printf("[user=%s channel=%s] searched Confluence with CQL %q (%d results)", userID, channelID, args.CQL, len(results))
+		callLogger(userID, channelID).Info("searched Confluence", logs.QueryAttr(args.CQL), logs.CountAttr(len(results)))
 		var sb2 strings.Builder
 		fmt.Fprintf(&sb2, "Found %d Confluence page(s):\n", len(results))
 		for _, r := range results {
@@ -1195,7 +1195,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if link == "" {
 			link = "(no link)"
 		}
-		log.Printf("[user=%s channel=%s] fetched Confluence page %s (%q)", userID, channelID, page.ID, page.Title)
+		callLogger(userID, channelID).Info("fetched a Confluence page", confluencePageAttr(page.ID), logs.NameAttr(page.Title))
 		return fmt.Sprintf("Page: %s (id: %s, v%d)\nLink: %s\n\n%s", page.Title, page.ID, page.Version, link,
 			confluenceBodyPart(page.Body, int(args.OffsetChars), int(args.MaxChars))), true
 
@@ -1210,7 +1210,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if len(spaces) == 0 {
 			return "No Confluence spaces found.", true
 		}
-		log.Printf("[user=%s channel=%s] listed %d Confluence spaces", userID, channelID, len(spaces))
+		callLogger(userID, channelID).Info("listed Confluence spaces", logs.CountAttr(len(spaces)))
 		var sb3 strings.Builder
 		fmt.Fprintf(&sb3, "Confluence spaces (%d):\n", len(spaces))
 		for _, s := range spaces {
@@ -1244,7 +1244,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error creating Confluence page: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] created Confluence page %s (%q) in space %s", userID, channelID, result.ID, result.Title, args.SpaceKey)
+		callLogger(userID, channelID).Info("created a Confluence page", confluencePageAttr(result.ID), logs.NameAttr(result.Title), spaceAttr(args.SpaceKey))
 		return fmt.Sprintf("Confluence page created: *%s* (id: %s)\n%s", result.Title, result.ID, result.WebURL), true
 
 	default:
@@ -1263,7 +1263,7 @@ func (h *GeneralHandler) resolveJiraReporterByEmail(email string) (accountID, di
 	}
 	users, err := h.jiraClient.SearchUsersGeneral(email)
 	if err != nil {
-		log.Printf("reporter resolution: Jira user search by email failed: %v", err)
+		logger.Warn("reporter resolution: Jira user search by email failed", logs.ErrAttr(err))
 		return "", ""
 	}
 	if len(users) > 0 {
@@ -1291,7 +1291,7 @@ func (h *GeneralHandler) resolveRequesterReporter(userID string) (accountID, dis
 	}
 	user, err := h.slackClient.GetUserInfo(userID)
 	if err != nil {
-		log.Printf("[user=%s] reporter resolution: Slack users.info lookup failed: %v", userID, err)
+		logger.Warn("reporter resolution: the Slack profile could not be read", logs.UserAttr(userID), logs.ErrAttr(err))
 		return "", ""
 	}
 	// Email is the most reliable key.
@@ -1303,7 +1303,7 @@ func (h *GeneralHandler) resolveRequesterReporter(userID string) (accountID, dis
 	realName := strings.TrimSpace(user.RealName)
 	if realName != "" {
 		if users, err := h.jiraClient.SearchUsersGeneral(realName); err != nil {
-			log.Printf("[user=%s] reporter resolution: Jira user search by name %q failed: %v", userID, realName, err)
+			logger.Warn("reporter resolution: Jira user search by name failed", logs.UserAttr(userID), logs.QueryAttr(realName), logs.ErrAttr(err))
 		} else if best, ok := atlassian.BestUserMatch(users, realName); ok {
 			return best.AccountID, best.DisplayName
 		}

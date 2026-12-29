@@ -16,9 +16,12 @@ const (
 	maxBriefRunes        = 1200
 	maxFieldRunes        = 120
 	maxOrganizationRunes = 4000
+	maxDeploymentRunes   = 6000
 )
 
 const organizationLabel = "About the organization, as one of its admins wrote it:"
+
+const deploymentLabel = "About this deployment of arbetern, the assistant this session is part of, as its configuration says:"
 
 const ownWordsLabel = "The person's own words, in full. Where they differ from the text above, they win:"
 
@@ -61,6 +64,9 @@ func contextSection(r Request) string {
 	b.WriteString("\nAnswer goes to: " + destination(r.Dest))
 	if about := clean(r.Organization, maxOrganizationRunes); about != "" {
 		b.WriteString("\n\n" + organizationLabel + "\n" + about)
+	}
+	if setup := clean(r.Deployment, maxDeploymentRunes); setup != "" {
+		b.WriteString("\n\n" + deploymentLabel + "\n" + setup)
 	}
 	return b.String()
 }

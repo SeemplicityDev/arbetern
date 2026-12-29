@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -17,7 +17,8 @@ type LocalConfig struct {
 	Gateway string
 	Engine  []string
 	Root    string
-	Logf    func(string, ...any)
+	// Logger writes the supervisors' log; nil is the package's own.
+	Logger *slog.Logger
 
 	launch launchFunc
 	tune   tuning
@@ -41,9 +42,6 @@ var _ sessions.Runner = (*LocalRunner)(nil)
 
 // NewLocalRunner returns a runner that keeps every session under cfg.Root.
 func NewLocalRunner(cfg LocalConfig) *LocalRunner {
-	if cfg.Logf == nil {
-		cfg.Logf = func(format string, a ...any) { log.Printf("[supervisor] "+format, a...) }
-	}
 	return &LocalRunner{cfg: cfg, runs: map[string]*localRun{}}
 }
 
@@ -67,7 +65,6 @@ func (r *LocalRunner) Start(_ context.Context, s *sessions.Session, token string
 	ctx, cancel := context.WithCancel(context.Background())
 	run := &localRun{dir: dir, cancel: cancel, done: make(chan struct{})}
 	r.runs[s.ID] = run
-	id, logf := s.ID, r.cfg.Logf
 	cfg := Config{
 		Gateway:   r.cfg.Gateway,
 		Token:     token,
@@ -75,7 +72,8 @@ func (r *LocalRunner) Start(_ context.Context, s *sessions.Session, token string
 		Home:      home,
 		ConfigDir: filepath.Join(home, ".config", "opencode"),
 		Workspace: filepath.Join(dir, "workspace"),
-		Logf:      func(format string, a ...any) { logf(id+": "+format, a...) },
+		Session:   s.ID,
+		Logger:    r.cfg.Logger,
 		launch:    r.cfg.launch,
 		tune:      r.cfg.tune,
 	}

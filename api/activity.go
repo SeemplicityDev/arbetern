@@ -2,13 +2,13 @@ package api
 
 import (
 	"context"
-	"log"
 	"net/http"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 )
@@ -78,7 +78,7 @@ func (a *API) handleChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	commits, err := a.activity.changelog.Get(r.Context())
 	if err != nil {
-		log.Printf("[api] changelog: %v", err)
+		logger.Warn("changelog not read", logs.ErrAttr(err))
 		http.Error(w, "failed to fetch commits", http.StatusInternalServerError)
 		return
 	}
@@ -92,7 +92,7 @@ func (a *API) handlePulls(w http.ResponseWriter, r *http.Request) {
 	}
 	prs, err := a.activity.pulls.Get(r.Context())
 	if err != nil {
-		log.Printf("[api] pull requests: %v", err)
+		logger.Warn("pull requests not read", logs.ErrAttr(err))
 		http.Error(w, "failed to fetch pull requests", http.StatusInternalServerError)
 		return
 	}
@@ -171,7 +171,7 @@ func warm(what string, fetch func(ctx context.Context) error) {
 		ctx, cancel := context.WithTimeout(context.Background(), warmTimeout)
 		defer cancel()
 		if err := fetch(ctx); err != nil {
-			log.Printf("warn: %s warm-up failed: %v", what, err)
+			logger.Warn("warm-up failed", logs.NameAttr(what), logs.ErrAttr(err))
 		}
 	})
 }

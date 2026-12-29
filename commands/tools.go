@@ -214,6 +214,9 @@ const (
 	ToolFindDashboard   = "find_dashboard"
 	ToolListDashboards  = "list_dashboards"
 	ToolDeleteDashboard = "delete_dashboard"
+
+	// arbetern's own guides.
+	ToolReadPlatformGuide = "read_platform_guide"
 )
 
 // toolIntegration maps a tool to the integration card that lists it in the console.

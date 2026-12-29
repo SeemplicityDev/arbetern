@@ -3,11 +3,12 @@ package ipgate
 
 import (
 	"crypto/subtle"
-	"log"
 	"net"
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // ParseCIDRs reads a comma-separated list of ranges and bare addresses, leaving out what is neither.
@@ -31,7 +32,7 @@ func ParseCIDRs(raw string) []*net.IPNet {
 		}
 		_, cidr, err := net.ParseCIDR(s)
 		if err != nil {
-			log.Printf("WARNING: ignoring invalid CIDR %q: %v", s, err)
+			logger.Warn("an invalid CIDR is ignored", cidrAttr(s), logs.ErrAttr(err))
 			continue
 		}
 		nets = append(nets, cidr)
@@ -168,9 +169,9 @@ func Gate(cidrs []*net.IPNet, exempt []string, next http.Handler) http.Handler {
 			}
 		}
 		if len(proxySecret) > 0 && ipInAny(net.ParseIP(DirectPeer(r)), trustedProxies) && !FromTrustedProxy(r) {
-			log.Printf("access denied for IP %s path=%s: the peer is in TRUSTED_PROXY_CIDRS but sent no valid %s", ClientIP(r), r.URL.Path, ProxySecretHeader)
+			logger.Warn("access denied: the peer is in TRUSTED_PROXY_CIDRS but sent no valid proxy secret", clientAttr(ClientIP(r)), logs.PathAttr(r.URL.Path), logs.HeaderAttr(ProxySecretHeader))
 		} else {
-			log.Printf("access denied for IP %s path=%s", ClientIP(r), r.URL.Path)
+			logger.Warn("access denied", clientAttr(ClientIP(r)), logs.PathAttr(r.URL.Path))
 		}
 		http.Error(w, "Forbidden", http.StatusForbidden)
 	})

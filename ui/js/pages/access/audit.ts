@@ -101,7 +101,7 @@ interface Handlers {
   today: () => void;
 }
 
-/** The audit log of one UTC day: every tool call and refusal, and every change to the policy, a key or a device. */
+/** The audit log of one UTC day: every tool call, clone, push and refusal, and every change to the policy, a key or a device. */
 export function auditTab(ctx: PageContext, draw: () => void) {
   const s: State = { day: '', entries: null, error: null, query: '', sort: { key: 'time', down: false } };
 
@@ -166,7 +166,7 @@ export function auditTab(ctx: PageContext, draw: () => void) {
     const today = utcDay();
     const shown = s.entries && s.entries.length ? rowsOf().length : 0;
     const count = !s.entries ? '' : s.query.trim() ? `${fmtInt(shown)} of ${plural(s.entries.length, 'entry', 'entries')}` : plural(s.entries.length, 'entry', 'entries');
-    return html`<p class="tab-text">Every tool call and refusal, every change an API key made through the API, and every change to the policy, to a key or to a device, by UTC day.</p>
+    return html`<p class="tab-text">Every tool call, clone and push with every refusal, every change an API key made through the API, and every change to the policy, to a key or to a device, by UTC day.</p>
       <form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
         ${searchBox({ label: 'Filter the entries of this day', placeholder: 'Filter entries', value: s.query, onInput: on.filter })}
         <button type="button" class="button" @click=${() => on.step(-1)}>Previous day</button>

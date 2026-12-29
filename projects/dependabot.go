@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/pypi"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const alertReadsAtOnce = 5
@@ -59,7 +59,7 @@ func (r *Registry) scanDependabot(ctx context.Context, p *Project, led *Ledger, 
 		g.Go(func() error {
 			open, err := r.gh.OpenDependabotAlerts(gctx, p.Repo.Owner, name, p.Signal.Severities, p.Signal.Ecosystems)
 			if errors.Is(err, github.ErrDependabotOff) {
-				log.Printf("[projects] %s: %s/%s has Dependabot alerts turned off", p.ID, p.Repo.Owner, name)
+				logger.Warn("Dependabot alerts are turned off for a repository", logs.ProjectAttr(p.ID), logs.RepoAttr(p.Repo.Owner, name))
 				return nil
 			}
 			alerts[i] = open

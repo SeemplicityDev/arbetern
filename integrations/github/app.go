@@ -12,7 +12,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"net/http"
 	"strings"
@@ -20,6 +19,8 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // AppConfig names the GitHub App installation a Client acts as.
@@ -158,7 +159,7 @@ func (a *appAuth) Token(ctx context.Context) (string, error) {
 	if !valid {
 		return "", err
 	}
-	log.Printf("[github] renewing the GitHub App token failed, the current one stays in use: %v", err)
+	logger.Warn("the GitHub App token could not be renewed, so the current one stays in use", logs.ErrAttr(err))
 	return a.token, nil
 }
 

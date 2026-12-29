@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -229,8 +229,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 		}
 		lastErr = apiErr
 		wait = httpx.Backoff(attempt+1, apiErr.RetryAfter)
-		log.Printf("[figma] retrying in %s (attempt %d/%d) on GET %s: %s",
-			wait.Round(time.Millisecond), attempt+1, maxRetries, path, apiErr.Detail())
+		logger.Warn("a request failed, trying again", logs.DelayAttr(wait), logs.AttemptAttr(attempt+1), logs.LimitAttr(maxRetries), logs.MethodAttr("GET"), logs.PathAttr(path), logs.DetailAttr(apiErr.Detail()))
 	}
 	return lastErr
 }

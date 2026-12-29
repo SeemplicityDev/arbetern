@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -21,6 +20,9 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/logs"
+	"github.com/justmike1/arbetern/internal/redact"
+	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -34,6 +36,7 @@ const (
 	maxSideBandLine  = 1000
 	maxAdvertisement = 64 << 20
 	maxPushRefusal   = 400
+	maxPushAnswer    = 1 << 20
 	refsTimeout      = 30 * time.Second
 	pktFlush         = "0000"
 	uploadPack       = "git-upload-pack"
@@ -94,7 +97,7 @@ func newGitProxy(up *url.URL, transport http.RoundTripper) *httputil.ReverseProx
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			if !errors.Is(err, context.Canceled) {
-				log.Printf("[gateway] git proxy: %v", err)
+				logger.Warn("git request failed", logs.ErrAttr(err))
 			}
 			http.Error(w, "the git host could not be reached", http.StatusBadGateway)
 		},
@@ -141,20 +144,172 @@ func pushRefusal(s *sessions.Session, scope sessions.GitScope) string {
 	return ""
 }
 
+type gitCall struct {
+	s      *sessions.Session
+	target gitTarget
+	push   bool
+}
+
+func (c gitCall) repo() string { return c.target.owner + "/" + c.target.name }
+
+func (c gitCall) fetches(reason string) burst {
+	return burst{
+		session: c.s.ID, principal: c.s.Speaker().ID, tool: sessions.GitFetchTool, integration: sessions.GitIntegration,
+		action: access.Read, target: c.repo(), reason: reason, detailPrefix: "clone or fetch: ",
+	}
+}
+
+func (c gitCall) pushEntry(updates []refUpdate, declined map[string]string, reason string) access.Entry {
+	e := access.Entry{
+		Session: c.s.ID, Principal: c.s.Speaker().ID, Tool: sessions.GitPushTool, Integration: sessions.GitIntegration,
+		Action: access.Write, Args: c.repo(), Detail: pushedBranches(updates, declined),
+	}
+	if reason != "" {
+		e.Kind, e.Reason = access.AuditDeny, reason
+		return e
+	}
+	e.Kind, e.Allowed = access.AuditTool, true
+	return e
+}
+
+func pushedBranches(updates []refUpdate, declined map[string]string) string {
+	names := make([]string, len(updates))
+	for i, u := range updates {
+		var notes []string
+		if u.created {
+			notes = append(notes, "new branch")
+		}
+		if why, refused := declined[u.ref]; refused {
+			notes = append(notes, "refused by the git host: "+cmp.Or(why, "no reason given"))
+		}
+		names[i] = u.branch()
+		if len(notes) > 0 {
+			names[i] += " (" + strings.Join(notes, ", ") + ")"
+		}
+	}
+	return text.Truncate(redact.Text(clean(strings.Join(names, ", "), maxAuditArgs)), maxAuditArgs)
+}
+
+type countedResponse struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+	keep   int
+	body   []byte
+}
+
+func (r *countedResponse) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *countedResponse) Write(p []byte) (int, error) {
+	n, err := r.ResponseWriter.Write(p)
+	r.bytes += int64(n)
+	if room := r.keep - len(r.body); room > 0 {
+		r.body = append(r.body, p[:min(n, room)]...)
+	}
+	return n, err
+}
+
+func (r *countedResponse) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+func (r *countedResponse) ok() bool { return r.status == 0 || r.status/100 == 2 }
+
+// A git host turns a ref update down inside an answer of status 200, so only its report says whether a push landed.
+func (r *countedResponse) pushOutcome(caps []string) (declined map[string]string, unknown string) {
+	switch {
+	case !r.ok():
+		return nil, fmt.Sprintf("the git host answered %d", r.status)
+	case r.bytes > int64(len(r.body)):
+		return nil, "the git host's answer was too long to read"
+	}
+	declined, err := declinedByHost(r.body, caps)
+	if err != nil {
+		return nil, "the git host's answer could not be read"
+	}
+	return declined, ""
+}
+
+func declinedByHost(answer []byte, caps []string) (map[string]string, error) {
+	if !slices.Contains(caps, "report-status") && !slices.Contains(caps, "report-status-v2") {
+		return nil, nil
+	}
+	report := answer
+	if slices.Contains(caps, "side-band-64k") || slices.Contains(caps, "side-band") {
+		report = nil
+		err := eachPkt(answer, func(payload []byte) {
+			if len(payload) > 0 && payload[0] == 1 {
+				report = append(report, payload[1:]...)
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	declined := map[string]string{}
+	err := eachPkt(report, func(payload []byte) {
+		if update, ok := strings.CutPrefix(strings.TrimSuffix(string(payload), "\n"), "ng "); ok {
+			ref, why, _ := strings.Cut(update, " ")
+			declined[ref] = clean(why, maxPushRefusal)
+		}
+	})
+	return declined, err
+}
+
+func eachPkt(data []byte, each func(payload []byte)) error {
+	br := bufio.NewReader(bytes.NewReader(data))
+	for {
+		payload, flush, err := readPkt(br, nil)
+		if err != nil || flush {
+			return err
+		}
+		each(payload)
+	}
+}
+
+func (g *gateway) refuseGit(w http.ResponseWriter, c gitCall, reason string) {
+	g.noteGitRefusal(c, nil, reason)
+	http.Error(w, reason, http.StatusForbidden)
+}
+
+// A refused read joins the tally of its repository, since git asks more than once; a refused push is an entry of its own.
+func (g *gateway) noteGitRefusal(c gitCall, updates []refUpdate, reason string) {
+	if c.push {
+		logger.Warn("push refused", logs.SessionAttr(c.s.ID), logs.RepoAttr(c.target.owner, c.target.name), logs.ReasonAttr(reason))
+		g.audit(c.pushEntry(updates, nil, reason))
+		return
+	}
+	logger.Warn("clone or fetch refused", logs.SessionAttr(c.s.ID), logs.RepoAttr(c.target.owner, c.target.name), logs.ReasonAttr(reason))
+	g.bursts.add(g, c.fetches(reason), 0)
+}
+
+func (g *gateway) noteGitUse(c gitCall, push pushHead, answer *countedResponse, took time.Duration) {
+	switch {
+	case !c.push:
+		if answer.ok() {
+			g.bursts.add(g, c.fetches(""), answer.bytes)
+		}
+	case len(push.updates) > 0:
+		declined, unknown := answer.pushOutcome(push.caps)
+		for _, u := range push.updates {
+			if why, refused := declined[u.ref]; refused {
+				logger.Warn("the git host refused a push", logs.SessionAttr(c.s.ID), logs.RepoAttr(c.target.owner, c.target.name), logs.BranchAttr(u.branch()), logs.ReasonAttr(why))
+			}
+		}
+		e := c.pushEntry(push.updates, declined, "")
+		e.TookMS = took.Milliseconds()
+		if unknown != "" {
+			e.Detail += "; " + unknown
+		}
+		g.audit(e)
+	}
+}
+
 func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
-	c := callerFrom(req)
-	s := c.s
+	s := callerFrom(req).s
 	if !s.Serving(time.Now()) {
 		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	scope, ok := g.gitScope(req.Context(), s)
-	if !ok {
-		http.Error(w, "this session has no git access", http.StatusForbidden)
-		return
-	}
-	if g.git == nil {
-		http.Error(w, "git access is not configured", http.StatusServiceUnavailable)
 		return
 	}
 	target := gitTarget{owner: req.PathValue("owner"), name: strings.TrimSuffix(req.PathValue("repo"), ".git")}
@@ -162,14 +317,22 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "not a repository path", http.StatusBadRequest)
 		return
 	}
-	if (scope.Owner != "" && !strings.EqualFold(target.owner, scope.Owner)) || !scope.Read(target.owner, target.name) {
-		http.Error(w, fmt.Sprintf("this session may not reach %s/%s", target.owner, target.name), http.StatusForbidden)
+	call := gitCall{s: s, target: target, push: strings.HasSuffix(req.URL.Path, "/"+receivePack) || req.URL.Query().Get("service") == receivePack}
+	scope, ok := g.gitScope(req.Context(), s)
+	if !ok {
+		g.refuseGit(w, call, "this session has no git access")
 		return
 	}
-	pushing := strings.HasSuffix(req.URL.Path, "/"+receivePack) || req.URL.Query().Get("service") == receivePack
-	if reason := pushRefusal(s, scope); pushing && reason != "" {
-		log.Printf("[gateway] %s: refused a push to %s/%s: %s", s.ID, target.owner, target.name, reason)
-		http.Error(w, reason, http.StatusForbidden)
+	if g.git == nil {
+		http.Error(w, "git access is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if (scope.Owner != "" && !strings.EqualFold(target.owner, scope.Owner)) || !scope.Read(target.owner, target.name) {
+		g.refuseGit(w, call, fmt.Sprintf("this session may not reach %s/%s", target.owner, target.name))
+		return
+	}
+	if reason := pushRefusal(s, scope); call.push && reason != "" {
+		g.refuseGit(w, call, reason)
 		return
 	}
 	// The ref updates are read from the body as sent, so the host must not be told to decode it any other way.
@@ -182,7 +345,7 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "only gzip request bodies are supported", http.StatusUnsupportedMediaType)
 		return
 	}
-	var created []refUpdate
+	var push pushHead
 	switch {
 	case strings.HasSuffix(req.URL.Path, "/info/refs"):
 		svc := req.URL.Query().Get("service")
@@ -194,28 +357,24 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 		req.Body, req.ContentLength = http.NoBody, 0
 	case strings.HasSuffix(req.URL.Path, "/"+receivePack):
 		raw := http.MaxBytesReader(w, req.Body, maxPushRequest)
-		push, body, err := readPush(raw, gzipped)
+		head, body, err := readPush(raw, gzipped)
 		if err != nil {
-			msg := clean(err.Error(), maxEndDetail)
-			log.Printf("[gateway] %s: refused a push to %s/%s: %s", s.ID, target.owner, target.name, msg)
-			http.Error(w, msg, http.StatusForbidden)
+			g.refuseGit(w, call, clean(err.Error(), maxEndDetail))
 			return
 		}
-		reason := g.judgePush(req.Context(), scope, target, push.updates)
-		if reason == "" && !g.beginPush(req.Context(), s, scope, push) {
+		reason := g.judgePush(req.Context(), scope, target, head.updates)
+		if reason == "" && !g.beginPush(req.Context(), s, scope, head) {
 			reason = notRecordedText
 		}
 		if reason != "" {
-			log.Printf("[gateway] %s: refused a push to %s/%s: %s", s.ID, target.owner, target.name, reason)
+			g.noteGitRefusal(call, head.updates, reason)
 			_, _ = io.Copy(io.Discard, raw)
-			if !refusePush(w, push, reason) {
+			if !refusePush(w, head, reason) {
 				http.Error(w, reason, http.StatusForbidden)
 			}
 			return
 		}
-		if scope.Created != nil {
-			created = push.created()
-		}
+		push = head
 		req.Body = body
 		if gzipped {
 			req.ContentLength = -1
@@ -230,9 +389,15 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 		req.Header.Del("Content-Encoding")
 	}
 	g.c.NoteUse(req.Context(), s, sessions.GitIntegration, access.Read)
-	g.git.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), gitTargetKey{}, target)))
+	answer := &countedResponse{ResponseWriter: w}
+	if len(push.updates) > 0 {
+		answer.keep = maxPushAnswer
+	}
+	start := time.Now()
+	g.git.ServeHTTP(answer, req.WithContext(context.WithValue(req.Context(), gitTargetKey{}, target)))
+	g.noteGitUse(call, push, answer, time.Since(start))
 	// Recorded before the handler returns, so the pod's next push already finds the branches this one created.
-	if len(created) > 0 {
+	if created := push.created(); scope.Created != nil && len(created) > 0 {
 		g.recordCreated(req.Context(), s.ID, scope, target, created)
 	}
 }
@@ -388,7 +553,7 @@ func judgeUpdate(scope sessions.GitScope, t gitTarget, u *refUpdate, tips map[st
 	u.created = isZeroID(u.old)
 	if u.created && scope.Created != nil {
 		if tipsErr != nil {
-			log.Printf("[gateway] reading the branches of %s/%s before a push: %v", t.owner, t.name, tipsErr)
+			logger.Warn("the branches of a repository could not be read before a push", logs.RepoAttr(t.owner, t.name), logs.ErrAttr(tipsErr))
 			return "the git host could not be asked whether " + u.branch() + " exists; push again shortly"
 		}
 		// A branch the client did not know about still belongs to whoever created it.
@@ -409,17 +574,17 @@ func (g *gateway) recordCreated(ctx context.Context, id string, scope sessions.G
 	}
 	tips, err := g.branchTips(ctx, t, refs)
 	if err != nil {
-		log.Printf("[gateway] %s: reading the branches a push to %s/%s created: %v", id, t.owner, t.name, err)
+		logger.Error("the branches a push created could not be read, so they are not recorded", logs.SessionAttr(id), logs.RepoAttr(t.owner, t.name), logs.ErrAttr(err))
 		return
 	}
 	for _, u := range created {
 		// The git host refuses to create a branch that already exists, and such a branch must never become this conversation's.
 		if tips[u.ref] != u.new {
-			log.Printf("[gateway] %s: %s in %s/%s is not at the pushed commit, so it is not recorded", id, u.branch(), t.owner, t.name)
+			logger.Warn("a branch is not at the pushed commit, so it is not recorded", logs.SessionAttr(id), logs.RepoAttr(t.owner, t.name), logs.BranchAttr(u.branch()))
 			continue
 		}
 		if err := scope.Created(ctx, t.owner, t.name, u.branch()); err != nil {
-			log.Printf("[gateway] %s: recording %s in %s/%s: %v", id, u.branch(), t.owner, t.name, err)
+			logger.Error("a created branch could not be recorded", logs.SessionAttr(id), logs.RepoAttr(t.owner, t.name), logs.BranchAttr(u.branch()), logs.ErrAttr(err))
 		}
 	}
 }

@@ -1,0 +1,52 @@
+version: "2"
+
+linters:
+  enable:
+    - depguard
+    - sloglint
+  settings:
+    # docs/LOGGING.md, "Rules for the code".
+    sloglint:
+      attr-only: true
+      static-msg: true
+      no-raw-keys: true
+      key-naming-case: snake
+      forbidden-keys:
+        - time
+        - level
+        - msg
+        - source
+        - host
+        - hostname
+        - service
+        - status
+        - message
+        - timestamp
+        - trace_id
+      custom-funcs:
+        - name: github.com/justmike1/arbetern/internal/logs.Fatal
+          msg-pos: 1
+          args-pos: 2
+    depguard:
+      rules:
+        logging:
+          files:
+            - "!$test"
+            - "!**/cmd/codegen/**"
+            - "!**/cmd/design-system/**"
+            - "!**/cmd/runner-tools/**"
+          deny:
+            - pkg: "log$"
+              desc: log through internal/logs, see docs/LOGGING.md
+  exclusions:
+    rules:
+      # A log key is written once, in the constructor that names it; these are the files the constructors are in.
+      - path: (^|/)logattrs\.go$|^internal/logs/attrs\.go$|^main\.go$
+        linters:
+          - sloglint
+        text: key should be a constant
+      # Fatal passes its caller's message on; the linter checks it where Fatal is called.
+      - path: ^internal/logs/logs\.go$
+        linters:
+          - sloglint
+        text: message should be a string literal or a constant

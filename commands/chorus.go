@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 
 	"github.com/justmike1/arbetern/integrations/chorus"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -142,7 +142,7 @@ func (h *GeneralHandler) executeChorusTool(_ context.Context, userID, channelID,
 		if len(engagements) == 0 {
 			return "No Chorus conversations found matching the filter.", true
 		}
-		log.Printf("[user=%s channel=%s] listed %d Chorus conversations", userID, channelID, len(engagements))
+		callLogger(userID, channelID).Info("listed Chorus conversations", logs.CountAttr(len(engagements)))
 		return chorus.FormatEngagements(engagements), true
 
 	case ToolChorusGetConversation:
@@ -162,7 +162,7 @@ func (h *GeneralHandler) executeChorusTool(_ context.Context, userID, channelID,
 		if err != nil {
 			return fmt.Sprintf("Error fetching Chorus conversation: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] fetched Chorus conversation %s (%q)", userID, channelID, args.ConversationID, conv.Attributes.Name)
+		callLogger(userID, channelID).Info("fetched a Chorus conversation", logs.ConversationAttr(args.ConversationID), logs.NameAttr(conv.Attributes.Name))
 		return chorus.FormatConversation(conv), true
 
 	case ToolChorusCreateSalesQualification:
@@ -182,7 +182,7 @@ func (h *GeneralHandler) executeChorusTool(_ context.Context, userID, channelID,
 		if err != nil {
 			return fmt.Sprintf("Error creating sales qualification: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] created sales qualification for recording %s", userID, channelID, args.RecordingID)
+		callLogger(userID, channelID).Info("created a sales qualification", logs.RecordingAttr(args.RecordingID))
 		return chorus.FormatSalesQualification(sq), true
 
 	case ToolChorusGetSalesQualification:
@@ -202,7 +202,7 @@ func (h *GeneralHandler) executeChorusTool(_ context.Context, userID, channelID,
 		if err != nil {
 			return fmt.Sprintf("Error fetching sales qualification: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] fetched sales qualification for recording %s", userID, channelID, args.RecordingID)
+		callLogger(userID, channelID).Info("fetched a sales qualification", logs.RecordingAttr(args.RecordingID))
 		return chorus.FormatSalesQualification(sq), true
 
 	case ToolChorusWritebackCRM:
@@ -239,7 +239,7 @@ func (h *GeneralHandler) executeChorusTool(_ context.Context, userID, channelID,
 		if err := h.chorusClient.WritebackCRM(args.MeetingID, args.ObjectType, args.OpportunityID, changes); err != nil {
 			return fmt.Sprintf("Error writing back CRM fields: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] wrote back %d CRM changes for meeting %s", userID, channelID, len(changes), args.MeetingID)
+		callLogger(userID, channelID).Info("wrote CRM changes back from a meeting", logs.CountAttr(len(changes)), logs.MeetingAttr(args.MeetingID))
 		return fmt.Sprintf("Successfully wrote %d CRM field update(s) for opportunity %s from meeting %s.", len(changes), args.OpportunityID, args.MeetingID), true
 
 	default:

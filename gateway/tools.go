@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"slices"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"
@@ -445,14 +445,14 @@ func (g *gateway) confirm(ctx context.Context, s *sessions.Session, speaker acce
 	}
 	q, err := g.c.Ask(ctx, s, speaker, spec.Name, summary, args, g.o.ConfirmWait)
 	if err != nil {
-		log.Printf("[gateway] %s: asking to confirm %s: %v", s.ID, spec.Name, err)
+		logger.Error("confirmation not asked", logs.SessionAttr(s.ID), logs.ToolAttr(spec.Name), logs.ErrAttr(err))
 		return "A person has to confirm this call and this session has no way to ask them, so it was not made."
 	}
 	wctx, cancel := context.WithDeadline(ctx, q.AnswerBy)
 	approved, err := g.c.AwaitAnswer(wctx, q, args)
 	cancel()
 	if err != nil {
-		log.Printf("[gateway] %s: waiting for the answer on %s: %v", s.ID, spec.Name, err)
+		logger.Warn("waiting for a confirmation failed", logs.SessionAttr(s.ID), logs.ToolAttr(spec.Name), logs.ErrAttr(err))
 	}
 	entry.Kind, entry.Allowed, entry.Detail = access.AuditConfirm, approved && err == nil, q.ID
 	g.audit(entry)

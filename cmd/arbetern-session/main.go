@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/sessions/supervisor"
 )
 
@@ -22,6 +22,8 @@ const (
 	// containersDirEnv names the directory a session and its container engine share; a pod without an engine leaves it unset.
 	containersDirEnv = "ARBETERN_CONTAINERS_DIR"
 )
+
+var logger = logs.For("session")
 
 func env(name, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
@@ -87,10 +89,10 @@ func tool(args []string) int {
 	return 0
 }
 
-func containers() int {
+func containers(settings logs.Options) int {
 	group, err := strconv.Atoi(env("ARBETERN_CONTAINERS_GROUP", strconv.Itoa(os.Getgid())))
 	if err != nil || group < 0 {
-		log.Print("containers: ARBETERN_CONTAINERS_GROUP must be a group id")
+		logger.Error("ARBETERN_CONTAINERS_GROUP must be a group id")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -99,29 +101,30 @@ func containers() int {
 		RunDir:      env(containersDirEnv, "/run"),
 		Group:       group,
 		AddressPool: os.Getenv("ARBETERN_CONTAINERS_ADDRESS_POOL"),
-		Logf:        func(format string, a ...any) { log.Printf("containers: "+format, a...) },
+		Log:         settings,
 	})
-	log.Print(err)
+	logger.Error("the container engine did not start", logs.ErrAttr(err))
 	return 1
 }
 
 func main() {
-	log.SetFlags(log.LstdFlags | log.LUTC)
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "tool":
-			os.Exit(tool(os.Args[2:]))
-		case "containers":
-			os.Exit(containers())
-		}
+	if len(os.Args) > 1 && os.Args[1] == "tool" {
+		os.Exit(tool(os.Args[2:]))
+	}
+	settings, err := logs.Setup(os.Stderr, logs.FromEnv())
+	if err != nil {
+		logs.Fatal(logger, "the log settings cannot be used", logs.ErrAttr(err))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "containers" {
+		os.Exit(containers(settings))
 	}
 	gateway := env("ARBETERN_GATEWAY_URL", "")
 	if gateway == "" {
-		log.Fatal("session: ARBETERN_GATEWAY_URL is not set")
+		logs.Fatal(logger, "ARBETERN_GATEWAY_URL is not set")
 	}
 	token, err := token()
 	if err != nil {
-		log.Fatalf("session: %v", err)
+		logs.Fatal(logger, "no session token", logs.ErrAttr(err))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -138,10 +141,8 @@ func main() {
 		SessionEnvFile: env("ARBETERN_SESSION_ENV_FILE", "/opt/arbetern/session.env"),
 		ContainersDir:  env(containersDirEnv, ""),
 		CgroupDir:      "/sys/fs/cgroup",
-		Logf:           func(format string, a ...any) { log.Printf("session: "+format, a...) },
 	})
 	if err != nil {
-		log.Printf("session: %v", err)
-		os.Exit(1)
+		logs.Fatal(logger, "the session ended with an error", logs.ErrAttr(err))
 	}
 }

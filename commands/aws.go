@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 
 	"github.com/justmike1/arbetern/integrations/aws"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -216,8 +216,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error fetching AWS cost and usage: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws cost_and_usage (%s→%s, gran=%s, metric=%s, group_by=%s, filter=%q)",
-			userID, channelID, res.Start, res.End, res.Granularity, res.Metric, res.GroupBy, args.ServiceFilter)
+		callLogger(userID, channelID).Info("read AWS cost and usage", logs.FromAttr(res.Start), logs.UntilAttr(res.End), granularityAttr(res.Granularity), logs.MetricAttr(res.Metric), groupByAttr(res.GroupBy), filterAttr(args.ServiceFilter))
 		return aws.FormatCostAndUsage(res), true
 
 	case ToolAWSGetCostForecast:
@@ -246,8 +245,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error fetching AWS cost forecast: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws cost_forecast (%s→%s, gran=%s, metric=%s)",
-			userID, channelID, res.Start, res.End, res.Granularity, res.Metric)
+		callLogger(userID, channelID).Info("read an AWS cost forecast", logs.FromAttr(res.Start), logs.UntilAttr(res.End), granularityAttr(res.Granularity), logs.MetricAttr(res.Metric))
 		return aws.FormatForecast(res), true
 
 	case ToolAWSListDimensionValues:
@@ -275,8 +273,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error listing AWS dimension values: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws list_dimension_values (%s, %s→%s, %d values)",
-			userID, channelID, res.Dimension, res.Start, res.End, len(res.Values))
+		callLogger(userID, channelID).Info("listed the values of an AWS cost dimension", dimensionAttr(res.Dimension), logs.FromAttr(res.Start), logs.UntilAttr(res.End), logs.CountAttr(len(res.Values)))
 		return aws.FormatDimensionValues(res), true
 
 	case ToolAWSS3PutObject:
@@ -296,8 +293,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error writing S3 object: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws s3_put_object (s3://%s/%s, region=%s, %d bytes)",
-			userID, channelID, res.Bucket, res.Key, res.Region, res.Size)
+		callLogger(userID, channelID).Info("wrote an S3 object", bucketAttr(res.Bucket), logs.PathAttr(res.Key), logs.RegionAttr(res.Region), logs.BytesAttr(res.Size))
 		return aws.FormatS3Put(res), true
 
 	case ToolAWSS3GetObject:
@@ -315,8 +311,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error reading S3 object: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws s3_get_object (s3://%s/%s, region=%s, %d bytes, truncated=%t)",
-			userID, channelID, res.Bucket, res.Key, res.Region, res.Size, res.Truncated)
+		callLogger(userID, channelID).Info("read an S3 object", bucketAttr(res.Bucket), logs.PathAttr(res.Key), logs.RegionAttr(res.Region), logs.BytesAttr(res.Size), truncatedAttr(res.Truncated))
 		return aws.FormatS3Get(res), true
 
 	case ToolAWSS3ListObjects:
@@ -335,8 +330,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error listing S3 objects: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws s3_list_objects (s3://%s/%s, region=%s, %d objects)",
-			userID, channelID, res.Bucket, res.Prefix, res.Region, len(res.Objects))
+		callLogger(userID, channelID).Info("listed S3 objects", bucketAttr(res.Bucket), logs.PathAttr(res.Prefix), logs.RegionAttr(res.Region), logs.CountAttr(len(res.Objects)))
 		return aws.FormatS3List(res), true
 
 	case ToolAWSAthenaQuery:
@@ -365,8 +359,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error running Athena query: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws athena_query (region=%s, workgroup=%s, db=%s, %d rows, %d bytes scanned, id=%s)",
-			userID, channelID, res.Region, res.Workgroup, res.Database, res.RowCount, res.DataScannedBytes, res.QueryExecutionID)
+		callLogger(userID, channelID).Info("ran an Athena query", logs.RegionAttr(res.Region), workgroupAttr(res.Workgroup), databaseAttr(res.Database), rowsAttr(res.RowCount), scannedBytesAttr(res.DataScannedBytes), queryIDAttr(res.QueryExecutionID))
 		return aws.FormatAthenaQuery(res), true
 
 	case ToolAWSAthenaSchema:
@@ -395,8 +388,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error reading Athena catalog: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws athena_schema (region=%s, catalog=%s, db=%s, table=%s, %d databases, %d tables)",
-			userID, channelID, res.Region, res.Catalog, res.Database, args.Table, len(res.Databases), len(res.Tables))
+		callLogger(userID, channelID).Info("read an Athena schema", logs.RegionAttr(res.Region), catalogAttr(res.Catalog), databaseAttr(res.Database), tableAttr(args.Table), databaseCountAttr(len(res.Databases)), tableCountAttr(len(res.Tables)))
 		return aws.FormatAthenaSchema(res), true
 
 	case ToolAWSAthenaCatalogs:
@@ -413,8 +405,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error listing Athena workgroups: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aws athena_catalogs (region=%s, %d workgroups, %d catalogs)",
-			userID, channelID, res.Region, len(res.Workgroups), len(res.Catalogs))
+		callLogger(userID, channelID).Info("listed Athena catalogs", logs.RegionAttr(res.Region), workgroupCountAttr(len(res.Workgroups)), logs.CountAttr(len(res.Catalogs)))
 		return aws.FormatAthenaCatalogs(res), true
 
 	default:

@@ -7,11 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/github"
 	core "github.com/justmike1/arbetern/internal/gitopssync"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/projects"
 )
 
@@ -34,8 +34,7 @@ func New(cfg Config, gh *github.Client, reg *projects.Registry) (*Syncer, error)
 
 type backend struct{ reg *projects.Registry }
 
-func (b *backend) Kind() string            { return "projects" }
-func (b *backend) DefaultBasePath() string { return "arbetern/projects" }
+func (b *backend) Kind() string { return "projects" }
 
 func (b *backend) ListManaged() []core.ManagedItem {
 	managed := b.reg.ListBySource(SourceMarker)
@@ -77,7 +76,7 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 			continue
 		}
 		if strings.TrimSpace(*f.text) != "" {
-			log.Printf("[projects/gitopssync] %s: both '%s' and '%s_path' set — %s_path wins", repoPath, f.field, f.field, f.field)
+			syncLogger.Warn("a descriptor sets a field both inline and by path, and the path wins", logs.PathAttr(repoPath), logs.FieldAttr(f.field))
 		}
 		content, err := fetch(ctx, ref)
 		if err != nil {

@@ -1,12 +1,12 @@
 package api
 
 import (
-	"log"
 	"net/http"
 	"os"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +45,7 @@ func (a *API) handleContext(w http.ResponseWriter, r *http.Request) {
 	}
 	profile, err := a.o.UserContext.Profile(r.Context(), []string{p.Email, p.ID})
 	if err != nil {
-		log.Printf("[user-context] profile for %s failed: %v", redactEmail(p.Email), err)
+		contextLogger.Warn("profile not read", emailAttr(redactEmail(p.Email)), logs.ErrAttr(err))
 		http.Error(w, "failed to read your stored context", http.StatusBadGateway)
 		return
 	}

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"time"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/sessions"
@@ -151,7 +151,7 @@ func (r *Registry) closeSession(ctx context.Context, id string) {
 		return
 	}
 	if err := r.deps.Sessions.Close(ctx, id, sessions.ReasonStopped); err != nil && !errors.Is(err, sessions.ErrNotFound) {
-		log.Printf("[projects] closing session %s: %v", id, err)
+		logger.Warn("a session could not be closed", logs.SessionAttr(id), logs.ErrAttr(err))
 	}
 }
 
@@ -161,7 +161,7 @@ func (r *Registry) closeDispatch(ctx context.Context, projectID string, t *Task,
 	}
 	s, err := r.deps.Sessions.Find(ctx, sessionKey(projectID, t, round))
 	if err != nil {
-		log.Printf("[projects] %s task %s: looking for the session of a lost dispatch: %v", projectID, t.ID, err)
+		taskLogger(projectID, t.ID).Warn("the session of a lost dispatch could not be looked for", logs.ErrAttr(err))
 		return
 	}
 	if s != nil {
@@ -178,7 +178,7 @@ func (r *Registry) sessionOpen(ctx context.Context, id string) (s *sessions.Sess
 	case errors.Is(err, sessions.ErrNotFound):
 		return nil, false, true
 	case err != nil:
-		log.Printf("[projects] reading session %s: %v", id, err)
+		logger.Warn("a session could not be read", logs.SessionAttr(id), logs.ErrAttr(err))
 		return nil, false, false
 	}
 	return s, s.State.Open(), true

@@ -5,6 +5,7 @@ import (
 
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/dashboards"
+	"github.com/justmike1/arbetern/guides"
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/integrations/aws"
 	"github.com/justmike1/arbetern/integrations/azure"
@@ -56,6 +57,7 @@ type Router struct {
 	workflows  *workflows.Registry
 	mcp        *mcp.Registry
 	catalog    *catalog.Index
+	guides     *guides.Library
 	appURL     string
 	perf       PerfRecorder
 	volatile   *volatileStore
@@ -88,6 +90,9 @@ func (r *Router) SetDataAccess(d *DataAccess) { r.data = d }
 // SetCatalog gives the tools search by meaning over workflows and dashboards.
 func (r *Router) SetCatalog(c *catalog.Index) { r.catalog = c }
 
+// SetGuides gives sessions arbetern's own guides to read.
+func (r *Router) SetGuides(l *guides.Library) { r.guides = l }
+
 // SetViewerCheck lets the dashboard tools show a dashboard that names viewers to those viewers; without it they show it to nobody.
 func (r *Router) SetViewerCheck(c ViewerCheck) { r.mayView = c }
 
@@ -115,6 +120,7 @@ func (r *Router) newGeneralHandler() *GeneralHandler {
 		workflows:         r.workflows,
 		mcp:               r.mcp,
 		catalog:           r.catalog,
+		guides:            r.guides,
 		appURL:            r.appURL,
 		entrySource:       origin.Slack,
 		perf:              r.perf,

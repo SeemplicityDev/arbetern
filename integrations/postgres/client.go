@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/justmike1/arbetern/internal/dsn"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -129,10 +129,10 @@ func (db *database) probe() {
 		cancel()
 		if err == nil {
 			db.ready.Store(true)
-			log.Printf("[postgres] connected to %s", db.name)
+			logger.Info("database connected", logs.ConnectionAttr(db.name))
 			return
 		}
-		log.Printf("[postgres] %s is not reachable yet: %v", db.name, err)
+		logger.Warn("a database is not reachable yet", logs.ConnectionAttr(db.name), logs.ErrAttr(err))
 		time.Sleep(httpx.Backoff(attempt, 0))
 	}
 }

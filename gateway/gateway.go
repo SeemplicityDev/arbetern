@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/sessions"
@@ -35,6 +35,8 @@ const (
 )
 
 var browserHeaders = []string{"Origin", "Sec-Fetch-Site", "Cookie"}
+
+var logger = logs.For("gateway")
 
 // Options configures the gateway.
 type Options struct {
@@ -62,8 +64,8 @@ type Options struct {
 	// ContainersNote is added to the instructions of a session whose pod has a container engine.
 	ContainersNote string
 
-	tunnelCheck   time.Duration
-	downloadQuiet time.Duration
+	tunnelCheck time.Duration
+	burstQuiet  time.Duration
 }
 
 type gateway struct {
@@ -77,8 +79,7 @@ type gateway struct {
 	bodies  *reservoir
 	tunnels *tunnels
 	fetch   *httputil.ReverseProxy
-	// downloads is the audit tally of the downloads in progress.
-	downloads *downloadLog
+	bursts  *burstLog
 }
 
 type caller struct {
@@ -112,12 +113,12 @@ func New(o Options) http.Handler {
 	if o.Downloads != nil && o.Downloads.Hosts.Empty() {
 		o.Downloads = nil
 	}
-	if o.downloadQuiet <= 0 {
-		o.downloadQuiet = defaultDownloadQuiet
+	if o.burstQuiet <= 0 {
+		o.burstQuiet = defaultBurstQuiet
 	}
 	g := &gateway{
 		o: o, c: o.Controller, limits: newLimiter(), bodies: newReservoir(maxBufferedBodies),
-		tunnels: &tunnels{open: map[string]*turnTunnels{}}, downloads: &downloadLog{open: map[downloadKey]*downloadTally{}},
+		tunnels: &tunnels{open: map[string]*turnTunnels{}}, bursts: newBurstLog(),
 	}
 	if o.Downloads != nil {
 		g.fetch = g.newDownloadProxy(o.Downloads)
@@ -174,7 +175,7 @@ func upstream(raw, fallback string) *url.URL {
 	}
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		log.Printf("[gateway] an upstream URL is not an http(s) URL, so its proxy is off")
+		logger.Warn("an upstream URL is not an http(s) URL, so its proxy is off")
 		return nil
 	}
 	return &url.URL{Scheme: u.Scheme, Host: u.Host, Path: strings.TrimSuffix(u.Path, "/")}
@@ -292,7 +293,7 @@ func (g *gateway) resolve(ctx context.Context, token string) (*caller, int) {
 	case errors.Is(err, sessions.ErrToken):
 		return nil, http.StatusUnauthorized
 	case err != nil:
-		log.Printf("[gateway] authenticating a session: %s", redactToken(err.Error(), token))
+		logger.Error("authenticating a session failed", logs.ErrAttr(errors.New(redactToken(err.Error(), token))))
 		return nil, http.StatusServiceUnavailable
 	}
 	return &caller{s: s}, http.StatusOK

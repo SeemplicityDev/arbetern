@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/llm"
 )
@@ -96,7 +96,7 @@ func (h *GeneralHandler) readPullRequestComments(ctx context.Context, channelID,
 	if err != nil {
 		return fmt.Sprintf("Error reading PR comments: %v", err)
 	}
-	log.Printf("[user=%s channel=%s] read %d comments and reviews on %s", userID, channelID, len(items), pr)
+	callLogger(userID, channelID).Info("read the comments and reviews of a pull request", logs.CountAttr(len(items)), logs.RepoAttr(pr.owner, pr.repo), logs.PullRequestAttr(pr.number))
 	var threads []github.ReviewThread
 	note := ""
 	if slices.ContainsFunc(items, func(it github.DiscussionItem) bool { return it.Thread() != 0 }) {
@@ -138,7 +138,7 @@ func (h *GeneralHandler) replyToReviewComment(ctx context.Context, channelID, us
 	if err != nil {
 		return fmt.Sprintf("Error replying in thread %d of %s: %v", args.ThreadID, pr, err)
 	}
-	log.Printf("[user=%s channel=%s] replied in review thread %d of %s", userID, channelID, args.ThreadID, pr)
+	callLogger(userID, channelID).Info("replied in a review thread", reviewThreadAttr(int64(args.ThreadID)), logs.RepoAttr(pr.owner, pr.repo), logs.PullRequestAttr(pr.number))
 	return fmt.Sprintf("Reply posted in thread %d of %s: %s", args.ThreadID, pr, url)
 }
 
@@ -184,7 +184,7 @@ func (h *GeneralHandler) resolveReviewThreads(ctx context.Context, channelID, us
 	if err != nil {
 		return fmt.Sprintf("Error resolving review threads of %s (%d of %d done): %v", pr, resolved, len(settled), err)
 	}
-	log.Printf("[user=%s channel=%s] resolved %d of %d review threads of %s", userID, channelID, resolved, len(args.ThreadIDs), pr)
+	callLogger(userID, channelID).Info("resolved review threads", succeededAttr(resolved), logs.CountAttr(len(args.ThreadIDs)), logs.RepoAttr(pr.owner, pr.repo), logs.PullRequestAttr(pr.number))
 	out := fmt.Sprintf("Review threads resolved on %s: %d.", pr, resolved)
 	if len(left) > 0 {
 		out += "\nLeft as they were:\n- " + strings.Join(left, "\n- ")
@@ -235,7 +235,7 @@ func (h *GeneralHandler) updatePullRequest(ctx context.Context, channelID, userI
 	if err := h.ghClient.EditPullRequest(ctx, ref.owner, ref.repo, ref.number, title, body); err != nil {
 		return fmt.Sprintf("Error updating %s: %v", ref, err)
 	}
-	log.Printf("[user=%s channel=%s] updated %s (title=%t description=%t)", userID, channelID, ref, title != "", body != "")
+	callLogger(userID, channelID).Info("updated a pull request", logs.RepoAttr(ref.owner, ref.repo), logs.PullRequestAttr(ref.number), titleChangedAttr(title != ""), descriptionChangedAttr(body != ""))
 	changed := "title and description"
 	switch {
 	case body == "":

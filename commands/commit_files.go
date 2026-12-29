@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"path"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const (
@@ -92,7 +92,7 @@ func (h *GeneralHandler) commitFiles(ctx context.Context, channelID, userID, arg
 		}
 		return fmt.Sprintf("Error: %v", err)
 	}
-	log.Printf("[user=%s channel=%s] commit_files: %d files, PR %s (new=%t)", userID, channelID, len(changes), result.PrURL, result.IsNew)
+	callLogger(userID, channelID).Info("files changed through a pull request", logs.ToolAttr(ToolCommitFiles), logs.CountAttr(len(changes)), logs.URLAttr(result.PrURL), createdAttr(result.IsNew))
 	count := fmt.Sprintf("%d files", len(changes))
 	if len(changes) == 1 {
 		count = "1 file"

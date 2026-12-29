@@ -3,9 +3,9 @@ package sessions
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -18,7 +18,7 @@ func (c *Controller) StartReaper(ctx context.Context, every time.Duration) {
 func (c *Controller) Reap(ctx context.Context) {
 	open, err := c.ListOpen(ctx)
 	if err != nil {
-		c.logf("reaper: %v", err)
+		logger.Error("open sessions could not be listed, so none is reaped", logs.ErrAttr(err))
 		return
 	}
 	for _, o := range open {
@@ -28,7 +28,7 @@ func (c *Controller) Reap(ctx context.Context) {
 			continue
 		}
 		if err != nil {
-			c.logf("reaper: %s: %v", o.ID, err)
+			logger.Error("a session could not be read, so it is not reaped", logs.SessionAttr(o.ID), logs.ErrAttr(err))
 			continue
 		}
 		c.reapOne(ctx, s)
@@ -78,22 +78,22 @@ func (c *Controller) stillStarting(ctx context.Context, s *Session, now time.Tim
 
 func (c *Controller) close(ctx context.Context, s *Session, reason string, while condition) {
 	if _, err := c.closeWhile(ctx, s.ID, reason, while); err != nil {
-		c.logf("reaper: close %s: %v", s.ID, err)
+		logger.Error("a session could not be closed", logs.SessionAttr(s.ID), logs.ReasonAttr(reason), logs.ErrAttr(err))
 	}
 }
 
 func (c *Controller) end(ctx context.Context, s *Session, reason, detail string, while condition) {
 	cur, err := c.finishWhile(ctx, s.ID, reason, detail, while)
 	if err != nil {
-		c.logf("reaper: end %s: %v", s.ID, err)
+		logger.Error("a session could not be ended", logs.SessionAttr(s.ID), logs.ReasonAttr(reason), logs.ErrAttr(err))
 		return
 	}
 	if cur.State.Open() {
 		return
 	}
-	c.logf("%s session %s ended: %s", cur.Kind, cur.ID, strings.TrimSuffix(cur.Reason+": "+cur.Detail, ": "))
+	logger.Info("session ended", logs.SessionAttr(cur.ID), logs.SessionKindAttr(string(cur.Kind)), logs.ReasonAttr(cur.Reason), logs.DetailAttr(cur.Detail))
 	if err := c.runner.Stop(ctx, s); err != nil {
-		c.logf("reaper: stop the pod of %s: %v", s.ID, err)
+		logger.Warn("the pod of an ended session could not be stopped", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}
 }
 

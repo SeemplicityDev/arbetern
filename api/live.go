@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -12,6 +11,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/inbox"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/live"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -210,7 +210,7 @@ func (a *API) handleInboxStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := live.ServeInbox(r.Context(), stream, a.inbox, p.ID, live.Cursor(r, -1), live.Config{Stop: a.ctrl.Draining()}); err != nil && r.Context().Err() == nil {
-		log.Printf("[api] notices of %s: %v", p.ID, err)
+		logger.Warn("a person's notices could not be read", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 	}
 }
 
@@ -219,7 +219,7 @@ func (a *API) notify(ctx context.Context, person string, n inbox.Notice) {
 		return
 	}
 	if _, err := a.inbox.Add(ctx, person, n); err != nil {
-		log.Printf("[api] notice for %s: %v", person, err)
+		logger.Warn("a notice could not be stored", logs.UserAttr(person), logs.ErrAttr(err))
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/datadog"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
@@ -187,7 +187,7 @@ func (t *Toolbox) Call(ctx context.Context, cc CallContext, name, args string) (
 		return result, toolFailed(result)
 	default:
 	}
-	log.Printf("[toolbox] session=%s caller=%s tool=%s gave up after %s: %v", cc.SessionID, cc.caller(), name, timeout, ctx.Err())
+	toolboxLogger.Warn("a tool call was given up on", logs.SessionAttr(cc.SessionID), callerAttr(cc.caller()), logs.ToolAttr(name), logs.DurationAttr(timeout), logs.ErrAttr(ctx.Err()))
 	return stoppedResult(name, policy, timeout, ctx.Err()), true
 }
 
@@ -205,7 +205,7 @@ func stoppedResult(name string, policy ToolPolicy, timeout time.Duration, cause 
 func (t *Toolbox) run(ctx context.Context, h *GeneralHandler, cc CallContext, name, args string) (result string) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Printf("[toolbox] session=%s tool=%s panicked: %v\n%s", cc.SessionID, name, p, debug.Stack())
+			toolboxLogger.Error("a tool call panicked", logs.SessionAttr(cc.SessionID), logs.ToolAttr(name), logs.PanicAttr(p), logs.StackAttr(debug.Stack()))
 			result = fmt.Sprintf("Error: %s failed unexpectedly.", name)
 		}
 	}()
@@ -350,7 +350,7 @@ func (s *sessionState) aggregate(id string) (cachedAggregate, bool) {
 	}
 	var a storedAggregate
 	if err := json.Unmarshal(raw, &a); err != nil {
-		log.Printf("[toolbox] stored aggregate %s is unreadable: %v", id, err)
+		toolboxLogger.Warn("a stored aggregate is unreadable", aggregateAttr(id), logs.ErrAttr(err))
 		return cachedAggregate{}, false
 	}
 	return cachedAggregate{query: a.Query, results: a.Results}, true
@@ -363,7 +363,7 @@ func (s *sessionState) saveAggregate(a cachedAggregate) string {
 	id := "agg_" + hex.EncodeToString(suffix)
 	raw, err := json.Marshal(storedAggregate{Query: a.query, Results: a.results})
 	if err != nil {
-		log.Printf("[toolbox] aggregate %s could not be stored: %v", id, err)
+		toolboxLogger.Warn("an aggregate could not be stored", aggregateAttr(id), logs.ErrAttr(err))
 		return id
 	}
 	s.content.Put(s.ctx, stateKeyAggregate+id, raw)
@@ -413,7 +413,7 @@ func readBranches(ctx context.Context, store StateStore) storedBranches {
 	var s storedBranches
 	if raw, ok := store.Get(ctx, stateKeyBranches); ok {
 		if err := json.Unmarshal(raw, &s); err != nil {
-			log.Printf("[toolbox] stored branches are unreadable: %v", err)
+			toolboxLogger.Warn("the stored branches are unreadable", logs.ErrAttr(err))
 		}
 	}
 	if s.Active == nil {
@@ -473,7 +473,7 @@ func saveBranches(ctx context.Context, store StateStore, before storedBranches, 
 	now.Created = slices.Compact(now.Created)
 	raw, err := json.Marshal(now)
 	if err != nil {
-		log.Printf("[toolbox] branches could not be stored: %v", err)
+		toolboxLogger.Warn("the branches could not be stored", logs.ErrAttr(err))
 		return
 	}
 	store.Put(ctx, stateKeyBranches, raw)

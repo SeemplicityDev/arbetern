@@ -2,13 +2,13 @@ package orchestrator
 
 import (
 	"context"
-	"log"
 
 	"github.com/justmike1/arbetern/config"
 	"github.com/justmike1/arbetern/downloads"
 	"github.com/justmike1/arbetern/gateway"
 	"github.com/justmike1/arbetern/instructions"
 	"github.com/justmike1/arbetern/integrations/aws"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/sensitive"
 )
 
@@ -29,7 +29,7 @@ func sessionDownloads(ctx context.Context, c *config.Config, sens sensitive.Clas
 		}
 		switch repo, ok, err := aws.NewCodeArtifact(ctx, host); {
 		case err != nil:
-			log.Printf("Downloads from %s go without a credential: %v", host, err)
+			logger.Warn("downloads from a host go without a credential", logs.TargetAttr(host), logs.ErrAttr(err))
 		case ok:
 			creds[host] = repo
 		}

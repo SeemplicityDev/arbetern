@@ -2,7 +2,6 @@ package api
 
 import (
 	"fmt"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/justmike1/arbetern/internal/apidoc"
 	"github.com/justmike1/arbetern/internal/gitopssync"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
@@ -368,14 +368,14 @@ func serveOpenAPI(mux *apidoc.Mux, projectsOn bool) http.HandlerFunc {
 func checkCatalog(mux *apidoc.Mux) {
 	ops, patterns := Ops(), mux.Patterns()
 	for _, p := range apidoc.Uncovered(ops, patterns) {
-		log.Printf("WARNING: route %q is missing from the API reference (api/apidoc.go)", p)
+		logger.Warn("a route is missing from the API reference", logs.PathAttr(p))
 	}
 	for _, op := range apidoc.Unregistered(ops, patterns) {
-		log.Printf("WARNING: the API reference lists %s, which no route serves", op)
+		logger.Warn("the API reference lists an operation that no route serves", logs.OperationAttr(fmt.Sprint(op)))
 	}
 	for _, op := range ops {
 		if op.Key == "" && !closedToKeys(op.Path) {
-			log.Printf("WARNING: %s %s is closed to every API key: give its path an area in keyRouteAreas (api/identity.go)", op.Method, op.Path)
+			logger.Warn("a route is closed to every API key: give its path an area", logs.MethodAttr(op.Method), logs.PathAttr(op.Path))
 		}
 	}
 }

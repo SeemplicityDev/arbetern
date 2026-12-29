@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/dashboards"
 	"github.com/justmike1/arbetern/integrations/slack"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -157,7 +157,7 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 		if err != nil {
 			return fmt.Sprintf("Error creating dashboard: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] created dashboard label=%s id=%s", userID, channelID, d.Label, d.ID)
+		callLogger(userID, channelID).Info("created a dashboard", logs.DashboardAttr(d.Label, d.ID))
 		url := h.appURL + d.ViewURL()
 		return fmt.Sprintf("Created dashboard %q (label=%s, id=%s, short=%s, sync=%s). View: %s", d.Name, d.Label, d.ID, d.ShortName, d.SyncInterval, url), true
 
@@ -206,7 +206,7 @@ func (h *GeneralHandler) executeDashboardTool(ctx context.Context, userID, chann
 		if err := h.dashboards.Delete(d.Label, d.ID); err != nil {
 			return fmt.Sprintf("Error deleting dashboard: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] deleted dashboard label=%s id=%s", userID, channelID, d.Label, d.ID)
+		callLogger(userID, channelID).Info("deleted a dashboard", logs.DashboardAttr(d.Label, d.ID))
 		return fmt.Sprintf("Deleted dashboard %s/%s.", d.Label, d.ID), true
 	}
 	return "", false
@@ -237,7 +237,7 @@ func (h *GeneralHandler) findDashboards(ctx context.Context, person, label, quer
 			}
 			return out
 		}
-		log.Printf("[catalog] dashboard search failed, falling back to text match: %v", err)
+		catalogLogger.Warn("search by meaning failed, falling back to a text match", logs.KindAttr("dashboard"), logs.ErrAttr(err))
 	}
 	var out []*dashboards.Dashboard
 	for _, d := range h.dashboards.List(label) {

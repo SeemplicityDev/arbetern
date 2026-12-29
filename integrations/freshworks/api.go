@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -64,8 +64,7 @@ func (a *api) do(ctx context.Context, method, path string, query url.Values, bod
 			break
 		}
 		if err != nil {
-			log.Printf("[freshworks] %s %s: retrying in %s (attempt %d/%d): %s",
-				method, path, wait.Round(time.Millisecond), attempt, maxRetries, errorDetail(err))
+			logger.Warn("a request failed, trying again", logs.MethodAttr(method), logs.PathAttr(path), logs.DelayAttr(wait), logs.AttemptAttr(attempt), logs.LimitAttr(maxRetries), logs.DetailAttr(errorDetail(err)))
 		}
 		if serr := httpx.SleepCtx(ctx, wait); serr != nil {
 			return serr
@@ -77,7 +76,7 @@ func (a *api) do(ctx context.Context, method, path string, query url.Values, bod
 		wait = httpx.Backoff(attempt+1, retryAfter(err))
 	}
 	if apiErr, ok := errors.AsType[*APIError](err); ok {
-		log.Printf("[freshworks] %s %s: %s", method, path, apiErr.Detail())
+		logger.Warn("a request failed", logs.MethodAttr(method), logs.PathAttr(path), logs.DetailAttr(apiErr.Detail()))
 	}
 	return err
 }

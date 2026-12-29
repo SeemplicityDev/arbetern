@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const (
@@ -53,7 +55,7 @@ func (s *supervisor) guardMemory(ctx context.Context) {
 	}
 	g, err := newMemoryGuard(s.cfg.CgroupDir, procRoot, syscall.Getpgrp(), s.proc.Group())
 	if err != nil {
-		s.logf("a command that uses up the memory will end the session: %v", err)
+		s.log.Warn("no memory guard, so a command that uses up the memory will end the session", logs.ErrAttr(err))
 		return
 	}
 	go g.run(ctx, s.cfg.tune.memoryCheck, s.cfg.tune.memorySettle, s.memStops)

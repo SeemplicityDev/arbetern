@@ -15,7 +15,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"math"
 	"regexp"
@@ -24,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -248,7 +248,7 @@ func New(ctx context.Context, b *store.Backend) (*Store, error) {
 		return nil, fmt.Errorf("load billing: %w", err)
 	}
 	if n := s.Months(); n > 0 {
-		log.Printf("[billing] loaded %d month(s) of usage from %s", n, b)
+		logger.Info("usage loaded", logs.MonthsAttr(n), logs.ObjectAttr(fmt.Sprint(b)))
 	}
 	return s, nil
 }
@@ -328,7 +328,7 @@ func (s *Store) flush(ctx context.Context) {
 	var flushed []Event
 	for mk, evs := range pending {
 		if err := s.mergeMonth(ctx, mk, evs); err != nil {
-			log.Printf("[billing] persist %s failed: %v", mk, err)
+			logger.Error("a month of usage was not stored", logs.MonthAttr(mk), logs.ErrAttr(err))
 			s.mu.Lock()
 			s.pending[mk] = append(evs, s.pending[mk]...)
 			s.mu.Unlock()
@@ -338,7 +338,7 @@ func (s *Store) flush(ctx context.Context) {
 	}
 	if len(flushed) > 0 {
 		if err := s.mergeRecent(ctx, flushed); err != nil {
-			log.Printf("[billing] persist recent failed: %v", err)
+			logger.Error("recent usage was not stored", logs.ErrAttr(err))
 		}
 	}
 }
@@ -473,7 +473,7 @@ func (s *Store) loadRecent(ctx context.Context, have string) ([]Event, string, e
 func (s *Store) load(ctx context.Context) error {
 	err := store.LoadMatching(ctx, s.b, Prefix, "usage-", func(key string, m *monthData) {
 		if !monthRe.MatchString(m.Month) {
-			log.Printf("[billing] skipping %s: invalid month %q", key, m.Month)
+			logger.Warn("a stored month is skipped: its month cannot be read", logs.ObjectAttr(key), logs.MonthAttr(m.Month))
 			return
 		}
 		s.months[m.Month] = m
@@ -493,7 +493,7 @@ func (s *Store) load(ctx context.Context) error {
 func (s *Store) StartRefresh(ctx context.Context, interval time.Duration) {
 	safego.Tick(ctx, "billing: refresh", interval, func() {
 		if err := s.Refresh(ctx); err != nil {
-			log.Printf("[billing] refresh: %v", err)
+			logger.Warn("usage not refreshed", logs.ErrAttr(err))
 		}
 	})
 }

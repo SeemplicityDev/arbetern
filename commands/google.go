@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/google"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -161,8 +161,7 @@ func (h *GeneralHandler) executeGoogleTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return integrationToolErr(integrationGoogle, "listing the shared Drive folders", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] drive_list_folders (roots=%d, pinned=%t)",
-			userID, channelID, len(roots), len(h.googleClient.PinnedFolders()) > 0)
+		callLogger(userID, channelID).Info("listed Drive folders", logs.CountAttr(len(roots)), pinnedAttr(len(h.googleClient.PinnedFolders()) > 0))
 		return google.FormatRoots(roots, h.googleClient.ServiceAccountEmail(), len(h.googleClient.PinnedFolders()) > 0), true
 
 	case ToolDriveFindFile:
@@ -195,8 +194,7 @@ func (h *GeneralHandler) executeGoogleTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return integrationToolErr(integrationGoogle, "searching the shared Drive folders", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] drive_find_file (roots=%d, folders=%d, matches=%d)",
-			userID, channelID, len(res.Roots), res.Folders, len(res.Files))
+		callLogger(userID, channelID).Info("looked for a Drive file", rootsAttr(len(res.Roots)), folderCountAttr(res.Folders), logs.CountAttr(len(res.Files)))
 		return google.FormatFindResult(res), true
 
 	case ToolDriveReadFile:
@@ -223,8 +221,7 @@ func (h *GeneralHandler) executeGoogleTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return integrationToolErr(integrationGoogle, "reading the Drive file", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] drive_read_file (id=%s, type=%s, bytes=%d, offset=%d, truncated=%t, binary=%t)",
-			userID, channelID, args.FileID, res.ContentType, res.BytesRead, res.OffsetBytes, res.Truncated, res.IsBinary)
+		callLogger(userID, channelID).Info("read a Drive file", fileAttr(args.FileID), logs.ContentTypeAttr(res.ContentType), logs.BytesAttr(int64(res.BytesRead)), offsetAttr(int64(res.OffsetBytes)), truncatedAttr(res.Truncated), binaryAttr(res.IsBinary))
 		return google.FormatFileContent(res), true
 
 	case ToolDriveCopyFile:
@@ -254,14 +251,12 @@ func (h *GeneralHandler) executeGoogleTool(ctx context.Context, userID, channelI
 			// re-running a provisioning job, so it is logged as a skip.
 			var taken *google.ErrNameTaken
 			if errors.As(err, &taken) {
-				log.Printf("[user=%s channel=%s] drive_copy_file skipped (folder=%s, existing=%s)",
-					userID, channelID, taken.FolderID, taken.FileID)
+				callLogger(userID, channelID).Info("a Drive copy was skipped: the file is already there", logs.FolderAttr(taken.FolderID), fileAttr(taken.FileID))
 				return fmt.Sprintf("Error: %v", err), true
 			}
 			return integrationToolErr(integrationGoogle, "copying the Drive file", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] drive_copy_file (source=%s, folder=%s, new=%s)",
-			userID, channelID, res.Source.ID, res.FolderID, res.File.ID)
+		callLogger(userID, channelID).Info("copied a Drive file", sourceFileAttr(res.Source.ID), logs.FolderAttr(res.FolderID), fileAttr(res.File.ID))
 		return google.FormatCopyResult(res), true
 
 	case ToolSheetsGetInfo:
@@ -281,8 +276,7 @@ func (h *GeneralHandler) executeGoogleTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return integrationToolErr(integrationGoogle, "reading spreadsheet metadata", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] sheets_get_spreadsheet_info (id=%s, tabs=%d)",
-			userID, channelID, args.SpreadsheetID, len(info.Tabs))
+		callLogger(userID, channelID).Info("read a spreadsheet's tabs", logs.SpreadsheetAttr(args.SpreadsheetID), logs.CountAttr(len(info.Tabs)))
 		return google.FormatSpreadsheetInfo(info), true
 
 	case ToolSheetsReadRange:
@@ -316,8 +310,7 @@ func (h *GeneralHandler) executeGoogleTool(ctx context.Context, userID, channelI
 		for _, rv := range res.Ranges {
 			rows += rv.Rows
 		}
-		log.Printf("[user=%s channel=%s] sheets_read_range (id=%s, ranges=%d, rows=%d)",
-			userID, channelID, args.SpreadsheetID, len(res.Ranges), rows)
+		callLogger(userID, channelID).Info("read ranges of a spreadsheet", logs.SpreadsheetAttr(args.SpreadsheetID), logs.CountAttr(len(res.Ranges)), rowsAttr(rows))
 		return google.FormatReadResult(res), true
 
 	case ToolSheetsAppendRow:
@@ -354,8 +347,7 @@ func (h *GeneralHandler) executeGoogleTool(ctx context.Context, userID, channelI
 			// before any write is attempted.
 			return fmt.Sprintf("Error: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] sheets_append_row (targets=%d, requests=%d, rows=%d, failed=%d)",
-			userID, channelID, len(res.Outcomes), res.Requests, res.RowsAppended, res.Failed)
+		callLogger(userID, channelID).Info("appended rows to spreadsheets", logs.CountAttr(len(res.Outcomes)), requestsAttr(res.Requests), rowsAttr(res.RowsAppended), failedAttr(res.Failed))
 		return google.FormatAppendResult(res), true
 
 	default:

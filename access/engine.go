@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 )
@@ -126,7 +126,7 @@ func New(ctx context.Context, b *store.Backend, dir Directory, opts Options) (*E
 		return nil, fmt.Errorf("access: load devices: %w", err)
 	}
 	if dir == nil {
-		log.Printf("[access] no directory configured: every person is denied")
+		logger.Warn("no directory configured: every person is denied")
 	}
 	return e, nil
 }
@@ -179,13 +179,13 @@ func (e *Engine) adopt(l loaded) {
 	e.seen = token
 	switch {
 	case l.invalid != nil:
-		log.Printf("[access] stored policy rejected, keeping version %d: %v", e.policy.Version, l.invalid)
+		logger.Error("the stored policy was rejected, keeping the version in use", policyVersionAttr(e.policy.Version), logs.ErrAttr(l.invalid))
 	case !l.exists:
 		e.policy, e.etag = Policy{}, ""
-		log.Printf("[access] no policy at %s: everything is denied until one is saved", PolicyKey)
+		logger.Warn("no policy is stored: everything is denied until one is saved", logs.ObjectAttr(PolicyKey))
 	default:
 		e.policy, e.etag = l.policy, l.etag
-		log.Printf("[access] policy version %d loaded", l.policy.Version)
+		logger.Info("policy loaded", policyVersionAttr(l.policy.Version))
 	}
 	e.mu.Unlock()
 	e.cache.dropPrincipals()
@@ -239,7 +239,7 @@ func (e *Engine) StartRefresh(ctx context.Context, interval time.Duration) {
 				return
 			case <-t.C:
 				if err := e.Refresh(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("[access] %v", err)
+					logger.Error("the policy could not be refreshed", logs.ErrAttr(err))
 				}
 			}
 		}
@@ -313,7 +313,7 @@ func (e *Engine) SetPolicy(ctx context.Context, next Policy, by Principal) (Poli
 	e.policy, e.etag, e.seen = next, tag, "ok:"+tag
 	e.mu.Unlock()
 	e.cache.dropPrincipals()
-	log.Printf("[access] policy version %d saved by %s", next.Version, by.ID)
+	logger.Info("policy saved", policyVersionAttr(next.Version), logs.PrincipalAttr(by.ID))
 	e.opts.Audit.Record(Entry{
 		Kind:      AuditPolicy,
 		Principal: by.ID,
@@ -552,7 +552,7 @@ func (e *Engine) lookUpMember(ctx context.Context, key memberKey, renewal bool) 
 		in, err = e.dir.InChannel(ctx, key.user, key.container)
 	}
 	if err != nil {
-		log.Printf("[access] membership of %s in %s could not be read: %v", key.user, key.container, err)
+		logger.Warn("a membership could not be read", logs.UserAttr(key.user), memberOfAttr(key.container), logs.ErrAttr(err))
 		if !renewal {
 			e.cache.putMember(gen, key, failedSlot(false, now), now)
 		}
@@ -784,7 +784,7 @@ func (e *Engine) enforce(ctx context.Context, p Principal, r Request) Decision {
 	}
 	allow, err := d.Check(ctx, p, r)
 	if err != nil {
-		log.Printf("[access] derived check for %s on %s failed: %v", p.ID, r.Integration, err)
+		logger.Warn("a derived access check failed", logs.PrincipalAttr(p.ID), logs.IntegrationAttr(r.Integration), logs.ErrAttr(err))
 		return deny("Your own access in %s could not be verified just now; try again in a minute.", name)
 	}
 	if !allow {
@@ -800,7 +800,7 @@ func (e *Engine) shadow(ctx context.Context, p Principal, r Request, guardrail b
 	}
 	derived, err := d.Check(ctx, p, r)
 	if err != nil {
-		log.Printf("[access] shadow check for %s on %s failed: %v", p.ID, r.Integration, err)
+		logger.Warn("a shadow access check failed", logs.PrincipalAttr(p.ID), logs.IntegrationAttr(r.Integration), logs.ErrAttr(err))
 		derived = false
 	}
 	if derived != guardrail {

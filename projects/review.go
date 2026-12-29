@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
@@ -186,7 +186,7 @@ func (r *Registry) observePR(ctx context.Context, p *Project, led *Ledger, open 
 	}
 	var err error
 	if obs.changes, err = r.readChanges(ctx, owner, repo, pr, rv); err != nil {
-		log.Printf("[projects] %s task %s: reading the changes of pull request #%d: %v", p.ID, t.ID, number, err)
+		taskLogger(p.ID, t.ID).Warn("the changes of the pull request could not be read", logs.PullRequestAttr(number), logs.ErrAttr(err))
 	}
 	reviews := slices.DeleteFunc(slices.Clone(discussion), func(it github.DiscussionItem) bool {
 		return it.Kind != github.DiscussionReview || strings.EqualFold(it.Author, self)
@@ -294,16 +294,16 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 	_, rv := led.review(w.ref())
 	if takeOutOfDraft(rv, w) {
 		if err := r.gh.MarkReadyForReview(ctx, w.pr.NodeID); err != nil {
-			log.Printf("[projects] %s task %s: marking pull request #%d ready for review: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Error("the pull request could not be marked ready for review", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 			return led
 		}
 		r.gh.RequestCopilotReview(ctx, w.owner, w.repo, w.number)
 		next, _, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.markReady(w.ref(), now) })
 		if err != nil {
-			log.Printf("[projects] %s task %s: recording pull request #%d as ready: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Error("that the pull request is ready was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 			return led
 		}
-		log.Printf("[projects] %s task %s: pull request #%d marked ready for review", k, w.taskID, w.number)
+		taskLogger(k, w.taskID).Info("pull request marked ready for review", logs.PullRequestAttr(w.number))
 		return next
 	}
 	if w.content == "" && rv.DoneContent != "" {
@@ -314,7 +314,7 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 	repeat := rv.DoneAt != "" && (known && rv.DoneContent == w.content || !known && w.pr.AutoMerge)
 	if !repeat {
 		if err := r.comment(ctx, p, w.taskID, w.owner, w.repo, w.number, doneComment(p, rv, w.pr.HeadSHA)); err != nil {
-			log.Printf("[projects] %s task %s: posting the ready note on pull request #%d: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Warn("the ready note was not posted", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 			return led
 		}
 	}
@@ -323,10 +323,10 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 	defer cancel()
 	next, _, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.markDone(w.ref(), w.pr.HeadSHA, w.content, now) })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording pull request #%d as done: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("that the pull request is done was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led
 	}
-	log.Printf("[projects] %s task %s: pull request #%d is done (head %s)", k, w.taskID, w.number, shortSHA(w.pr.HeadSHA))
+	taskLogger(k, w.taskID).Info("pull request done", logs.PullRequestAttr(w.number), headAttr(shortSHA(w.pr.HeadSHA)))
 	if t, c := next.pull(w.ref()); c != nil && !repeat {
 		r.notify(p, noteReady(t, c))
 	}
@@ -336,17 +336,17 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 func (r *Registry) stopFollowing(ctx context.Context, p *Project, led *Ledger, w prWatch, rv *ReviewState, need []Trigger) *Ledger {
 	k := p.ID
 	if err := r.comment(ctx, p, w.taskID, w.owner, w.repo, w.number, exhaustedComment(rv, w, need)); err != nil {
-		log.Printf("[projects] %s task %s: posting the stop note on pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Warn("the stop note was not posted", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led
 	}
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	next, _, err := r.mergeLedger(pctx, p.ID, led, func(l *Ledger) bool { return l.exhaust(w.ref()) })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording that pull request #%d ran out of rounds: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("that the pull request ran out of rounds was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led
 	}
-	log.Printf("[projects] %s task %s: pull request #%d used its %d follow-up rounds", k, w.taskID, w.number, rv.used())
+	taskLogger(k, w.taskID).Info("the pull request used its follow-up rounds", logs.PullRequestAttr(w.number), roundsAttr(rv.used()))
 	if t, c := next.pull(w.ref()); c != nil {
 		r.notify(p, noteExhausted(t, c, rv.used()))
 	}
@@ -475,7 +475,7 @@ func (r *Registry) behindBase(ctx context.Context, p *Project, w prWatch) int {
 	}
 	behind, err := r.gh.CommitsBehind(ctx, w.owner, w.repo, w.pr.BaseRef, w.pr.HeadSHA)
 	if err != nil {
-		log.Printf("[projects] %s task %s: comparing pull request #%d with %s: %v", p.ID, w.taskID, w.number, w.pr.BaseRef, err)
+		taskLogger(p.ID, w.taskID).Warn("the pull request could not be compared with its base", logs.PullRequestAttr(w.number), logs.BranchAttr(w.pr.BaseRef), logs.ErrAttr(err))
 		return 0
 	}
 	return behind
@@ -488,10 +488,10 @@ func (r *Registry) alignBranch(ctx context.Context, p *Project, w prWatch) {
 		return
 	}
 	if err := r.gh.UpdatePullRequestBranch(ctx, w.owner, w.repo, w.number, w.pr.HeadSHA); err != nil {
-		log.Printf("[projects] %s task %s: bringing pull request #%d up to date with %s before its round: %v", p.ID, w.taskID, w.number, w.pr.BaseRef, err)
+		taskLogger(p.ID, w.taskID).Warn("the pull request could not be brought up to date before its round", logs.PullRequestAttr(w.number), logs.BranchAttr(w.pr.BaseRef), logs.ErrAttr(err))
 		return
 	}
-	log.Printf("[projects] %s task %s: asked GitHub to merge %s into pull request #%d before its round (%s behind)", p.ID, w.taskID, w.pr.BaseRef, w.number, plural(behind, "commit"))
+	taskLogger(p.ID, w.taskID).Info("asked GitHub to merge the base into the pull request before its round", logs.PullRequestAttr(w.number), logs.BranchAttr(w.pr.BaseRef), behindAttr(behind))
 }
 
 // alignBlocked merges the base into a blocked branch as the base moves, so a fix that lands there reaches its checks.
@@ -507,15 +507,15 @@ func (r *Registry) alignBlocked(ctx context.Context, p *Project, led *Ledger, w 
 	next, claimed, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.claimAlign(w.ref(), w.pr.HeadSHA, now) })
 	if err != nil || !claimed {
 		if err != nil {
-			log.Printf("[projects] %s task %s: claiming the update of blocked pull request #%d: %v", p.ID, w.taskID, w.number, err)
+			taskLogger(p.ID, w.taskID).Error("the update of a blocked pull request could not be claimed", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		}
 		return next
 	}
 	if err := r.gh.UpdatePullRequestBranch(ctx, w.owner, w.repo, w.number, w.pr.HeadSHA); err != nil {
-		log.Printf("[projects] %s task %s: bringing blocked pull request #%d up to date with %s: %v", p.ID, w.taskID, w.number, w.pr.BaseRef, err)
+		taskLogger(p.ID, w.taskID).Warn("a blocked pull request could not be brought up to date", logs.PullRequestAttr(w.number), logs.BranchAttr(w.pr.BaseRef), logs.ErrAttr(err))
 		return next
 	}
-	log.Printf("[projects] %s task %s: asked GitHub to merge %s into blocked pull request #%d (%s behind) so its checks run again", p.ID, w.taskID, w.pr.BaseRef, w.number, plural(behind, "commit"))
+	taskLogger(p.ID, w.taskID).Info("asked GitHub to merge the base into a blocked pull request so its checks run again", logs.PullRequestAttr(w.number), logs.BranchAttr(w.pr.BaseRef), behindAttr(behind))
 	return next
 }
 
@@ -537,7 +537,7 @@ func (r *Registry) fireRound(ctx context.Context, p *Project, led *Ledger, taskI
 			transition = func(l *Ledger) bool { return l.postponeRound(taskID, n, []Status{StatusDispatching}, reason, now) }
 		}
 		if next, _, merr := r.mergeLedger(pctx, p.ID, led, transition); merr != nil {
-			log.Printf("[projects] %s recording the failure of task %s round %d: %v", p.ID, taskID, n, merr)
+			taskLogger(p.ID, taskID).Error("the failure of a follow-up round was not recorded", roundAttr(n), logs.ErrAttr(merr))
 		} else {
 			led = next
 		}
@@ -564,7 +564,7 @@ func (r *Registry) fireRound(ctx context.Context, p *Project, led *Ledger, taskI
 		}
 		return next, true
 	}
-	log.Printf("[projects] %s dispatched follow-up round %d of task %s (session %s)", p.ID, n, taskID, st.SessionID)
+	taskLogger(p.ID, taskID).Info("follow-up round dispatched", roundAttr(n), logs.SessionAttr(st.SessionID))
 	return next, true
 }
 

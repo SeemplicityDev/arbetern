@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -284,8 +285,7 @@ func (c *Client) stream(ctx context.Context, fullURL, rangeHeader string) (io.Re
 		_ = resp.Body.Close()
 		if httpx.RetryableStatus(resp.StatusCode) && attempt < maxRetries {
 			lastErr = apiError(resp.StatusCode, errBody)
-			logf("[google] HTTP %d downloading %s — retrying (attempt %d/%d)",
-				resp.StatusCode, redactURL(fullURL), attempt+1, maxRetries)
+			logger.Warn("a download failed, trying again", logs.HTTPStatusAttr(resp.StatusCode), logs.URLAttr(redactURL(fullURL)), logs.AttemptAttr(attempt+1), logs.LimitAttr(maxRetries))
 			continue
 		}
 		return nil, "", apiError(resp.StatusCode, errBody)

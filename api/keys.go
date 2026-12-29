@@ -3,11 +3,11 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const maxKeyBytes = 64 << 10
@@ -66,7 +66,7 @@ func keyError(w http.ResponseWriter, by access.Principal, action string, err err
 	case errors.Is(err, access.ErrKeyForbidden):
 		apiError(w, http.StatusForbidden, "access admins only")
 	default:
-		log.Printf("[api] %s by %s: %v", action, by.ID, err)
+		logger.Error("API key change failed", logs.OperationAttr(action), logs.PrincipalAttr(by.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not "+action)
 	}
 }

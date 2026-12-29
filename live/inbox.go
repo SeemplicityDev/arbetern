@@ -2,11 +2,11 @@ package live
 
 import (
 	"context"
-	"log"
 	"strconv"
 	"time"
 
 	"github.com/justmike1/arbetern/inbox"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // ServeInbox streams a person's notices after a cursor until the request ends or Lifetime passes; a negative cursor means only new ones.
@@ -59,7 +59,7 @@ func ServeInbox(ctx context.Context, st *Stream, box *inbox.Store, person string
 		changed = box.Changed(person)
 		if notices, _, err = box.After(ctx, person, cursor); err != nil {
 			if failures++; failures == 1 || failures%30 == 0 {
-				log.Printf("[live] inbox of %s: %v (failure %d)", person, err, failures)
+				logger.Warn("an inbox could not be read", logs.UserAttr(person), logs.ErrAttr(err), logs.FailuresAttr(failures))
 			}
 			continue
 		}

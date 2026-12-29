@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -95,7 +97,7 @@ func launchEngine(cfg Config, env []string) (string, string, process, error) {
 	cmd.Dir = cfg.Workspace
 	// Its own process group, so the shells the engine starts are stopped with it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	out := &lineWriter{logf: cfg.Logf, prefix: "engine: "}
+	out := &lineWriter{log: cfg.Logger}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
@@ -119,10 +121,9 @@ func freePort() (int, error) {
 }
 
 type lineWriter struct {
-	logf   func(string, ...any)
-	prefix string
-	mu     sync.Mutex
-	buf    []byte
+	log *slog.Logger
+	mu  sync.Mutex
+	buf []byte
 }
 
 func (w *lineWriter) Write(b []byte) (int, error) {
@@ -135,7 +136,7 @@ func (w *lineWriter) Write(b []byte) (int, error) {
 			break
 		}
 		if line := strings.TrimSpace(string(w.buf[:i])); line != "" {
-			w.logf("%s%s", w.prefix, clip(line, 2000))
+			w.log.Warn("engine output", lineAttr(clip(line, 2000)))
 		}
 		w.buf = w.buf[i+1:]
 	}
@@ -409,14 +410,14 @@ func (a *engineAPI) reject(ctx context.Context, session, request, message string
 	return a.call(ctx, http.MethodPost, path, map[string]string{"decision": "reject", "message": message}, nil)
 }
 
-func (a *engineAPI) stream(ctx context.Context, out chan<- engineEvent, logf func(string, ...any)) {
+func (a *engineAPI) stream(ctx context.Context, out chan<- engineEvent, log *slog.Logger) {
 	for ctx.Err() == nil {
 		err := a.readStream(ctx, out)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			logf("the engine's event stream broke: %v", err)
+			log.Warn("the engine's event stream broke, reading it again", logs.ErrAttr(err))
 		}
 		sleep(ctx, 300*time.Millisecond)
 	}

@@ -8,13 +8,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/dashboards"
 	"github.com/justmike1/arbetern/integrations/github"
 	core "github.com/justmike1/arbetern/internal/gitopssync"
+	"github.com/justmike1/arbetern/internal/logs"
 )
+
+var syncLogger = logs.For("dashboards/gitopssync")
 
 type (
 	Config = core.Config
@@ -30,8 +32,7 @@ func New(cfg Config, gh *github.Client, reg *dashboards.Registry) (*Syncer, erro
 
 type backend struct{ reg *dashboards.Registry }
 
-func (b *backend) Kind() string            { return "dashboards" }
-func (b *backend) DefaultBasePath() string { return "arbetern/dashboards" }
+func (b *backend) Kind() string { return "dashboards" }
 
 func (b *backend) ListManaged() []core.ManagedItem {
 	managed := b.reg.ListBySource(SourceMarker)
@@ -84,7 +85,7 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 	}
 	if pp := strings.TrimSpace(spec.PromptPath); pp != "" {
 		if strings.TrimSpace(spec.Prompt) != "" {
-			log.Printf("[dashboards/gitopssync] %s: both 'prompt' and 'prompt_path' set — prompt_path wins", repoPath)
+			syncLogger.Warn("a descriptor sets a field both inline and by path, and the path wins", logs.PathAttr(repoPath), logs.FieldAttr("prompt"))
 		}
 		content, err := fetch(ctx, pp)
 		if err != nil {

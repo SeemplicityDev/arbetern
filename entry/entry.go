@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/harness"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/sessions"
@@ -74,6 +74,8 @@ type Options struct {
 	Person    func(ctx context.Context, slackID string) harness.Person
 	// Organization returns what an admin wrote about the organization, for every session to be told.
 	Organization func(ctx context.Context) string
+	// Deployment is how this deployment of arbetern is set up, for every session to be told.
+	Deployment string
 	// CompileWait is how long a started pod is held back for its plan.
 	CompileWait time.Duration
 }
@@ -103,8 +105,6 @@ func New(o Options) *Entry {
 	})
 	return e
 }
-
-func logf(format string, a ...any) { log.Printf("[entry] "+format, a...) }
 
 // Ask is one request from a person: where it came from, who asked, and their words.
 type Ask struct {
@@ -183,7 +183,7 @@ func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.
 		Dest: a.Source, Grant: grant, Subjects: subjects(a.Speaker), Text: a.Text, Model: a.Model, Now: time.Now(),
 		Person:       harness.Person{ID: a.Speaker.ID, Name: a.Speaker.Name, Email: a.Speaker.Email},
 		Instructions: e.o.Catalog.Instructions(a.Source), Tools: e.o.Catalog.Tools(), Skills: e.o.Catalog.Skills(),
-		Pin: &harness.Pin{Skills: a.Skills},
+		Pin: &harness.Pin{Skills: a.Skills}, Deployment: e.o.Deployment,
 	}
 	if e.o.Person != nil && a.Speaker.Kind == access.Person {
 		if p := e.o.Person(ctx, a.Speaker.ID); p.ID != "" {
@@ -278,7 +278,7 @@ func (e *Entry) start(ctx context.Context, s *sessions.Session, a Ask, grant acc
 	first := SessionHarness(started)
 	if _, err := e.o.Sessions.Launch(ctx, s.ID, first, e.o.CompileWait); err != nil {
 		if !errors.Is(err, sessions.ErrClosed) {
-			logf("session %s: start: %v", s.ID, err)
+			logger.Error("session not started", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		}
 		return
 	}
@@ -311,7 +311,7 @@ func (e *Entry) compile(ctx context.Context, s *sessions.Session, a Ask, req har
 	}
 	applied, err := e.o.Sessions.SetHarness(context.WithoutCancel(ctx), s.ID, SessionHarness(h), a.PromptKey, text)
 	if err != nil {
-		logf("session %s: attach harness: %v", s.ID, err)
+		logger.Error("the plan of a session was not attached", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}
 	e.keepInference(context.WithoutCancel(ctx), s.ID, a.PromptKey, inf, text, applied, quotesUs)
 }
@@ -326,7 +326,7 @@ func (e *Entry) keepInference(ctx context.Context, id, key string, inf *harness.
 		rec.Delivered = delivered
 	}
 	if err := e.o.Sessions.AddInference(ctx, id, rec); err != nil {
-		logf("session %s: keep inference: %v", id, err)
+		logger.Warn("the planner's call was not kept with its session", logs.SessionAttr(id), logs.ErrAttr(err))
 	}
 }
 
@@ -372,7 +372,7 @@ func (e *Entry) settleTurn(ctx context.Context, s *sessions.Session, ev sessions
 		return false
 	}
 	if err := e.o.Sessions.Close(ctx, s.ID, sessions.ReasonMaxTokens); err != nil {
-		logf("session %s: close with no tokens left: %v", s.ID, err)
+		logger.Error("a session with no tokens left could not be closed", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return false
 	}
 	return true

@@ -210,11 +210,17 @@ Fails the render on values arbetern would reject at startup and on a console exp
 */}}
 {{- define "arbetern.validate" -}}
 {{- $env := .Values.env | default dict }}
-{{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "TRUSTED_PROXY_SECRET" "console.proxySecret" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_PROVIDER" "models.provider" "MODELS" "models.lineup" }}
+{{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "TRUSTED_PROXY_SECRET" "console.proxySecret" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_PROVIDER" "models.provider" "MODELS" "models.lineup" "LOG_FORMAT" "logging.format" "LOG_LEVEL" "logging.level" }}
 {{- range $name, $value := $env }}
 {{- if or (hasKey $owned $name) (regexMatch "^(SESSIONS_|BROWSER_|DOWNLOAD_|PLANNER_|DESKTOP_|WORKFLOWS_GITOPS_|DASHBOARDS_GITOPS_|PROJECTS_GITOPS_|SKILLS_GITOPS_)" $name) }}
 {{- fail (printf "env.%s is set by the chart from %s; set it there, not under env" $name (get $owned $name | default "its own block (sessions, sessions.browser, sessions.downloads, planner, desktop, workflows.gitops, dashboards.gitops, projects.gitops or skills.gitops)")) }}
 {{- end }}
+{{- end }}
+{{- if not (has (toString .Values.logging.format) (list "json" "text")) }}
+{{- fail (printf "logging.format %q must be json or text" (toString .Values.logging.format)) }}
+{{- end }}
+{{- if not (has (toString .Values.logging.level) (list "debug" "info" "warn" "error")) }}
+{{- fail (printf "logging.level %q must be debug, info, warn or error" (toString .Values.logging.level)) }}
 {{- end }}
 {{- $browser := .Values.sessions.browser | default dict }}
 {{- $login := $browser.login | default dict }}

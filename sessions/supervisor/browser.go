@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -114,7 +115,7 @@ func (s *supervisor) signIn(ctx context.Context, turn string) {
 	switch {
 	case err == nil, errors.Is(err, errGone):
 	case closed:
-		s.logf("turn %s: the browser is closed for this request", turn)
+		s.log.Info("the browser is closed for this request", logs.TurnAttr(turn))
 	default:
 		s.note(turn, "the browser could not be signed in: "+err.Error())
 	}

@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/ipgate"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const (
@@ -111,7 +111,7 @@ func (l *attemptLimiter) allow(addr string, now time.Time) bool {
 		// flood shut every app out.
 		if !l.full {
 			l.full = true
-			log.Printf("[api] desktop sign-in: more than %d client addresses this minute; the rest are not limited", maxLimiterClients)
+			logger.Warn("desktop sign-in: more client addresses this minute than are tracked, so the rest are not limited", logs.LimitAttr(maxLimiterClients))
 		}
 		return true
 	}
@@ -185,7 +185,7 @@ func (a *API) handleAuthorizeDevice(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, access.ErrDeviceLimit):
 		apiError(w, http.StatusConflict, "you have as many linked devices or sign-ins in progress as are allowed; remove one under Profile and start again from the app")
 	case err != nil:
-		log.Printf("[api] device sign-in for %s: %v", p.ID, err)
+		logger.Error("device sign-in failed", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not start the sign-in")
 	default:
 		w.Header().Set("Cache-Control", "no-store")
@@ -228,7 +228,7 @@ func (a *API) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusUnauthorized, "sign in again")
 		return
 	case err != nil:
-		log.Printf("[api] device token exchange: %v", err)
+		logger.Warn("device token exchange failed", logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not complete the sign-in")
 		return
 	}
@@ -255,7 +255,7 @@ func (a *API) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.access.SignOutDevice(r.Context(), in.RefreshToken); err != nil && !errors.Is(err, access.ErrDeviceUnknown) {
-		log.Printf("[api] device sign-out: %v", err)
+		logger.Warn("device sign-out failed", logs.ErrAttr(err))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -296,7 +296,7 @@ func (a *API) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, access.ErrDeviceNotFound), errors.Is(err, access.ErrDeviceForbidden):
 		apiError(w, http.StatusNotFound, "no such device")
 	case err != nil:
-		log.Printf("[api] revoke device by %s: %v", p.ID, err)
+		logger.Error("device not revoked", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not remove the device")
 	default:
 		w.WriteHeader(http.StatusNoContent)

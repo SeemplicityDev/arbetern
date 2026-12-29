@@ -2,11 +2,11 @@ package backend
 
 import (
 	"context"
-	"log"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -119,7 +119,7 @@ func (c *folderCounter) total(ctx context.Context, folder string) *FolderTotal {
 	if err == nil {
 		return &t
 	}
-	log.Printf("[api] state folder %q: counted %d object(s), then: %v", folder, t.Objects, err)
+	logger.Warn("a state folder was counted only in part", logs.PathAttr(folder), logs.CountAttr(t.Objects), logs.ErrAttr(err))
 	if t.Objects == 0 {
 		return nil
 	}

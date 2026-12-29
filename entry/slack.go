@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -106,12 +107,12 @@ func (e *Entry) HandleMessage(ctx context.Context, m Message) error {
 			return err
 		}
 		if err != nil {
-			logf("thread %s in %s, taking the mention all the same: %v", thread, m.Channel, err)
+			logger.Warn("thread not read, taking the mention all the same", logs.ChannelAttr(m.Channel), logs.ThreadAttr(thread), logs.ErrAttr(err))
 		}
 	}
 	p, err := e.o.Access.Principal(ctx, m.User)
 	if err != nil {
-		logf("message %s in %s: who is %s: %v", m.TS, m.Channel, m.User, err)
+		logger.Warn("who wrote a message could not be checked", logs.ChannelAttr(m.Channel), logs.MessageAttr(m.TS), logs.UserAttr(m.User), logs.ErrAttr(err))
 		e.say(m.Channel, thread, "I couldn't check who you are in Slack just now, so I can't take this. Try again in a minute.")
 		return nil
 	}
@@ -150,7 +151,7 @@ func (e *Entry) takeRequest(ctx context.Context, a Ask) error {
 	}
 	if out.Queued {
 		if err := e.o.Slack.AddReaction(a.Channel, a.MessageTS, reaction); err != nil {
-			logf("react to %s in %s: %v", a.MessageTS, a.Channel, err)
+			logger.Warn("reaction not added", logs.ChannelAttr(a.Channel), logs.MessageAttr(a.MessageTS), logs.ErrAttr(err))
 		}
 	}
 	return nil
@@ -193,7 +194,7 @@ func (e *Entry) stop(ctx context.Context, m Message, key, thread string, p acces
 		return nil
 	}
 	if err := e.o.Slack.AddReaction(m.Channel, m.TS, "octagonal_sign"); err != nil {
-		logf("react to %s in %s: %v", m.TS, m.Channel, err)
+		logger.Warn("reaction not added", logs.ChannelAttr(m.Channel), logs.MessageAttr(m.TS), logs.ErrAttr(err))
 	}
 	return nil
 }
@@ -204,12 +205,12 @@ func (e *Entry) mayStop(s *sessions.Session, p access.Principal) bool {
 
 func (e *Entry) say(channel, thread, text string) {
 	if _, err := e.o.Slack.PostMessageInThread(channel, thread, text); err != nil {
-		logf("post to %s: %v", channel, err)
+		logger.Error("message not posted", logs.ChannelAttr(channel), logs.ThreadAttr(thread), logs.ErrAttr(err))
 	}
 }
 
 func (e *Entry) whisper(channel, user, text string) {
 	if err := e.o.Slack.PostEphemeral(channel, user, text); err != nil {
-		logf("ephemeral to %s in %s: %v", user, channel, err)
+		logger.Warn("private notice not posted", logs.ChannelAttr(channel), logs.UserAttr(user), logs.ErrAttr(err))
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -77,10 +77,10 @@ func NewClient(keyID, keySecret, organizationID, queryDSNs string) (*Client, err
 	if c.keyID != "" && c.keySecret != "" && c.organizationID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := c.ping(ctx); err != nil {
-			log.Printf("[clickhouse] initial connectivity check failed, will retry every 5s: %v", err)
+			logger.Warn("the first connectivity check failed, trying again every 5 seconds", logs.ErrAttr(err))
 			safego.Go("clickhouse: connect retry", c.retryConnect)
 		} else {
-			log.Printf("[clickhouse] connected for organization %s", c.organizationID)
+			logger.Info("connected", logs.OrganizationAttr(c.organizationID))
 		}
 		cancel()
 	}
@@ -142,10 +142,10 @@ func (c *Client) retryConnect() {
 		err := c.ping(ctx)
 		cancel()
 		if err != nil {
-			log.Printf("[clickhouse] connectivity retry failed: %v", err)
+			logger.Warn("the connectivity check failed again", logs.ErrAttr(err))
 			continue
 		}
-		log.Printf("[clickhouse] connected after retry for organization %s", c.organizationID)
+		logger.Info("connected after a retry", logs.OrganizationAttr(c.organizationID))
 		return
 	}
 }
@@ -157,10 +157,10 @@ func (c *Client) probe(conn *connection) {
 		err := c.post(ctx, conn, "SELECT 1", settings(conn, Call{Tool: "probe"}, DefaultLimits, nil), &discard)
 		cancel()
 		if err == nil {
-			log.Printf("[clickhouse] SQL connection %s answered", conn.name)
+			logger.Info("SQL connection answered", logs.ConnectionAttr(conn.name))
 			return
 		}
-		log.Printf("[clickhouse] SQL connection %s is not reachable yet: %v", conn.name, err)
+		logger.Warn("a SQL connection is not reachable yet", logs.ConnectionAttr(conn.name), logs.ErrAttr(err))
 		time.Sleep(httpx.Backoff(attempt, 0))
 	}
 }

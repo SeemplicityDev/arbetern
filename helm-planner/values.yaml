@@ -37,6 +37,13 @@ promptCacheMiB: 2048
 extraArgs: []
 env: {}
 
+# The planner's log (docs/LOGGING.md). json makes llama.cpp write one JSON object a line (--log-jsonl), and the
+# weights fetch before it writes its lines the same way; text is llama.cpp's own format. level is llama.cpp's
+# verbosity: error, warn, info or debug. No level writes prompts to the log.
+logging:
+  format: json
+  level: info
+
 resources:
   requests:
     cpu: "8"

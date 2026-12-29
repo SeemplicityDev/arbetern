@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/freshworks"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -221,7 +221,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error listing Freshdesk tickets: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshdesk_list_tickets (results=%d)", userID, channelID, len(tickets))
+		callLogger(userID, channelID).Info("listed Freshdesk tickets", logs.CountAttr(len(tickets)))
 		return freshworks.FormatTicketList(tickets, "Freshdesk tickets"), true
 
 	case ToolFreshdeskGetTicket:
@@ -246,7 +246,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error fetching Freshdesk ticket: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshdesk_get_ticket (id=%d)", userID, channelID, args.TicketID)
+		callLogger(userID, channelID).Info("fetched a Freshdesk ticket", logs.TicketAttr(fmt.Sprint(args.TicketID)))
 		return freshworks.FormatTicket(ticket), true
 
 	case ToolFreshdeskSearchTickets:
@@ -269,8 +269,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error searching Freshdesk tickets: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshdesk_search_tickets (query=%q, page=%d, excluded_tags=%d, kept=%d, total=%d)",
-			userID, channelID, args.Query, args.Page, len(args.ExcludeTags), len(tickets), total)
+		callLogger(userID, channelID).Info("searched Freshdesk tickets", logs.QueryAttr(args.Query), logs.PageNumberAttr(args.Page), excludedTagsAttr(len(args.ExcludeTags)), keptAttr(len(tickets)), logs.CountAttr(total))
 		header := fmt.Sprintf("Freshdesk search (%d total)", total)
 		if len(args.ExcludeTags) > 0 {
 			header = fmt.Sprintf("Freshdesk search (%d of %d total after excluding %s)",
@@ -296,7 +295,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error finding Freshdesk agent: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshdesk_find_agent (matches=%d)", userID, channelID, len(agents))
+		callLogger(userID, channelID).Info("looked for a Freshdesk agent", logs.CountAttr(len(agents)))
 		return freshworks.FormatAgents(agents), true
 
 	case ToolFreshdeskListTicketFields:
@@ -307,7 +306,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error listing Freshdesk ticket fields: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshdesk_list_ticket_fields (count=%d)", userID, channelID, len(fields))
+		callLogger(userID, channelID).Info("listed Freshdesk ticket fields", logs.CountAttr(len(fields)))
 		return freshworks.FormatTicketFields(fields), true
 
 	case ToolFreshdeskAddNote:
@@ -331,7 +330,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error adding note to Freshdesk ticket #%d: %v", args.TicketID, err), true
 		}
-		log.Printf("[user=%s channel=%s] freshdesk_add_note (ticket=%d, note=%d)", userID, channelID, args.TicketID, note.ID)
+		callLogger(userID, channelID).Info("added a note to a Freshdesk ticket", logs.TicketAttr(fmt.Sprint(args.TicketID)), noteAttr(fmt.Sprint(note.ID)))
 		return freshworks.FormatNoteAdded(args.TicketID, note), true
 
 	case ToolFreshdeskAddTags:
@@ -355,7 +354,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error tagging Freshdesk ticket #%d: %v", args.TicketID, err), true
 		}
-		log.Printf("[user=%s channel=%s] freshdesk_add_tags (ticket=%d, added=%v, changed=%t)", userID, channelID, args.TicketID, args.Tags, changed)
+		callLogger(userID, channelID).Info("added tags to a Freshdesk ticket", logs.TicketAttr(fmt.Sprint(args.TicketID)), tagsAttr(args.Tags), changedAttr(changed))
 		return freshworks.FormatTagsAdded(args.TicketID, tags, changed), true
 
 	case ToolFreshchatGetConversation:
@@ -375,7 +374,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error fetching Freshchat conversation: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshchat_get_conversation (id=%s)", userID, channelID, args.ConversationID)
+		callLogger(userID, channelID).Info("fetched a Freshchat conversation", logs.ConversationAttr(args.ConversationID))
 		return freshworks.FormatChatConversation(conv), true
 
 	case ToolFreshchatGetConversationMessages:
@@ -396,7 +395,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error fetching Freshchat messages: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshchat_get_conversation_messages (id=%s, messages=%d)", userID, channelID, args.ConversationID, len(msgs))
+		callLogger(userID, channelID).Info("fetched the messages of a Freshchat conversation", logs.ConversationAttr(args.ConversationID), logs.CountAttr(len(msgs)))
 		return freshworks.FormatChatMessages(args.ConversationID, msgs), true
 
 	case ToolFreshworksCRMSearch:
@@ -417,7 +416,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error searching Freshworks CRM: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshworks_crm_search (query=%q, results=%d)", userID, channelID, args.Query, len(results))
+		callLogger(userID, channelID).Info("searched the Freshworks CRM", logs.QueryAttr(args.Query), logs.CountAttr(len(results)))
 		return freshworks.FormatCRMSearch(args.Query, results), true
 
 	case ToolFreshworksCRMGetContact:
@@ -437,7 +436,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error fetching Freshworks CRM contact: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshworks_crm_get_contact (id=%d)", userID, channelID, args.ContactID)
+		callLogger(userID, channelID).Info("fetched a Freshworks CRM contact", contactAttr(fmt.Sprint(args.ContactID)))
 		return freshworks.FormatCRMContact(contact), true
 
 	case ToolFreshworksCRMGetDeal:
@@ -457,7 +456,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if err != nil {
 			return fmt.Sprintf("Error fetching Freshworks CRM deal: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] freshworks_crm_get_deal (id=%d)", userID, channelID, args.DealID)
+		callLogger(userID, channelID).Info("fetched a Freshworks CRM deal", dealAttr(fmt.Sprint(args.DealID)))
 		return freshworks.FormatCRMDeal(deal), true
 
 	default:

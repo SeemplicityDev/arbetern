@@ -29,7 +29,7 @@ A session id looks like `arb_` followed by 32 hex characters. Its Job is named `
 7. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
 8. **Token limit.** The last tenth of `SESSIONS_MAX_TOKENS` is held back in a session of a thread, the console or a project. When the rest is used, the request in progress stops and arbetern asks the session to wrap up: push its work, then say what is done and what is left; a project's session reports the outcome of its task. The wrap-up runs for the person the stopped request ran for, ahead of every waiting request, and may spend what was held back. A thread's or the console's session then closes and says how to continue in a new one. Requests that were waiting in a thread move to that new session; in the console they are shown as not started. Workflow and dashboard sessions have no wrap-up and may use every token.
 9. **Stop.** The stop word (with a mention where a follow-up needs one) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
-10. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job and logs why, as `[sessions] ... session arb_... ended: ...`. The token stops working the moment the record says the session has ended.
+10. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job and logs why, as a `session ended` line of the `sessions` component with the `session`, the `reason` and the `detail`. The token stops working the moment the record says the session has ended.
 
 How a session ended is in its record:
 
@@ -146,7 +146,7 @@ What the gateway refuses:
 - **A browser tunnel outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a read-only task, or a person without `browser` write access. A tunnel ends with its request.
 - **A download outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a person without `downloads` read access, or any method but `GET` and `HEAD`.
 - **A partial confirmation.** A write that needs confirmation is shown to the person whole, with every argument, or it is not asked and does not run. A call that carries arguments its tool does not declare is not asked either.
-- **Writes during a read-only task.** A workflow task marked `read_only` has every tool that writes refused while it runs, and the audit log records the refusal. A push is refused too, which the server log records. See [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results).
+- **Writes during a read-only task.** A workflow task marked `read_only` has every tool that writes refused while it runs, and a push too. The audit log records each refusal. See [WORKFLOWS.md](WORKFLOWS.md#read-only-tasks-and-checked-results).
 - **Writes to another item than the run's.** A workflow run that works on one Jira issue or Freshdesk ticket of its `items` source may change only that item, and the audit log records the refusal. See [WORKFLOWS.md](WORKFLOWS.md#items).
 - **Pushes that are not plain branch updates.** Deleting a ref, pushing a tag, a signed push, or more refs than one push may carry.
 - **Pushes to a branch the conversation did not create.** Whoever created it: another conversation, a workflow, a person. A push that names an existing branch as new counts as an update. git prints the refusal and what to do instead: push a new branch and open a pull request into that one. Project sessions follow their work order instead: they push only its branch, in the repositories it may change, and neither their file tools nor `open_pull_request` opens a pull request, which `report_outcome` does.
@@ -303,7 +303,7 @@ What the policies rely on:
 - **The node.** The EKS network policy agent admits traffic from the node's address, so kubelet probes pass ([AWS re:Post](https://repost.aws/articles/ARq5x53--OSPihwF3Y8C50wg/troubleshooting-kubernetes-network-policies-enforcing-policies-in-amazon-eks)). Whether a session pod can reach services on its node's address is not documented, so run no unauthenticated service on a `hostPort` or the host network of the nodes session pods use.
 - **The load balancer.** An ALB with `target-type: ip` connects from its own addresses in the VPC, health checks included, not from the node. The bundled oauth2-proxy pods, which it reaches, are selected by no policy; a policy that selects them, or an ALB that skips the proxy (`console.authProxy.bypass`), needs the load balancer's subnets as `ipBlock` peers (`networkPolicy.consoleFrom` for the console port).
 
-After enforcement starts, a session that checks in proves DNS and the gateway (`[gateway] ... checked in` in the server log), and `kubectl --namespace arbetern get policyendpoints` lists one object per policy the controller applied.
+After enforcement starts, a session that checks in proves DNS and the gateway (a `session checked in` line of the `gateway` component in the server log), and `kubectl --namespace arbetern get policyendpoints` lists one object per policy the controller applied.
 
 `sizes.light` and `sizes.code` set the resources of the two pod sizes, and `runtimeClassName` in each the RuntimeClass its pods run under: empty is the cluster's default runtime, and a sandbox runtime gives each pod a kernel of its own. `containers` adds a container engine to code sessions and needs such a RuntimeClass for them ([CONTAINERS.md](CONTAINERS.md)). `nodeSelector`, `tolerations` and `affinity` place session pods; a non-empty `nodeSelector` is also enforced by admission. `podActiveDeadlineSeconds` (one day) is each pod's own deadline, a backstop behind the Job's; keep it above the longest session.
 
@@ -354,20 +354,20 @@ The opener, or the person a request runs for, can stop a running request from he
 
 ## A session pod's log
 
-After its check-in, a session pod writes a line when a turn starts and ends, for each tool call and its result, and for each note the session records, such as a refused permission, a command stopped for memory, a model call that is tried again or a conversation that was summarised. The model's text is not written there; the transcript keeps it.
+After its check-in, a session pod writes a line when a turn starts and ends, for each tool call and its result, and for each note the session records, such as a refused permission, a command stopped for memory, a model call that is tried again or a conversation that was summarised. The model's text is not written there; the transcript keeps it. Each line is one JSON object, as [LOGGING.md](LOGGING.md) describes, and carries the session's id, so the pod's lines and the server's lines about the same session are found by one search.
 
+```json
+{"time":"2026-01-12T09:14:03.118Z","level":"INFO","msg":"session checked in","component":"supervisor","session":"arb_5f0c…"}
+{"time":"2026-01-12T09:14:04.902Z","level":"INFO","msg":"turn started","component":"supervisor","session":"arb_5f0c…","turn":"task-1"}
+{"time":"2026-01-12T09:14:09.310Z","level":"INFO","msg":"tool called","component":"supervisor","session":"arb_5f0c…","turn":"task-1","tool":"arbetern_get_pull_request"}
+{"time":"2026-01-12T09:14:10.004Z","level":"INFO","msg":"tool done","component":"supervisor","session":"arb_5f0c…","turn":"task-1","tool":"arbetern_get_pull_request"}
+{"time":"2026-01-12T09:14:31.557Z","level":"INFO","msg":"note","component":"supervisor","session":"arb_5f0c…","turn":"task-1","detail":"the model call failed (...); attempt 2 is scheduled"}
+{"time":"2026-01-12T09:15:02.740Z","level":"INFO","msg":"turn ended","component":"supervisor","session":"arb_5f0c…","turn":"task-1","outcome":"succeeded","steps":4}
 ```
-session: session arb_... checked in
-session: turn task-1 started
-session: turn task-1: arbetern_get_pull_request called
-session: turn task-1: arbetern_get_pull_request done
-session: turn task-1: the model call failed (...); attempt 2 is scheduled
-session: turn task-1 ended: succeeded after 4 steps
-```
 
-A failed tool call ends in `failed:` and the error. Lines that start with `engine:` are opencode's own warnings and errors, for example `mcp connect failed` when it could not reach the gateway's tools. opencode logs nothing about turns at any level.
+A failed tool call is a `tool failed` line at `WARN` with the error in `detail`. An `engine output` line is one of opencode's own warnings and errors, in `line`, for example `mcp connect failed` when it could not reach the gateway's tools. opencode logs nothing about turns at any level. In a code session with a container engine, the `containers` container logs the engine's own lines, also as JSON.
 
-Read it with `kubectl --namespace arbetern logs job/arbetern-session-<id>` while the Job exists; a finished Job is removed after `ttlSecondsAfterFinished`.
+Read it with `kubectl --namespace arbetern logs job/arbetern-session-<id>` while the Job exists; a finished Job is removed after `ttlSecondsAfterFinished`. The chart's `logging` block sets the format and the level.
 
 ## When a session does not start
 
@@ -378,10 +378,10 @@ Work from the outside in. The commands assume session pods run in `arbetern`, ne
 3. **The server log.**
 
    ```sh
-   kubectl --namespace arbetern logs deployment/arbetern | grep -E '\[sessions\]|\[gateway\]'
+   kubectl --namespace arbetern logs deployment/arbetern | jq -c 'select(.component == "sessions" or .component == "gateway")'
    ```
 
-   `[gateway] ... session arb_... checked in` means the pod reached the gateway. No such line for a session means the pod never got that far.
+   A `session checked in` line of the `gateway` component means the pod reached the gateway. No such line for a session means the pod never got that far.
 4. **Is the server allowed to create Jobs?**
 
    ```sh
@@ -409,6 +409,6 @@ Work from the outside in. The commands assume session pods run in `arbetern`, ne
 
    `ARBETERN_GATEWAY_URL is not set` or a connection error means the pod cannot reach the gateway: check `sessions.gateway.url`, the egress NetworkPolicy's `orchestrator.podSelector` and `gatewayPort`, and the server's NetworkPolicy. A `lookup ...` error that ends in `i/o timeout` means DNS is blocked: the egress NetworkPolicy's DNS rule must name the address in kubelet's `clusterDNS` (`egress.clusterDNS`, [Network policy enforcement](#network-policy-enforcement)). An `unauthorized` answer means the session had already ended when the pod arrived.
 9. **Does the pod wait at check-in?** It is held while the harness is compiled, at most the plan timeout plus 15 seconds. A planner that is down costs nothing here; a planner that is slow costs up to `PLANNER_PLAN_TIMEOUT`.
-10. **Is there a session without a Job?** A person's session gets its Job only once the planner's route answered, so for up to `PLANNER_ROUTE_TIMEOUT` (15 seconds) a `starting` session has no Runner. The `[planner] route ...` lines of the server say how long routes take.
+10. **Is there a session without a Job?** A person's session gets its Job only once the planner's route answered, so for up to `PLANNER_ROUTE_TIMEOUT` (15 seconds) a `starting` session has no Runner. The `planner call` lines of the server whose `kind` is `route` say how long routes take, in `duration`.
 
 Finished Jobs are removed after `ttlSecondsAfterFinished` (300 seconds), so look soon after the failure or raise that value while you debug.

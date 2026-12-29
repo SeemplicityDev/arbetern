@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/internal/kube"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -245,7 +245,7 @@ func (r *Runner) createSecret(ctx context.Context, name, uid string, s *sessions
 
 func (r *Runner) rollBack(ctx context.Context, name, uid string) {
 	if err := r.deleteJob(context.WithoutCancel(ctx), name, uid); err != nil {
-		log.Printf("[kuberun] rolling back: %v", err)
+		logger.Error("the Job of a session that did not start could not be removed", jobAttr(name), logs.ErrAttr(err))
 	}
 }
 

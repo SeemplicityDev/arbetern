@@ -136,7 +136,7 @@ Packages a deployment's checks import besides these go in requirements files, `r
 |---|---|
 | Session note "the browser was left out: this session's image has no playwright-mcp" | The image was built without the `playwright` tool. |
 | `ERR_TUNNEL_CONNECTION_FAILED` in a tool result | The gateway refused the tunnel. The `deny` entry in the audit log says why: a host that is not listed, no request in progress, a read-only task, or a person without `browser`. |
-| Session note "the browser could not be signed in: …" | The gateway's sign-in failed. The server log has `[gateway] arb_…: signing the browser in:` with Cognito's error. |
+| Session note "the browser could not be signed in: …" | The gateway's sign-in failed. The server log has a `browser sign-in failed` line of the `gateway` component with the session and Cognito's error. |
 | The app shows its sign-in page | The tokens ran out or the sign-in failed. The model reopens the browser after a renewal; look for the note above. |
 | `the host could not be reached` (HTTP 502 to the browser) | The gateway could not connect: name resolution from the server pods, or the network path, such as a PrivateLink endpoint or a security group. The server log has the address it dialled. |
 

@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sqlguard"
 	"github.com/justmike1/arbetern/internal/text"
@@ -99,13 +99,13 @@ func NewClient(auth *Auth, host, warehouseID string, allowedHosts []string) *Cli
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := c.token(ctx, c.host); err != nil {
-		log.Printf("[databricks] initial OAuth failed, will retry every 5s: %v", err)
+		logger.Warn("the first sign-in failed, trying again every 5 seconds", logs.ErrAttr(err))
 		safego.Go("databricks: connect retry", c.retryConnect)
 	} else {
-		log.Printf("[databricks] OAuth token acquired for %s (warehouse %s)", c.host, c.warehouseID)
+		logger.Info("signed in", logs.URLAttr(c.host), logs.WarehouseAttr(c.warehouseID))
 	}
 	if len(c.allowedHosts) > 0 {
-		log.Printf("[databricks] per-query workspace overrides allowed for: %s", strings.Join(c.allowedHosts, ", "))
+		logger.Info("a query may name another workspace from the allowed ones", allowedHostsAttr(c.allowedHosts))
 	}
 	return c
 }
@@ -141,10 +141,10 @@ func (c *Client) retryConnect() {
 		_, err := c.token(ctx, c.host)
 		cancel()
 		if err != nil {
-			log.Printf("[databricks] OAuth retry failed: %v", err)
+			logger.Warn("sign-in failed again", logs.ErrAttr(err))
 			continue
 		}
-		log.Printf("[databricks] OAuth token acquired after retry for %s", c.host)
+		logger.Info("signed in after a retry", logs.URLAttr(c.host))
 		return
 	}
 }
@@ -235,7 +235,7 @@ func (c *Client) discoverWarehouse(ctx context.Context, host string) (string, er
 	}
 	c.warehouses[host] = pick.ID
 	c.mu.Unlock()
-	log.Printf("[databricks] using warehouse %q (%s, state=%s) on %s", pick.Name, pick.ID, pick.State, hostLabel(host))
+	logger.Info("using a warehouse", logs.NameAttr(pick.Name), logs.WarehouseAttr(pick.ID), logs.StateAttr(pick.State), logs.URLAttr(hostLabel(host)))
 	return pick.ID, nil
 }
 
@@ -573,7 +573,7 @@ func normalizeHosts(raw []string) []string {
 			continue
 		}
 		if err := validateWorkspaceHost(h); err != nil {
-			log.Printf("[databricks] ignoring allow-listed host %q: %v", r, err)
+			logger.Warn("an allowed host is ignored: it cannot be used", logs.URLAttr(r), logs.ErrAttr(err))
 			continue
 		}
 		seen[h] = true

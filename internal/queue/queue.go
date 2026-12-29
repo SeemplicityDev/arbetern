@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"sort"
@@ -23,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
@@ -149,7 +149,7 @@ func (q *Queue) Register(topic string, opts Options, h Handler) {
 		return
 	}
 	if !topicRe.MatchString(topic) {
-		log.Printf("[queue] refusing to register topic %q: not a valid key segment", topic)
+		logger.Error("a topic is refused: its name is not a valid key segment", topicAttr(topic))
 		return
 	}
 	q.mu.Lock()
@@ -282,7 +282,7 @@ func (q *Queue) Drain(ctx context.Context) {
 	select {
 	case <-q.done:
 	case <-ctx.Done():
-		log.Printf("[queue] drain deadline reached with tasks still running")
+		logger.Warn("the drain deadline was reached with tasks still running")
 	}
 }
 
@@ -292,7 +292,7 @@ func (q *Queue) Drain(ctx context.Context) {
 func (q *Queue) pollOnce(ctx context.Context) int {
 	objs, err := q.b.List(ctx, Prefix)
 	if err != nil {
-		log.Printf("[queue] list: %v", err)
+		logger.Warn("the queue could not be listed", logs.ErrAttr(err))
 		return 0
 	}
 	sort.Slice(objs, func(i, j int) bool { return objs[i].Key < objs[j].Key })
@@ -384,7 +384,7 @@ func (q *Queue) claimAndRun(ctx context.Context, reg *registration, key string) 
 	case errors.Is(err, store.ErrNotFound):
 		return
 	case err != nil:
-		log.Printf("[queue] read %s: %v", key, err)
+		logger.Warn("a task could not be read", logs.ObjectAttr(key), logs.ErrAttr(err))
 		return
 	}
 	t := &Task{}
@@ -413,7 +413,7 @@ func (q *Queue) claimAndRun(ctx context.Context, reg *registration, key string) 
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrNotFound):
 		return
 	case err != nil:
-		log.Printf("[queue] claim %s: %v", key, err)
+		logger.Warn("a task could not be claimed", logs.ObjectAttr(key), logs.ErrAttr(err))
 		return
 	}
 
@@ -431,7 +431,7 @@ func (q *Queue) claimAndRun(ctx context.Context, reg *registration, key string) 
 	rctx, cancel := context.WithTimeout(done, reg.opts.Timeout)
 	defer cancel()
 	if err := reg.handler(rctx, t.Payload); err != nil {
-		log.Printf("[queue] %s task %s failed (attempt %d/%d): %v", t.Topic, t.ID, t.Attempts, reg.opts.MaxAttempts, err)
+		logger.Warn("a task failed", topicAttr(t.Topic), queueTaskAttr(t.ID), logs.AttemptAttr(t.Attempts), logs.LimitAttr(reg.opts.MaxAttempts), logs.ErrAttr(err))
 		if !atMostOnce {
 			q.retry(done, key, tag, t, reg, err)
 		}
@@ -458,15 +458,15 @@ func (q *Queue) retry(ctx context.Context, key, tag string, t *Task, reg *regist
 	t.NotBefore = time.Now().UTC().Add(backoff)
 	t.LastError = text.Truncate(cause.Error(), maxErrorChars)
 	if _, err := store.PutJSON(ctx, q.b, key, t, store.Condition{IfMatch: tag}); err != nil && !errors.Is(err, store.ErrConflict) {
-		log.Printf("[queue] reschedule %s: %v", key, err)
+		logger.Warn("a task could not be rescheduled", logs.ObjectAttr(key), logs.ErrAttr(err))
 	}
 }
 
 func (q *Queue) drop(ctx context.Context, key, tag, reason string) {
 	if reason != "" {
-		log.Printf("[queue] dropping %s: %s", key, reason)
+		logger.Warn("a task is dropped", logs.ObjectAttr(key), logs.ReasonAttr(reason))
 	}
 	if err := q.b.Delete(ctx, key, tag); err != nil && !errors.Is(err, store.ErrConflict) {
-		log.Printf("[queue] delete %s: %v", key, err)
+		logger.Warn("a task could not be deleted", logs.ObjectAttr(key), logs.ErrAttr(err))
 	}
 }

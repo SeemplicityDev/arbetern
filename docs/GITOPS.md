@@ -87,8 +87,8 @@ descriptor's own folder, so keep a prompt file beside its descriptor.
   no item is pruned or reported missing, with `prune` on or off. The poll names
   such folders, and the items they hold back, in one log line:
 
-```
-[gitopssync] did not read arbetern/workflows/a/b/c/d/: folders are read up to 3 levels below arbetern/workflows, at most 32 of them, when they can be listed; kept while a folder is unread: <label>/<id>, ...
+```json
+{"level":"WARN","msg":"folders were not read: a sync reads a limited depth and number of them, and only those it can list","component":"workflows/gitopssync","folders":["arbetern/workflows/a/b/c/d/"],"depth":3,"path":"arbetern/workflows","limit":32,"kept_items":["<label>/<id>"]}
 ```
 
 Earlier releases took the label of a descriptor in `<basePath>/<label>/` from
@@ -262,8 +262,8 @@ indirection for git, never written back to the stored state. If both `prompt` an
 `prompt_path` appear in the same descriptor, `prompt_path` wins and a
 warning is logged. Resolution failures (missing file, 404, escapes repo
 root) skip the workflow on that reconcile, which keeps it as it was. They are
-logged as `[gitopssync] parse <path>: ...`, and the sync status lists the
-descriptor with the reason.
+logged as `a file is skipped: it could not be used` with the file's `path` and
+the `error`, and the sync status lists the descriptor with the reason.
 
 A task's `run_path` resolves the same way and becomes the task's `run`,
 over any `run` beside it, so a script can live next to the descriptor as
@@ -613,11 +613,11 @@ spec:
 
 ## Operational notes
 
-- Each syncer logs one summary line per reconcile under its own prefix:
-  `[gitopssync]` for workflows, `[dashboards/gitopssync]` for dashboards,
-  `[projects/gitopssync]` for projects, `[skills/gitopssync]` for skills.
-  It counts what was created, updated, left unchanged, failed, pruned and
-  moved.
+- Each syncer logs one `synced` line per reconcile under its own component:
+  `workflows/gitopssync`, `dashboards/gitopssync`, `projects/gitopssync` or
+  `skills/gitopssync`. Its attributes count what was created, updated, left
+  unchanged, failed, pruned and moved, as `items_created`, `items_updated` and
+  so on ([LOGGING.md](LOGGING.md)).
 - A failed read of an individual file (bad JSON, a missing `id` or label, an
   error from GitHub, and so on) does not abort the rest of the tick: that
   file is logged and skipped, and what it last synced stays stored. The sync

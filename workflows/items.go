@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/resultschema"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
@@ -279,7 +279,7 @@ func (r *Registry) noteItemRun(ctx context.Context, label, id, item string) erro
 
 // A source that cannot be read is shown on the workflow, but is not a failed run: an outage of the source must not pause it.
 func (r *Registry) noteItemsError(label, id string, err error) {
-	log.Printf("[workflows] %s/%s: reading its items: %v", label, id, err)
+	logger.Warn("the items of a workflow could not be read", logs.WorkflowAttr(label, id), logs.ErrAttr(err))
 	at := time.Now().UTC().Format("2006-01-02 15:04 UTC")
 	r.setItemsError(label, id, fmt.Sprintf("%s at %s: %s", itemsErrorPrefix, at, text.Truncate(withoutURL(err), 500)))
 }
@@ -293,7 +293,7 @@ func (r *Registry) setItemsError(label, id, msg string) {
 		}
 		return nil
 	}); err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("[workflows] %s/%s: noting the items error: %v", label, id, err)
+		logger.Warn("the items error could not be noted", logs.WorkflowAttr(label, id), logs.ErrAttr(err))
 	}
 }
 

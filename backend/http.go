@@ -2,10 +2,10 @@ package backend
 
 import (
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -59,7 +59,7 @@ func (v *View) listing(w http.ResponseWriter, r *http.Request) (Listing, bool) {
 	}
 	l, err := v.pages.Get(r.Context(), p)
 	if err != nil {
-		log.Printf("[api] backend objects: %v", err)
+		logger.Error("stored objects could not be listed", logs.ErrAttr(err))
 		http.Error(w, "failed to list state objects", http.StatusBadGateway)
 		return Listing{}, false
 	}
@@ -121,7 +121,7 @@ func (v *View) handleVectors(w http.ResponseWriter, r *http.Request) {
 	}
 	sample, truncated, err := ix.Sample(r.Context(), vectorSample)
 	if err != nil {
-		log.Printf("[api] backend vectors: %v", err)
+		logger.Error("stored vectors could not be listed", logs.ErrAttr(err))
 		http.Error(w, "failed to list vectors", http.StatusBadGateway)
 		return
 	}

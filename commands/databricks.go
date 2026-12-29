@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/databricks"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/sqlguard/pgguard"
 	"github.com/justmike1/arbetern/llm"
 )
@@ -123,8 +123,7 @@ func (h *GeneralHandler) databricksQuery(ctx context.Context, userID, channelID,
 	if err != nil {
 		return fmt.Sprintf("Error running Databricks query: %v", err)
 	}
-	log.Printf("[user=%s channel=%s] databricks_query (host=%s, warehouse=%s, statement=%s, rows=%d, truncated=%t)",
-		userID, channelID, res.Host, res.WarehouseID, res.StatementID, res.RowCount, res.Truncated)
+	callLogger(userID, channelID).Info("ran a Databricks query", logs.URLAttr(res.Host), logs.WarehouseAttr(res.WarehouseID), statementAttr(res.StatementID), rowsAttr(res.RowCount), truncatedAttr(res.Truncated))
 	return databricks.FormatQueryResult(res)
 }
 

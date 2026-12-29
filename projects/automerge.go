@@ -7,13 +7,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const (
@@ -480,13 +480,13 @@ func (r *Registry) followAutoMerge(ctx context.Context, p *Project, led *Ledger,
 	case m.On && !w.pr.AutoMerge:
 		by, err := r.heldBy(ctx, w)
 		if err != nil {
-			log.Printf("[projects] %s task %s: reading who turned off auto-merge on pull request #%d: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Warn("who turned off auto-merge could not be read", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 			return led, true
 		}
 		if by != "" {
-			log.Printf("[projects] %s task %s: %s turned off auto-merge on pull request #%d, which leaves it off", k, w.taskID, by, w.number)
+			taskLogger(k, w.taskID).Info("a person turned off auto-merge, which leaves it off", logs.PullRequestAttr(w.number), loginAttr(by))
 		} else {
-			log.Printf("[projects] %s task %s: auto-merge on pull request #%d was turned off, not by a person, so the delay starts over", k, w.taskID, w.number)
+			taskLogger(k, w.taskID).Info("auto-merge was turned off, not by a person, so the delay starts over", logs.PullRequestAttr(w.number))
 		}
 		change = func(l *Ledger) bool { return l.mergeOff(w.ref(), by) }
 	case review.AutoMerge && w.pr.AutoMerge && !m.On:
@@ -498,7 +498,7 @@ func (r *Registry) followAutoMerge(ctx context.Context, p *Project, led *Ledger,
 	}
 	next, _, err := r.mergeLedger(ctx, k, led, change)
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording the auto-merge state of pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("the auto-merge state was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led, true
 	}
 	return next, true
@@ -518,19 +518,19 @@ func (r *Registry) withdrawAutoMerge(ctx context.Context, p *Project, led *Ledge
 	// Recorded first, so a failed call is retried and a lost record is not taken for someone else turning it off.
 	next, _, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.withdrawMerge(w.ref()) })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording that auto-merge on pull request #%d goes off: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("that auto-merge goes off was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led, false
 	}
 	if err := r.gh.DisablePullRequestAutoMerge(ctx, w.pr.NodeID); err != nil {
-		log.Printf("[projects] %s task %s: turning off auto-merge on pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("auto-merge could not be turned off", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return r.noteMerge(ctx, p, next, w, "arbetern could not turn off auto-merge, so nothing else happens on this pull request until it can: "+github.APIMessage(err), "", true), false
 	}
-	log.Printf("[projects] %s task %s: auto-merge off on pull request #%d", k, w.taskID, w.number)
+	taskLogger(k, w.taskID).Info("auto-merge turned off", logs.PullRequestAttr(w.number))
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	done, _, err := r.mergeLedger(pctx, k, next, func(l *Ledger) bool { return l.mergeOff(w.ref(), "") })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording auto-merge off on pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("auto-merge off was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return next, true
 	}
 	return done, true
@@ -550,15 +550,15 @@ func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prW
 	case m.Snapshot != w.snapshot || m.ArmedAt == "":
 		next, armed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.armMerge(w.ref(), w.snapshot, now) })
 		if err != nil {
-			log.Printf("[projects] %s task %s: starting the auto-merge delay of pull request #%d: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Error("the auto-merge delay could not be started", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 			return led
 		}
 		switch {
 		case !armed:
 		case m.Snapshot != "" && m.Snapshot != w.snapshot:
-			log.Printf("[projects] %s task %s: pull request #%d changed during the auto-merge delay (%s); the delay starts over", k, w.taskID, w.number, snapshotChange(m.Snapshot, w.snapshot))
+			taskLogger(k, w.taskID).Info("the pull request changed during the auto-merge delay, so the delay starts over", logs.PullRequestAttr(w.number), logs.DetailAttr(snapshotChange(m.Snapshot, w.snapshot)))
 		default:
-			log.Printf("[projects] %s task %s: auto-merge for pull request #%d in %s unless it changes", k, w.taskID, w.number, plural(review.AutoMergeDelayMinutes, "minute"))
+			taskLogger(k, w.taskID).Info("auto-merge follows after the delay unless the pull request changes", logs.PullRequestAttr(w.number), logs.DelayAttr(time.Duration(review.AutoMergeDelayMinutes)*time.Minute))
 		}
 		return next
 	case now.Sub(parseTime(m.ArmedAt)) < time.Duration(review.AutoMergeDelayMinutes)*time.Minute:
@@ -568,7 +568,7 @@ func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prW
 	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimMerge(w.ref(), w.pr.HeadSHA, w.snapshot) })
 	if err != nil || !claimed {
 		if err != nil {
-			log.Printf("[projects] %s task %s: claiming the auto-merge of pull request #%d: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Error("the auto-merge could not be claimed", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		}
 		return next
 	}
@@ -579,7 +579,7 @@ func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prW
 	}
 	decision, err := r.gh.ReviewDecision(ctx, w.pr.NodeID)
 	if err != nil {
-		log.Printf("[projects] %s task %s: reading the review decision of pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Warn("the review decision could not be read", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return r.mergeWaits(ctx, p, led, w, "arbetern could not read the review decision: "+github.APIMessage(err), true, armedAt)
 	}
 	if decision == "" {
@@ -595,15 +595,15 @@ func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prW
 	case errors.Is(err, github.ErrMergeableNow):
 		return r.mergeNow(ctx, p, led, w, review, armedAt, now)
 	case err != nil:
-		log.Printf("[projects] %s task %s: turning on auto-merge for pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("auto-merge could not be turned on", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return r.mergeWaits(ctx, p, led, w, "GitHub did not turn on auto-merge: "+github.APIMessage(err), true, now)
 	}
-	log.Printf("[projects] %s task %s: auto-merge on for pull request #%d (head %s, %s)", k, w.taskID, w.number, shortSHA(w.pr.HeadSHA), review.MergeMethod)
+	taskLogger(k, w.taskID).Info("auto-merge turned on", logs.PullRequestAttr(w.number), headAttr(shortSHA(w.pr.HeadSHA)), mergeMethodAttr(review.MergeMethod))
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	next, _, err = r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergeOn(w.ref(), w.content, w.pr.HeadSHA, w.pr.BaseRef, true, now) })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording auto-merge on pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("auto-merge on was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		next = led
 	}
 	if t, c := next.pull(w.ref()); c != nil {
@@ -630,18 +630,18 @@ func (r *Registry) mergeNow(ctx context.Context, p *Project, led *Ledger, w prWa
 func (r *Registry) merge(ctx context.Context, p *Project, led *Ledger, w prWatch, review Review, why, comment string, now time.Time) (*Ledger, error) {
 	k := p.ID
 	if err := r.gh.MergePullRequest(ctx, w.owner, w.repo, w.number, w.pr.HeadSHA, review.MergeMethod); err != nil {
-		log.Printf("[projects] %s task %s: merging pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("the pull request could not be merged", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led, err
 	}
-	log.Printf("[projects] %s task %s: merged pull request #%d (head %s, %s): %s", k, w.taskID, w.number, shortSHA(w.pr.HeadSHA), review.MergeMethod, why)
+	taskLogger(k, w.taskID).Info("pull request merged", logs.PullRequestAttr(w.number), headAttr(shortSHA(w.pr.HeadSHA)), mergeMethodAttr(review.MergeMethod), logs.ReasonAttr(why))
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	if err := r.comment(pctx, p, w.taskID, w.owner, w.repo, w.number, comment); err != nil {
-		log.Printf("[projects] %s task %s: posting the merge note on pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Warn("the merge note was not posted", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 	}
 	next, _, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergedByArbetern(w.ref(), now) })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording the merge of pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("the merge was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led, nil
 	}
 	return next, nil
@@ -654,10 +654,10 @@ func (r *Registry) mergeWaits(ctx context.Context, p *Project, led *Ledger, w pr
 	defer cancel()
 	next, _, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergeWaits(w.ref(), w.snapshot, note, warn, now) })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording why auto-merge for pull request #%d waits: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("why auto-merge waits was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led
 	}
-	log.Printf("[projects] %s task %s: auto-merge for pull request #%d waits: %s", k, w.taskID, w.number, note)
+	taskLogger(k, w.taskID).Info("auto-merge waits", logs.PullRequestAttr(w.number), logs.ReasonAttr(note))
 	r.warnMerge(p, led, next, w, note)
 	return next
 }
@@ -669,11 +669,11 @@ func (r *Registry) noteMerge(ctx context.Context, p *Project, led *Ledger, w prW
 	defer cancel()
 	next, changed, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.noteMerge(w.ref(), note, head, warn) })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording an auto-merge note on pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("an auto-merge note was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led
 	}
 	if changed {
-		log.Printf("[projects] %s task %s: auto-merge for pull request #%d: %s", k, w.taskID, w.number, note)
+		taskLogger(k, w.taskID).Info("auto-merge note", logs.PullRequestAttr(w.number), logs.DetailAttr(note))
 	}
 	r.warnMerge(p, led, next, w, note)
 	return next
@@ -715,20 +715,20 @@ func (r *Registry) updateBranch(ctx context.Context, p *Project, led *Ledger, w 
 	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimUpdate(w.ref(), w.pr.HeadSHA, now) })
 	if err != nil || !claimed {
 		if err != nil {
-			log.Printf("[projects] %s task %s: claiming the update of pull request #%d: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Error("the update of the pull request could not be claimed", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		}
 		return next
 	}
 	if err := r.gh.UpdatePullRequestBranch(ctx, w.owner, w.repo, w.number, w.pr.HeadSHA); err != nil {
-		log.Printf("[projects] %s task %s: bringing pull request #%d up to date with its base: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Warn("the pull request could not be brought up to date with its base", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return r.noteMerge(ctx, p, next, w, "GitHub did not bring the branch up to date with its base: "+github.APIMessage(err), w.pr.HeadSHA, true)
 	}
-	log.Printf("[projects] %s task %s: asked GitHub to bring pull request #%d up to date with its base", k, w.taskID, w.number)
+	taskLogger(k, w.taskID).Info("asked GitHub to bring the pull request up to date with its base", logs.PullRequestAttr(w.number))
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	done, _, err := r.mergeLedger(pctx, k, next, func(l *Ledger) bool { return l.branchUpdated(w.ref(), w.pr.HeadSHA) })
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording the update of pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Error("the update of the pull request was not recorded", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return next
 	}
 	return done

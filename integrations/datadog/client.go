@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/series"
 	"github.com/justmike1/arbetern/internal/text"
@@ -505,8 +505,7 @@ func (c *Client) doRequest(ctx context.Context, method, u, logPath string, bodyB
 			if !httpx.Fits(ctx, wait) {
 				return body, resp, nil
 			}
-			log.Printf("[datadog:%s] %s %s -> %d, retrying in %s (attempt %d/%d)",
-				c.SiteLabel(), method, logPath, resp.StatusCode, wait, attempt+1, ddMaxRetries)
+			logger.Warn("a request answered a status worth a retry, trying again", logs.SiteAttr(c.SiteLabel()), logs.MethodAttr(method), logs.PathAttr(logPath), logs.HTTPStatusAttr(resp.StatusCode), logs.DelayAttr(wait), logs.AttemptAttr(attempt+1), logs.LimitAttr(ddMaxRetries))
 			if ctxSleep(ctx, wait) {
 				continue
 			}

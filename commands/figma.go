@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/figma"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -104,7 +104,7 @@ func (h *GeneralHandler) executeFigmaTool(ctx context.Context, userID, channelID
 	if err != nil {
 		return integrationToolErr(integrationFigma, "running "+name, userID, channelID, err), true
 	}
-	log.Printf("[user=%s channel=%s] %s (chars=%d)", userID, channelID, name, len(out))
+	callLogger(userID, channelID).Info("a Figma tool answered", logs.ToolAttr(name), logs.CharsAttr(len(out)))
 	return out, true
 }
 

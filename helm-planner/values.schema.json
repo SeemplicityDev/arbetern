@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["replicas", "image", "model", "port", "contextSize", "parallel", "threads", "clients"],
+  "required": ["replicas", "image", "model", "port", "contextSize", "parallel", "threads", "clients", "logging"],
   "properties": {
     "replicas": {"const": 1},
     "image": {
@@ -31,6 +31,14 @@
     "promptCacheMiB": {"type": "integer", "minimum": 0},
     "extraArgs": {"type": "array", "items": {"type": "string"}},
     "env": {"type": "object", "additionalProperties": {"type": "string"}},
+    "logging": {
+      "type": "object",
+      "required": ["format", "level"],
+      "properties": {
+        "format": {"enum": ["json", "text"]},
+        "level": {"enum": ["debug", "info", "warn", "error"]}
+      }
+    },
     "clients": {
       "type": "object",
       "required": ["namespaceSelector", "podSelector"],

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/browser"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -97,7 +97,7 @@ func (g *gateway) handleBrowserLogin(w http.ResponseWriter, req *http.Request) {
 	}
 	state, expires, err := b.Login.State(req.Context())
 	if err != nil {
-		log.Printf("[gateway] %s: signing the browser in: %v", c.s.ID, err)
+		logger.Error("browser sign-in failed", logs.SessionAttr(c.s.ID), logs.ErrAttr(err))
 		writeError(w, http.StatusBadGateway, "the browser could not be signed in")
 		return
 	}
@@ -164,7 +164,7 @@ func (g *gateway) handleConnect(w http.ResponseWriter, req *http.Request) {
 	}
 	up, err := g.dialTunnel(ctx, dial)
 	if err != nil {
-		log.Printf("[gateway] %s: browser connection to %s: %v", s.ID, dial, err)
+		logger.Warn("browser connection failed", logs.SessionAttr(s.ID), logs.TargetAttr(dial), logs.ErrAttr(err))
 		http.Error(w, "the host could not be reached", http.StatusBadGateway)
 		return
 	}

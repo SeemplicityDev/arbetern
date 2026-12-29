@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +13,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -87,7 +87,7 @@ func (p *ProfileEnricher) Repositories(ctx context.Context) ([]commands.Reposito
 	}
 	repos, err := p.repos.Get(ctx)
 	if err != nil {
-		log.Printf("[user-context] the organization's repositories could not be listed: %v", err)
+		contextLogger.Warn("the organization's repositories could not be listed", logs.ErrAttr(err))
 		return nil, false
 	}
 	return repos, true
@@ -135,7 +135,7 @@ func (p *ProfileEnricher) fetchPerson(_ context.Context, id string) (slackPerson
 	}
 	user, err := p.slack.GetUserInfo(id)
 	if err != nil {
-		log.Printf("[user-context] slack users.info %s failed: %v", id, err)
+		contextLogger.Warn("a person's Slack profile could not be read", logs.UserAttr(id), logs.ErrAttr(err))
 		return slackPerson{}, p.unanswered(err)
 	}
 	if user == nil {
@@ -202,8 +202,8 @@ func (p *ProfileEnricher) channelNameReason(id string, err error) string {
 	case strings.Contains(msg, "missing_scope"):
 		// One setup fact, not one per channel: log it once, with the fix.
 		if p.scopeWarned.CompareAndSwap(false, true) {
-			log.Printf("[user-context] channel names unavailable: conversations.info needs the channels:read scope " +
-				"(groups:read for private channels). Profiles show channel IDs until it is added and the app reinstalled.")
+			contextLogger.Warn("channel names unavailable: the Slack app needs the channels:read scope, and groups:read for private channels; " +
+				"profiles show channel ids until it is added and the app reinstalled")
 		}
 		return "The Slack app is missing the channels:read scope (groups:read for private channels)."
 	case strings.Contains(msg, "channel_not_found"), strings.Contains(msg, "not_in_channel"):
@@ -211,7 +211,7 @@ func (p *ProfileEnricher) channelNameReason(id string, err error) string {
 	case strings.Contains(msg, "is_archived"):
 		return "This channel is archived."
 	default:
-		log.Printf("[user-context] slack conversations.info %s failed: %v", id, err)
+		contextLogger.Warn("a Slack channel could not be read", logs.ChannelAttr(id), logs.ErrAttr(err))
 		return channelUnanswered
 	}
 }

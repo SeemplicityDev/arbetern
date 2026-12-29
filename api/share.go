@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	"github.com/justmike1/arbetern/inbox"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -214,7 +214,7 @@ func (a *API) sharedGroup(ctx context.Context, id string) (slack.Group, bool) {
 	defer cancel()
 	groups, err := a.directory.Groups(ctx)
 	if err != nil {
-		log.Printf("[api] share: %v", err)
+		logger.Warn("the groups a session may be shared with could not be read", logs.ErrAttr(err))
 		return slack.Group{}, false
 	}
 	i := slices.IndexFunc(groups, func(g slack.Group) bool { return g.ID == id })
@@ -331,7 +331,7 @@ func (a *API) handleSetShare(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusConflict, "this session has ended")
 		return
 	case err != nil:
-		log.Printf("[api] share %s by %s: %v", s.ID, p.ID, err)
+		logger.Error("session not shared", logs.SessionAttr(s.ID), logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not save who the session is shared with")
 		return
 	}
@@ -357,12 +357,12 @@ func (a *API) dropUnseated(ctx context.Context, s *sessions.Session) {
 			continue
 		}
 		if _, err := a.ctrl.Withdraw(ctx, s.ID, q.Key, s.Opener.ID, true); err != nil {
-			log.Printf("[api] withdraw the request of %s from %s: %v", q.Speaker.ID, s.ID, err)
+			logger.Warn("a waiting request could not be withdrawn", logs.SessionAttr(s.ID), logs.PrincipalAttr(q.Speaker.ID), logs.ErrAttr(err))
 		}
 	}
 	if t := s.Turn; t != nil && !may(t.Speaker.ID) {
 		if _, err := a.ctrl.Stop(ctx, s.ID); err != nil {
-			log.Printf("[api] stop the turn of %s in %s: %v", t.Speaker.ID, s.ID, err)
+			logger.Warn("a turn could not be stopped", logs.SessionAttr(s.ID), logs.PrincipalAttr(t.Speaker.ID), logs.ErrAttr(err))
 		}
 	}
 }
@@ -406,7 +406,7 @@ func (a *API) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 	}
 	removed, err := a.ctrl.Withdraw(r.Context(), s.ID, r.PathValue("key"), p.ID, st.role == sessions.RoleOpener)
 	if err != nil {
-		log.Printf("[api] withdraw from %s by %s: %v", s.ID, p.ID, err)
+		logger.Error("withdrawing from a shared session failed", logs.SessionAttr(s.ID), logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not withdraw the request")
 		return
 	}
@@ -445,7 +445,7 @@ func (a *API) handleDirectory(w http.ResponseWriter, r *http.Request) {
 	}
 	groups, err := a.directory.Groups(ctx)
 	if err != nil {
-		log.Printf("[api] directory: %v", err)
+		logger.Warn("the directory could not be read", logs.ErrAttr(err))
 	}
 	needle := strings.ToLower(strings.TrimPrefix(q, "@"))
 	for _, g := range groups {
@@ -520,7 +520,7 @@ func (a *API) directoryNames(ctx context.Context, ids []string) map[string]strin
 	if slices.ContainsFunc(ids, slackGroupRe.MatchString) {
 		groups, err := a.directory.Groups(ctx)
 		if err != nil {
-			log.Printf("[api] directory names: %v", err)
+			logger.Warn("names could not be read from the directory", logs.ErrAttr(err))
 		}
 		for _, g := range groups {
 			if slices.Contains(ids, g.ID) {

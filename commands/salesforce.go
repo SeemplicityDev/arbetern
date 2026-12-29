@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/salesforce"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/llm"
 )
@@ -61,7 +61,7 @@ func (h *GeneralHandler) executeSalesforceTool(_ context.Context, userID, channe
 		if args.SOQL == "" {
 			return "Error: soql is required.", true
 		}
-		log.Printf("[user=%s channel=%s] executing SOQL: %s", userID, channelID, args.SOQL)
+		callLogger(userID, channelID).Info("running a SOQL query", logs.QueryAttr(args.SOQL))
 		result, err := h.sfClient.Query(args.SOQL)
 		if err != nil {
 			return fmt.Sprintf("Error executing SOQL query: %v", err), true
@@ -74,15 +74,15 @@ func (h *GeneralHandler) executeSalesforceTool(_ context.Context, userID, channe
 		switch {
 		case strings.Contains(soqlUpper, "FROM OPPORTUNITY"):
 			opps := salesforce.ParseOpportunities(result.Records)
-			log.Printf("[user=%s channel=%s] SOQL returned %d opportunities", userID, channelID, len(opps))
+			callLogger(userID, channelID).Info("the SOQL query answered", logs.KindAttr("opportunities"), logs.CountAttr(len(opps)))
 			return salesforce.FormatOpportunities(opps), true
 		case strings.Contains(soqlUpper, "FROM ACCOUNT"):
 			accounts := salesforce.ParseAccounts(result.Records)
-			log.Printf("[user=%s channel=%s] SOQL returned %d accounts", userID, channelID, len(accounts))
+			callLogger(userID, channelID).Info("the SOQL query answered", logs.KindAttr("accounts"), logs.CountAttr(len(accounts)))
 			return salesforce.FormatAccounts(accounts), true
 		case strings.Contains(soqlUpper, "FROM CONTACT"):
 			contacts := salesforce.ParseContacts(result.Records)
-			log.Printf("[user=%s channel=%s] SOQL returned %d contacts", userID, channelID, len(contacts))
+			callLogger(userID, channelID).Info("the SOQL query answered", logs.KindAttr("contacts"), logs.CountAttr(len(contacts)))
 			return salesforce.FormatContacts(contacts), true
 		default:
 			// Generic JSON output for other objects.
@@ -91,7 +91,7 @@ func (h *GeneralHandler) executeSalesforceTool(_ context.Context, userID, channe
 			if len(output) > 8000 {
 				output = text.TruncatePlain(output, 8000) + "\n... (truncated)"
 			}
-			log.Printf("[user=%s channel=%s] SOQL returned %d records (generic)", userID, channelID, result.TotalSize)
+			callLogger(userID, channelID).Info("the SOQL query answered", logs.KindAttr("records"), logs.CountAttr(result.TotalSize))
 			return fmt.Sprintf("Query returned %d record(s):\n```\n%s\n```", result.TotalSize, output), true
 		}
 
@@ -124,7 +124,7 @@ func (h *GeneralHandler) executeSalesforceTool(_ context.Context, userID, channe
 			fmt.Fprintf(&sb, "• `%s` — %s (%s)\n", f.Name, f.Label, f.Type)
 			shown++
 		}
-		log.Printf("[user=%s channel=%s] described Salesforce object %s (%d fields)", userID, channelID, args.ObjectName, len(desc.Fields))
+		callLogger(userID, channelID).Info("described a Salesforce object", salesforceObjectAttr(args.ObjectName), logs.CountAttr(len(desc.Fields)))
 		return sb.String(), true
 
 	default:

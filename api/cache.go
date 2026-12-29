@@ -2,11 +2,11 @@ package api
 
 import (
 	"context"
-	"log"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
@@ -31,7 +31,7 @@ func catchUp(next http.Handler, kinds map[string]func(context.Context) error) ht
 			if refresh := kinds[kind]; refresh != nil {
 				ctx, cancel := context.WithTimeout(r.Context(), catchUpTimeout)
 				if err := refresh(ctx); err != nil && r.Context().Err() == nil {
-					log.Printf("[api] catch up on %q: %v", kind, err)
+					logger.Warn("catching up on stored state failed", logs.KindAttr(kind), logs.ErrAttr(err))
 				}
 				cancel()
 			}

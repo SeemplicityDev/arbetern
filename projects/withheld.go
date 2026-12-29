@@ -2,9 +2,9 @@ package projects
 
 import (
 	"context"
-	"log"
 	"strings"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -39,7 +39,7 @@ func (r *Registry) recalled(ctx context.Context, s *workOrder) *Task {
 	owner, repo, number := prCoordinates(s.project, &t.Change)
 	pr, err := r.gh.PullRequestState(ctx, owner, repo, number)
 	if err != nil {
-		log.Printf("[projects] %s task %s round %d: reading the withheld description from pull request #%d: %v", s.project.ID, t.ID, s.roundN, number, err)
+		taskLogger(s.project.ID, t.ID).Warn("the withheld description could not be read from the pull request", roundAttr(s.roundN), logs.PullRequestAttr(number), logs.ErrAttr(err))
 		return t
 	}
 	o := *t.Outcome
@@ -63,7 +63,7 @@ func (r *Registry) descriptions(ctx context.Context, s *workOrder) map[string]st
 		owner, repo, number := prCoordinates(s.project, more[i])
 		pr, err := r.gh.PullRequestState(ctx, owner, repo, number)
 		if err != nil {
-			log.Printf("[projects] %s task %s round %d: reading the description of pull request #%d: %v", s.project.ID, s.task.ID, s.roundN, number, err)
+			taskLogger(s.project.ID, s.task.ID).Warn("the description of the pull request could not be read", roundAttr(s.roundN), logs.PullRequestAttr(number), logs.ErrAttr(err))
 			return
 		}
 		_, said[i] = readDescription(pr.Body)

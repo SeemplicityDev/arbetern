@@ -100,7 +100,7 @@ Plain `http` addresses are not proxied and have no route. A tool that brings its
 | `403` with "This session has no downloads" | The session is not a code session, or its ceiling lacks `downloads`: the policy does not give it to the person who opened the session. |
 | `403` with "No request is in progress" | Something downloads between requests, such as a container that restarts and pulls. Downloads work only while a request runs. |
 | `405` with "Only downloads go through this session's proxy" | A command tried to send data: an upload, a publish, a push. |
-| `502` "arbetern could not sign in to …" | The credential for that host failed. The server log has `[gateway] arb_…: the credential for downloads from` with the cause, such as a missing CodeArtifact permission. |
+| `502` "arbetern could not sign in to …" | The credential for that host failed. The server log has a `no credential for a download host` line of the `gateway` component with the session, the host and the cause, such as a missing CodeArtifact permission. |
 | `502` "the host could not be reached" | The gateway could not connect: name resolution from the server pods, or their own way out. The server log has the host. |
 | A certificate error in a tool | The tool reads none of the variables above. Point it at the file `SSL_CERT_FILE` names. |
 | Session note "downloads were left out: …" | The supervisor could not start the proxy; the note says why. |

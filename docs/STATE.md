@@ -26,7 +26,7 @@ the access policy and the IAM role allow.
 | Prefix | Contents |
 |---|---|
 | `policy/guardrail.json` | The [access policy](ACCESS.md). One document; every save is a conditional write on the version it was edited from |
-| `audit/<YYYY-MM-DD>/<instance>-<time>.jsonl` | The [audit log](ACCESS.md#audit-log): one JSON line per tool call, refusal, confirmation, policy save and API key change, written every 10 seconds by each replica, grouped by UTC day |
+| `audit/<YYYY-MM-DD>/<instance>-<time>.jsonl` | The [audit log](ACCESS.md#audit-log): one JSON line per tool call, clone, push, refusal, confirmation, policy save and API key change, written every 10 seconds by each replica, grouped by UTC day |
 | `api-keys/<id>.json` | One [API key](ACCESS.md#api-keys): its name, permission set, who created it and when, when it was last used, and the SHA-256 of its token. The token itself is stored nowhere |
 | `sessions/<id>.json` | One [session](SESSIONS.md)'s record: kind, opener, state, the harness it runs with, its grant, usage (model calls, tokens and their cost, tool calls) and the SHA-256 of its token. The gateway admits a pod only while the token it presents hashes to this record |
 | `sessions/<id>/events/<seq>.json` | The session's events in order (what was asked, model steps, tool calls, answers), in batches named by their first sequence number. The console's session page reads these |
@@ -228,6 +228,13 @@ starts from arbetern's summary, for the admin to correct. A change names the
 text it was made from, and is refused when another admin has changed the text
 since, so nobody overwrites what they have not seen. Writing and removing the
 text are recorded in the [audit log](ACCESS.md#audit) without the text.
+
+Every session is also told how the deployment is set up: the console's address,
+where workflows, dashboards, projects and skills are defined, the session limits,
+the models and the integrations. None of that is stored in the bucket. The server
+writes it from its own configuration when it starts, so it changes with the
+deployment's values and a restart, and it holds no credential and nothing of the
+infrastructure. See the [README](../README.md#context-what-a-session-knows).
 
 Whether everyone can read a channel is what Slack says of it, asked once a day.
 When Slack cannot be asked, what it said of the channel before stands; a channel

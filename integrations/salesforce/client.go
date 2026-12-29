@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -64,11 +64,10 @@ func NewClient(consumerKey, consumerSecret, loginURL string) *Client {
 	}
 
 	if g, err := c.signIn(); err != nil {
-		log.Printf("[salesforce] initial OAuth failed, will retry every 5s: %v", err)
+		logger.Warn("the first sign-in failed, trying again every 5 seconds", logs.ErrAttr(err))
 		safego.Go("salesforce: connect retry", c.retryConnect)
 	} else {
-		log.Printf("[salesforce] OAuth token acquired, instance URL: %s (expires %s)",
-			g.instanceURL, g.expires.Format(time.RFC3339))
+		logger.Info("signed in", logs.URLAttr(g.instanceURL), logs.ExpiresAttr(g.expires))
 	}
 
 	return c
@@ -81,11 +80,10 @@ func (c *Client) retryConnect() {
 	for range ticker.C {
 		g, err := c.signIn()
 		if err != nil {
-			log.Printf("[salesforce] OAuth retry failed: %v", err)
+			logger.Warn("sign-in failed again", logs.ErrAttr(err))
 			continue
 		}
-		log.Printf("[salesforce] OAuth token acquired after retry, instance URL: %s (expires %s)",
-			g.instanceURL, g.expires.Format(time.RFC3339))
+		logger.Info("signed in after a retry", logs.URLAttr(g.instanceURL), logs.ExpiresAttr(g.expires))
 		return
 	}
 }
@@ -162,7 +160,7 @@ func (c *Client) renew(old *grant) (*grant, error) {
 		if g := c.held.Load(); g != old {
 			return g, nil
 		}
-		log.Printf("[salesforce] OAuth token expired or rejected, refreshing...")
+		logger.Info("the token expired or was rejected, signing in again")
 		return c.signIn()
 	})
 	if err != nil {

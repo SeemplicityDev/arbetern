@@ -27,6 +27,8 @@ How to install arbetern is in [SETUP.md](SETUP.md); the guide of each subject ex
 | `SLACK_API_URL` | Slack API endpoint to call instead of Slack's own. | Slack's API | `env.SLACK_API_URL` |
 | `ANTHROPIC_BASE_URL` | Anthropic-compatible endpoint the gateway sends model calls to. | `https://api.anthropic.com` | `env.ANTHROPIC_BASE_URL` |
 | `SOCKET_MODE_DEBUG` | `1` logs the Socket Mode connection at wire level. | off | `env.SOCKET_MODE_DEBUG` |
+| `LOG_FORMAT` | How the log is written: `json`, one JSON object a line, or `text`. Session pods read the same variable. See [LOGGING.md](LOGGING.md). | `json` | `logging.format` |
+| `LOG_LEVEL` | The least severe level written: `debug`, `info`, `warn` or `error`. | `info` | `logging.level` |
 | `MCP_ALLOWED_ENV` | Comma-separated variables an MCP connector header may expand with `${NAME}`, besides `MCP_*`. | empty | `env.MCP_ALLOWED_ENV` |
 | `MCP_<NAME>` | A credential an MCP connector header reads as `${MCP_<NAME>}`. See [MCP.md](MCP.md). | none | `secretValues.mcp-<name>` |
 
@@ -141,11 +143,11 @@ An entry that names a family needs no change when the provider ships a new versi
 
 The server log says what was found:
 
-```
-[llm] claude-sonnet runs on claude-sonnet-5-6
-[llm] claude-opus-5-6 is listed but does not run: refused: HTTP 400: …
-[llm] claude-opus moved from claude-opus-5-5 to claude-opus-5-6
-[llm] claude-fable is left out: databricks serves no release of it that runs
+```json
+{"level":"INFO","msg":"a model runs on a release","component":"llm","model":"claude-sonnet","release":"claude-sonnet-5-6"}
+{"level":"WARN","msg":"a model release did not pass its check","component":"llm","model":"claude-opus-5-6","detail":"is listed but does not run: refused: HTTP 400: …"}
+{"level":"INFO","msg":"a model moved to another release","component":"llm","model":"claude-opus","previous_release":"claude-opus-5-5","release":"claude-opus-5-6"}
+{"level":"WARN","msg":"a model is left out: the provider serves no release of it that runs","component":"llm","model":"claude-fable","provider":"databricks"}
 ```
 
 - A family without a release that runs is left out of the lineup until one does.

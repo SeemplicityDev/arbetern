@@ -86,6 +86,8 @@ type Request struct {
 	Recent   []string
 	// Organization is what an admin wrote about the organization.
 	Organization string
+	// Deployment is how this deployment of arbetern is set up, as its configuration says.
+	Deployment   string
 	Instructions string
 	Tools        []Tool
 	Skills       []Skill

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -447,7 +447,7 @@ func (c *Client) processing(ctx context.Context) int {
 		c.mu.Lock()
 		c.blind = true
 		c.mu.Unlock()
-		log.Printf("[planner] the server does not report its slots (status %d), so background calls give way only to this replica's own calls", resp.StatusCode)
+		logger.Warn("the planner does not report its slots, so background calls give way only to this replica's own calls", logs.HTTPStatusAttr(resp.StatusCode))
 	}
 	return 0
 }
@@ -588,20 +588,12 @@ func (c *Client) record(err error) {
 		// One failure after the cooldown opens the breaker again.
 		c.failures = breakerThreshold - 1
 		c.openUntil = time.Now().Add(c.cooldown)
-		log.Printf("[planner] unreachable, skipping calls for %s", c.cooldown)
+		logger.Warn("the planner is unreachable, so calls are skipped for a while", logs.DelayAttr(c.cooldown))
 	case err == nil || errors.Is(err, ErrInvalid):
 		c.failures = 0
 	}
 }
 
 func logCall(kind string, st Stats, err error) {
-	line := fmt.Sprintf("[planner] %s read=%d cached=%d wrote=%d ms=%d",
-		kind, max(st.PromptTokens-st.CachedTokens, 0), st.CachedTokens, st.OutputTokens, st.Took.Milliseconds())
-	if st.Yields > 0 {
-		line += fmt.Sprintf(" yielded=%d", st.Yields)
-	}
-	if err != nil {
-		line += " err=" + err.Error()
-	}
-	log.Print(line)
+	logger.Info("planner call", logs.KindAttr(kind), readTokensAttr(max(st.PromptTokens-st.CachedTokens, 0)), cachedTokensAttr(st.CachedTokens), outputTokensAttr(st.OutputTokens), logs.DurationAttr(st.Took), yieldedAttr(st.Yields), logs.ErrAttr(err))
 }

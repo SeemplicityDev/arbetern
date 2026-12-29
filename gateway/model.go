@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"maps"
 	"net"
 	"net/http"
@@ -24,6 +23,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/sessions"
@@ -220,7 +220,7 @@ func (g *gateway) newModelProxy(p llm.Provider, api modelAPI) *httputil.ReverseP
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
 			if !errors.Is(err, context.Canceled) {
-				log.Printf("[gateway] model proxy: %v", err)
+				logger.Warn("model request failed", logs.ErrAttr(err))
 			}
 			if c, sent := callerFrom(req), sentAt(req); c != nil && !sent.IsZero() && req.URL.Path == up.Path+api.meteredPath {
 				g.recordCall(c.model, 0, time.Since(sent), true)
@@ -340,11 +340,11 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller, api
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "the request must be a JSON object that names its model exactly once")
 		return nil, false
 	case refused != "":
-		log.Printf("[gateway] %s sent a model request with %s, which sessions may not use", c.s.ID, refused)
+		logger.Warn("model request refused: it carries what sessions may not use", logs.SessionAttr(c.s.ID), logs.ReasonAttr(refused))
 		modelError(w, http.StatusBadRequest, "invalid_request_error", "this gateway does not forward "+refused)
 		return nil, false
 	case !g.modelAllowed(c.s, api, model):
-		log.Printf("[gateway] %s asked for a model outside its harness", c.s.ID)
+		logger.Warn("model request refused: the model is outside the session's harness", logs.SessionAttr(c.s.ID))
 		modelError(w, http.StatusForbidden, "permission_error", "this session may not use that model")
 		return nil, false
 	}
@@ -630,7 +630,7 @@ func (g *gateway) recordUsage(c *caller, u apiUsage, took time.Duration) {
 	}
 	err := g.c.AddUsage(ctx, s.ID, spent)
 	if err != nil {
-		log.Printf("[gateway] usage of %s: %v", s.ID, err)
+		logger.Error("usage not recorded", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}
 	if g.o.Usage == nil {
 		return

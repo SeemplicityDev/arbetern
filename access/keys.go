@@ -5,13 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/tokenhash"
@@ -70,7 +70,7 @@ func (k *keyring) refresh(ctx context.Context) {
 	k.write.Lock()
 	defer k.write.Unlock()
 	if _, err := k.docs.Refresh(ctx); err != nil && ctx.Err() == nil {
-		log.Printf("[access] refresh API keys: %v", err)
+		logger.Warn("API keys not refreshed", logs.ErrAttr(err))
 	}
 }
 
@@ -246,7 +246,7 @@ func (k *keyring) noteUse(rec keyRecord, now time.Time) {
 			return nil
 		})
 		if err != nil && !errors.Is(err, errKeyUseFresh) && !errors.Is(err, store.ErrNotFound) {
-			log.Printf("[access] recording the use of API key %s: %v", rec.ID, err)
+			logger.Warn("the use of an API key was not recorded", keyAttr(rec.ID), logs.ErrAttr(err))
 		}
 	})
 }
@@ -330,7 +330,7 @@ func (e *Engine) mayManageKeys(ctx context.Context, by Principal) bool {
 }
 
 func (e *Engine) recordKey(by Principal, k APIKey, what string) {
-	log.Printf("[access] API key %s (%q) %s by %s", k.ID, k.Name, what, by.ID)
+	logger.Info("API key changed", keyAttr(k.ID), logs.NameAttr(k.Name), logs.ChangeAttr(what), logs.PrincipalAttr(by.ID))
 	e.opts.Audit.Record(Entry{
 		Kind:      AuditKey,
 		Principal: by.ID,

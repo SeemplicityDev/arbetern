@@ -5,11 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/tokenhash"
@@ -65,7 +65,7 @@ func (r *deviceRing) refresh(ctx context.Context) {
 	defer r.write.Unlock()
 	if _, err := r.docs.Refresh(ctx); err != nil {
 		if ctx.Err() == nil {
-			log.Printf("[access] refresh devices: %v", err)
+			logger.Warn("desktop devices not refreshed", logs.ErrAttr(err))
 		}
 		return
 	}
@@ -79,9 +79,9 @@ func (r *deviceRing) refresh(ctx context.Context) {
 	for _, d := range lapsed {
 		switch err := r.drop(ctx, d.ID, now); {
 		case err == nil:
-			log.Printf("[access] device %s of %s removed: its sign-in expired", d.ID, d.Person)
+			logger.Info("desktop device removed: its sign-in expired", deviceAttr(d.ID), logs.UserAttr(d.Person))
 		case !errors.Is(err, store.ErrReadOnly) && ctx.Err() == nil:
-			log.Printf("[access] removing expired device %s: %v", d.ID, err)
+			logger.Warn("an expired desktop device could not be removed", deviceAttr(d.ID), logs.ErrAttr(err))
 		}
 	}
 	r.mu.Lock()
@@ -263,7 +263,7 @@ func (r *deviceRing) authorize(ctx context.Context, by Principal, q DeviceReques
 	})
 	for _, doc := range old {
 		if err := r.codes.Delete(ctx, doc); err != nil && !errors.Is(err, store.ErrReadOnly) {
-			log.Printf("[access] removing an old sign-in code: %v", err)
+			logger.Warn("an old sign-in code could not be removed", logs.ErrAttr(err))
 			break
 		}
 	}
@@ -288,7 +288,7 @@ func (r *deviceRing) authorize(ctx context.Context, by Principal, q DeviceReques
 func (r *deviceRing) redeem(ctx context.Context, code, verifier string, port int, o DeviceOptions) (deviceRecord, DeviceTokens, error) {
 	refuse := func(why string, err error) (deviceRecord, DeviceTokens, error) {
 		if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrConflict) {
-			log.Printf("[access] redeeming a sign-in code: %s: %v", why, err)
+			logger.Warn("a sign-in code could not be redeemed", logs.ReasonAttr(why), logs.ErrAttr(err))
 		}
 		return deviceRecord{}, DeviceTokens{}, ErrDeviceCode
 	}
@@ -307,7 +307,7 @@ func (r *deviceRing) redeem(ctx context.Context, code, verifier string, port int
 	r.write.Lock()
 	defer r.write.Unlock()
 	if r.count(held.Person, now) >= o.MaxPerPerson {
-		log.Printf("[access] a sign-in code of %s was refused: the person holds %d devices already", held.Person, o.MaxPerPerson)
+		logger.Warn("a sign-in code was refused: the person holds as many devices as one may", logs.UserAttr(held.Person), logs.LimitAttr(o.MaxPerPerson))
 		return refuse("", nil)
 	}
 	// Deleting a missing object succeeds, so a delete alone cannot tell two replicas apart: the conditional write
@@ -319,7 +319,7 @@ func (r *deviceRing) redeem(ctx context.Context, code, verifier string, port int
 	if err := r.backend.Delete(ctx, key, tag); errors.Is(err, store.ErrConflict) {
 		return refuse("", nil)
 	} else if err != nil {
-		log.Printf("[access] removing a redeemed sign-in code: %v", err)
+		logger.Warn("a redeemed sign-in code could not be removed", logs.ErrAttr(err))
 	}
 	rec, tokens, err := newDeviceRecord(*held, now, o)
 	if err != nil {
@@ -464,7 +464,7 @@ func (r *deviceRing) noteUse(rec deviceRecord, now time.Time) {
 			return nil
 		})
 		if err != nil && !errors.Is(err, errKeyUseFresh) && !errors.Is(err, store.ErrNotFound) {
-			log.Printf("[access] recording the use of device %s: %v", rec.ID, err)
+			logger.Warn("the use of a desktop device was not recorded", deviceAttr(rec.ID), logs.ErrAttr(err))
 		}
 	})
 }
@@ -473,7 +473,7 @@ func (r *deviceRing) noteUse(rec deviceRecord, now time.Time) {
 func (e *Engine) DevicesEnabled() bool { return e != nil && e.opts.Devices.Enabled }
 
 func (e *Engine) recordDevice(by string, d Device, what string) {
-	log.Printf("[access] device %s (%q) of %s %s", d.ID, d.Name, d.Person, what)
+	logger.Info("desktop device changed", deviceAttr(d.ID), logs.NameAttr(d.Name), logs.UserAttr(d.Person), logs.ChangeAttr(what))
 	owner := ""
 	if by != d.Person {
 		owner = " of " + d.Person

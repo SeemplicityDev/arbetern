@@ -3,10 +3,11 @@ package llm
 import (
 	"context"
 	"errors"
-	"log"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // A breaker stops calling a dependency that is failing, so one sick endpoint
@@ -75,7 +76,7 @@ func (b *breaker) ok() {
 	b.failures, b.probing, b.cooldown = 0, false, breakerCooldownMin
 	b.openUntil = time.Time{}
 	if reopened {
-		log.Printf("[llm] %s recovered, resuming", b.label)
+		logger.Info("a backend recovered", logs.NameAttr(b.label))
 	}
 }
 
@@ -108,7 +109,7 @@ func (b *breaker) fail(err error) {
 	}
 	b.probing = false
 	b.openUntil = time.Now().Add(b.cooldown)
-	log.Printf("[llm] %s unhealthy, skipping it for %s: %v", b.label, b.cooldown, err)
+	logger.Warn("a backend is unhealthy and is skipped for a while", logs.NameAttr(b.label), logs.DelayAttr(b.cooldown), logs.ErrAttr(err))
 }
 
 // ErrDependencyDown is returned instead of calling an endpoint whose breaker is

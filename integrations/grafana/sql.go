@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sqlguard"
 )
@@ -157,7 +157,7 @@ func (c *Client) queryError(ds Datasource, msg string) string {
 		return ""
 	}
 	if unreachableRe.MatchString(msg) {
-		log.Printf("[grafana] datasource %s unreachable: %s", ds.UID, msg)
+		logger.Warn("a datasource is unreachable", logs.DatasourceAttr(ds.UID), logs.DetailAttr(msg))
 		return unreachableNotice
 	}
 	return strings.TrimPrefix(msg, "error querying the database: ")

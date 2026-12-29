@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -52,7 +52,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (p *Project, cha
 		if p, err = r.add(ctx, spec.ID, &draft, runs, spec.CreatedBy); err != nil {
 			return nil, false, err
 		}
-		log.Printf("[projects] upsert created %s (%q, source=%s)", p.ID, p.Name, p.Source)
+		logger.Info("project created by a sync", logs.ProjectAttr(p.ID), logs.NameAttr(p.Name), logs.ManagedByAttr(p.Source))
 		return p, true, nil
 	}
 
@@ -75,7 +75,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (p *Project, cha
 		return nil, false, err
 	}
 	r.states.Invalidate(spec.ID)
-	log.Printf("[projects] upsert updated %s (%q, source=%s)", p.ID, p.Name, p.Source)
+	logger.Info("project updated by a sync", logs.ProjectAttr(p.ID), logs.NameAttr(p.Name), logs.ManagedByAttr(p.Source))
 	return p, true, nil
 }
 

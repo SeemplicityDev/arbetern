@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log"
 	"maps"
 	"net/http"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -124,7 +124,7 @@ func StartPriceSync(stop <-chan struct{}) {
 		defer pricesMu.Unlock()
 		if err != nil {
 			priceSrcErr = err.Error()
-			log.Printf("billing: price sync failed, keeping current rates: %v", err)
+			logger.Warn("model prices not synced, keeping the current rates", logs.ErrAttr(err))
 			return
 		}
 		prices = mergePrices(f)
@@ -132,7 +132,7 @@ func StartPriceSync(stop <-chan struct{}) {
 		limits = l
 		priceSrcAt = time.Now().UTC()
 		priceSrcErr = ""
-		log.Printf("billing: synced %d model prices from %s", len(f), url)
+		logger.Info("model prices synced", logs.CountAttr(len(f)), logs.URLAttr(url))
 	}
 	guarded := func() { safego.Run("billing: price sync", refresh) }
 	safego.Go("billing: price sync loop", func() {

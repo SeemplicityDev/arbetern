@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -118,7 +118,7 @@ func (bg *Budget) Settle(ctx context.Context, r Reservation, used int) int {
 			continue
 		}
 		if err != nil {
-			log.Printf("[budget] could not give back %d rows: %v", unused, err)
+			logger.Warn("unused lookup rows could not be given back", logs.CountAttr(unused), logs.ErrAttr(err))
 		}
 		break
 	}
@@ -127,6 +127,6 @@ func (bg *Budget) Settle(ctx context.Context, r Reservation, used int) int {
 
 func (bg *Budget) forget(ctx context.Context, key string) {
 	if err := bg.b.Delete(ctx, key, ""); err != nil {
-		log.Printf("[budget] could not remove an old counter: %v", err)
+		logger.Warn("an old counter could not be removed", logs.ErrAttr(err))
 	}
 }

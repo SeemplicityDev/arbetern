@@ -87,7 +87,7 @@ The person's own words always travel with the rewritten prompt. The session's pa
 Every route and plan is kept with its session (see [STATE.md](STATE.md)). On the session's page in the console, where the planner is called the inference model, the opening request of a thread or console session shows both calls, each with:
 
 - How the call went: used, too late (it answered after the session had already taken the request), busy, too slow, unreachable, unusable or cancelled, with the error when there was one, and whether the request reached the planner at all.
-- How long it took and the tokens it read, found in its prompt cache and wrote, the same figures as the `[planner]` log line.
+- How long it took and the tokens it read, found in its prompt cache and wrote, the same figures as the `planner call` log line.
 - What it answered, as it wrote it, and the text the session was given because of it.
 - What it read: each data block of its user message in order, and its instructions with the catalogue.
 
@@ -103,14 +103,14 @@ The planner also writes what arbetern knows about a person as prose: up to 1,200
 
 The replica holding the scheduling lease writes profiles once an hour. For each person who has no profile yet, or has had new turns since theirs was written, it sends the profile written before and the person's newest 20 requests, each cut to 160 characters and without the answers, and stores what comes back.
 
-- **It never competes with a route or a plan.** A profile call starts only when no route or plan of this replica is waiting or running and the planner's `/slots` reports no slot at work, which covers the other replicas. A route or plan that starts while a profile call runs cuts it short, and the profile call starts again once the planner is quiet; the log line counts this as `yielded=`. Profile calls run one at a time.
+- **It never competes with a route or a plan.** A profile call starts only when no route or plan of this replica is waiting or running and the planner's `/slots` reports no slot at work, which covers the other replicas. A route or plan that starts while a profile call runs cuts it short, and the profile call starts again once the planner is quiet; the log line counts this in `yielded`. Profile calls run one at a time.
 - One pass asks for at most `PLANNER_PROFILES_PER_HOUR` profiles (6). The others wait for the next hour. `0` turns profile writing off.
 - A profile is rewritten only when it is at least six hours old.
 - One attempt may take two minutes. A profile call waits at most ten minutes for a quiet planner; then the pass leaves the rest to the next hour and counts them as waiting.
 - A person whose profile failed is asked again once they have new turns, or after 24 hours. After three failures in a row the pass stops asking until the next hour. A planner that is busy or away counts against nobody. A profile that could not be written stays as it was.
 - Without `PLANNER_URL`, or with `PLANNER_PROFILES_PER_HOUR=0`, no profile is written. Profiles written earlier are kept, shown and handed to sessions.
 
-The same pass writes two more kinds of profile, for the console's Context page and for no session: one of each Slack channel in which requests are remembered, on what is asked there and what its answers have to be like, and one of the organization, on what it is and what its people ask for. They follow the rules above, with a count of `PLANNER_PROFILES_PER_HOUR` of their own: the busiest channels first, and the organization after them, with a call kept back for it in a pass that finds its profile due. One rule bends for the organization: after an access admin changes or removes what they wrote about it, the next pass rewrites its profile, whatever its age. A channel's is written from the requests asked in it. The organization's has instructions of its own and more to read than requests: what an access admin wrote about the organization, its repositories, what the summaries of its public channels say, and requests taken from each public channel in turn, so that the busiest channel does not speak for all. That makes it the largest profile call, up to about 15,600 characters of instructions and evidence against 5,800 for a person's, and the one that comes closest to the two minutes an attempt may take: in the log it is the `profile` line with the largest `read=`. Both are told to name nobody. See [STATE.md](STATE.md#shared-context) for who reads them and for what sessions are told instead.
+The same pass writes two more kinds of profile, for the console's Context page and for no session: one of each Slack channel in which requests are remembered, on what is asked there and what its answers have to be like, and one of the organization, on what it is and what its people ask for. They follow the rules above, with a count of `PLANNER_PROFILES_PER_HOUR` of their own: the busiest channels first, and the organization after them, with a call kept back for it in a pass that finds its profile due. One rule bends for the organization: after an access admin changes or removes what they wrote about it, the next pass rewrites its profile, whatever its age. A channel's is written from the requests asked in it. The organization's has instructions of its own and more to read than requests: what an access admin wrote about the organization, its repositories, what the summaries of its public channels say, and requests taken from each public channel in turn, so that the busiest channel does not speak for all. That makes it the largest profile call, up to about 15,600 characters of instructions and evidence against 5,800 for a person's, and the one that comes closest to the two minutes an attempt may take: in the log it is the `planner call` line of kind `profile` with the largest `read_tokens`. Both are told to name nobody. See [STATE.md](STATE.md#shared-context) for who reads them and for what sessions are told instead.
 
 ## When it is down or slow
 
@@ -186,26 +186,28 @@ If the server chart is not installed in the namespace `arbetern`, or its pods ca
 
 ## Sizing
 
-Every call writes one line on the arbetern side, in this form (the numbers are made up):
+Every call writes one line on the arbetern side, in this form (the numbers are made up, and the time is left out):
 
+```json
+{"level":"INFO","msg":"planner call","component":"planner","kind":"route","read_tokens":36,"cached_tokens":1114,"output_tokens":17,"duration":1900000000,"yielded":0}
+{"level":"INFO","msg":"planner call","component":"planner","kind":"plan","read_tokens":140,"cached_tokens":890,"output_tokens":45,"duration":6200000000,"yielded":0}
+{"level":"INFO","msg":"planner call","component":"planner","kind":"profile","read_tokens":1250,"cached_tokens":210,"output_tokens":180,"duration":41000000000,"yielded":1}
 ```
-[planner] route read=36 cached=1114 wrote=17 ms=1900
-[planner] plan read=140 cached=890 wrote=45 ms=6200
-[planner] profile read=1250 cached=210 wrote=180 ms=41000 yielded=1
-```
 
-`read` is uncached prompt tokens, `cached` the part served from the prompt cache, `wrote` the output tokens and `ms` the whole call including the wait for a slot, and for a profile the wait for a quiet planner. `yielded` counts how often a profile call gave way to a route or a plan. A failed call ends with `err=...`.
+`read_tokens` is uncached prompt tokens, `cached_tokens` the part served from the prompt cache, `output_tokens` what the planner wrote and `duration`, in nanoseconds, the whole call including the wait for a slot, and for a profile the wait for a quiet planner. `yielded` counts how often a profile call gave way to a route or a plan. A failed call carries its `error`.
 
-- `ms` for `route` well under `PLANNER_ROUTE_TIMEOUT` and for `plan` well under `PLANNER_PLAN_TIMEOUT`: nothing to do.
-- `cached=0` on most routes or plans: the prompt cache does not hold the instructions. Check that `promptCacheMiB` is set and that the pod is not restarting.
-- Many `err=planner: deadline passed` on routes: every one of them started its session on the default model and a `code` pod. Add CPU and threads; raising `PLANNER_ROUTE_TIMEOUT` makes people wait longer for the pod to start.
-- Many `err=planner: deadline passed` on plans: add CPU and threads, or raise `PLANNER_PLAN_TIMEOUT`. A plan that arrives late is thrown away, so a planner that is always late is worse than none.
-- Routes and plans that wait long for a slot (`ms` far above the pod's own timings): raise `parallel` (and `contextSize` with it, to keep the tokens per slot) and `PLANNER_SLOTS`.
-- The pass line `[user-context] profiles: ...` says how many profiles were written, failed or wait, and when the planner stayed busy.
+- `duration` for `route` well under `PLANNER_ROUTE_TIMEOUT` and for `plan` well under `PLANNER_PLAN_TIMEOUT`: nothing to do.
+- `cached_tokens` of 0 on most routes or plans: the prompt cache does not hold the instructions. Check that `promptCacheMiB` is set and that the pod is not restarting.
+- Many routes with the error `planner: deadline passed`: every one of them started its session on the default model and a `code` pod. Add CPU and threads; raising `PLANNER_ROUTE_TIMEOUT` makes people wait longer for the pod to start.
+- Many plans with the error `planner: deadline passed`: add CPU and threads, or raise `PLANNER_PLAN_TIMEOUT`. A plan that arrives late is thrown away, so a planner that is always late is worse than none.
+- Routes and plans that wait long for a slot (`duration` far above the pod's own timings): raise `parallel` (and `contextSize` with it, to keep the tokens per slot) and `PLANNER_SLOTS`.
+- The `profile pass done` line of the `user-context` component says how many profiles were written (`summarised`), failed (`summaries_failed`) or wait (`summaries_waiting`), and whether the planner stayed busy (`summarizer_busy`).
 
-The planner pod logs each call too, at llama.cpp's default verbosity. `select` names the slot and, when it picks one by similarity, how much of that slot's earlier prompt the call keeps (`f_keep`). A long prompt adds `prompt processing` progress lines, `prompt eval time` and `eval time` give the tokens read and written with their rates, and `release` ends the call. A call that arbetern cut short, at its timeout or when a profile call gave way, shows `cancel task` and no timings. The pod's lines do not say whether a call was a route, a plan or a profile, and their stamps count from the server's start: match them to the `[planner]` lines with `kubectl logs --timestamps`.
+### The planner's own log
 
-For each call's prompt size, the part served from the cache and the checkpoints saved and restored, add `--log-verbosity` `4` to `extraArgs`. It also writes a line for every `/slots` and `/metrics` request, and arbetern asks `/slots` every second while a profile call waits or runs. Never go above 4 or use `--verbose`: from 5 on, the server writes the prompts, with people's requests and profiles, into its log.
+The planner pod logs each call too, at llama.cpp's default verbosity, as one JSON object a line: `{"type":"log","time":…,"level":"info","msg":"…"}`, which the chart's `logging.format: json` asks for with `--log-jsonl` ([LOGGING.md](LOGGING.md)). The words below are found in `msg`. `select` names the slot and, when it picks one by similarity, how much of that slot's earlier prompt the call keeps (`f_keep`). A long prompt adds `prompt processing` progress lines, `prompt eval time` and `eval time` give the tokens read and written with their rates, and `release` ends the call. A call that arbetern cut short, at its timeout or when a profile call gave way, shows `cancel task` and no timings. The pod's lines do not say whether a call was a route, a plan or a profile, and their `time` counts from the server's start: match them to the `planner call` lines with `kubectl logs --timestamps`.
+
+For each call's prompt size, the part served from the cache and the checkpoints saved and restored, set `logging.level: debug`, which is llama.cpp's verbosity 4. It also writes a line for every `/slots` and `/metrics` request, and arbetern asks `/slots` every second while a profile call waits or runs. The chart offers no level above that, and `extraArgs` must not set one or `--verbose`: from verbosity 5 on, the server writes the prompts, with people's requests and profiles, into its log.
 
 Memory is the weights, the context of all slots, the checkpoints of the hybrid model and `promptCacheMiB`. With the defaults that is about 10 GiB of the 16Gi; keep `promptCacheMiB` small enough that the sum stays under the limit, since llama.cpp's own default of 8 GiB does not fit beside the rest.
 

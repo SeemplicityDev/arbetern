@@ -100,6 +100,14 @@ podAnnotations: {}
 # Extra plain environment for the session container; never secrets.
 env: {}
 
+# The log of a session pod (docs/LOGGING.md): the supervisor's own lines, the lines of the engine it runs, and the
+# container engine of a code session. json writes one JSON object a line, which a log collector indexes without
+# parsing rules; text is easier to read in a terminal. level is the least severe level written: debug, info, warn
+# or error.
+logging:
+  format: json
+  level: info
+
 egress:
   # The address pods send DNS queries to (kubelet's clusterDNS). Session pods may reach it on
   # port 53 and on nothing else. Empty: found at install, the kube-dns Service's address or,

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 )
@@ -104,7 +104,7 @@ func NewOAuthClient(baseURL, clientID, clientSecret, defaultProject string) *Cli
 	c.cacheFields()
 
 	if err := c.connectOAuth(); err != nil {
-		log.Printf("[atlassian] initial OAuth failed, will retry every 5s: %v", err)
+		logger.Warn("the first sign-in failed, trying again every 5 seconds", logs.ErrAttr(err))
 		safego.Go("atlassian: connect retry", c.retryConnect)
 	}
 
@@ -116,7 +116,7 @@ func (c *Client) connectOAuth() error {
 	if err := c.refreshToken(); err != nil {
 		return fmt.Errorf("token fetch: %w", err)
 	}
-	log.Printf("[atlassian] OAuth token acquired (expires %s)", c.tokenExpiry.Format(time.RFC3339))
+	logger.Info("signed in", logs.ExpiresAttr(c.tokenExpiry))
 
 	cloudID, err := c.resolveCloudID()
 	if err != nil {
@@ -129,7 +129,7 @@ func (c *Client) connectOAuth() error {
 	c.connected = true
 	c.tokenMu.Unlock()
 
-	log.Printf("[atlassian] OAuth cloud ID resolved: %s -> %s", c.siteURL, c.baseURL)
+	logger.Info("cloud id resolved", logs.URLAttr(c.siteURL), apiBaseAttr(c.baseURL))
 	return nil
 }
 
@@ -139,10 +139,10 @@ func (c *Client) retryConnect() {
 	defer ticker.Stop()
 	for range ticker.C {
 		if err := c.connectOAuth(); err != nil {
-			log.Printf("[atlassian] OAuth retry failed: %v", err)
+			logger.Warn("sign-in failed again", logs.ErrAttr(err))
 			continue
 		}
-		log.Printf("[atlassian] OAuth connected after retry")
+		logger.Info("signed in after a retry")
 		return
 	}
 }
@@ -197,14 +197,14 @@ func (c *Client) resolveCloudID() (string, error) {
 	siteNorm := strings.TrimRight(strings.ToLower(c.siteURL), "/")
 	for _, r := range resources {
 		if strings.TrimRight(strings.ToLower(r.URL), "/") == siteNorm {
-			log.Printf("[atlassian] matched site %q -> cloud ID %s (name: %s)", c.siteURL, r.ID, r.Name)
+			logger.Info("site matched to a cloud id", logs.URLAttr(c.siteURL), cloudIDAttr(r.ID), logs.NameAttr(r.Name))
 			return r.ID, nil
 		}
 	}
 
 	// If only one site, use it.
 	if len(resources) == 1 {
-		log.Printf("[atlassian] WARN: site URL %q didn't match %q, using the only available site (cloud ID: %s)", c.siteURL, resources[0].URL, resources[0].ID)
+		logger.Warn("the site URL matches no site, so the only one available is used", logs.URLAttr(c.siteURL), availableSiteAttr(resources[0].URL), cloudIDAttr(resources[0].ID))
 		return resources[0].ID, nil
 	}
 
@@ -274,7 +274,7 @@ func (c *Client) getAccessToken() (string, error) {
 		if _, fresh, _ := c.heldToken(); fresh {
 			return nil, nil
 		}
-		log.Printf("[atlassian] OAuth token expired, refreshing...")
+		logger.Info("the token expired, signing in again")
 		return nil, c.refreshToken()
 	})
 	if err != nil {

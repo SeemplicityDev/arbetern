@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["namespace", "orchestrator", "image", "sizes", "ttlSecondsAfterFinished", "podActiveDeadlineSeconds", "quota", "jobControllerUser"],
+  "required": ["namespace", "orchestrator", "image", "sizes", "ttlSecondsAfterFinished", "podActiveDeadlineSeconds", "quota", "jobControllerUser", "logging"],
   "definitions": {
     "dnsLabel": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
     "dnsName": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
@@ -103,7 +103,15 @@
       "additionalProperties": {"type": "string"},
       "propertyNames": {
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-        "not": {"enum": ["HOME", "TMPDIR", "ARBETERN_TOKEN_FILE", "ARBETERN_WORKSPACE", "ARBETERN_GATEWAY_URL"]}
+        "not": {"enum": ["HOME", "TMPDIR", "ARBETERN_TOKEN_FILE", "ARBETERN_WORKSPACE", "ARBETERN_GATEWAY_URL", "LOG_FORMAT", "LOG_LEVEL"]}
+      }
+    },
+    "logging": {
+      "type": "object",
+      "required": ["format", "level"],
+      "properties": {
+        "format": {"enum": ["json", "text"]},
+        "level": {"enum": ["debug", "info", "warn", "error"]}
       }
     },
     "egress": {

@@ -5,11 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/atlassian"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -76,7 +76,7 @@ func (r *Registry) scanJira(ctx context.Context, p *Project, led *Ledger, limits
 		return led, fmt.Errorf("reading Jira: %w", err)
 	}
 	if len(found) > maxIssueScan {
-		log.Printf("[projects] %s: the Jira query finds more than %d issues; only the first %d in its order are read", p.ID, maxIssueScan, maxIssueScan)
+		logger.Warn("the Jira query finds more issues than are read, so only the first in its order are", logs.ProjectAttr(p.ID), logs.LimitAttr(maxIssueScan))
 		found = found[:maxIssueScan]
 	}
 	out.scanned = len(found)
@@ -144,7 +144,7 @@ func (r *Registry) issueEvidence(ctx context.Context, p *Project, g Group, _ tim
 	issue.Description = text.Truncate(strings.TrimSpace(redact.Text(stripControl(is.Description))), maxIssueDescription)
 	comments, err := r.deps.Issues.Comments(ctx, g.Issue.Key, maxIssueComments)
 	if err != nil {
-		log.Printf("[projects] %s: reading the comments of %s: %v", p.ID, g.Issue.Key, err)
+		logger.Warn("the comments of an issue could not be read", logs.ProjectAttr(p.ID), logs.TicketAttr(g.Issue.Key), logs.ErrAttr(err))
 	}
 	for _, c := range comments {
 		body := text.Truncate(strings.TrimSpace(redact.Text(stripControl(c.Body))), maxIssueCommentChars)

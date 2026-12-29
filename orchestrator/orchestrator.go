@@ -7,14 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/config"
+	"github.com/justmike1/arbetern/deployment"
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/gateway"
 	"github.com/justmike1/arbetern/harness"
@@ -23,6 +25,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/kube"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sensitive"
 	"github.com/justmike1/arbetern/internal/store"
@@ -71,12 +74,13 @@ type Runtime struct {
 	Browser   bool
 	Downloads bool
 
-	auditDone <-chan struct{}
-	people    *ttlcache.Keyed[string, access.Identity]
-	about     *ttlcache.Cache[string]
-	compiler  *harness.Compiler
-	catalog   sessionCatalog
-	local     *supervisor.LocalRunner
+	auditDone  <-chan struct{}
+	people     *ttlcache.Keyed[string, access.Identity]
+	about      *ttlcache.Cache[string]
+	deployment string
+	compiler   *harness.Compiler
+	catalog    sessionCatalog
+	local      *supervisor.LocalRunner
 }
 
 // Deps is what a Runtime is made of.
@@ -143,7 +147,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 		return nil, fmt.Errorf("access policy: %w", err)
 	}
 	if len(cfg.AccessAdmins) == 0 {
-		log.Printf("WARNING: ACCESS_ADMINS is empty, so nobody can edit the access policy from the console")
+		logger.Warn("ACCESS_ADMINS is empty, so nobody can edit the access policy from the console")
 	}
 
 	box := d.Tools.Toolbox()
@@ -174,13 +178,14 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("MODELS: %w (an entry that names its version starts without the provider's list)", err)
 	}
-	log.Printf("Sessions call %d models through %s (%s)", len(rt.Models.Lineup()), provider.Name(), provider.URL(llm.APIMessages).Host)
+	logger.Info("models ready", logs.CountAttr(len(rt.Models.Lineup())), logs.ProviderAttr(provider.Name()), logs.TargetAttr(provider.URL(llm.APIMessages).Host))
+	rt.deployment = describeDeployment(d.Config, rt.Models.Lineup(), box.Catalog())
 	rt.compiler = harness.NewCompiler(rt.Planner, rt.Models, modelCost(provider))
 	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
 	if rt.Planner.Enabled() {
 		safego.Go("planner: warm", func() { rt.warmPlanner(ctx) })
 	} else {
-		log.Printf("Planner: PLANNER_URL is not set, so every request runs on the default model, on a pod for any kind of work, with the default harness")
+		logger.Info("PLANNER_URL is not set, so every request runs on the default model, on a pod for any kind of work, with the default harness")
 	}
 
 	runner, local, err := newRunner(d.Config)
@@ -199,14 +204,14 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 		return nil, fmt.Errorf("browser: %w", err)
 	}
 	if rt.Browser = web != nil; rt.Browser {
-		log.Printf("Code sessions drive a browser through the gateway to %d hosts (signed in: %t)", len(web.Hosts.Names()), web.Login != nil)
+		logger.Info("code sessions drive a browser through the gateway", logs.CountAttr(len(web.Hosts.Names())), signedInAttr(web.Login != nil))
 	}
 	fetch, err := sessionDownloads(ctx, d.Config, d.Sensitive)
 	if err != nil {
 		return nil, fmt.Errorf("downloads: %w", err)
 	}
 	if rt.Downloads = fetch != nil; rt.Downloads {
-		log.Printf("Code sessions download through the gateway from %d hosts (%d with a credential of arbetern's)", len(fetch.Hosts.Names()), len(fetch.Credentials))
+		logger.Info("code sessions download through the gateway", logs.CountAttr(len(fetch.Hosts.Names())), withCredentialAttr(len(fetch.Credentials)))
 	}
 	opts := gateway.Options{
 		Controller: rt.Sessions, Toolbox: sessionTools{box: box, ctrl: rt.Sessions, sensitive: d.Sensitive}, Access: rt.Access, Audit: rt.Audit, Usage: d.Usage, Turns: d.Turns, Calls: d.Calls,
@@ -220,7 +225,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 
 	rt.Entry = entry.New(entry.Options{
 		BotUserID: botID, Slack: d.Slack, Sessions: rt.Sessions, Access: rt.Access, Compiler: rt.compiler, Catalog: rt.catalog,
-		Memory: personMemory{store: d.Memory}, Person: rt.person, Organization: rt.organization,
+		Memory: personMemory{store: d.Memory}, Person: rt.person, Organization: rt.organization, Deployment: rt.deployment,
 		CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
 	})
 	rt.Listener = slack.NewListener(d.Config.SlackAppToken, d.Config.SlackBotToken, cfg.SlackAPIURL, slack.Handlers{
@@ -246,7 +251,7 @@ const (
 
 func (rt *Runtime) warmPlanner(ctx context.Context) {
 	if err := rt.Planner.Warm(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		log.Printf("Planner: warm-up: %v", err)
+		logger.Warn("planner warm-up failed", logs.ErrAttr(err))
 	}
 }
 
@@ -280,6 +285,19 @@ func plannerCalls(record func(metrics.Call)) planner.Observer {
 	}
 }
 
+func describeDeployment(c *config.Config, models []llm.Model, tools []commands.ToolInfo) string {
+	facts := deployment.FromConfig(c)
+	for _, m := range models {
+		facts.Models = append(facts.Models, cmp.Or(m.Name, m.ID))
+	}
+	for _, t := range tools {
+		if id := t.Policy.Integration; !slices.Contains(facts.Integrations, id) && !strings.HasPrefix(id, connectorIntegrationPrefix) {
+			facts.Integrations = append(facts.Integrations, id)
+		}
+	}
+	return facts.Text()
+}
+
 // organization returns what an admin wrote about the organization; a session starts without it when it cannot be read in time.
 func (rt *Runtime) organization(ctx context.Context) string {
 	if rt.about == nil {
@@ -289,7 +307,7 @@ func (rt *Runtime) organization(ctx context.Context) string {
 	defer cancel()
 	about, err := rt.about.Get(ctx)
 	if err != nil {
-		log.Printf("[sessions] what is written about the organization could not be read: %v", err)
+		logger.Warn("what is written about the organization could not be read", logs.ErrAttr(err))
 	}
 	return about
 }
@@ -311,7 +329,7 @@ func (rt *Runtime) Start(ctx context.Context) {
 	}
 	safego.Tick(ctx, "models: refresh", modelsRefreshEvery, func() {
 		if err := rt.Models.Refresh(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("Models: keeping the releases in use: %v", err)
+			logger.Warn("the models' releases could not be looked up, keeping the ones in use", logs.ErrAttr(err))
 		}
 	})
 }
@@ -333,6 +351,6 @@ func (rt *Runtime) Stop(ctx context.Context) {
 		}
 	}
 	if err := rt.Audit.Close(ctx); err != nil {
-		log.Printf("[access] final audit flush: %v", err)
+		logger.Error("the last audit entries were not written", logs.ErrAttr(err))
 	}
 }

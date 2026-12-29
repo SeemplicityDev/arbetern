@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/postgres"
 	"github.com/justmike1/arbetern/internal/budget"
 	"github.com/justmike1/arbetern/internal/dbpolicy"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/masking"
 	"github.com/justmike1/arbetern/internal/sqlguard"
 	"github.com/justmike1/arbetern/internal/sqlguard/chguard"
@@ -120,8 +120,7 @@ func (a *dbAudit) done(decision string, rows, bytes int) {
 	if fp == "" {
 		fp = "-"
 	}
-	log.Printf("[db-audit] tool=%s caller=%s session=%s connection=%s fingerprint=%s decision=%s rows=%d bytes=%d ms=%d",
-		a.tool, a.caller, a.session, a.connection, fp, decision, rows, bytes, time.Since(a.started).Milliseconds())
+	dbAuditLogger.Info("database tool call", logs.ToolAttr(a.tool), callerAttr(a.caller), logs.SessionAttr(a.session), logs.ConnectionAttr(a.connection), fingerprintAttr(fp), decisionAttr(decision), rowsAttr(rows), logs.BytesAttr(int64(bytes)), logs.DurationAttr(time.Since(a.started)))
 }
 
 // fail records why a call stopped and returns what the model sees.
@@ -149,7 +148,7 @@ func (a *dbAudit) fail(action string, err error) string {
 		decision += ":" + dq.Name
 	case errors.As(err, &unreachable):
 		decision += ":unreachable"
-		log.Printf("[%s] %s", a.tool, unreachable.Detail())
+		logger.Warn("a database could not be reached", logs.ToolAttr(a.tool), logs.DetailAttr(unreachable.Detail()))
 	}
 	a.done(decision, 0, 0)
 	return fmt.Sprintf("Error %s: %v", action, err)

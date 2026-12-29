@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/nvd"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -66,7 +66,7 @@ func (h *GeneralHandler) executeNVDTool(ctx context.Context, userID, channelID, 
 		if err != nil {
 			return fmt.Sprintf("Error looking up %s: %v", args.CVEID, err), true
 		}
-		log.Printf("[user=%s channel=%s] looked up CVE %s from NVD", userID, channelID, args.CVEID)
+		callLogger(userID, channelID).Info("looked up a CVE", cveAttr(args.CVEID))
 		return nvd.FormatCVE(cve), true
 
 	case ToolSearchCVE:
@@ -96,7 +96,7 @@ func (h *GeneralHandler) executeNVDTool(ctx context.Context, userID, channelID, 
 			sb.WriteString(nvd.FormatCVE(&item))
 			sb.WriteString("\n---\n")
 		}
-		log.Printf("[user=%s channel=%s] searched NVD for '%s' (%d results)", userID, channelID, args.Keyword, total)
+		callLogger(userID, channelID).Info("searched the NVD", logs.QueryAttr(args.Keyword), logs.CountAttr(total))
 		return sb.String(), true
 
 	default:

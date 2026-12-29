@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/harness"
 	"github.com/justmike1/arbetern/internal/journal"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/resultschema"
 	"github.com/justmike1/arbetern/internal/text"
@@ -103,7 +103,7 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	}
 	grant := rt.Access.Grant(ctx, principal)
 	h, _ := rt.compiler.Static(harness.Request{
-		Dest: job.Source, Grant: grant, Text: job.Steps[0].Prompt, Now: time.Now(), Organization: rt.organization(ctx),
+		Dest: job.Source, Grant: grant, Text: job.Steps[0].Prompt, Now: time.Now(), Organization: rt.organization(ctx), Deployment: rt.deployment,
 		Instructions: rt.catalog.Instructions(job.Source), Tools: rt.catalog.Tools(), Skills: rt.catalog.Skills(),
 		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model, Size: job.Size},
 	})
@@ -347,7 +347,7 @@ func (rt *Runtime) submitResult(ctx context.Context, s *sessions.Session, args j
 	}
 	if len(problems) == 0 {
 		if err := rt.Sessions.Mark(ctx, s.ID, mark, sessions.ResultAccepted); err != nil {
-			log.Printf("[workflows] %s: recording an accepted result: %v", s.ID, err)
+			logger.Error("an accepted result was not recorded", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 			return "The result passed but could not be recorded. Call submit_result again with the same result.", true, true
 		}
 		return "Result accepted. End the task with one short line.", false, true
@@ -359,7 +359,7 @@ func (rt *Runtime) submitResult(ctx context.Context, s *sessions.Session, args j
 		value, head, tail = sessions.ResultRefused, fmt.Sprintf("Result refused %d times, so this task has failed:", tries), "End the task."
 	}
 	if err := rt.Sessions.Mark(ctx, s.ID, mark, value); err != nil {
-		log.Printf("[workflows] %s: recording a refused result: %v", s.ID, err)
+		logger.Error("a refused result was not recorded", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}
 	return head + "\n- " + strings.Join(problems, "\n- ") + "\n" + tail, true, true
 }

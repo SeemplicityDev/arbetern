@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -44,7 +44,7 @@ func Relocate[T any](ctx context.Context, b *store.Backend, docs *store.Document
 			return
 		}
 		if err := docs.Delete(cleanup, to); err != nil {
-			log.Printf("[crud] %s%s is left behind by a failed move of %s: %v", prefix, to, from, err)
+			logger.Warn("an object is left behind by a failed move", logs.ObjectAttr(prefix+to), logs.MovedFromAttr(from), logs.ErrAttr(err))
 		}
 	}
 	for range relocateAttempts {

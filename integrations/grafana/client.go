@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -74,10 +74,10 @@ func NewClient(baseURL, token string) (*Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := c.verify(ctx); err != nil {
-		log.Printf("[grafana] initial token check failed, will retry every %s: %v", connectRetryInterval, ErrorDetail(err))
+		logger.Warn("the first token check failed, trying again", logs.IntervalAttr(connectRetryInterval), logs.DetailAttr(ErrorDetail(err)))
 		safego.Go("grafana: connect retry", c.retryConnect)
 	} else {
-		log.Printf("[grafana] connected to %s as %s", c.baseURL, c.Identity())
+		logger.Info("connected", logs.URLAttr(c.baseURL), signedInAsAttr(c.Identity()))
 	}
 	return c, nil
 }
@@ -125,10 +125,10 @@ func (c *Client) retryConnect() {
 		err := c.verify(ctx)
 		cancel()
 		if err != nil {
-			log.Printf("[grafana] token check retry failed: %v", ErrorDetail(err))
+			logger.Warn("the token check failed again", logs.DetailAttr(ErrorDetail(err)))
 			continue
 		}
-		log.Printf("[grafana] connected to %s after retry as %s", c.baseURL, c.Identity())
+		logger.Info("connected after a retry", logs.URLAttr(c.baseURL), signedInAsAttr(c.Identity()))
 		return
 	}
 }
@@ -244,8 +244,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		case attempt < maxRetries && retryable(method, resp.StatusCode):
 			lastErr = newAPIError(resp.StatusCode, raw)
 			nextWait = httpx.Backoff(attempt+1, httpx.RetryAfter(resp.Header))
-			log.Printf("[grafana] retrying in %s (attempt %d/%d) on %s %s — %s",
-				nextWait.Round(time.Millisecond), attempt+1, maxRetries, method, path, ErrorDetail(lastErr))
+			logger.Warn("a request failed, trying again", logs.DelayAttr(nextWait), logs.AttemptAttr(attempt+1), logs.LimitAttr(maxRetries), logs.MethodAttr(method), logs.PathAttr(path), logs.DetailAttr(ErrorDetail(lastErr)))
 			continue
 		default:
 			return newAPIError(resp.StatusCode, raw)

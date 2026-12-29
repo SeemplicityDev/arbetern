@@ -14,6 +14,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/integrations/slack"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -87,7 +88,7 @@ func (e *Entry) relayEvent(ctx context.Context, s *sessions.Session, ev sessions
 
 func (e *Entry) mark(ctx context.Context, s *sessions.Session, name, value string) {
 	if err := e.o.Sessions.Mark(ctx, s.ID, name, value); err != nil {
-		logf("session %s: mark %s: %v", s.ID, name, err)
+		logger.Warn("a mark could not be set on a session", logs.SessionAttr(s.ID), markAttr(name), logs.ErrAttr(err))
 	}
 }
 
@@ -113,7 +114,7 @@ func (e *Entry) showProgress(ctx context.Context, s *sessions.Session, ev sessio
 	if st.ts == "" {
 		ts, err := e.o.Slack.PostMessageBlocks(s.Channel, s.ThreadTS, line, blocks, "")
 		if err != nil {
-			logf("session %s: post progress: %v", s.ID, err)
+			logger.Warn("progress not posted", logs.SessionAttr(s.ID), logs.ChannelAttr(s.Channel), logs.ErrAttr(err))
 			return
 		}
 		st.ts = ts
@@ -124,7 +125,7 @@ func (e *Entry) showProgress(ctx context.Context, s *sessions.Session, ev sessio
 		UpdateMessageBlocks(channelID, ts, text string, blocks []json.RawMessage) error
 	}); ok {
 		if err := u.UpdateMessageBlocks(s.Channel, st.ts, line, blocks); err != nil {
-			logf("session %s: update progress: %v", s.ID, err)
+			logger.Warn("progress not updated", logs.SessionAttr(s.ID), logs.ChannelAttr(s.Channel), logs.ErrAttr(err))
 		}
 	}
 }
@@ -143,7 +144,7 @@ func (e *Entry) clearProgress(s *sessions.Session, turn string) {
 		return
 	}
 	if err := e.o.Slack.DeleteMessage(s.Channel, st.ts); err != nil {
-		logf("session %s: remove progress: %v", s.ID, err)
+		logger.Warn("progress not removed", logs.SessionAttr(s.ID), logs.ChannelAttr(s.Channel), logs.ErrAttr(err))
 	}
 }
 
@@ -192,7 +193,7 @@ func (e *Entry) answer(s *sessions.Session, text, footer string) {
 			under = footer
 		}
 		if err := e.post(s, piece, under); err != nil {
-			logf("session %s: post answer: %v", s.ID, err)
+			logger.Error("answer not posted", logs.SessionAttr(s.ID), logs.ChannelAttr(s.Channel), logs.ErrAttr(err))
 			return
 		}
 	}
@@ -204,7 +205,7 @@ func (e *Entry) post(s *sessions.Session, piece, footer string) error {
 		if err == nil {
 			return nil
 		}
-		logf("session %s: post answer with its model: %v", s.ID, err)
+		logger.Warn("answer not posted with its model, posting it without", logs.SessionAttr(s.ID), logs.ChannelAttr(s.Channel), logs.ErrAttr(err))
 	}
 	_, err := e.o.Slack.PostMessageInThread(s.Channel, s.ThreadTS, piece)
 	return err
@@ -257,7 +258,7 @@ func (e *Entry) passOn(ctx context.Context, s *sessions.Session) {
 			Channel: s.Channel, ThreadTS: s.ThreadTS, MessageTS: p.MessageTS, Title: title(p.Original),
 		})
 		if err != nil {
-			logf("session %s: pass on %s: %v", s.ID, p.Key, err)
+			logger.Error("a waiting request was not passed on to a new session", logs.SessionAttr(s.ID), logs.TurnAttr(p.Key), logs.ErrAttr(err))
 		}
 	}
 }
@@ -269,7 +270,7 @@ func (e *Entry) threadStillServed(ctx context.Context, s *sessions.Session) bool
 	}
 	open, err := e.o.Sessions.ListOpen(ctx)
 	if err != nil {
-		logf("session %s: list open sessions: %v", s.ID, err)
+		logger.Warn("open sessions could not be listed", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return false
 	}
 	return slices.ContainsFunc(open, func(o sessions.Summary) bool {
@@ -331,7 +332,7 @@ func (e *Entry) askInThread(_ context.Context, s *sessions.Session, q sessions.C
 	actions, _ := json.Marshal(map[string]any{"type": "actions", "elements": []any{button(ActionApprove, "Approve", "primary"), button(ActionDeny, "Deny", "danger")}})
 	blocks := append([]json.RawMessage{intro}, literalBlocks(q.Summary)...)
 	if _, err := e.o.Slack.PostMessageBlocks(s.Channel, s.ThreadTS, head, append(blocks, actions), ""); err != nil {
-		logf("session %s: ask for confirmation: %v", s.ID, err)
+		logger.Error("confirmation not asked in Slack", logs.SessionAttr(s.ID), logs.ChannelAttr(s.Channel), logs.ErrAttr(err))
 	}
 }
 
@@ -348,7 +349,7 @@ type Action struct {
 func (e *Entry) HandleAction(ctx context.Context, a Action) {
 	p, err := e.o.Access.Principal(ctx, a.User)
 	if err != nil {
-		logf("action %s: who is %s: %v", a.ID, a.User, err)
+		logger.Warn("who pressed a button could not be checked", actionAttr(a.ID), logs.UserAttr(a.User), logs.ErrAttr(err))
 		return
 	}
 	switch a.ID {
@@ -362,7 +363,7 @@ func (e *Entry) HandleAction(ctx context.Context, a Action) {
 			return
 		}
 		if _, err := e.o.Sessions.Stop(ctx, s.ID); err != nil {
-			logf("session %s: stop: %v", s.ID, err)
+			logger.Error("session not stopped", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		}
 	case ActionApprove, ActionDeny:
 		e.answerConfirmation(ctx, a, p)
@@ -380,7 +381,7 @@ func (e *Entry) answerConfirmation(ctx context.Context, a Action, p access.Princ
 		e.whisper(a.Channel, a.User, "Only <@"+q.Speaker+"> can answer this.")
 		return
 	case err != nil:
-		logf("confirmation %s of %s: %v", id, session, err)
+		logger.Error("the answer to a confirmation was not recorded", logs.SessionAttr(session), logs.ConfirmationAttr(id), logs.ErrAttr(err))
 		return
 	}
 	verdict := map[string]string{
@@ -395,7 +396,7 @@ func (e *Entry) answerConfirmation(ctx context.Context, a Action, p access.Princ
 		UpdateMessageBlocks(channelID, ts, text string, blocks []json.RawMessage) error
 	}); ok {
 		if err := u.UpdateMessageBlocks(a.Channel, a.MessageTS, verdict+q.Summary, nil); err != nil {
-			logf("confirmation %s of %s: update message: %v", id, session, err)
+			logger.Warn("the message of an answered confirmation was not updated", logs.SessionAttr(session), logs.ConfirmationAttr(id), logs.ErrAttr(err))
 		}
 	}
 }
@@ -403,7 +404,7 @@ func (e *Entry) answerConfirmation(ctx context.Context, a Action, p access.Princ
 func (e *Entry) threadSoFar(channel, threadTS, currentTS string) (text string, quotesUs bool) {
 	msgs, err := e.o.Slack.FetchThreadReplies(channel, threadTS, threadFetch)
 	if err != nil {
-		logf("thread %s in %s: %v", threadTS, channel, err)
+		logger.Warn("thread not read", logs.ChannelAttr(channel), logs.ThreadAttr(threadTS), logs.ErrAttr(err))
 		return "", false
 	}
 	var lines []string
@@ -454,7 +455,7 @@ func (e *Entry) missedReplies(s *sessions.Session, a Ask) string {
 	}
 	msgs, err := e.o.Slack.FetchThreadReplies(a.Channel, a.ThreadTS, threadFetch)
 	if err != nil {
-		logf("thread %s in %s: %v", a.ThreadTS, a.Channel, err)
+		logger.Warn("thread not read", logs.ChannelAttr(a.Channel), logs.ThreadAttr(a.ThreadTS), logs.ErrAttr(err))
 		return ""
 	}
 	var lines []string

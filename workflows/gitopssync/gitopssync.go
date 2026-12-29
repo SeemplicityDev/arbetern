@@ -7,14 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	core "github.com/justmike1/arbetern/internal/gitopssync"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/workflows"
 )
+
+var syncLogger = logs.For("workflows/gitopssync")
 
 // Re-exports so existing call sites keep working.
 type (
@@ -31,8 +33,7 @@ func New(cfg Config, gh *github.Client, reg *workflows.Registry) (*Syncer, error
 
 type backend struct{ reg *workflows.Registry }
 
-func (b *backend) Kind() string            { return "workflows" }
-func (b *backend) DefaultBasePath() string { return "arbetern/workflows" }
+func (b *backend) Kind() string { return "workflows" }
 
 func (b *backend) ListManaged() []core.ManagedItem {
 	managed := b.reg.ListBySource(SourceMarker)
@@ -98,7 +99,7 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 	}
 	if pp := strings.TrimSpace(spec.PromptPath); pp != "" {
 		if strings.TrimSpace(spec.Prompt) != "" {
-			log.Printf("[gitopssync] %s: both 'prompt' and 'prompt_path' set — prompt_path wins", repoPath)
+			syncLogger.Warn("a descriptor sets a field both inline and by path, and the path wins", logs.PathAttr(repoPath), logs.FieldAttr("prompt"))
 		}
 		content, err := fetch(ctx, pp)
 		if err != nil {

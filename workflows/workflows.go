@@ -35,7 +35,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"os"
 	"sort"
@@ -46,6 +45,7 @@ import (
 
 	"github.com/robfig/cron/v3"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
 
@@ -109,7 +109,7 @@ func resolveMaxRunHistory() int {
 		if n, err := strconv.Atoi(s); err == nil && n > 0 {
 			return n
 		}
-		log.Printf("[workflows] invalid WORKFLOW_RUN_HISTORY %q; falling back to default %d", s, defaultMaxRunHistory)
+		logger.Warn("WORKFLOW_RUN_HISTORY cannot be used, so the default is kept", valueAttr(s), logs.LimitAttr(defaultMaxRunHistory))
 	}
 	return defaultMaxRunHistory
 }
@@ -542,7 +542,7 @@ func (r *Registry) record(ctx context.Context, label, id string, entry RunLog) {
 		return nil
 	})
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("[workflows] recording a run of %s/%s: %v", label, id, err)
+		logger.Error("a run was not recorded", logs.WorkflowAttr(label, id), logs.ErrAttr(err))
 	}
 }
 
@@ -565,7 +565,7 @@ func (r *Registry) Trigger(ctx context.Context, label, id, trigger string, input
 		if err == nil {
 			return nil
 		}
-		log.Printf("[workflows] queueing %s/%s failed, running locally: %v", label, id, err)
+		logger.Warn("a run could not be queued, so it runs here", logs.WorkflowAttr(label, id), logs.ErrAttr(err))
 	}
 	safego.Go("workflows: run "+label+"/"+id, func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queueRunTimeout)
@@ -670,7 +670,7 @@ func (r *Registry) LoadAll(ctx context.Context) error {
 		return fmt.Errorf("load workflows: %w", err)
 	}
 	r.docs.Range(func(_ string, w *Workflow) {
-		log.Printf("[workflows] loaded %s/%s (%q, pattern=%s, enabled=%t)", w.Label, w.ID, w.Name, w.Pattern(), w.Enabled)
+		logger.Info("workflow loaded", logs.WorkflowAttr(w.Label, w.ID), logs.NameAttr(w.Name), patternAttr(w.Pattern()), logs.EnabledAttr(w.Enabled))
 	})
 	return nil
 }
@@ -885,8 +885,7 @@ func (r *Registry) Update(ctx context.Context, label, id string, opts UpdateOpts
 	// (previous behaviour caused every save to trigger a new run, which
 	// also got killed by the HTTP request context).
 	r.reconcileRunner(&orig, updated)
-	log.Printf("[workflows] updated %s/%s (%q, pattern=%s, cron=%s, enabled=%t)",
-		label, id, updated.Name, updated.Pattern(), updated.Cron, updated.Enabled)
+	logger.Info("workflow updated", logs.WorkflowAttr(label, id), logs.NameAttr(updated.Name), patternAttr(updated.Pattern()), cronAttr(updated.Cron), logs.EnabledAttr(updated.Enabled))
 	return updated, nil
 }
 
@@ -1115,7 +1114,7 @@ func (r *Registry) Create(ctx context.Context, spec UpsertSpec) (*Workflow, erro
 	if err := r.insert(ctx, w); err != nil {
 		return nil, err
 	}
-	log.Printf("[workflows] created %s/%s (%q, pattern=%s, cron=%s, enabled=%t)", w.Label, w.ID, w.Name, w.Pattern(), w.Cron, w.Enabled)
+	logger.Info("workflow created", logs.WorkflowAttr(w.Label, w.ID), logs.NameAttr(w.Name), patternAttr(w.Pattern()), cronAttr(w.Cron), logs.EnabledAttr(w.Enabled))
 	return w, nil
 }
 
@@ -1131,7 +1130,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 		w := spec.workflow()
 		err := r.insert(ctx, w)
 		if err == nil {
-			log.Printf("[workflows] upsert created %s/%s (%q, source=%s)", spec.Label, spec.ID, spec.Name, spec.Source)
+			logger.Info("workflow created by a sync", logs.WorkflowAttr(spec.Label, spec.ID), logs.NameAttr(spec.Name), logs.ManagedByAttr(spec.Source))
 			return w, true, nil
 		}
 		if !errors.Is(err, store.ErrConflict) {
@@ -1177,7 +1176,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (w *Workflow, ch
 		return nil, false, err
 	}
 	r.reconcileRunner(&orig, updated)
-	log.Printf("[workflows] upsert updated %s/%s (%q, source=%s)", spec.Label, spec.ID, spec.Name, spec.Source)
+	logger.Info("workflow updated by a sync", logs.WorkflowAttr(spec.Label, spec.ID), logs.NameAttr(spec.Name), logs.ManagedByAttr(spec.Source))
 	return updated, true, nil
 }
 
@@ -1281,7 +1280,7 @@ func (r *Registry) Delete(label, id string) error {
 	if err := r.docs.Delete(context.Background(), k); err != nil {
 		return fmt.Errorf("remove workflow: %w", err)
 	}
-	log.Printf("[workflows] deleted %s/%s", label, id)
+	logger.Info("workflow deleted", logs.WorkflowAttr(label, id))
 	return nil
 }
 
@@ -1306,7 +1305,7 @@ func (r *Registry) Move(ctx context.Context, label, id, newLabel string) (*Workf
 		r.startRunner(moved, startCatchUp)
 	}
 	r.retarget(ctx, key(label, id), key(newLabel, id))
-	log.Printf("[workflows] moved %s/%s to %s/%s (%q, %d runs kept)", label, id, newLabel, id, moved.Name, len(moved.Runs))
+	logger.Info("workflow moved to another label", logs.WorkflowAttr(label, id), logs.LabelAttr(newLabel), logs.NameAttr(moved.Name), runsKeptAttr(len(moved.Runs)))
 	return moved, nil
 }
 
@@ -1356,7 +1355,7 @@ func (r *Registry) retarget(ctx context.Context, from, to string) {
 			return nil
 		})
 		if err != nil {
-			log.Printf("[workflows] %s still triggers on %s, which moved to %s: %v", k, from, to, err)
+			logger.Warn("a workflow still triggers on one that moved", logs.WorkflowAttr("", k), logs.MovedFromAttr(from), movedToAttr(to), logs.ErrAttr(err))
 		}
 	}
 }
@@ -1478,7 +1477,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 		// but guard against a tampered file or a future incompatible
 		// expression. Log and bail so a bad expression cannot crash the
 		// runner; the workflow simply won't tick until the user fixes it.
-		log.Printf("[workflows] %s/%s invalid cron %q (%v); runner will not start", label, id, cronExpr, err)
+		logger.Error("the cron of a workflow cannot be used, so its runner does not start", logs.WorkflowAttr(label, id), cronAttr(cronExpr), logs.ErrAttr(err))
 		close(run.done)
 		return
 	}
@@ -1489,12 +1488,12 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 
 		if mode == startCatchUp {
 			if reason := overdue(w, schedule, time.Now().UTC()); reason != "" {
-				log.Printf("[workflows] %s/%s cron catchup: %s", label, id, reason)
+				logger.Info("a run is overdue, so it starts now", logs.WorkflowAttr(label, id), logs.ReasonAttr(reason))
 				// Through the queue rather than inline: a restart makes every
 				// overdue workflow catch up at once, and the queue spreads
 				// them over the fleet instead of starting them all here.
 				if err := r.Trigger(ctx, label, id, "schedule:catchup", nil); err != nil {
-					log.Printf("[workflows] %s/%s catchup not started: %v", label, id, err)
+					logger.Warn("an overdue run could not be started", logs.WorkflowAttr(label, id), logs.ErrAttr(err))
 				}
 			}
 		}
@@ -1505,7 +1504,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 			if delay < 0 {
 				delay = 0
 			}
-			log.Printf("[workflows] %s/%s next cron tick at %s UTC (in %s)", label, id, next.Format(time.RFC3339), delay.Round(time.Second))
+			logger.Info("next run scheduled", logs.WorkflowAttr(label, id), nextRunAttr(next), logs.DelayAttr(delay))
 			select {
 			case <-ctx.Done():
 				return
@@ -1549,7 +1548,7 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 		return "", fmt.Errorf("workflow executor not configured")
 	}
 	if !r.claim(key(label, id)) {
-		log.Printf("[workflows] skip %s/%s (%s): already running or moving", label, id, triggeredBy)
+		logger.Info("run skipped: the workflow is already running or moving", logs.WorkflowAttr(label, id), logs.TriggerAttr(triggeredBy))
 		return "", fmt.Errorf("workflow %s/%s is already running", label, id)
 	}
 	defer r.unclaim(key(label, id))
@@ -1557,9 +1556,9 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 	held, release, acquired, err := lease.Acquire(ctx)
 	switch {
 	case err != nil:
-		log.Printf("[workflows] %s/%s run lease unavailable, continuing without it: %v", label, id, err)
+		logger.Warn("no lease for a run, continuing without it", logs.WorkflowAttr(label, id), logs.ErrAttr(err))
 	case !acquired:
-		log.Printf("[workflows] skip %s/%s (%s): running on another replica", label, id, triggeredBy)
+		logger.Info("run skipped: it is running on another replica", logs.WorkflowAttr(label, id), logs.TriggerAttr(triggeredBy))
 		return "", fmt.Errorf("workflow %s/%s is already running", label, id)
 	default:
 		defer release()
@@ -1569,10 +1568,10 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 	stored, _, err := store.GetJSON[Workflow](ctx, r.b, Prefix+store.Key(label, id))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		log.Printf("[workflows] skip %s/%s (%s): it was moved or deleted", label, id, triggeredBy)
+		logger.Info("run skipped: the workflow was moved or deleted", logs.WorkflowAttr(label, id), logs.TriggerAttr(triggeredBy))
 		return "", fmt.Errorf("workflow %s/%s not found", label, id)
 	case err != nil:
-		log.Printf("[workflows] %s/%s could not be re-read, running the cached copy: %v", label, id, err)
+		logger.Warn("the workflow could not be read again, so the cached copy runs", logs.WorkflowAttr(label, id), logs.ErrAttr(err))
 		stored = orig
 	}
 	w := *stored
@@ -1591,7 +1590,7 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 			skip = "an interrupted run is resumed first"
 		}
 		if skip != "" {
-			log.Printf("[workflows] skip %s/%s (%s): %s", label, id, triggeredBy, skip)
+			logger.Info("run skipped", logs.WorkflowAttr(label, id), logs.TriggerAttr(triggeredBy), logs.ReasonAttr(skip))
 			return "", nil
 		}
 	}
@@ -1607,7 +1606,7 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 			r.setItemsError(label, id, "")
 		}
 		if item == "" {
-			log.Printf("[workflows] %s/%s (%s): no new items", label, id, triggeredBy)
+			logger.Info("run skipped: no new items", logs.WorkflowAttr(label, id), logs.TriggerAttr(triggeredBy))
 			if strings.HasPrefix(triggeredBy, "manual") {
 				r.record(ctx, label, id, RunLog{StartedAt: time.Now().UTC().Format(time.RFC3339), TriggeredBy: triggeredBy, Result: noItemsResult})
 			}
@@ -1627,7 +1626,7 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 	ctx, inflight := jr.Begin(ctx, JournalKind, label+"/"+id, journalDetail(triggeredBy, given))
 
 	start := time.Now()
-	log.Printf("[workflows] run %s/%s (%q, pattern=%s, trigger=%s)", label, id, w.Name, w.Pattern(), triggeredBy)
+	logger.Info("run started", logs.WorkflowAttr(label, id), logs.NameAttr(w.Name), patternAttr(w.Pattern()), logs.TriggerAttr(triggeredBy))
 
 	entry := RunLog{
 		StartedAt:   start.UTC().Format(time.RFC3339),
@@ -1701,13 +1700,12 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 	entry.Result = finalResult
 	if firstError != nil && interrupted {
 		entry.Error = "interrupted after " + duration.Round(time.Second).String() + ": " + firstError.Error()
-		log.Printf("[workflows] run %s/%s interrupted after %s (left for recovery=%t): %v", label, id, duration.Round(time.Millisecond), cancelled, firstError)
+		logger.Warn("run interrupted", logs.WorkflowAttr(label, id), logs.DurationAttr(duration), leftForRecoveryAttr(cancelled), logs.ErrAttr(firstError))
 	} else if firstError != nil {
 		entry.Error = firstError.Error()
-		log.Printf("[workflows] run %s/%s failed after %s: %v", label, id, duration.Round(time.Millisecond), firstError)
+		logger.Error("run failed", logs.WorkflowAttr(label, id), logs.DurationAttr(duration), logs.ErrAttr(firstError))
 	} else {
-		log.Printf("[workflows] run %s/%s completed in %s (result: %d chars)",
-			label, id, duration.Round(time.Millisecond), len(finalResult))
+		logger.Info("run completed", logs.WorkflowAttr(label, id), logs.DurationAttr(duration), logs.CharsAttr(len(finalResult)))
 	}
 
 	// Record the outcome against the latest stored descriptor so an edit made
@@ -1751,10 +1749,9 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 		return nil
 	})
 	if perr != nil {
-		log.Printf("[workflows] persist %s/%s failed: %v", label, id, perr)
+		logger.Error("the result of a run was not stored", logs.WorkflowAttr(label, id), logs.ErrAttr(perr))
 	} else if autoDisabled {
-		log.Printf("[workflows] AUTO-DISABLED %s/%s after %d consecutive failures: %v",
-			label, id, MaxConsecutiveFailures, firstError)
+		logger.Warn("workflow paused after consecutive failures", logs.WorkflowAttr(label, id), logs.FailuresAttr(MaxConsecutiveFailures), logs.ErrAttr(firstError))
 		r.stopRunner(label, id)
 	}
 
@@ -1786,7 +1783,7 @@ func (r *Registry) fireListeners(parent context.Context, srcLabel, srcID string,
 	// otherwise all execute on whichever replica happened to run the source.
 	for _, l := range listeners {
 		if err := r.Trigger(context.WithoutCancel(parent), l.label, l.id, wantType+":"+ref, nil); err != nil {
-			log.Printf("[workflows] listener %s/%s not started: %v", l.label, l.id, err)
+			logger.Warn("a listener could not be started", logs.WorkflowAttr(l.label, l.id), logs.ErrAttr(err))
 		}
 	}
 }

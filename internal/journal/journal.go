@@ -26,13 +26,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 )
@@ -154,7 +154,7 @@ func (j *Journal) Active(ctx context.Context, kind string) map[string]bool {
 	prefix := Prefix + kind + "/"
 	objs, err := j.b.List(ctx, prefix)
 	if err != nil {
-		log.Printf("[journal] active %s: %v", kind, err)
+		logger.Warn("the work in flight of one kind could not be listed", logs.KindAttr(kind), logs.ErrAttr(err))
 		return j.active[kind].targets
 	}
 	now := time.Now()
@@ -175,7 +175,7 @@ func (j *Journal) Register(kind string, h Handler) {
 		return
 	}
 	if !kindRe.MatchString(kind) {
-		log.Printf("[journal] refusing to register kind %q: not a valid key segment", kind)
+		logger.Error("a kind of work is refused: its name is not a valid key segment", logs.KindAttr(kind))
 		return
 	}
 	j.mu.Lock()
@@ -235,12 +235,12 @@ func (j *Journal) Begin(ctx context.Context, kind, target, detail string) (conte
 			e.FirstSeen = prev.FirstSeen
 		}
 		if prev.Owner != "" && prev.Owner != j.holder && now.Sub(prev.Heartbeat) < staleAfter {
-			log.Printf("[journal] %s/%s taken over from %s, which was still beating", kind, target, prev.Owner)
+			logger.Warn("work taken over from a replica that was still beating", entryAttr(kind, target), logs.InstanceAttr(prev.Owner))
 		}
 	}
 	tag, err := store.PutJSON(ctx, j.b, k, e, store.Condition{})
 	if err != nil {
-		log.Printf("[journal] begin %s/%s: %v", kind, target, err)
+		logger.Warn("the start of work could not be recorded", entryAttr(kind, target), logs.ErrAttr(err))
 		return ctx, nil
 	}
 	h := &Handle{j: j, key: k, entry: e, tag: tag, stop: make(chan struct{})}
@@ -286,7 +286,7 @@ func (h *Handle) Done() {
 		ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
 		defer cancel()
 		if err := h.j.b.Delete(ctx, h.key, h.tag); err != nil && !errors.Is(err, store.ErrConflict) {
-			log.Printf("[journal] clear %s: %v", h.key, err)
+			logger.Warn("an entry could not be cleared", logs.ObjectAttr(h.key), logs.ErrAttr(err))
 		}
 	})
 }
@@ -341,10 +341,10 @@ func (h *Handle) write(now time.Time) bool {
 	tag, err := store.PutJSON(ctx, h.j.b, h.key, e, store.Condition{IfMatch: h.tag})
 	switch {
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrNotFound):
-		log.Printf("[journal] %s no longer ours; stopping heartbeat", h.key)
+		logger.Warn("an entry is no longer ours, so its heartbeat stops", logs.ObjectAttr(h.key))
 		return false
 	case err != nil:
-		log.Printf("[journal] heartbeat %s: %v", h.key, err)
+		logger.Warn("a heartbeat failed", logs.ObjectAttr(h.key), logs.ErrAttr(err))
 		return true
 	}
 	h.entry, h.tag = e, tag
@@ -381,7 +381,7 @@ func (j *Journal) Recover(ctx context.Context) {
 	}
 	objs, err := j.b.List(ctx, Prefix)
 	if err != nil {
-		log.Printf("[journal] list: %v", err)
+		logger.Warn("the journal could not be listed", logs.ErrAttr(err))
 		return
 	}
 	sort.Slice(objs, func(a, b int) bool { return objs[a].LastModified.Before(objs[b].LastModified) })
@@ -415,7 +415,7 @@ func (j *Journal) recoverOne(ctx context.Context, key string, h Handler) bool {
 	case errors.Is(err, store.ErrNotFound):
 		return false
 	case err != nil:
-		log.Printf("[journal] read %s: %v", key, err)
+		logger.Warn("an entry could not be read", logs.ObjectAttr(key), logs.ErrAttr(err))
 		return false
 	}
 	now := time.Now().UTC()
@@ -425,11 +425,11 @@ func (j *Journal) recoverOne(ctx context.Context, key string, h Handler) bool {
 	if reason := refuse(*e, now, h); reason != "" {
 		if err := j.b.Delete(ctx, key, tag); err != nil {
 			if !errors.Is(err, store.ErrConflict) {
-				log.Printf("[journal] retire %s: %v", key, err)
+				logger.Warn("an entry could not be retired", logs.ObjectAttr(key), logs.ErrAttr(err))
 			}
 			return false
 		}
-		log.Printf("[journal] abandoning %s/%s: %s", e.Kind, e.Target, reason)
+		logger.Warn("interrupted work is abandoned", entryAttr(e.Kind, e.Target), logs.ReasonAttr(reason))
 		if h.Abandon != nil {
 			safego.Run("journal: abandon "+e.Kind, func() { h.Abandon(ctx, *e, reason) })
 		}
@@ -445,17 +445,16 @@ func (j *Journal) recoverOne(ctx context.Context, key string, h Handler) bool {
 	next.Heartbeat = now
 	if _, err := store.PutJSON(ctx, j.b, key, next, store.Condition{IfMatch: tag}); err != nil {
 		if !errors.Is(err, store.ErrConflict) {
-			log.Printf("[journal] claim %s: %v", key, err)
+			logger.Warn("an entry could not be claimed", logs.ObjectAttr(key), logs.ErrAttr(err))
 		}
 		return false
 	}
-	log.Printf("[journal] resuming %s/%s (attempt %d/%d, interrupted after %s)",
-		next.Kind, next.Target, next.Attempt, h.MaxAttempts, next.Age(now).Round(time.Second))
+	logger.Info("resuming interrupted work", entryAttr(next.Kind, next.Target), logs.AttemptAttr(next.Attempt), logs.LimitAttr(h.MaxAttempts), logs.DurationAttr(next.Age(now)))
 	if h.Resume == nil {
 		return true
 	}
 	if err := h.Resume(ctx, next); err != nil {
-		log.Printf("[journal] resume %s/%s: %v", next.Kind, next.Target, err)
+		logger.Error("interrupted work could not be resumed", entryAttr(next.Kind, next.Target), logs.ErrAttr(err))
 	}
 	return true
 }

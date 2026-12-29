@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/datadog"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -242,7 +242,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error searching Datadog logs: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] searched Datadog logs for %q (site=%s)", userID, channelID, args.Query, args.Site)
+		callLogger(userID, channelID).Info("searched Datadog logs", logs.QueryAttr(args.Query), logs.SiteAttr(args.Site))
 		return result, true
 
 	case ToolDatadogLogsAggregate:
@@ -278,7 +278,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error aggregating Datadog logs: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] aggregated Datadog logs for %q (group_by=%v, measure=%s, site=%s)", userID, channelID, args.Query, []string(args.GroupBy), args.Measure, args.Site)
+		callLogger(userID, channelID).Info("aggregated Datadog logs", logs.QueryAttr(args.Query), groupByAttr(args.GroupBy...), measureAttr(args.Measure), logs.SiteAttr(args.Site))
 		// Cache the structured result (computed from the same single query) so
 		// upload_aggregate_csv can attach the full dataset as a CSV file
 		// without the model re-typing it inline.
@@ -304,7 +304,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error listing Datadog monitors: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] listed Datadog monitors (query=%q, site=%s)", userID, channelID, args.Query, args.Site)
+		callLogger(userID, channelID).Info("listed Datadog monitors", logs.QueryAttr(args.Query), logs.SiteAttr(args.Site))
 		return result, true
 
 	case ToolDatadogGetMonitor:
@@ -325,7 +325,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error fetching Datadog monitor: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] fetched Datadog monitor %s (site=%s)", userID, channelID, args.MonitorID, args.Site)
+		callLogger(userID, channelID).Info("fetched a Datadog monitor", monitorAttr(args.MonitorID), logs.SiteAttr(args.Site))
 		return result, true
 
 	case ToolDatadogListHosts:
@@ -344,7 +344,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error listing Datadog hosts: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] listed Datadog hosts (filter=%q, site=%s)", userID, channelID, args.Filter, args.Site)
+		callLogger(userID, channelID).Info("listed Datadog hosts", filterAttr(args.Filter), logs.SiteAttr(args.Site))
 		return result, true
 
 	case ToolDatadogGetDashboard:
@@ -365,7 +365,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error fetching Datadog dashboard: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] fetched Datadog dashboard %s (site=%s)", userID, channelID, args.DashboardID, args.Site)
+		callLogger(userID, channelID).Info("fetched a Datadog dashboard", datadogDashboardAttr(args.DashboardID), logs.SiteAttr(args.Site))
 		return result, true
 
 	case ToolDatadogListDashboards:
@@ -384,7 +384,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error listing Datadog dashboards: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] listed Datadog dashboards (query=%q, site=%s)", userID, channelID, args.Query, args.Site)
+		callLogger(userID, channelID).Info("listed Datadog dashboards", logs.QueryAttr(args.Query), logs.SiteAttr(args.Site))
 		return result, true
 
 	case ToolDatadogQueryMetrics:
@@ -407,7 +407,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error querying Datadog metrics: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] queried Datadog metrics (site=%s, query=%q, from=%q, to=%q)", userID, channelID, args.Site, args.Query, args.From, args.To)
+		callLogger(userID, channelID).Info("queried Datadog metrics", logs.SiteAttr(args.Site), logs.QueryAttr(args.Query), logs.FromAttr(args.From), logs.UntilAttr(args.To))
 		return result, true
 
 	case ToolDatadogDBMTopQueries:
@@ -435,7 +435,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error reading Datadog DBM query metrics: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] ranked Datadog DBM statements (site=%s, scope=%q, group_by=%v, sort=%s, aggregate=%s, baseline_days=%d)", userID, channelID, args.Site, args.Scope, []string(args.GroupBy), args.Sort, args.Aggregate, args.BaselineDays)
+		callLogger(userID, channelID).Info("ranked Datadog DBM statements", logs.SiteAttr(args.Site), dbmScopeAttr(args.Scope), groupByAttr(args.GroupBy...), sortAttr(args.Sort), aggregationAttr(args.Aggregate), baselineDaysAttr(args.BaselineDays))
 		return result, true
 
 	case ToolDatadogDBMSamples:
@@ -461,7 +461,7 @@ func (h *GeneralHandler) executeDatadogTool(ctx context.Context, userID, channel
 		if err != nil {
 			return fmt.Sprintf("Error searching Datadog DBM samples: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] searched Datadog DBM samples for %q (site=%s)", userID, channelID, args.Query, args.Site)
+		callLogger(userID, channelID).Info("searched Datadog DBM samples", logs.QueryAttr(args.Query), logs.SiteAttr(args.Site))
 		return result, true
 
 	default:

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
@@ -146,7 +146,7 @@ func (a *API) readerOf(w http.ResponseWriter, r *http.Request) (contextReader, b
 func (a *API) organizationContext(w http.ResponseWriter, r *http.Request) (*commands.OrganizationContext, bool) {
 	org, err := a.organization.Get(r.Context())
 	if err != nil {
-		log.Printf("[api] organization context: %v", err)
+		logger.Error("organization context not read", logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not read what is remembered")
 		return nil, false
 	}
@@ -182,7 +182,7 @@ func (a *API) handleContextOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	about, err := a.aboutFor(r.Context(), rd)
 	if err != nil {
-		log.Printf("[api] what is written about the organization: %v", err)
+		logger.Error("what is written about the organization was not read", logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not read what is remembered")
 		return
 	}
@@ -255,7 +255,7 @@ func (a *API) handleChannelContext(w http.ResponseWriter, r *http.Request) {
 	c, found, err := a.o.UserContext.ChannelContext(r.Context(), r.PathValue("id"))
 	switch {
 	case err != nil:
-		log.Printf("[api] channel context: %v", err)
+		logger.Error("channel context not read", logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not read what is remembered of the channel")
 	case !found:
 		apiError(w, http.StatusNotFound, "nothing is remembered of this channel")
@@ -280,7 +280,7 @@ func (a *API) handlePersonContext(w http.ResponseWriter, r *http.Request) {
 	profile, err := a.o.UserContext.Profile(r.Context(), []string{id})
 	switch {
 	case err != nil:
-		log.Printf("[api] person context: %v", err)
+		logger.Error("person context not read", logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not read what is remembered of the person")
 	case len(profile.Turns) == 0:
 		apiError(w, http.StatusNotFound, "nothing is remembered of this person")
@@ -310,7 +310,7 @@ func (a *API) handleSetOrganizationAbout(w http.ResponseWriter, r *http.Request)
 		a.about.Invalidate()
 		apiError(w, http.StatusConflict, aboutChanged)
 	case err != nil:
-		log.Printf("[api] writing about the organization by %s: %v", p.ID, err)
+		logger.Error("what is written about the organization was not saved", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not save what you wrote")
 	default:
 		a.about.Set(about)
@@ -343,7 +343,7 @@ func (a *API) handleClearOrganizationAbout(w http.ResponseWriter, r *http.Reques
 		apiError(w, http.StatusConflict, aboutChanged)
 		return
 	case err != nil:
-		log.Printf("[api] removing what is written about the organization by %s: %v", p.ID, err)
+		logger.Error("what is written about the organization was not removed", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not remove what is written")
 		return
 	}

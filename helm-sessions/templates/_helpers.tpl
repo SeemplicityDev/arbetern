@@ -32,6 +32,14 @@ containers
 ["/opt/arbetern/bin/arbetern-session", "containers"]
 {{- end }}
 
+{{- /* How a container of a session pod writes its log. */}}
+{{- define "sessions.logEnv" -}}
+- name: LOG_FORMAT
+  value: {{ .Values.logging.format | quote }}
+- name: LOG_LEVEL
+  value: {{ .Values.logging.level | quote }}
+{{- end }}
+
 {{- /* The RuntimeClasses a session pod may name; "" stands for none. */}}
 {{- define "sessions.runtimeClasses" -}}
 {{- $classes := list }}

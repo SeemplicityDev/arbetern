@@ -37,6 +37,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 )
 
@@ -231,7 +232,7 @@ func (c *Client) discoverRoots(ctx context.Context) ([]Root, error) {
 	if err := c.apiRequest(ctx, "GET", driveBase+"/drives?"+dq.Encode(), nil, &drives, false); err != nil {
 		// Not fatal: a deployment with no shared drives, or a scope that omits
 		// them, must still work off plain shared folders.
-		logf("[google] could not list shared drives (continuing with %d shared folder(s)): %v", len(roots), err)
+		logger.Warn("shared drives could not be listed, continuing with the shared folders", logs.CountAttr(len(roots)), logs.ErrAttr(err))
 	} else {
 		for _, d := range drives.Drives {
 			if d.ID == "" || seen[d.ID] {

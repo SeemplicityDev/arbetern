@@ -3,10 +3,11 @@ package store
 import (
 	"context"
 	"errors"
-	"log"
 	"math/rand/v2"
 	"sync"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // Lease is a time-bounded exclusive claim on one object, taken and renewed
@@ -106,11 +107,11 @@ func (h *holding) renew(ctx context.Context) {
 		expired := time.Now().After(h.expires)
 		h.mu.Unlock()
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || expired {
-			log.Printf("[lease] %s lost by %s: %v", h.lease.key, h.lease.holder, err)
+			leaseLogger.Warn("lease lost", logs.ObjectAttr(h.lease.key), logs.InstanceAttr(h.lease.holder), logs.ErrAttr(err))
 			h.cancel()
 			return
 		}
-		log.Printf("[lease] %s renew failed (retrying): %v", h.lease.key, err)
+		leaseLogger.Warn("lease not renewed, trying again", logs.ObjectAttr(h.lease.key), logs.ErrAttr(err))
 	}
 }
 
@@ -124,7 +125,7 @@ func (h *holding) release() {
 		ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
 		defer cancel()
 		if err := h.lease.b.Delete(ctx, h.lease.key, tag); err != nil && !errors.Is(err, ErrConflict) {
-			log.Printf("[lease] release %s: %v", h.lease.key, err)
+			leaseLogger.Warn("lease not released", logs.ObjectAttr(h.lease.key), logs.ErrAttr(err))
 		}
 	})
 }
@@ -135,7 +136,7 @@ func RunElection(ctx context.Context, l *Lease, lead func(held context.Context))
 	for {
 		held, release, ok, err := l.Acquire(ctx)
 		if err != nil {
-			log.Printf("[lease] acquire %s: %v", l.key, err)
+			leaseLogger.Warn("lease not acquired", logs.ObjectAttr(l.key), logs.ErrAttr(err))
 		}
 		if ok {
 			lead(held)

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const maxListedPlaceholders = 5
@@ -66,7 +66,7 @@ func (r *Registry) placeholderProblem(ctx context.Context, p *Project, repo Repo
 	}
 	tmpl, err := r.prTemplates.Get(ctx, strings.ToLower(repo.Owner+"/"+repo.Name))
 	if err != nil {
-		log.Printf("[projects] %s: reading the pull request template of %s/%s: %v", p.ID, repo.Owner, repo.Name, err)
+		logger.Warn("the pull request template could not be read", logs.ProjectAttr(p.ID), logs.RepoAttr(repo.Owner, repo.Name), logs.ErrAttr(err))
 		return ""
 	}
 	left := leftPlaceholders(tmpl, text)

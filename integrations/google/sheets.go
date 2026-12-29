@@ -30,6 +30,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const (
@@ -170,7 +172,7 @@ func (c *Client) BatchAppend(ctx context.Context, targets []AppendTarget, valueI
 			if err != nil {
 				// The outcome carries the sanitized message (it reaches a Slack
 				// channel); the full Google diagnostic goes to the log only.
-				logf("[google] append failed for spreadsheet %s tab %q: %s", t.SpreadsheetID, t.Tab, ErrorDetail(err))
+				logger.Warn("rows could not be appended", logs.SpreadsheetAttr(t.SpreadsheetID), tabAttr(t.Tab), logs.DetailAttr(ErrorDetail(err)))
 				out.Error = err.Error()
 				result.Failed++
 			} else {

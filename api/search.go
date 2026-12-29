@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/internal/crud"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // Exact paths, so they win over the prefix handlers of each kind.
@@ -27,7 +27,7 @@ func (a *API) registerSearch(mux httpx.Router) {
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return
 			case err != nil:
-				log.Printf("[catalog] %s search failed: %v", kind, err)
+				catalogLogger.Warn("search by meaning failed", logs.KindAttr(kind), logs.ErrAttr(err))
 				http.Error(w, "search failed", http.StatusInternalServerError)
 				return
 			}

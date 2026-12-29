@@ -29,7 +29,6 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"log"
 	"slices"
 	"sort"
 	"strings"
@@ -38,6 +37,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/crud"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
@@ -288,7 +288,7 @@ func (r *Registry) LoadAll(ctx context.Context) error {
 		return fmt.Errorf("load dashboards: %w", err)
 	}
 	r.docs.Range(func(_ string, d *Dashboard) {
-		log.Printf("[dashboards] loaded %s/%s (%q, every %s)", d.Label, d.ID, d.Name, d.interval())
+		logger.Info("dashboard loaded", logs.DashboardAttr(d.Label, d.ID), logs.NameAttr(d.Name), logs.IntervalAttr(d.interval()))
 	})
 	return nil
 }
@@ -397,13 +397,13 @@ func (r *Registry) Create(ctx context.Context, label, createdBy string, name, sh
 	}
 	r.startRunner(d, startQuiet)
 	r.syncNow(ctx, label, id)
-	log.Printf("[dashboards] created %s/%s (%q, every %s)", label, id, name, d.interval())
+	logger.Info("dashboard created", logs.DashboardAttr(label, id), logs.NameAttr(name), logs.IntervalAttr(d.interval()))
 	return d, nil
 }
 
 func (r *Registry) syncNow(ctx context.Context, label, id string) {
 	if err := r.Refresh(ctx, label, id); err != nil && !errors.Is(err, crud.ErrBusy) {
-		log.Printf("[dashboards] first sync of %s/%s: %v", label, id, err)
+		logger.Warn("the first sync of a dashboard failed", logs.DashboardAttr(label, id), logs.ErrAttr(err))
 	}
 }
 
@@ -465,7 +465,7 @@ func (r *Registry) Update(ctx context.Context, label, id string, opts UpdateOpts
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[dashboards] updated %s/%s (run_as=%q, %d skills)", label, id, updated.RunAs, len(updated.Skills))
+	logger.Info("dashboard updated", logs.DashboardAttr(label, id), logs.RunAsAttr(updated.RunAs), logs.CountAttr(len(updated.Skills)))
 	return updated, nil
 }
 
@@ -533,7 +533,7 @@ func (r *Registry) Delete(label, id string) error {
 	if err := r.docs.Delete(context.Background(), k); err != nil {
 		return fmt.Errorf("remove dashboard: %w", err)
 	}
-	log.Printf("[dashboards] deleted %s/%s", label, id)
+	logger.Info("dashboard deleted", logs.DashboardAttr(label, id))
 	return nil
 }
 
@@ -584,7 +584,7 @@ func (r *Registry) Move(ctx context.Context, label, id, newLabel string) (*Dashb
 		}
 		moved = append(moved, m)
 	}
-	log.Printf("[dashboards] moved %s/%s to %s/%s with %d instances", label, id, newLabel, id, len(ids)-1)
+	logger.Info("dashboard moved to another label", logs.DashboardAttr(label, id), logs.LabelAttr(newLabel), instancesAttr(len(ids)-1))
 	return moved[len(moved)-1], nil
 }
 
@@ -757,7 +757,7 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 		err := r.docs.Create(ctx, k, nd)
 		if err == nil {
 			r.startRunner(nd, startQuiet)
-			log.Printf("[dashboards] upsert created %s/%s (%q, source=%s)", spec.Label, spec.ID, spec.Name, spec.Source)
+			logger.Info("dashboard created by a sync", logs.DashboardAttr(spec.Label, spec.ID), logs.NameAttr(spec.Name), logs.ManagedByAttr(spec.Source))
 			return nd, true, nil
 		}
 		if !errors.Is(err, store.ErrConflict) {
@@ -801,7 +801,7 @@ func (r *Registry) UpsertFromSpec(ctx context.Context, spec UpsertSpec) (d *Dash
 			r.record(updated.Label, id, func(d *Dashboard) { d.Viewers = updated.Viewers })
 		}
 	}
-	log.Printf("[dashboards] upsert updated %s/%s (%q, source=%s)", spec.Label, spec.ID, spec.Name, spec.Source)
+	logger.Info("dashboard updated by a sync", logs.DashboardAttr(spec.Label, spec.ID), logs.NameAttr(spec.Name), logs.ManagedByAttr(spec.Source))
 	return updated, true, nil
 }
 
@@ -949,7 +949,7 @@ func (r *Registry) startRunner(d *Dashboard, mode startMode) {
 			if !overdue(d, interval, time.Now().UTC()) {
 				break
 			}
-			log.Printf("[dashboards] %s/%s catching up (last_sync=%q, every %s)", label, id, d.LastSync, interval)
+			logger.Info("a dashboard is catching up", logs.DashboardAttr(label, id), lastSyncAttr(d.LastSync), logs.IntervalAttr(interval))
 			select {
 			case <-ctx.Done():
 				return
@@ -986,7 +986,7 @@ func (r *Registry) syncOne(ctx context.Context, label, id string) {
 	}
 	held, release, ok := r.lock(ctx, label, id)
 	if !ok {
-		log.Printf("[dashboards] skip %s/%s: syncing on another replica", label, id)
+		logger.Info("sync skipped: the dashboard is syncing on another replica", logs.DashboardAttr(label, id))
 		return
 	}
 	defer release()
@@ -1013,7 +1013,7 @@ func (r *Registry) Refresh(ctx context.Context, label, id string) error {
 		r.end(k)
 		return busy
 	}
-	log.Printf("[dashboards] refreshing %s/%s", label, id)
+	logger.Info("refreshing a dashboard", logs.DashboardAttr(label, id))
 	safego.Go("dashboards: refresh "+k, func() {
 		defer r.end(k)
 		defer release()
@@ -1027,7 +1027,7 @@ func (r *Registry) lock(ctx context.Context, label, id string) (context.Context,
 	held, release, acquired, err := store.NewLease(r.b, syncLock(key(label, id)), store.InstanceID(), syncLeaseTTL).Acquire(ctx)
 	switch {
 	case err != nil:
-		log.Printf("[dashboards] %s/%s sync lease unavailable, continuing without it: %v", label, id, err)
+		logger.Warn("no lease for a sync, continuing without it", logs.DashboardAttr(label, id), logs.ErrAttr(err))
 		return ctx, func() {}, true
 	case !acquired:
 		return nil, nil, false
@@ -1042,7 +1042,7 @@ func (r *Registry) sync(ctx context.Context, label, id string, d *Dashboard) {
 	case errors.Is(err, store.ErrNotFound):
 		return
 	case err != nil:
-		log.Printf("[dashboards] %s/%s could not be re-read, syncing the cached copy: %v", label, id, err)
+		logger.Warn("the dashboard could not be read again, so the cached copy syncs", logs.DashboardAttr(label, id), logs.ErrAttr(err))
 	default:
 		d = stored
 	}
@@ -1102,7 +1102,7 @@ func (r *Registry) record(label, id string, fn func(*Dashboard)) {
 		return nil
 	})
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("[dashboards] persist %s/%s failed: %v", label, id, err)
+		logger.Error("the data of a dashboard was not stored", logs.DashboardAttr(label, id), logs.ErrAttr(err))
 	}
 }
 
@@ -1260,7 +1260,7 @@ func (r *Registry) RenderInstance(ctx context.Context, label, templateID string,
 		r.startRunner(inst, startQuiet)
 	}
 	r.syncNow(ctx, label, inst.ID)
-	log.Printf("[dashboards] render instance %s/%s of template %s", label, inst.ID, templateID)
+	logger.Info("rendering an instance of a template", logs.DashboardAttr(label, inst.ID), templateAttr(templateID))
 	cp := *inst
 	return &cp, nil
 }

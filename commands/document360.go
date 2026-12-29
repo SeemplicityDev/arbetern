@@ -3,10 +3,10 @@ package commands
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/document360"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -105,7 +105,7 @@ func (h *GeneralHandler) executeDocument360Tool(ctx context.Context, userID, cha
 		if err != nil {
 			return integrationToolErr(integrationDocument360, "listing Document360 workspaces", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] document360_list_workspaces (results=%d)", userID, channelID, len(list))
+		callLogger(userID, channelID).Info("listed Document360 workspaces", logs.CountAttr(len(list)))
 		return document360.FormatWorkspaces(h.document360Client.ProjectLabel(), list), true
 
 	case ToolDocument360Search:
@@ -144,8 +144,7 @@ func (h *GeneralHandler) executeDocument360Tool(ctx context.Context, userID, cha
 		if err != nil {
 			return integrationToolErr(integrationDocument360, "searching Document360", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] document360_search (workspace=%s, queries=%d, hits=%d, merged=%d, inlined=%d, failed=%d)",
-			userID, channelID, res.Workspace.ID, len(res.Queries), len(res.Hits), res.Duplicates, res.ContentRead, len(res.Failed))
+		callLogger(userID, channelID).Info("searched Document360", workspaceAttr(res.Workspace.ID), queryCountAttr(len(res.Queries)), logs.CountAttr(len(res.Hits)), mergedAttr(res.Duplicates), inlinedAttr(res.ContentRead), failedAttr(len(res.Failed)))
 		return document360.FormatSearch(res), true
 
 	case ToolDocument360ListCategories:
@@ -163,7 +162,7 @@ func (h *GeneralHandler) executeDocument360Tool(ctx context.Context, userID, cha
 		if err != nil {
 			return integrationToolErr(integrationDocument360, "listing Document360 categories", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] document360_list_categories (workspace=%s, roots=%d)", userID, channelID, ws.ID, len(tree))
+		callLogger(userID, channelID).Info("listed Document360 categories", workspaceAttr(ws.ID), logs.CountAttr(len(tree)))
 		return document360.FormatCategories(ws, tree), true
 
 	case ToolDocument360ListArticles:
@@ -184,8 +183,7 @@ func (h *GeneralHandler) executeDocument360Tool(ctx context.Context, userID, cha
 		if err != nil {
 			return integrationToolErr(integrationDocument360, "listing Document360 articles", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] document360_list_articles (workspace=%s, category=%s, results=%d, scanned=%d, cached=%t)",
-			userID, channelID, list.Workspace.ID, args.CategoryID, len(list.Articles), list.Scanned, list.Cached)
+		callLogger(userID, channelID).Info("listed Document360 articles", workspaceAttr(list.Workspace.ID), categoryAttr(args.CategoryID), logs.CountAttr(len(list.Articles)), scannedAttr(list.Scanned), cachedAttr(list.Cached))
 		return document360.FormatArticles(list), true
 
 	case ToolDocument360GetArticle:
@@ -214,15 +212,13 @@ func (h *GeneralHandler) executeDocument360Tool(ctx context.Context, userID, cha
 		read, chars := 0, 0
 		for _, r := range results {
 			if r.Err != nil {
-				log.Printf("[user=%s channel=%s] document360_get_article (id=%s) failed: %s",
-					userID, channelID, r.ID, document360.ErrorDetail(r.Err))
+				callLogger(userID, channelID).Warn("a Document360 article could not be read", articleAttr(r.ID), logs.DetailAttr(document360.ErrorDetail(r.Err)))
 				continue
 			}
 			read++
 			chars += len(r.Article.PlainContent())
 		}
-		log.Printf("[user=%s channel=%s] document360_get_article (requested=%d, read=%d, chars=%d)",
-			userID, channelID, len(results), read, chars)
+		callLogger(userID, channelID).Info("read Document360 articles", logs.CountAttr(len(results)), succeededAttr(read), logs.CharsAttr(chars))
 		return document360.FormatArticleBatch(results), true
 
 	default:

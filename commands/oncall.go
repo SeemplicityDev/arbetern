@@ -2,10 +2,10 @@ package commands
 
 import (
 	"context"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/datadog"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -67,7 +67,7 @@ func (h *GeneralHandler) executeOnCallTool(ctx context.Context, userID, channelI
 	if err != nil {
 		return integrationToolErr(integrationDatadog, "reading who is on call", userID, channelID, err), true
 	}
-	log.Printf("[user=%s channel=%s] %s (site=%s team=%t)", userID, channelID, name, args.Site, team != "")
+	callLogger(userID, channelID).Info("an on-call tool answered", logs.ToolAttr(name), logs.SiteAttr(args.Site), teamGivenAttr(team != ""))
 	return out, true
 }
 
@@ -91,6 +91,6 @@ func (h *GeneralHandler) createPage(ctx context.Context, userID, channelID, args
 	if err != nil {
 		return integrationToolErr(integrationDatadog, "paging through Datadog On-Call", userID, channelID, err)
 	}
-	log.Printf("[user=%s channel=%s] %s: %s", userID, channelID, ToolDatadogCreatePage, out)
+	callLogger(userID, channelID).Info("a page was created", logs.ToolAttr(ToolDatadogCreatePage), logs.DetailAttr(out))
 	return out
 }

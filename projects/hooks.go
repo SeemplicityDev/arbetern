@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/sessions"
 )
@@ -116,15 +116,15 @@ func (r *Registry) sessionCall(ctx context.Context, s *sessions.Session, name st
 	wo, err := r.workOrderOf(ctx, s, true)
 	switch {
 	case errors.Is(err, errNoWorkOrder):
-		log.Printf("[projects] session %s: %s refused: %v", s.ID, name, err)
+		logger.Warn("a work-order tool was refused", logs.SessionAttr(s.ID), logs.ToolAttr(name), logs.ErrAttr(err))
 		return "This session no longer owns a work order, so its work-order tools are closed. You can stop now.", true, true
 	case err != nil:
-		log.Printf("[projects] session %s: %s: %v", s.ID, name, err)
+		logger.Error("the work order could not be read for a tool call", logs.SessionAttr(s.ID), logs.ToolAttr(name), logs.ErrAttr(err))
 		return "The work order could not be read; call " + name + " again in a minute.", true, true
 	}
 	out, failed, err := call(ctx, wo, args)
 	if err != nil {
-		log.Printf("[projects] %s task %s: %s: %v", wo.project.ID, wo.task.ID, name, err)
+		taskLogger(wo.project.ID, wo.task.ID).Error("a work-order tool failed", logs.ToolAttr(name), logs.ErrAttr(err))
 		return name + " failed inside arbetern; call it again in a minute.", true, true
 	}
 	return out, failed, true
@@ -133,7 +133,7 @@ func (r *Registry) sessionCall(ctx context.Context, s *sessions.Session, name st
 func (r *Registry) sessionGit(ctx context.Context, s *sessions.Session) sessions.GitScope {
 	wo, err := r.workOrderOf(ctx, s, true)
 	if err != nil {
-		log.Printf("[projects] session %s: no git access: %v", s.ID, err)
+		logger.Warn("no git access: the work order could not be read", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return sessions.GitScope{Disabled: true}
 	}
 	if !wo.live() {
@@ -165,7 +165,7 @@ func (r *Registry) sessionGit(ctx context.Context, s *sessions.Session) sessions
 func (r *Registry) sessionRepos(ctx context.Context, s *sessions.Session) []sessions.Repo {
 	wo, err := r.workOrderOf(ctx, s, true)
 	if err != nil {
-		log.Printf("[projects] session %s: no checkout: %v", s.ID, err)
+		logger.Warn("no checkout: the work order could not be read", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return nil
 	}
 	if wo.roundN == 0 {
@@ -189,7 +189,7 @@ func (r *Registry) lastOutcome(ctx context.Context, s *sessions.Session) string 
 	// Only the tail is read: a long session stores thousands of event batches.
 	events, err := r.deps.Sessions.Events(ctx, s.ID, max(s.Events-turnTail, 0))
 	if err != nil {
-		log.Printf("[projects] session %s: reading its last events: %v", s.ID, err)
+		logger.Warn("the last events of a session could not be read", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return ""
 	}
 	outcome := ""
@@ -207,7 +207,7 @@ func (r *Registry) sessionIdle(ctx context.Context, s *sessions.Session) (*sessi
 	case errors.Is(err, errNoWorkOrder):
 		return nil, true
 	case err != nil:
-		log.Printf("[projects] session %s: checking its work order after a turn: %v", s.ID, err)
+		logger.Warn("the work order could not be checked after a turn", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return nil, false
 	}
 	if _, running := sessionFinished(wo.task, wo.roundN); !running {
@@ -221,10 +221,10 @@ func (r *Registry) sessionIdle(ctx context.Context, s *sessions.Session) (*sessi
 	}
 	sent++
 	if err := r.deps.Sessions.Mark(ctx, s.ID, markReminders, strconv.Itoa(sent)); err != nil {
-		log.Printf("[projects] session %s: counting a reminder: %v", s.ID, err)
+		logger.Warn("a reminder could not be counted", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return nil, true
 	}
-	log.Printf("[projects] %s task %s round %d: the session stopped without a report, reminder %d of %d", wo.project.ID, wo.task.ID, wo.roundN, sent, maxReminders)
+	taskLogger(wo.project.ID, wo.task.ID).Info("the session stopped without a report, so it is reminded", roundAttr(wo.roundN), reminderAttr(sent), logs.LimitAttr(maxReminders))
 	return &sessions.Prompt{Key: promptReminder + strconv.Itoa(sent), Text: reminderPrompt, Original: reminderPrompt, Speaker: s.Opener}, false
 }
 
@@ -258,12 +258,12 @@ func (r *Registry) sessionOver(ctx context.Context, s *sessions.Session) {
 	wo, err := r.workOrderOf(ctx, s, false)
 	if err != nil {
 		if !errors.Is(err, errNoWorkOrder) {
-			log.Printf("[projects] session %s ended and its work order could not be read, the next tick records it: %v", s.ID, err)
+			logger.Warn("a session ended and its work order could not be read, so the next tick records it", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		}
 		return
 	}
 	if _, err := r.recordEnd(ctx, wo, r.endOf(ctx, s)); err != nil {
-		log.Printf("[projects] recording the end of session %s, the next tick retries: %v", s.ID, err)
+		logger.Warn("the end of a session was not recorded, so the next tick retries", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}
 }
 
@@ -285,7 +285,7 @@ func (r *Registry) recordEnd(ctx context.Context, wo *workOrder, end sessionEnd)
 	if err != nil {
 		return false, err
 	}
-	log.Printf("[projects] %s task %s round %d: session %s ended (%s, %d turns, status %s)", wo.project.ID, taskID, n, wo.id, end.reason, end.turns, wo.task.Status)
+	taskLogger(wo.project.ID, taskID).Info("session ended", roundAttr(n), logs.SessionAttr(wo.id), logs.ReasonAttr(end.reason), turnsAttr(end.turns), logs.StateAttr(string(wo.task.Status)))
 	if changed {
 		r.refreshStats(wo.project.ID, wo.ledger)
 	}

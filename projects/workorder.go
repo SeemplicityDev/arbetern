@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"regexp"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -98,7 +98,7 @@ func (r *Registry) getTask(ctx context.Context, s *workOrder, raw json.RawMessag
 	if s.project.repoLimit(s.task) > 1 || s.project.Repo.org() && s.project.repoFor(&s.task.Change).Name == "" {
 		// Without the list the work order still names the patterns, and the session's git scope and report_outcome check the choice.
 		if repos, err = r.scopeRepos(ctx, s.project.Repo); err != nil {
-			log.Printf("[projects] %s task %s: %v", s.project.ID, s.task.ID, err)
+			taskLogger(s.project.ID, s.task.ID).Warn("the repositories of the work order could not be listed", logs.ErrAttr(err))
 		}
 	}
 	return renderBrief(s.project, s.task, mem.Notes, recent, inflight, skills, repos), false, nil
@@ -472,7 +472,7 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 		}
 		return "A pull request is being opened for this work order; call report_outcome again in a minute.", true, nil
 	}
-	log.Printf("[projects] %s task %s reported %s", s.project.ID, taskID, o.Status)
+	taskLogger(s.project.ID, taskID).Info("task reported", logs.OutcomeAttr(string(o.Status)))
 	r.refreshStats(s.project.ID, s.ledger)
 	r.notify(s.project, noteNoFix(s.task.withOutcome(o), o))
 	if key := s.task.Ticket; key != "" && r.deps.Tickets != nil {
@@ -482,7 +482,7 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 			cctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 			defer cancel()
 			if err := r.deps.Tickets.CommentTicket(cctx, key, note); err != nil {
-				log.Printf("[projects] %s task %s: commenting the outcome on %s: %v", projectID, taskID, key, err)
+				taskLogger(projectID, taskID).Warn("the outcome was not commented on the ticket", logs.TicketAttr(key), logs.ErrAttr(err))
 			}
 		})
 	}
@@ -539,7 +539,7 @@ func (r *Registry) openPullRequests(ctx context.Context, s *workOrder, plans []c
 	changed, err := r.apply(ctx, s, func(l *Ledger) bool { return l.openPR(taskID, kept, changes, follow, draft, opened) })
 	if err != nil {
 		r.releaseOpening(s, guard)
-		log.Printf("[projects] %s task %s: recording %s: %v", p.ID, taskID, pulledURLs(pulls), err)
+		taskLogger(p.ID, taskID).Error("the opened pull requests were not recorded", logs.URLAttr(pulledURLs(pulls)), logs.ErrAttr(err))
 		return "Opened " + pulledURLs(pulls) + " but could not record it; call report_outcome again with the same arguments.", true, nil
 	}
 	if !changed {
@@ -548,7 +548,7 @@ func (r *Registry) openPullRequests(ctx context.Context, s *workOrder, plans []c
 		}
 		return "The work order changed while the pull request was being opened (it is now " + string(s.task.Status) + ").", true, nil
 	}
-	log.Printf("[projects] %s task %s opened %s", p.ID, taskID, pulledURLs(pulls))
+	taskLogger(p.ID, taskID).Info("pull requests opened", logs.URLAttr(pulledURLs(pulls)))
 	r.refreshStats(p.ID, s.ledger)
 	r.notify(p, noteOpened(s.task.withOutcome(o), o))
 	key, labels := s.task.Ticket, slices.Clone(p.Conventions.Labels)
@@ -574,7 +574,7 @@ func (r *Registry) afterOpening(p *Project, taskID, ticket string, pulls []opene
 	defer cancel()
 	if ticket != "" && r.deps.Tickets != nil {
 		if err := r.deps.Tickets.CommentTicket(ctx, ticket, r.mark(p, taskID).SignMarkdown(ticketLinks(pulls))); err != nil {
-			log.Printf("[projects] %s task %s: linking %s from %s: %v", p.ID, taskID, pulledURLs(pulls), ticket, err)
+			taskLogger(p.ID, taskID).Warn("the pull requests were not linked from the ticket", logs.URLAttr(pulledURLs(pulls)), logs.TicketAttr(ticket), logs.ErrAttr(err))
 		}
 	}
 	if r.gh == nil {
@@ -588,7 +588,7 @@ func (r *Registry) afterOpening(p *Project, taskID, ticket string, pulls []opene
 		}
 		if note := siblingNote(pulls, i); note != "" {
 			if err := r.comment(ctx, p, taskID, repo.Owner, repo.Name, pull.number, note); err != nil {
-				log.Printf("[projects] %s task %s: naming the other pull requests on %s: %v", p.ID, taskID, pull.url, err)
+				taskLogger(p.ID, taskID).Warn("the other pull requests were not named on a pull request", logs.URLAttr(pull.url), logs.ErrAttr(err))
 			}
 		}
 		if pull.sessionBranch == pull.branch {
@@ -596,7 +596,7 @@ func (r *Registry) afterOpening(p *Project, taskID, ticket string, pulls []opene
 		}
 		if other, err := r.gh.FindOpenPullRequestByHead(ctx, repo.Owner, repo.Name, pull.sessionBranch); err == nil && other == nil {
 			if err := r.gh.DeleteBranch(ctx, repo.Owner, repo.Name, pull.sessionBranch); err != nil {
-				log.Printf("[projects] %s task %s: deleting the session branch %s: %v", p.ID, taskID, pull.sessionBranch, err)
+				taskLogger(p.ID, taskID).Warn("the session branch could not be deleted", logs.BranchAttr(pull.sessionBranch), logs.ErrAttr(err))
 			}
 		}
 	})
@@ -629,15 +629,15 @@ func siblingNote(pulls []openedPull, i int) string {
 func (r *Registry) labelPullRequest(ctx context.Context, projectID, taskID string, repo Repo, url string, number int, labels []string) {
 	have, err := r.gh.RepoLabels(ctx, repo.Owner, repo.Name)
 	if err != nil {
-		log.Printf("[projects] %s task %s: labelling %s: %v", projectID, taskID, url, err)
+		taskLogger(projectID, taskID).Warn("the pull request could not be labelled", logs.URLAttr(url), logs.ErrAttr(err))
 		return
 	}
 	found, missing := github.MatchLabels(have, labels)
 	if len(missing) > 0 {
-		log.Printf("[projects] %s task %s: %s opened without the labels %s/%s does not have: %s", projectID, taskID, url, repo.Owner, repo.Name, strings.Join(missing, ", "))
+		taskLogger(projectID, taskID).Warn("the pull request was opened without the labels its repository does not have", logs.URLAttr(url), logs.RepoAttr(repo.Owner, repo.Name), logs.LabelsAttr(missing))
 	}
 	if err := r.gh.AddLabels(ctx, repo.Owner, repo.Name, number, found); err != nil {
-		log.Printf("[projects] %s task %s: labelling %s: %v", projectID, taskID, url, err)
+		taskLogger(projectID, taskID).Warn("the pull request could not be labelled", logs.URLAttr(url), logs.ErrAttr(err))
 	}
 }
 
@@ -648,7 +648,7 @@ func (r *Registry) releaseOpening(s *workOrder, guard string) {
 	defer cancel()
 	taskID := s.task.ID
 	if _, err := r.apply(ctx, s, func(l *Ledger) bool { return l.clearOpening(taskID, guard) }); err != nil {
-		log.Printf("[projects] %s task %s: clearing the pull request guard: %v", s.project.ID, taskID, err)
+		taskLogger(s.project.ID, taskID).Warn("the pull request guard could not be cleared", logs.ErrAttr(err))
 	}
 }
 
@@ -699,23 +699,23 @@ func (r *Registry) withdraw(ctx context.Context, s *workOrder, guard string, pul
 	fresh := time.Now().UTC().Format(time.RFC3339Nano)
 	switch held, err := r.apply(ctx, s, func(l *Ledger) bool { return l.renewOpening(taskID, guard, fresh) }); {
 	case err != nil:
-		log.Printf("[projects] %s task %s: %s left open after a failed report: taking the guard: %v", p.ID, taskID, pulledURLs(opened), err)
+		taskLogger(p.ID, taskID).Error("pull requests left open after a failed report: the guard could not be taken", logs.URLAttr(pulledURLs(opened)), logs.ErrAttr(err))
 		return false
 	case !held:
-		log.Printf("[projects] %s task %s: %s left open after a failed report: another report took over", p.ID, taskID, pulledURLs(opened))
+		taskLogger(p.ID, taskID).Info("pull requests left open after a failed report: another report took over", logs.URLAttr(pulledURLs(opened)))
 		return false
 	}
 	closed := make([]bool, len(opened))
 	safego.Each("projects: withdraw a pull request", len(opened), prReadsAtOnce, func(i int) {
 		pull, repo := opened[i], opened[i].plan.repo
 		if err := r.gh.ClosePullRequest(ctx, repo.Owner, repo.Name, pull.number); err != nil {
-			log.Printf("[projects] %s task %s: closing %s after another repository's pull request failed to open: %v", p.ID, taskID, pull.url, err)
+			taskLogger(p.ID, taskID).Warn("a pull request could not be closed after another repository's failed to open", logs.URLAttr(pull.url), logs.ErrAttr(err))
 			return
 		}
 		closed[i] = true
 		note := "Closed again: this is one part of a change across repositories, and its pull request in another repository could not be opened. The work order's next report opens this one anew."
 		if err := r.comment(ctx, p, taskID, repo.Owner, repo.Name, pull.number, note); err != nil {
-			log.Printf("[projects] %s task %s: saying why %s was closed: %v", p.ID, taskID, pull.url, err)
+			taskLogger(p.ID, taskID).Warn("why a pull request was closed could not be said on it", logs.URLAttr(pull.url), logs.ErrAttr(err))
 		}
 	})
 	r.releaseOpening(s, fresh)
@@ -772,7 +772,7 @@ func (r *Registry) pullRequestFor(ctx context.Context, s *workOrder, plan change
 		out.created = true
 	}
 	if _, _, out.number, err = github.ParsePRURL(out.url); err != nil {
-		log.Printf("[projects] %s task %s: GitHub returned an unexpected pull request URL: %v", p.ID, s.task.ID, err)
+		taskLogger(p.ID, s.task.ID).Error("GitHub returned an unexpected pull request URL", logs.ErrAttr(err))
 		return fail("GitHub answered with a pull request address arbetern cannot read; call report_outcome again in a minute.")
 	}
 	return out
@@ -795,18 +795,18 @@ func (r *Registry) fileTaskTicket(ctx context.Context, s *workOrder, req TicketR
 	case errors.As(err, &refused):
 		return "Jira refused ticket.fields " + strings.Join(refused.fields, ", ") + " (" + oneLine(redact.Text(refused.err.Error()), 300) + "). Correct the value, or leave the field out when you cannot find a valid one, then call report_outcome again."
 	case err != nil:
-		log.Printf("[projects] %s task %s: filing the ticket: %v", s.project.ID, s.task.ID, err)
+		taskLogger(s.project.ID, s.task.ID).Error("the ticket could not be filed", logs.ErrAttr(err))
 		return "Could not file the ticket in Jira (" + oneLine(redact.Text(err.Error()), 300) + "); call report_outcome again in a minute."
 	}
 	if len(dropped) > 0 {
-		log.Printf("[projects] %s task %s: filed %s without the fields Jira refused: %s", s.project.ID, s.task.ID, key, strings.Join(dropped, ", "))
+		taskLogger(s.project.ID, s.task.ID).Warn("the ticket was filed without the fields Jira refused", logs.TicketAttr(key), logs.FieldsAttr(dropped))
 	}
 	taskID := s.task.ID
 	// Jira may answer after the request's deadline; the key must still be recorded or a retry files a second issue.
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	if _, err := r.apply(pctx, s, func(l *Ledger) bool { return l.setTicket(taskID, key, url) }); err != nil {
-		log.Printf("[projects] %s task %s: recording ticket %s: %v", s.project.ID, taskID, key, err)
+		taskLogger(s.project.ID, taskID).Error("the ticket was not recorded", logs.TicketAttr(key), logs.ErrAttr(err))
 		return "Filed " + key + " but could not record it; call report_outcome again in a minute."
 	}
 	if s.task.Ticket != key {
@@ -818,7 +818,7 @@ func (r *Registry) fileTaskTicket(ctx context.Context, s *workOrder, req TicketR
 			ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 			defer cancel()
 			if err := tickets.AddToActiveSprint(ctx, project, key); err != nil {
-				log.Printf("[projects] %s task %s: %s: %v", projectID, taskID, key, err)
+				taskLogger(projectID, taskID).Warn("the ticket could not be added to the active sprint", logs.TicketAttr(key), logs.ErrAttr(err))
 			}
 		})
 	}
@@ -896,7 +896,7 @@ func (r *Registry) recordLearning(ctx context.Context, s *workOrder, raw json.Ra
 		return "Project memory is full of admin notes; the note was not saved.", true, nil
 	}
 	if _, err := r.apply(ctx, s, func(l *Ledger) bool { return l.setLearnings(taskID, roundN, count+1) }); err != nil {
-		log.Printf("[projects] %s task %s: counting a learning: %v", s.project.ID, taskID, err)
+		taskLogger(s.project.ID, taskID).Warn("a learning could not be counted", logs.ErrAttr(err))
 	}
 	return "Saved.", false, nil
 }
@@ -924,7 +924,7 @@ func (r *Registry) pushRepo(ctx context.Context, s *workOrder, target Repo) erro
 		}
 	}
 	if err != nil {
-		log.Printf("[projects] %s task %s: git scope: reading the ledger: %v", s.project.ID, taskID, err)
+		taskLogger(s.project.ID, taskID).Warn("git scope: the ledger could not be read", logs.ErrAttr(err))
 		return errors.New("the push could not be checked; try again shortly")
 	}
 	t := led.task(taskID)
@@ -984,7 +984,7 @@ func (r *Registry) gitTarget(ctx context.Context, s *workOrder, owner, name stri
 	found, ok, err := r.scopeRepo(ctx, p.Repo, name)
 	switch {
 	case err != nil:
-		log.Printf("[projects] %s task %s: git scope: %v", p.ID, s.task.ID, err)
+		taskLogger(p.ID, s.task.ID).Warn("git scope could not be decided", logs.ErrAttr(err))
 		return Repo{}, errors.New("the repositories this project may change could not be listed; try again shortly")
 	case !ok:
 		return Repo{}, fmt.Errorf("%s/%s is not one of the repositories this project may change", p.Repo.Owner, name)

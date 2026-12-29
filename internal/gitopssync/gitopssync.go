@@ -14,7 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"maps"
 	"path"
 	"slices"
@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
@@ -39,9 +40,25 @@ type Config struct {
 	Owner    string        // GitHub repo owner; empty resolves to the bot's owner.
 	Repo     string        // GitHub repo name. Required.
 	Branch   string        // Empty == repo default branch.
-	BasePath string        // Empty falls back to Backend.DefaultBasePath().
+	BasePath string        // Empty falls back to arbetern/<kind>.
 	Interval time.Duration // Defaults to 5m, minimum 30s.
 	Prune    bool          // When true, locally-managed items missing from git are deleted.
+}
+
+// BasePath is the folder a kind is synced from: the configured one, or arbetern/<kind> when none is set.
+func BasePath(configured, kind string) string {
+	if strings.TrimSpace(configured) == "" {
+		configured = "arbetern/" + kind
+	}
+	return strings.Trim(configured, "/")
+}
+
+// PollInterval is how often a sync polls: the configured interval, or five minutes when none is set, and never under 30 seconds.
+func PollInterval(configured time.Duration) time.Duration {
+	if configured <= 0 {
+		return 5 * time.Minute
+	}
+	return max(configured, 30*time.Second)
 }
 
 // ManagedItem is the minimal view a Backend exposes for its currently
@@ -70,12 +87,8 @@ type FetchFunc func(ctx context.Context, ref string) (string, error)
 // Backend is the kind-specific glue between the generic reconcile loop
 // and a concrete registry. Implementations are expected to be small.
 type Backend interface {
-	// Kind is used as the log prefix, e.g. "workflows" -> "[gitopssync]",
-	// "dashboards" -> "[dashboards/gitopssync]".
+	// Kind names what is synced, such as "workflows"; the syncer logs as "<kind>/gitopssync".
 	Kind() string
-	// DefaultBasePath is used when Config.BasePath is empty
-	// (e.g. "arbetern/workflows", "arbetern/dashboards").
-	DefaultBasePath() string
 	// Parse decodes the descriptor at repoPath into its label (see
 	// ResolveLabel), its id and the closure that writes it to the registry.
 	// An empty id skips the file; an error comes with the id when the file names one.
@@ -137,7 +150,7 @@ type Syncer struct {
 	cfg     Config
 	gh      *github.Client
 	backend Backend
-	prefix  string
+	log     *slog.Logger
 
 	// runMu serialises reconcile() so a manual SyncNow can never overlap
 	// with the periodic tick.
@@ -192,25 +205,17 @@ func New(cfg Config, gh *github.Client, backend Backend) (*Syncer, error) {
 	if strings.TrimSpace(cfg.Repo) == "" {
 		return nil, errors.New("gitopssync: Repo is required")
 	}
-	if strings.TrimSpace(cfg.BasePath) == "" {
-		cfg.BasePath = backend.DefaultBasePath()
+	kind := strings.TrimSpace(backend.Kind())
+	if kind == "" {
+		kind = "workflows"
 	}
-	cfg.BasePath = strings.Trim(cfg.BasePath, "/")
-	if cfg.Interval <= 0 {
-		cfg.Interval = 5 * time.Minute
-	}
-	if cfg.Interval < 30*time.Second {
-		cfg.Interval = 30 * time.Second
-	}
-	prefix := "[gitopssync]"
-	if k := strings.TrimSpace(backend.Kind()); k != "" && k != "workflows" {
-		prefix = "[" + k + "/gitopssync]"
-	}
+	cfg.BasePath = BasePath(cfg.BasePath, kind)
+	cfg.Interval = PollInterval(cfg.Interval)
 	return &Syncer{
 		cfg:     cfg,
 		gh:      gh,
 		backend: backend,
-		prefix:  prefix,
+		log:     logs.For(kind + "/gitopssync"),
 		managed: make(map[string]string),
 	}, nil
 }
@@ -315,7 +320,7 @@ func (s *Syncer) SyncNow(ctx context.Context) error {
 	err := s.reconcile(ctx, owner)
 	s.recordResult(err)
 	if err != nil {
-		log.Printf("%s manual reconcile failed: %v", s.prefix, err)
+		s.log.Error("a sync started by hand failed", logs.ErrAttr(err))
 	}
 	return err
 }
@@ -327,7 +332,7 @@ func (s *Syncer) run(ctx context.Context, stop, stopped chan struct{}) {
 		// Best-effort resolve; tick() retries on next interval if it fails.
 		o, err := s.gh.ResolveOwner(ctx)
 		if err != nil {
-			log.Printf("%s could not resolve default owner: %v (will retry)", s.prefix, err)
+			s.log.Warn("the default owner could not be resolved, trying again", logs.ErrAttr(err))
 		} else {
 			owner = o
 		}
@@ -335,9 +340,7 @@ func (s *Syncer) run(ctx context.Context, stop, stopped chan struct{}) {
 	s.mu.Lock()
 	s.owner = owner
 	s.mu.Unlock()
-	log.Printf("%s polling %s/%s@%s:%s every %s (prune=%t)",
-		s.prefix, text.FirstNonBlank(owner, "<unresolved>"), s.cfg.Repo, text.FirstNonBlank(s.cfg.Branch, "<default>"),
-		s.cfg.BasePath, s.cfg.Interval, s.cfg.Prune)
+	s.log.Info("polling", logs.RepoAttr(owner, s.cfg.Repo), logs.BranchAttr(s.cfg.Branch), logs.PathAttr(s.cfg.BasePath), logs.IntervalAttr(s.cfg.Interval), pruneAttr(s.cfg.Prune))
 
 	tick := func() {
 		s.runMu.Lock()
@@ -358,7 +361,7 @@ func (s *Syncer) run(ctx context.Context, stop, stopped chan struct{}) {
 		s.recordResult(err)
 		s.setRunning(false)
 		if err != nil {
-			log.Printf("%s reconcile failed: %v", s.prefix, err)
+			s.log.Error("sync failed", logs.ErrAttr(err))
 		}
 	}
 	tick()
@@ -438,14 +441,14 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 	for k, d := range want {
 		changed, warning, err := d.upsert(ctx, sourceRefBase+":"+d.path)
 		if err != nil {
-			log.Printf("%s upsert %s (%s): %v", s.prefix, k, d.path, err)
+			s.log.Error("a descriptor could not be applied", itemAttr(k), logs.PathAttr(d.path), logs.ErrAttr(err))
 			missed.explain(d.path, "%v", err)
 			failed++
 			continue
 		}
 		if warning != "" {
 			if s.warningOf(k) != warning {
-				log.Printf("%s %s (%s) synced with a warning: %s", s.prefix, k, d.path, warning)
+				s.log.Warn("a descriptor was applied with a warning", itemAttr(k), logs.PathAttr(d.path), logs.DetailAttr(warning))
 			}
 			warnings[k] = warning
 		}
@@ -486,8 +489,7 @@ func (s *Syncer) reconcile(ctx context.Context, owner string) error {
 	}
 	s.mu.Unlock()
 
-	log.Printf("%s reconciled: %d created, %d updated, %d unchanged, %d failed, %d pruned, %d moved, %d with warnings (total managed=%d)",
-		s.prefix, created, updated, unchanged, failed, pruned, len(moves), len(warnings), len(newManaged))
+	s.log.Info("synced", createdAttr(created), updatedAttr(updated), unchangedAttr(unchanged), failedAttr(failed), prunedAttr(pruned), movedAttr(len(moves)), warningsAttr(len(warnings)), managedAttr(len(newManaged)))
 	if failed > 0 {
 		return fmt.Errorf("%d item(s) failed to upsert", failed)
 	}
@@ -516,7 +518,7 @@ func (s *Syncer) relabel(ctx context.Context, want map[string]desired, missed un
 			continue
 		}
 		if slices.ContainsFunc(from, missed.covers) {
-			log.Printf("%s %s (%s) waits: a descriptor of the managed item it may move from could not be read or used on this reconcile", s.prefix, k, want[k].path)
+			s.log.Warn("an item waits: a descriptor of the managed item it may move from could not be read or used on this sync", itemAttr(k), logs.PathAttr(want[k].path))
 			missed.explain(want[k].path, "waits for the descriptor of the managed item it may move from, which could not be read or used")
 			delete(want, k)
 			continue
@@ -527,19 +529,19 @@ func (s *Syncer) relabel(ctx context.Context, want map[string]desired, missed un
 				olds = append(olds, m.Label+"/"+m.ID)
 			}
 			slices.Sort(olds)
-			log.Printf("%s %s (%s): %d managed items have its id (%s), so none is moved there", s.prefix, k, want[k].path, len(from), strings.Join(olds, ", "))
+			s.log.Warn("several managed items have the id of a descriptor, so none is moved there", itemAttr(k), logs.PathAttr(want[k].path), logs.CountAttr(len(from)), candidatesAttr(olds))
 			continue
 		}
 		old := from[0].Label + "/" + id
 		if err := s.backend.Move(ctx, from[0].Label, id, label); err != nil {
-			log.Printf("%s move %s to %s (%s): %v; it stays where it is until a later sync", s.prefix, old, k, want[k].path, err)
+			s.log.Error("an item could not be moved and stays where it is until a later sync", logs.MovedFromAttr(old), itemAttr(k), logs.PathAttr(want[k].path), logs.ErrAttr(err))
 			missed.explain(want[k].path, "%s was not moved to %s: %v", old, k, err)
 			delete(want, k)
 			missed.ids[id] = true
 			failed++
 			continue
 		}
-		log.Printf("%s moved %s to %s with its history (%s now names label %q)", s.prefix, old, k, want[k].path, label)
+		s.log.Info("an item moved with its history", logs.MovedFromAttr(old), itemAttr(k), logs.PathAttr(want[k].path), logs.LabelAttr(label))
 		moves[old] = k
 		stored[k] = true
 		delete(left, id)
@@ -632,7 +634,7 @@ func (s *Syncer) walk(ctx context.Context, src *tree, entries []string, want map
 		listed++
 		got, err := src.dirs.Get(ctx, f.path)
 		if err != nil {
-			log.Printf("%s list %s/: %v", s.prefix, f.path, err)
+			s.log.Warn("a folder could not be listed", logs.PathAttr(f.path), logs.ErrAttr(err))
 			missed.subdirs = append(missed.subdirs, f.path+"/")
 			continue
 		}
@@ -664,7 +666,7 @@ func (s *Syncer) read(ctx context.Context, src *tree, paths []string) []descript
 
 func (s *Syncer) collect(d descriptor, want map[string]desired, missed unread) {
 	if d.err != nil {
-		log.Printf("%s %s %s: %v (skipping file)", s.prefix, d.failedTo, d.path, d.err)
+		s.log.Warn("a file is skipped: it could not be used", logs.OperationAttr(d.failedTo), logs.PathAttr(d.path), logs.ErrAttr(d.err))
 		missed.explain(d.path, "%v", d.err)
 		missed.paths[d.path] = true
 		if d.id != "" {
@@ -673,14 +675,14 @@ func (s *Syncer) collect(d descriptor, want map[string]desired, missed unread) {
 		return
 	}
 	if strings.TrimSpace(d.id) == "" {
-		log.Printf("%s %s: missing id — skipping", s.prefix, d.path)
+		s.log.Warn("a file is skipped: it has no id", logs.PathAttr(d.path))
 		missed.explain(d.path, "missing id")
 		missed.paths[d.path] = true
 		return
 	}
 	k := d.label + "/" + d.id
 	if existing, dup := want[k]; dup {
-		log.Printf("%s duplicate id %s in %s and %s — keeping first", s.prefix, k, existing.path, d.path)
+		s.log.Warn("two files have the same id, and the first is kept", itemAttr(k), logs.PathAttr(existing.path), duplicateAttr(d.path))
 		missed.explain(d.path, "%s is already described in %s", k, existing.path)
 		return
 	}
@@ -714,12 +716,8 @@ func (s *Syncer) logSubdirs(want map[string]desired, missed unread) {
 			kept = append(kept, k)
 		}
 	}
-	line := fmt.Sprintf("%s did not read %s: folders are read up to %d levels below %s, at most %d of them, when they can be listed", s.prefix, strings.Join(missed.subdirs, ", "), maxFolderDepth, s.cfg.BasePath, maxFolders)
-	if len(kept) > 0 {
-		slices.Sort(kept)
-		line += "; kept while a folder is unread: " + strings.Join(kept, ", ")
-	}
-	log.Print(line)
+	slices.Sort(kept)
+	s.log.Warn("folders were not read: a sync reads a limited depth and number of them, and only those it can list", logs.FoldersAttr(missed.subdirs), depthAttr(maxFolderDepth), logs.PathAttr(s.cfg.BasePath), logs.LimitAttr(maxFolders), keptItemsAttr(kept))
 }
 
 func (s *Syncer) warnMissing(want map[string]desired, missed unread) {
@@ -737,8 +735,7 @@ func (s *Syncer) warnMissing(want map[string]desired, missed unread) {
 	if len(missing) == 0 {
 		return
 	}
-	log.Printf("%s %d managed item(s) no longer in git (prune disabled): %s",
-		s.prefix, len(missing), strings.Join(missing, ", "))
+	s.log.Warn("managed items are no longer in git, and pruning is off", logs.CountAttr(len(missing)), missingItemsAttr(missing))
 }
 
 func (s *Syncer) prune(want map[string]desired, missed unread) int {
@@ -753,17 +750,17 @@ func (s *Syncer) prune(want map[string]desired, missed unread) int {
 			continue
 		}
 		if missed.covers(m) {
-			log.Printf("%s kept %s: its descriptor could not be read or used on this reconcile", s.prefix, k)
+			s.log.Info("an item is kept: its descriptor could not be read or used on this sync", itemAttr(k))
 			continue
 		}
 		if len(missed.subdirs) > 0 {
 			continue
 		}
 		if err := s.backend.Delete(m.Label, m.ID); err != nil {
-			log.Printf("%s prune %s: %v", s.prefix, k, err)
+			s.log.Error("an item could not be pruned", itemAttr(k), logs.ErrAttr(err))
 			continue
 		}
-		log.Printf("%s pruned %s (%q) — removed from git", s.prefix, k, m.Name)
+		s.log.Info("an item removed from git was pruned", itemAttr(k), logs.NameAttr(m.Name))
 		n++
 	}
 	return n

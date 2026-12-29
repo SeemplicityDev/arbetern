@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"sync"
 
 	"github.com/justmike1/arbetern/access"
@@ -12,6 +11,7 @@ import (
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/harness"
 	"github.com/justmike1/arbetern/instructions"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/sensitive"
 	"github.com/justmike1/arbetern/sessions"
@@ -62,7 +62,7 @@ func (t sessionTools) Call(ctx context.Context, call sessions.ToolCall) (string,
 	text, failed := t.box.Call(ctx, cc, call.Name, string(call.Args))
 	if !failed && s.Turn != nil && answersOwnThread(s, call) {
 		if err := t.ctrl.Mark(ctx, s.ID, entry.MarkPosted, s.Turn.Key); err != nil {
-			log.Printf("[sessions] %s: note the posted answer: %v", s.ID, err)
+			logger.Warn("that the answer was already posted could not be noted", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		}
 	}
 	return text, failed

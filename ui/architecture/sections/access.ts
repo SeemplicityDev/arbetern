@@ -30,7 +30,7 @@ export function drawAccess(host: HTMLElement) {
       ['Confirmations', 'Some writes always ask first, and the policy’s list adds more. The person the request runs for answers with Approve or Deny, in the Slack thread or in the console, within ten minutes. Unattended runs and API keys are never asked: their writes run when their own rule allows them, so keep those rules short.'],
       ['Git', 'Repositories are reached through the gateway, as arbetern’s own GitHub App. A push may create a branch, and may update only a branch that its conversation created. Anything else goes to a new branch and a pull request.'],
       ['The fence', html`The ${code('helm-sessions')} chart puts admission rules, network policies and a quota around the session pods. A pod’s token is good for one session and stops working the moment the session ends.`],
-      ['Audit', html`Every tool call that runs, every refusal by the policy, every confirmation, and every change to the policy, an API key or a device goes to ${code('audit/<day>/')} in the bucket, with credentials taken out and long arguments cut.`],
+      ['Audit', html`Every tool call that runs, every clone and push, every refusal by the policy, every confirmation, and every change to the policy, an API key or a device goes to ${code('audit/<day>/')} in the bucket, with credentials taken out and long arguments cut.`],
     ])}
     ${more(open, 'gateway', 'The gateway, the pod’s only door', () => html`
       ${table({

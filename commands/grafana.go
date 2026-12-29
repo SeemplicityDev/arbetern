@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/grafana"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -277,7 +277,7 @@ func (h *GeneralHandler) executeGrafanaTool(ctx context.Context, userID, channel
 		if err != nil {
 			return integrationToolErr(integrationGrafana, "searching Grafana dashboards", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] grafana_search_dashboards (query=%q, results=%d)", userID, channelID, args.Query, len(hits))
+		callLogger(userID, channelID).Info("searched Grafana dashboards", logs.QueryAttr(args.Query), logs.CountAttr(len(hits)))
 		limit := args.Limit
 		if limit <= 0 {
 			limit = 50
@@ -298,7 +298,7 @@ func (h *GeneralHandler) executeGrafanaTool(ctx context.Context, userID, channel
 		if err != nil {
 			return integrationToolErr(integrationGrafana, "searching Grafana folders", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] grafana_search_folders (query=%q, results=%d)", userID, channelID, args.Query, len(hits))
+		callLogger(userID, channelID).Info("searched Grafana folders", logs.QueryAttr(args.Query), logs.CountAttr(len(hits)))
 		return grafana.FormatSearch("dash-folder", args.Query, hits, 100), true
 
 	case ToolGrafanaGetDashboardSummary, ToolGrafanaGetDashboardPanelQueries, ToolGrafanaGetDashboardProperty:
@@ -320,7 +320,7 @@ func (h *GeneralHandler) executeGrafanaTool(ctx context.Context, userID, channel
 		if err != nil {
 			return integrationToolErr(integrationGrafana, "reading the Grafana dashboard", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] %s (uid=%s, panel=%d, path=%q)", userID, channelID, name, args.UID, args.PanelID, args.JSONPath)
+		callLogger(userID, channelID).Info("read a Grafana dashboard", logs.ToolAttr(name), grafanaDashboardAttr(args.UID), panelAttr(args.PanelID), logs.PathAttr(args.JSONPath))
 		switch name {
 		case ToolGrafanaGetDashboardSummary:
 			return grafana.FormatSummary(d), true
@@ -351,7 +351,7 @@ func (h *GeneralHandler) executeGrafanaTool(ctx context.Context, userID, channel
 		if err != nil {
 			return integrationToolErr(integrationGrafana, "listing Grafana datasources", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] grafana_list_datasources (type=%q, name=%q, results=%d)", userID, channelID, args.Type, args.Name, len(list))
+		callLogger(userID, channelID).Info("listed Grafana datasources", logs.KindAttr(args.Type), logs.NameAttr(args.Name), logs.CountAttr(len(list)))
 		return grafana.FormatDatasources(list), true
 
 	case ToolGrafanaRunPanelQuery:
@@ -387,15 +387,15 @@ func (h *GeneralHandler) executeGrafanaTool(ctx context.Context, userID, channel
 		for _, p := range res.Panels {
 			if p.Err != nil {
 				failed++
-				log.Printf("[user=%s channel=%s] grafana_run_panel_query (uid=%s, panel=%d) failed: %s", userID, channelID, args.DashboardUID, p.ID, grafana.ErrorDetail(p.Err))
+				callLogger(userID, channelID).Warn("a Grafana panel could not be run", grafanaDashboardAttr(args.DashboardUID), panelAttr(p.ID), logs.DetailAttr(grafana.ErrorDetail(p.Err)))
 			}
 			for _, q := range p.Queries {
 				if q.Err != "" {
-					log.Printf("[user=%s channel=%s] grafana_run_panel_query (uid=%s, panel=%d, ref=%s) query error: %s", userID, channelID, args.DashboardUID, p.ID, q.RefID, q.Err)
+					callLogger(userID, channelID).Warn("a query of a Grafana panel failed", grafanaDashboardAttr(args.DashboardUID), panelAttr(p.ID), refAttr(q.RefID), logs.DetailAttr(q.Err))
 				}
 			}
 		}
-		log.Printf("[user=%s channel=%s] grafana_run_panel_query (uid=%s, panels=%d, failed=%d, range=%s)", userID, channelID, args.DashboardUID, len(res.Panels), failed, res.Range)
+		callLogger(userID, channelID).Info("ran the queries of Grafana panels", grafanaDashboardAttr(args.DashboardUID), logs.CountAttr(len(res.Panels)), failedAttr(failed), rangeAttr(fmt.Sprint(res.Range)))
 		return grafana.FormatRun(res), true
 
 	case ToolGrafanaGetAnnotations:
@@ -440,7 +440,7 @@ func (h *GeneralHandler) executeGrafanaTool(ctx context.Context, userID, channel
 		if err != nil {
 			return integrationToolErr(integrationGrafana, "reading Grafana annotations", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] grafana_get_annotations (dashboard=%s, results=%d)", userID, channelID, args.DashboardUID, len(list))
+		callLogger(userID, channelID).Info("read Grafana annotations", grafanaDashboardAttr(args.DashboardUID), logs.CountAttr(len(list)))
 		return grafana.FormatAnnotations(list), true
 
 	case ToolGrafanaGetSQLSchema:
@@ -459,7 +459,7 @@ func (h *GeneralHandler) executeGrafanaTool(ctx context.Context, userID, channel
 		if err != nil {
 			return integrationToolErr(integrationGrafana, "reading the ClickHouse schema", userID, channelID, err), true
 		}
-		log.Printf("[user=%s channel=%s] grafana_get_sql_schema (datasource=%s, table=%q, tables=%d, columns=%d)", userID, channelID, res.Datasource.UID, args.Table, len(res.Tables), len(res.Columns))
+		callLogger(userID, channelID).Info("read a SQL schema through Grafana", logs.DatasourceAttr(res.Datasource.UID), tableAttr(args.Table), tableCountAttr(len(res.Tables)), columnCountAttr(len(res.Columns)))
 		return grafana.FormatSchema(res), true
 
 	case ToolGrafanaQuerySQL:
@@ -638,14 +638,14 @@ func logGrafanaRuns(userID, channelID, tool string, runs []grafana.DatasourceRun
 		for ref, q := range r.Results {
 			if q.Err != "" {
 				failed++
-				log.Printf("[user=%s channel=%s] %s (datasource=%s, ref=%s) error: %s", userID, channelID, tool, r.Datasource.UID, ref, q.Err)
+				callLogger(userID, channelID).Warn("a query through a Grafana datasource failed", logs.ToolAttr(tool), logs.DatasourceAttr(r.Datasource.UID), refAttr(ref), logs.DetailAttr(q.Err))
 			}
 		}
 		if r.Err != nil {
-			log.Printf("[user=%s channel=%s] %s (datasource=%s) failed: %s", userID, channelID, tool, r.Datasource.UID, grafana.ErrorDetail(r.Err))
+			callLogger(userID, channelID).Warn("a Grafana datasource could not be queried", logs.ToolAttr(tool), logs.DatasourceAttr(r.Datasource.UID), logs.DetailAttr(grafana.ErrorDetail(r.Err)))
 			continue
 		}
-		log.Printf("[user=%s channel=%s] %s (datasource=%s, queries=%d, failed=%d)", userID, channelID, tool, r.Datasource.UID, len(r.Results), failed)
+		callLogger(userID, channelID).Info("queried a Grafana datasource", logs.ToolAttr(tool), logs.DatasourceAttr(r.Datasource.UID), logs.CountAttr(len(r.Results)), failedAttr(failed))
 	}
 }
 

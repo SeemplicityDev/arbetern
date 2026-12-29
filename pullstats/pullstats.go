@@ -13,12 +13,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"sync"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/window"
@@ -103,7 +103,7 @@ func (s *Store) StartSync(ctx context.Context) {
 			return
 		}
 		if err := s.Sync(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("[pullstats] sync failed: %v", err)
+			logger.Warn("pull requests not synced", logs.ErrAttr(err))
 		}
 	})
 }
@@ -176,7 +176,7 @@ func (s *Store) pull(ctx context.Context, since time.Time) error {
 		}
 	}
 	if n > 0 {
-		log.Printf("[pullstats] %d pull request(s) new or changed", n)
+		logger.Info("pull requests new or changed", logs.CountAttr(n))
 	}
 	_, err = s.docs.Refresh(ctx)
 	return err
@@ -216,7 +216,7 @@ func (s *Store) refreshState(ctx context.Context) error {
 func (s *Store) StartRefresh(ctx context.Context, interval time.Duration) {
 	safego.Tick(ctx, "pullstats: refresh", interval, func() {
 		if err := s.Refresh(ctx); err != nil {
-			log.Printf("[pullstats] refresh: %v", err)
+			logger.Warn("pull request ledger not refreshed", logs.ErrAttr(err))
 		}
 	})
 }

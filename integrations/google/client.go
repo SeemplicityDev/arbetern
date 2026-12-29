@@ -39,7 +39,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -50,6 +49,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -201,7 +201,7 @@ func NewClient(credentialsJSON, folderIDs, scopes string) (*Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := c.refreshToken(ctx); err != nil {
-		log.Printf("[google] initial token exchange failed, will retry every 5s: %v", err)
+		logger.Warn("the first sign-in failed, trying again every 5 seconds", logs.ErrAttr(err))
 		safego.Go("google: connect retry", c.retryConnect)
 		return c, nil
 	}
@@ -209,7 +209,7 @@ func NewClient(credentialsJSON, folderIDs, scopes string) (*Client, error) {
 	if len(c.pinnedFolders) > 0 {
 		scope = fmt.Sprintf("pinned to %d folder(s)", len(c.pinnedFolders))
 	}
-	log.Printf("[google] authenticated as %s (project %s, scope: %s)", sa.ClientEmail, sa.ProjectID, scope)
+	logger.Info("signed in", logs.ServiceAccountAttr(sa.ClientEmail), gcpProjectAttr(sa.ProjectID), logs.ScopeAttr(scope))
 	return c, nil
 }
 
@@ -362,10 +362,10 @@ func (c *Client) retryConnect() {
 		err := c.refreshToken(ctx)
 		cancel()
 		if err != nil {
-			log.Printf("[google] token retry failed: %v", err)
+			logger.Warn("sign-in failed again", logs.ErrAttr(err))
 			continue
 		}
-		log.Printf("[google] authenticated after retry as %s", c.sa.ClientEmail)
+		logger.Info("signed in after a retry", logs.ServiceAccountAttr(c.sa.ClientEmail))
 		return
 	}
 }
@@ -626,8 +626,7 @@ func (c *Client) apiRequest(ctx context.Context, method, fullURL string, payload
 		case httpx.RetryableStatus(resp.StatusCode) && attempt < maxRetries:
 			lastErr = apiError(resp.StatusCode, respBody)
 			nextWait = httpx.Backoff(attempt+1, httpx.RetryAfter(resp.Header))
-			log.Printf("[google] retrying in %s (attempt %d/%d) on %s — %s",
-				nextWait.Round(time.Millisecond), attempt+1, maxRetries, redactURL(fullURL), ErrorDetail(lastErr))
+			logger.Warn("a request failed, trying again", logs.DelayAttr(nextWait), logs.AttemptAttr(attempt+1), logs.LimitAttr(maxRetries), logs.URLAttr(redactURL(fullURL)), logs.DetailAttr(ErrorDetail(lastErr)))
 			continue
 
 		default:
@@ -766,10 +765,4 @@ func redactURL(raw string) string {
 		return raw[:i]
 	}
 	return raw
-}
-
-// logf is a thin wrapper so non-fatal Drive discovery problems are reported
-// consistently without every call site importing log.
-func logf(format string, a ...any) {
-	log.Printf(format, a...)
 }

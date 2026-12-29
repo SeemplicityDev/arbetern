@@ -179,10 +179,10 @@ sliding hour, whichever replica serves them.
 
 ## Audit
 
-Every call leaves one log line, and never the statement's text or any value:
+Every call leaves one log line of the `db-audit` component, and never the statement's text or any value. `duration` is in nanoseconds:
 
-```
-[db-audit] tool=postgres_lookup caller=U01234 session=8f3c… connection=app fingerprint=3f6a… decision=ok rows=2 bytes=118 ms=41
+```json
+{"time":"2026-01-12T09:14:03.118Z","level":"INFO","msg":"database tool call","component":"db-audit","tool":"postgres_lookup","caller":"U01234","session":"8f3c…","connection":"app","fingerprint":"3f6a…","decision":"ok","rows":2,"bytes":118,"duration":41000000}
 ```
 
 **Decisions**

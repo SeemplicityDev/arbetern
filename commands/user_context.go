@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"sort"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/aws/smithy-go/document"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -307,14 +307,14 @@ func (s *UserContextStore) Recall(ctx context.Context, userID, question string, 
 	}
 	doc, _, err := s.read(ctx, userID)
 	if err != nil {
-		log.Printf("[user-context] read failed user=%s: %v", userID, err)
+		contextLogger.Warn("what is remembered of a person could not be read", logs.UserAttr(userID), logs.ErrAttr(err))
 	}
 	turns := slices.DeleteFunc(mergedTurns(doc, prof, userID), func(t UserContextTurn) bool { return strings.TrimSpace(t.Question) == "" })
 	out.Turns = lastTurns(turns, n)
 	if index := s.index.Load(); index != nil && len(out.Turns) > 0 && strings.TrimSpace(question) != "" {
 		picked, err := s.relevant(ctx, index, ids, question, turns, n)
 		if err != nil {
-			log.Printf("[user-context] semantic retrieval failed user=%s: %v", userID, err)
+			contextLogger.Warn("semantic retrieval failed", logs.UserAttr(userID), logs.ErrAttr(err))
 		} else {
 			out.Turns = picked
 		}
@@ -603,7 +603,7 @@ func (s *UserContextStore) Profile(ctx context.Context, ids []string) (UserConte
 		wctx, cancel := context.WithTimeout(context.Background(), userProfileWriteTimeout)
 		defer cancel()
 		if _, err := s.writeProfile(wctx, prof); err != nil {
-			log.Printf("[user-context] profile cache write failed: %v", err)
+			contextLogger.Warn("the profile cache was not written", logs.ErrAttr(err))
 		}
 	})
 	return prof, nil
@@ -619,7 +619,7 @@ func (s *UserContextStore) cachedProfile(ctx context.Context, ids []string) *Use
 			return prof
 		}
 		if !errors.Is(err, store.ErrNotFound) {
-			log.Printf("[user-context] profile read failed id=%s: %v", id, err)
+			contextLogger.Warn("a profile could not be read", identityAttr(id), logs.ErrAttr(err))
 		}
 	}
 	return nil
@@ -980,7 +980,7 @@ func (s *UserContextStore) groupIdentities(ctx context.Context, ids []string) []
 func (s *UserContextStore) rebuildProfiles(ctx context.Context) (askers []asker, complete bool) {
 	objs, err := s.b.List(ctx, userContextDocs)
 	if err != nil {
-		log.Printf("[user-context] profile rebuild list error: %v", err)
+		contextLogger.Warn("profile rebuild: the profiles could not be listed", logs.ErrAttr(err))
 		return nil, false
 	}
 	complete = true
@@ -1007,7 +1007,7 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) (askers []asker,
 				expected[profileKey(id)] = true
 			}
 			complete = false
-			log.Printf("[user-context] profile rebuild failed for %d identity(ies): %v", len(ids), err)
+			contextLogger.Warn("profile rebuild failed for some people", logs.CountAttr(len(ids)), logs.ErrAttr(err))
 			continue
 		}
 		if len(prof.Turns) == 0 {
@@ -1031,7 +1031,7 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) (askers []asker,
 		}
 		n, err := s.writeProfile(ctx, prof)
 		if err != nil {
-			log.Printf("[user-context] profile write failed: %v", err)
+			contextLogger.Warn("a profile was not written", logs.ErrAttr(err))
 		}
 		written += n
 		askers = append(askers, askerOf(&prof))
@@ -1042,12 +1042,11 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) (askers []asker,
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
-		log.Printf("[user-context] %d channel(s) could not be named: %s (%s)",
-			len(ids), strings.Join(ids, " "), unnamed[ids[0]])
+		contextLogger.Warn("channels could not be named", logs.CountAttr(len(ids)), channelsAttr(ids), logs.ReasonAttr(unnamed[ids[0]]))
 	}
 	stale, err := s.b.List(ctx, userProfilePrefix)
 	if err != nil {
-		log.Printf("[user-context] profile sweep list error: %v", err)
+		contextLogger.Warn("profile sweep: the profiles could not be listed", logs.ErrAttr(err))
 		return askers, complete
 	}
 	removed := 0
@@ -1056,21 +1055,13 @@ func (s *UserContextStore) rebuildProfiles(ctx context.Context) (askers []asker,
 			continue
 		}
 		if err := s.b.Delete(ctx, o.Key, ""); err != nil {
-			log.Printf("[user-context] profile delete %s: %v", o.Key, err)
+			contextLogger.Warn("a stale profile could not be deleted", logs.ObjectAttr(o.Key), logs.ErrAttr(err))
 			continue
 		}
 		removed++
 	}
 	// One line for every pass, failures included: nothing due, a failing summarizer and a spent budget read differently only when counted apart.
-	line := fmt.Sprintf("[user-context] profiles: %d person(s), %d copy(ies) written, %d summarised (%d failed, %d waiting), %d stale removed",
-		people, written, summaries.written, summaries.failed, summaries.waiting, removed)
-	if summaries.busy {
-		line += "; the summarizer was busy or away, so the rest wait for the next pass"
-	}
-	if summaries.firstFailure != nil {
-		line += fmt.Sprintf("; first summary failure: %v", summaries.firstFailure)
-	}
-	log.Print(line)
+	contextLogger.Info("profile pass done", peopleAttr(people), writtenAttr(written), summarisedAttr(summaries.written), summaryFailuresAttr(summaries.failed), summariesWaitingAttr(summaries.waiting), staleRemovedAttr(removed), summarizerBusyAttr(summaries.busy), logs.ErrAttr(summaries.firstFailure))
 	return askers, complete
 }
 
@@ -1113,7 +1104,7 @@ func (s *UserContextStore) runAppendTask(ctx context.Context, payload []byte) er
 	}
 	// The hourly rebuild repairs the profile, so a failure here is logged and not retried with the whole task.
 	if err := s.noteProfileTurn(ctx, t.User, entry); err != nil {
-		log.Printf("[user-context] profile update failed user=%s: %v", t.User, err)
+		contextLogger.Warn("a profile was not updated", logs.UserAttr(t.User), logs.ErrAttr(err))
 	}
 	return nil
 }
@@ -1134,7 +1125,7 @@ func (s *UserContextStore) Append(ctx context.Context, userID, channelID, questi
 	}
 	id, err := store.NewID()
 	if err != nil {
-		log.Printf("[user-context] id generation failed: %v", err)
+		contextLogger.Error("an id could not be generated", logs.ErrAttr(err))
 		return
 	}
 	entry := userContextEntry{ID: id, At: time.Now().UTC(), Channel: channelID, Question: question, Answer: answer}
@@ -1145,22 +1136,22 @@ func (s *UserContextStore) Append(ctx context.Context, userID, channelID, questi
 		if err == nil {
 			return
 		}
-		log.Printf("[user-context] enqueue failed, writing inline: %v", err)
+		contextLogger.Warn("a turn could not be queued, so it is written here", logs.ErrAttr(err))
 	}
 
 	dropped, err := s.appendEntry(ctx, userID, entry)
 	if err != nil {
-		log.Printf("[user-context] write failed user=%s: %v", userID, err)
+		contextLogger.Error("a turn was not written", logs.UserAttr(userID), logs.ErrAttr(err))
 		return
 	}
 	safego.Go("user context: index", func() {
 		ictx, cancel := context.WithTimeout(context.Background(), userContextIndexTimeout)
 		defer cancel()
 		if err := s.indexEntry(ictx, userID, entry, dropped); err != nil {
-			log.Printf("[user-context] index failed user=%s: %v", userID, err)
+			contextLogger.Warn("a turn was not indexed", logs.UserAttr(userID), logs.ErrAttr(err))
 		}
 		if err := s.noteProfileTurn(ictx, userID, entry); err != nil {
-			log.Printf("[user-context] profile update failed user=%s: %v", userID, err)
+			contextLogger.Warn("a profile was not updated", logs.UserAttr(userID), logs.ErrAttr(err))
 		}
 	})
 }
@@ -1284,7 +1275,7 @@ func (s *UserContextStore) StartGC(ctx context.Context, interval time.Duration) 
 func (s *UserContextStore) sweep(ctx context.Context) {
 	objs, err := s.b.List(ctx, userContextPrefix)
 	if err != nil {
-		log.Printf("[user-context] sweep error: %v", err)
+		contextLogger.Warn("sweep: the documents could not be listed", logs.ErrAttr(err))
 		return
 	}
 	cutoff := time.Now().Add(-UserContextTTL)
@@ -1298,13 +1289,13 @@ func (s *UserContextStore) sweep(ctx context.Context) {
 			s.unindexAll(ctx, index, o.Key)
 		}
 		if err := s.b.Delete(ctx, o.Key, ""); err != nil {
-			log.Printf("[user-context] delete %s: %v", o.Key, err)
+			contextLogger.Warn("a stale document could not be deleted", logs.ObjectAttr(o.Key), logs.ErrAttr(err))
 			continue
 		}
 		removed++
 	}
 	if removed > 0 {
-		log.Printf("[user-context] gc removed %d stale document(s)", removed)
+		contextLogger.Info("stale documents removed", logs.CountAttr(removed))
 	}
 }
 
@@ -1319,7 +1310,7 @@ func (s *UserContextStore) unindexAll(ctx context.Context, index *vectors.Index,
 		keys = append(keys, prefix+e.ID)
 	}
 	if err := index.Delete(ctx, keys); err != nil {
-		log.Printf("[user-context] unindex %s: %v", key, err)
+		contextLogger.Warn("a vector could not be removed from the index", logs.ObjectAttr(key), logs.ErrAttr(err))
 	}
 }
 
@@ -1330,7 +1321,7 @@ func (s *UserContextStore) repair(ctx context.Context) {
 	}
 	objs, err := s.b.List(ctx, userContextDocs)
 	if err != nil {
-		log.Printf("[user-context] repair list error: %v", err)
+		contextLogger.Warn("repair: the documents could not be listed", logs.ErrAttr(err))
 		return
 	}
 	expected := map[string]vectors.Item{}
@@ -1354,7 +1345,7 @@ func (s *UserContextStore) repair(ctx context.Context) {
 	}
 	present, err := index.Exists(ctx, keys)
 	if err != nil {
-		log.Printf("[user-context] repair check error: %v", err)
+		contextLogger.Warn("repair: the index could not be checked", logs.ErrAttr(err))
 		return
 	}
 	var missing []vectors.Item
@@ -1365,9 +1356,9 @@ func (s *UserContextStore) repair(ctx context.Context) {
 	}
 	if len(missing) > 0 {
 		if err := index.Upsert(ctx, missing); err != nil {
-			log.Printf("[user-context] repair index error: %v", err)
+			contextLogger.Warn("repair: missing vectors could not be indexed", logs.ErrAttr(err))
 		} else {
-			log.Printf("[user-context] repair indexed %d missing vector(s)", len(missing))
+			contextLogger.Info("repair: missing vectors indexed", logs.CountAttr(len(missing)))
 		}
 	}
 	grace := time.Now().Add(-userContextOrphanGrace).Unix()
@@ -1391,21 +1382,21 @@ func (s *UserContextStore) repair(ctx context.Context) {
 		return true
 	})
 	if err != nil {
-		log.Printf("[user-context] repair scan error: %v", err)
+		contextLogger.Warn("repair: the index could not be scanned", logs.ErrAttr(err))
 		return
 	}
 	if len(orphans) > 0 {
 		if err := index.Delete(ctx, orphans); err != nil {
-			log.Printf("[user-context] repair delete error: %v", err)
+			contextLogger.Warn("repair: orphan vectors could not be deleted", logs.ErrAttr(err))
 		} else {
-			log.Printf("[user-context] repair removed %d orphan vector(s)", len(orphans))
+			contextLogger.Info("repair: orphan vectors removed", logs.CountAttr(len(orphans)))
 		}
 	}
 	if len(unfiltered) > 0 {
 		if err := index.Upsert(ctx, unfiltered); err != nil {
-			log.Printf("[user-context] repair re-index error: %v", err)
+			contextLogger.Warn("repair: vectors stored without the label could not be indexed again", logs.ErrAttr(err))
 		} else {
-			log.Printf("[user-context] repair re-indexed %d vector(s) stored without the label", len(unfiltered))
+			contextLogger.Info("repair: vectors stored without the label indexed again", logs.CountAttr(len(unfiltered)))
 		}
 	}
 }

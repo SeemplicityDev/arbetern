@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -20,6 +19,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/provenance"
 	"github.com/justmike1/arbetern/internal/text"
@@ -162,7 +162,7 @@ func integrationToolErr(integration, action, userID, channelID string, err error
 	if errors.As(err, &d) {
 		detail = d.Detail()
 	}
-	log.Printf("[user=%s channel=%s] %s error while %s: %s", userID, channelID, integration, action, detail)
+	callLogger(userID, channelID).Error("an integration call failed", logs.IntegrationAttr(integration), logs.OperationAttr(action), logs.DetailAttr(detail))
 	return fmt.Sprintf("Error %s: %v", action, err)
 }
 
@@ -250,8 +250,7 @@ func resolveRepoBranch(ctx context.Context, ghClient *github.Client, repo, branc
 		return "", "", fmt.Sprintf("Error resolving owner: %v", err)
 	}
 	if branch != "" && generatedBranchRE.MatchString(branch) {
-		log.Printf("[helpers] ignoring auto-generated branch %q as base for %s/%s; falling back to default branch",
-			branch, owner, repo)
+		logger.Info("an auto-generated branch is ignored as a base, falling back to the default branch", logs.RepoAttr(owner, repo), logs.BranchAttr(branch))
 		branch = ""
 	}
 	if branch == "" {
@@ -373,7 +372,7 @@ func labelPR(ctx context.Context, gh *github.Client, prURL string, labels []stri
 		err = gh.AddLabels(ctx, owner, repo, number, labels)
 	}
 	if err != nil {
-		log.Printf("[github] labelling %s with %s: %v", prURL, strings.Join(labels, ", "), err)
+		logger.Warn("a pull request could not be labelled", logs.URLAttr(prURL), logs.LabelsAttr(labels), logs.ErrAttr(err))
 	}
 	return err
 }
@@ -438,8 +437,7 @@ func doHTTPGet(ctx context.Context, rawURL, accept string, maxBytes int, userID,
 		body = []byte(text.TruncatePlain(string(body), maxBytes))
 		truncated = true
 	}
-	log.Printf("[user=%s channel=%s] http_get %s -> HTTP %d (%d bytes%s)",
-		userID, channelID, rawURL, resp.StatusCode, len(body), map[bool]string{true: ", truncated", false: ""}[truncated])
+	callLogger(userID, channelID).Info("fetched a URL", logs.URLAttr(rawURL), logs.HTTPStatusAttr(resp.StatusCode), logs.BytesAttr(int64(len(body))), truncatedAttr(truncated))
 
 	header := fmt.Sprintf("GET %s\nStatus: %d %s\nContent-Type: %s\nBody bytes: %d%s\n---\n",
 		rawURL,

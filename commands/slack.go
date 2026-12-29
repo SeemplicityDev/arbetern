@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/integrations/aws"
 	"github.com/justmike1/arbetern/integrations/slack"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -271,7 +271,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if err != nil {
 			return fmt.Sprintf("Error fetching channel context: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] fetched channel context via tool", userID, channelID)
+		callLogger(userID, channelID).Info("fetched the context of a channel")
 		return formatMessages(msgs), true
 
 	case ToolReplyInThread:
@@ -285,7 +285,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if _, err := h.slackClient.PostMessageFooter(channelID, args.ThreadTS, args.Text, h.slackFooter(channelID, args.ThreadTS, userID)); err != nil {
 			return fmt.Sprintf("Error posting thread reply: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] posted thread reply to ts=%s", userID, channelID, args.ThreadTS)
+		callLogger(userID, channelID).Info("posted a thread reply", logs.ThreadAttr(args.ThreadTS))
 		return "Successfully posted reply in thread.", true
 
 	case ToolPostSlackMessage:
@@ -312,7 +312,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			}
 			defer release()
 			if prevTS, ok := h.postedTS(sig); ok {
-				log.Printf("[user=%s channel=%s] post_slack_message dedup: identical message already posted to %s (ts=%s); skipping duplicate", userID, channelID, args.ChannelID, prevTS)
+				callLogger(userID, channelID).Info("an identical message was already posted, so the duplicate is skipped", postedToAttr(args.ChannelID), logs.MessageAttr(prevTS))
 				if strings.TrimSpace(args.ThreadTS) != "" {
 					return fmt.Sprintf("Already posted this exact threaded reply to channel %s under thread_ts=%s (ts=%s). Did not post a duplicate.", args.ChannelID, args.ThreadTS, prevTS), true
 				}
@@ -352,13 +352,13 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 					return fmt.Sprintf("Error posting part %d/%d to channel %s (part 1 posted, ts=%s; do not re-post the message): %v", i+1, len(pieces), args.ChannelID, ts, err), true
 				}
 			}
-			log.Printf("[user=%s channel=%s] post_slack_message split a %d-rune message into %d parts", userID, channelID, utf8.RuneCountInString(args.Text), len(pieces))
+			callLogger(userID, channelID).Info("a long message was split into parts", runesAttr(utf8.RuneCountInString(args.Text)), partsAttr(len(pieces)))
 		}
 		if strings.TrimSpace(args.ThreadTS) != "" {
-			log.Printf("[user=%s channel=%s] posted threaded reply to %s (thread_ts=%s, ts=%s)", userID, channelID, args.ChannelID, args.ThreadTS, ts)
+			callLogger(userID, channelID).Info("posted a threaded reply", postedToAttr(args.ChannelID), logs.ThreadAttr(args.ThreadTS), logs.MessageAttr(ts))
 			return fmt.Sprintf("Successfully posted threaded reply to channel %s under thread_ts=%s (ts=%s).", args.ChannelID, args.ThreadTS, ts), true
 		}
-		log.Printf("[user=%s channel=%s] posted message to %s (ts=%s)", userID, channelID, args.ChannelID, ts)
+		callLogger(userID, channelID).Info("posted a message", postedToAttr(args.ChannelID), logs.MessageAttr(ts))
 		return fmt.Sprintf("Successfully posted to channel %s (ts=%s).", args.ChannelID, ts), true
 
 	case ToolSlackConversationsHistory:
@@ -389,7 +389,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return fmt.Sprintf("No messages found in channel %s (oldest=%q, latest=%q).", args.ChannelID, args.Oldest, args.Latest), true
 		}
 		formatted := formatMessages(msgs)
-		log.Printf("[user=%s channel=%s] fetched %d messages from %s (oldest=%q, latest=%q)", userID, channelID, len(msgs), args.ChannelID, args.Oldest, args.Latest)
+		callLogger(userID, channelID).Info("fetched the messages of a channel", logs.CountAttr(len(msgs)), postedToAttr(args.ChannelID), oldestAttr(args.Oldest), latestAttr(args.Latest))
 		return fmt.Sprintf("Channel history (channel_id=%s, count=%d, oldest_requested=%q, latest_requested=%q):\n\n%s", args.ChannelID, len(msgs), args.Oldest, args.Latest, formatted), true
 
 	case ToolSlackConversationsReplies:
@@ -419,7 +419,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return fmt.Sprintf("No messages found in thread %s/%s (the parent ts may be wrong or the thread has no replies).", args.ChannelID, args.ThreadTS), true
 		}
 		formatted := formatMessages(msgs)
-		log.Printf("[user=%s channel=%s] fetched %d thread messages from %s (thread_ts=%s)", userID, channelID, len(msgs), args.ChannelID, args.ThreadTS)
+		callLogger(userID, channelID).Info("fetched the messages of a thread", logs.CountAttr(len(msgs)), postedToAttr(args.ChannelID), logs.ThreadAttr(args.ThreadTS))
 		return fmt.Sprintf("Thread replies (channel_id=%s, thread_ts=%s, count=%d, includes parent):\n\n%s", args.ChannelID, args.ThreadTS, len(msgs), formatted), true
 
 	case ToolUploadSnippet:
@@ -452,7 +452,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if err != nil {
 			return fmt.Sprintf("Error uploading snippet: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] uploaded file snippet %s (%s) to %s", userID, channelID, fileID, args.Filename, targetChannel)
+		callLogger(userID, channelID).Info("uploaded a snippet", fileAttr(fileID), logs.NameAttr(args.Filename), postedToAttr(targetChannel))
 		return fmt.Sprintf("Successfully uploaded snippet '%s' as %s to channel %s.", args.Title, args.Filename, targetChannel), true
 
 	case ToolUploadAggregateCSV:
@@ -491,7 +491,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if err != nil {
 			return fmt.Sprintf("Error uploading aggregate CSV: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] uploaded aggregate CSV %s (%s, ids=%v, %d bytes) to %s", userID, channelID, fileID, args.Filename, args.AggregateIDs, len(content), targetChannel)
+		callLogger(userID, channelID).Info("uploaded an aggregate CSV", fileAttr(fileID), logs.NameAttr(args.Filename), aggregatesAttr(args.AggregateIDs), logs.BytesAttr(int64(len(content))), postedToAttr(targetChannel))
 		result := fmt.Sprintf("Successfully uploaded '%s' as %s (%d bytes) to channel %s.", title, args.Filename, len(content), targetChannel)
 		// Optional: archive the identical CSV bytes to S3 for durable storage
 		// outside Slack's retention. The Slack upload above is the primary
@@ -501,12 +501,12 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			if h.awsClient == nil {
 				result += " (S3 archive skipped: the AWS integration is not configured.)"
 			} else if putRes, putErr := h.awsClient.S3PutObject(ctx, s3Bucket, args.S3Key, []byte(content), "text/csv", h.mark(userID)); putErr != nil {
-				log.Printf("[user=%s channel=%s] aggregate CSV S3 archive failed (bucket=%s key=%s): %v", userID, channelID, s3Bucket, args.S3Key, putErr)
+				callLogger(userID, channelID).Warn("an aggregate CSV was not archived to S3", bucketAttr(s3Bucket), logs.PathAttr(args.S3Key), logs.ErrAttr(putErr))
 				result += fmt.Sprintf(" (S3 archive FAILED: %v — the Slack upload still succeeded.)", putErr)
 			} else {
 				uri := aws.S3URI(putRes.Bucket, putRes.Key)
 				console := aws.S3ConsoleURL(putRes.Bucket, putRes.Key, putRes.Region)
-				log.Printf("[user=%s channel=%s] archived aggregate CSV to %s (region=%s, %d bytes)", userID, channelID, uri, putRes.Region, putRes.Size)
+				callLogger(userID, channelID).Info("archived an aggregate CSV to S3", logs.URLAttr(uri), logs.RegionAttr(putRes.Region), logs.BytesAttr(putRes.Size))
 				result += fmt.Sprintf(" Also archived to %s (region %s). Console link: %s", uri, putRes.Region, console)
 			}
 		}
@@ -531,7 +531,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return fmt.Sprintf("No messages found in thread (channel=%s, thread_ts=%s).", threadChannelID, threadTS), true
 		}
 		formatted := formatMessages(msgs)
-		log.Printf("[user=%s channel=%s] fetched thread context from %s (%d messages)", userID, channelID, args.URL, len(msgs))
+		callLogger(userID, channelID).Info("fetched the context of a thread", logs.URLAttr(args.URL), logs.CountAttr(len(msgs)))
 		return fmt.Sprintf("Thread context (channel_id=%s, thread_ts=%s):\n\n%s", threadChannelID, threadTS, formatted), true
 
 	case ToolGetSlackUserInfo:
@@ -564,11 +564,11 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		// Email is the reliable key — try it first.
 		if email != "" {
 			if user, err := h.slackClient.GetUserByEmail(email); err == nil && user != nil {
-				log.Printf("[user=%s channel=%s] resolved Slack user by email → %s", userID, channelID, user.ID)
+				callLogger(userID, channelID).Info("Slack user resolved by email", resolvedUserAttr(user.ID))
 				return fmt.Sprintf("Resolved Slack user by email.\n  User ID: %s\n  Mention: <@%s>\n  Real Name: %s\n  Display Name: %s\n\nUse the Mention token <@%s> verbatim in a Slack message to actually ping this person.",
 					user.ID, user.ID, user.RealName, user.Profile.DisplayName, user.ID), true
 			} else if err != nil {
-				log.Printf("[user=%s channel=%s] Slack lookup by email failed: %v", userID, channelID, err)
+				callLogger(userID, channelID).Warn("Slack lookup by email failed", logs.ErrAttr(err))
 			}
 		}
 		// Fallback: conservative exact name match.
@@ -578,7 +578,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 				return fmt.Sprintf("Error looking up Slack user by name: %v", err), true
 			}
 			if matched && user != nil {
-				log.Printf("[user=%s channel=%s] resolved Slack user by name %q → %s", userID, channelID, name, user.ID)
+				callLogger(userID, channelID).Info("Slack user resolved by name", logs.QueryAttr(name), resolvedUserAttr(user.ID))
 				return fmt.Sprintf("Resolved Slack user by name (unique match).\n  User ID: %s\n  Mention: <@%s>\n  Real Name: %s\n  Display Name: %s\n\nUse the Mention token <@%s> verbatim in a Slack message to actually ping this person.",
 					user.ID, user.ID, user.RealName, user.Profile.DisplayName, user.ID), true
 			}
@@ -605,7 +605,7 @@ func (h *GeneralHandler) slackUserName(userID string) string {
 	h.requesterNameLookedUp = true
 	user, err := h.slackClient.GetUserInfo(userID)
 	if err != nil {
-		log.Printf("[user=%s] Slack users.info lookup for the requester's name failed: %v", userID, err)
+		logger.Warn("the name of the requester could not be read from Slack", logs.UserAttr(userID), logs.ErrAttr(err))
 		return ""
 	}
 	h.requesterName = slack.DisplayName(user)

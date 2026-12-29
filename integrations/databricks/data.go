@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"regexp"
 	"slices"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/justmike1/arbetern/internal/dsn"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/sqlguard"
 )
@@ -66,10 +66,10 @@ func (c *Client) probe(w *dataWorkspace) {
 		cancel()
 		if err == nil {
 			w.ready.Store(true)
-			log.Printf("[databricks] connected to %s", w.name)
+			logger.Info("workspace connected", logs.ConnectionAttr(w.name))
 			return
 		}
-		log.Printf("[databricks] %s is not reachable yet: %v", w.name, err)
+		logger.Warn("a workspace is not reachable yet", logs.ConnectionAttr(w.name), logs.ErrAttr(err))
 		time.Sleep(httpx.Backoff(attempt, 0))
 	}
 }

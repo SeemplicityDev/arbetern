@@ -5,12 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -33,7 +34,10 @@ type Config struct {
 	CgroupDir string
 	// ContainersDir is shared with the container engine beside the session; empty when the pod has none.
 	ContainersDir string
-	Logf          func(string, ...any)
+	// Session is the session's id where the caller knows it; a pod learns it when it checks in.
+	Session string
+	// Logger writes the supervisor's log; nil is the package's own.
+	Logger *slog.Logger
 
 	launch launchFunc
 	tune   tuning
@@ -99,13 +103,12 @@ func (c Config) withDefaults() (Config, error) {
 	if c.Workspace == "" {
 		c.Workspace = filepath.Join(c.Home, "workspace")
 	}
-	logf := c.Logf
-	if logf == nil {
-		logf = func(format string, a ...any) { log.Printf("[supervisor] "+format, a...) }
+	if c.Logger == nil {
+		c.Logger = logger
 	}
-	token := c.Token
-	c.Logf = func(format string, a ...any) {
-		logf("%s", strings.ReplaceAll(fmt.Sprintf(format, a...), token, "[session token]"))
+	c.Logger = slog.New(logs.Replacing(c.Logger.Handler(), c.withoutToken))
+	if c.Session != "" {
+		c.Logger = c.Logger.With(logs.SessionAttr(c.Session))
 	}
 	if c.launch == nil {
 		c.launch = launchEngine
@@ -114,8 +117,13 @@ func (c Config) withDefaults() (Config, error) {
 	return c, nil
 }
 
+func (c Config) withoutToken(text string) string {
+	return strings.ReplaceAll(text, c.Token, "[session token]")
+}
+
 type supervisor struct {
 	cfg        Config
+	log        *slog.Logger
 	gw         *gateway
 	up         *uploader
 	poll       *poller
@@ -144,6 +152,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	s := &supervisor{
 		cfg:        cfg,
+		log:        cfg.Logger,
 		gw:         newGateway(cfg.Gateway, cfg.Token, cfg.tune.gatewayGrace),
 		events:     make(chan engineEvent, 1024),
 		fatal:      make(chan error, 2),
@@ -154,7 +163,10 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	s.logf("session %s checked in", in.Session)
+	if cfg.Session == "" {
+		s.log = s.log.With(logs.SessionAttr(in.Session))
+	}
+	s.log.Info("session checked in")
 	s.maxSteps = in.MaxSteps
 
 	// Reports must still go out after ctx is cancelled, so the helpers live on their own context.
@@ -167,13 +179,11 @@ func Run(ctx context.Context, cfg Config) error {
 		if ctx.Err() != nil {
 			return s.end(sessions.ReasonTerminated, "", ctx.Err())
 		}
-		s.logf("start: %v", err)
+		s.log.Error("session start failed", logs.ErrAttr(err))
 		return s.end(sessions.ReasonError, clip(err.Error(), 300), err)
 	}
 	return s.loop(ctx)
 }
-
-func (s *supervisor) logf(format string, a ...any) { s.cfg.Logf(format, a...) }
 
 func (s *supervisor) fail(err error) {
 	select {
@@ -195,7 +205,7 @@ func (s *supervisor) checkIn(ctx context.Context) (*sessions.CheckInResponse, er
 		case errors.Is(err, errGone):
 			return nil, fmt.Errorf("check in: %w", err)
 		case err != nil:
-			s.logf("check in: %v", err)
+			s.log.Warn("check-in failed, trying again", logs.ErrAttr(err))
 			pause = backoff
 			backoff = min(backoff*2, 10*s.cfg.tune.retry)
 		case res.Ready && res.Harness != nil:
@@ -301,7 +311,7 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 	}
 	feed, stopFeed := context.WithCancel(bg)
 	s.stopFeed = stopFeed
-	go s.api.stream(feed, s.events, s.logf)
+	go s.api.stream(feed, s.events, s.log)
 	if err := s.awaitStream(ctx); err != nil {
 		return err
 	}
@@ -426,7 +436,7 @@ func (s *supervisor) engineDied() error {
 }
 
 func (s *supervisor) abandon(err error) error {
-	s.logf("giving up: %v", err)
+	s.log.Error("giving up on the session", logs.ErrAttr(err))
 	s.halt(2 * time.Second)
 	return err
 }
@@ -466,7 +476,7 @@ func (s *supervisor) end(reason, detail string, cause error) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.tune.drainLimit)
 	if !s.up.drain(ctx) {
-		s.logf("the last events were not uploaded")
+		s.log.Warn("the last events were not uploaded")
 	}
 	cancel()
 	s.halt(grace)
@@ -474,7 +484,7 @@ func (s *supervisor) end(reason, detail string, cause error) error {
 	ctx, cancel = context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	if err := s.gw.ended(ctx, reason, detail, tries, 8*time.Second); err != nil {
-		s.logf("the end of the session was not recorded: %v", err)
+		s.log.Error("the end of the session was not recorded", logs.ErrAttr(err))
 		if cause == nil {
 			cause = fmt.Errorf("report the end of the session: %w", err)
 		}

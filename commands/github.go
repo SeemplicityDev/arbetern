@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/llm"
 )
@@ -559,7 +559,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if len(repos) == 0 {
 			return fmt.Sprintf("No repositories found for organization %s.", owner), true
 		}
-		log.Printf("[user=%s channel=%s] listed %d org repos for %s", userID, channelID, len(repos), owner)
+		callLogger(userID, channelID).Info("listed the repositories of an organization", logs.CountAttr(len(repos)), ownerAttr(owner))
 		return fmt.Sprintf("Organization: %s\nRepositories (%d):\n%s", owner, len(repos), strings.Join(repos, "\n")), true
 
 	case ToolListUserRepos:
@@ -570,7 +570,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if len(repos) == 0 {
 			return "No repositories found for the authenticated user.", true
 		}
-		log.Printf("[user=%s channel=%s] listed %d user repos", userID, channelID, len(repos))
+		callLogger(userID, channelID).Info("listed the repositories of the user", logs.CountAttr(len(repos)))
 		return fmt.Sprintf("Repositories (%d):\n%s", len(repos), strings.Join(repos, "\n")), true
 
 	case ToolListRepoTeams:
@@ -595,7 +595,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		for _, t := range teams {
 			lines = append(lines, fmt.Sprintf("- @%s/%s (%s) — permission: %s", owner, t.Slug, t.Name, t.Permission))
 		}
-		log.Printf("[user=%s channel=%s] listed %d teams for %s/%s", userID, channelID, len(teams), owner, args.Repo)
+		callLogger(userID, channelID).Info("listed the teams of a repository", logs.CountAttr(len(teams)), logs.RepoAttr(owner, args.Repo))
 		return fmt.Sprintf("Teams with direct access to %s/%s (%d):\n%s", owner, args.Repo, len(teams), strings.Join(lines, "\n")), true
 
 	case ToolListRepoTeamsBulk:
@@ -645,7 +645,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 				fmt.Fprintf(&sb, "- @%s/%s (%s) — permission: %s\n", owner, t.Slug, t.Name, t.Permission)
 			}
 		}
-		log.Printf("[user=%s channel=%s] list_repo_teams_bulk: %d ok, %d errors (of %d repos)", userID, channelID, okCount, errCount, len(repos))
+		callLogger(userID, channelID).Info("listed the teams of several repositories", succeededAttr(okCount), failedAttr(errCount), logs.CountAttr(len(repos)))
 		return fmt.Sprintf("Bulk list_repo_teams: %d ok, %d errors (of %d repos):%s", okCount, errCount, len(repos), sb.String()), true
 
 	case ToolGetFilesBulk:
@@ -694,7 +694,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			}
 			fmt.Fprintf(&sb, "\n=== %s:%s ===\n%s\n", r.Repo, r.Path, content)
 		}
-		log.Printf("[user=%s channel=%s] get_files_bulk: %d ok, %d errors (of %d files)", userID, channelID, okCount, errCount, len(clean))
+		callLogger(userID, channelID).Info("fetched several files", succeededAttr(okCount), failedAttr(errCount), logs.CountAttr(len(clean)))
 		return fmt.Sprintf("Bulk get_file_content: %d ok, %d errors (of %d files):%s", okCount, errCount, len(clean), sb.String()), true
 
 	case ToolGetFileContent:
@@ -786,7 +786,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if len(matches) == 0 {
 			return fmt.Sprintf("No files matching '%s' found in %s.", args.Pattern, args.Repo), true
 		}
-		log.Printf("[user=%s channel=%s] searched files in %s for '%s' (%d matches)", userID, channelID, args.Repo, args.Pattern, len(matches))
+		callLogger(userID, channelID).Info("searched files", logs.RepoAttr("", args.Repo), logs.QueryAttr(args.Pattern), logs.CountAttr(len(matches)))
 		if len(matches) > 50 {
 			matches = matches[:50]
 			return fmt.Sprintf("Found %d+ matches (showing first 50):\n%s", len(matches), strings.Join(matches, "\n")), true
@@ -810,7 +810,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error listing directory: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] listed directory %s/%s/%s (%d entries)", userID, channelID, args.Repo, branch, args.Path, len(entries))
+		callLogger(userID, channelID).Info("listed a directory", logs.RepoAttr("", args.Repo), logs.BranchAttr(branch), logs.PathAttr(args.Path), logs.CountAttr(len(entries)))
 		return fmt.Sprintf("Contents of %s/%s:\n%s", args.Repo, args.Path, strings.Join(entries, "\n")), true
 
 	case ToolCommitFiles:
@@ -881,7 +881,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] modify_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
+		callLogger(userID, channelID).Info("file changed through a pull request", logs.ToolAttr(ToolModifyFile), logs.URLAttr(result.PrURL), createdAttr(result.IsNew))
 		if result.IsNew {
 			return fmt.Sprintf("Pull request created: %s", result.PrURL) + intoNote(result) + labelNote(result.LabelErr), true
 		}
@@ -925,7 +925,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] create_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
+		callLogger(userID, channelID).Info("file changed through a pull request", logs.ToolAttr(ToolCreateFile), logs.URLAttr(result.PrURL), createdAttr(result.IsNew))
 		if result.IsNew {
 			return fmt.Sprintf("File created and pull request opened: %s", result.PrURL) + intoNote(result) + labelNote(result.LabelErr), true
 		}
@@ -974,7 +974,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] delete_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
+		callLogger(userID, channelID).Info("file changed through a pull request", logs.ToolAttr(ToolDeleteFile), logs.URLAttr(result.PrURL), createdAttr(result.IsNew))
 		if result.IsNew {
 			return fmt.Sprintf("File deleted and pull request opened: %s", result.PrURL) + intoNote(result) + labelNote(result.LabelErr), true
 		}
@@ -1034,7 +1034,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] move_file: PR %s (new=%t)", userID, channelID, result.PrURL, result.IsNew)
+		callLogger(userID, channelID).Info("file changed through a pull request", logs.ToolAttr(ToolMoveFile), logs.URLAttr(result.PrURL), createdAttr(result.IsNew))
 		if result.IsNew {
 			return fmt.Sprintf("File moved to %s and pull request opened: %s", toPath, result.PrURL) + intoNote(result) + labelNote(result.LabelErr), true
 		}
@@ -1085,8 +1085,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			return "Error: regex pattern matched nothing in the file. Double-check the pattern and try again.", true
 		}
 		matches := len(re.FindAllStringIndex(fullContent, -1))
-		log.Printf("[user=%s channel=%s] regex_replace_file: %d matches of %q in %s/%s",
-			userID, channelID, matches, args.Pattern, args.Repo, args.Path)
+		callLogger(userID, channelID).Info("pattern matched in a file", logs.CountAttr(matches), logs.QueryAttr(args.Pattern), logs.RepoAttr("", args.Repo), logs.PathAttr(args.Path))
 
 		prBody := h.prBody(ctx, owner, args.Repo, userID, args.PRBody, fmt.Sprintf("Change: %s\nPattern: `%s` → `%s`\nMatches replaced: %d", args.Description, args.Pattern, args.Replacement, matches))
 		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
@@ -1097,7 +1096,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] regex_replace_file: PR %s (new=%t, matches=%d)", userID, channelID, result.PrURL, result.IsNew, matches)
+		callLogger(userID, channelID).Info("file changed through a pull request", logs.ToolAttr(ToolRegexReplaceFile), logs.URLAttr(result.PrURL), createdAttr(result.IsNew), logs.CountAttr(matches))
 		if result.IsNew {
 			return fmt.Sprintf("Replaced %d matches. Pull request created: %s", matches, result.PrURL) + intoNote(result) + labelNote(result.LabelErr), true
 		}
@@ -1136,7 +1135,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error getting PR: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] fetched PR #%d in %s/%s", userID, channelID, args.Number, owner, args.Repo)
+		callLogger(userID, channelID).Info("fetched a pull request", logs.RepoAttr(owner, args.Repo), logs.PullRequestAttr(args.Number))
 		linesContaining := strings.TrimSpace(args.LinesContaining)
 		if args.IncludeDiff != nil && !*args.IncludeDiff {
 			return github.FormatPRBrief(pr, linesContaining, args.FullDescription), true
@@ -1189,7 +1188,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			pr := &prs[i]
 			fmt.Fprintf(&sb, "  • #%d %s (%s) by %s — %s\n", pr.Number, pr.Title, github.PRStateLabel(pr), pr.Author, pr.URL)
 		}
-		log.Printf("[user=%s channel=%s] listed %d PRs in %s", userID, channelID, len(prs), args.Repo)
+		callLogger(userID, channelID).Info("listed pull requests", logs.CountAttr(len(prs)), logs.RepoAttr("", args.Repo))
 		return sb.String(), true
 
 	case ToolSearchPullRequests:
@@ -1222,7 +1221,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			fmt.Fprintf(&sb, "  • %s#%d %s — %s — by %s — %s\n",
 				pr.Repo, pr.Number, pr.Title, github.PRStateLabel(pr), pr.Author, pr.URL)
 		}
-		log.Printf("[user=%s channel=%s] searched PRs in org '%s' for %q (%d matches)", userID, channelID, owner, args.Text, len(prs))
+		callLogger(userID, channelID).Info("searched the pull requests of an organization", ownerAttr(owner), logs.QueryAttr(args.Text), logs.CountAttr(len(prs)))
 		return sb.String(), true
 
 	case ToolFindOpenPullRequests:
@@ -1293,7 +1292,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if limit <= 0 {
 			limit = 50
 		}
-		log.Printf("[user=%s channel=%s] found %d open PRs matching filters in %d repos (%d unreadable)", userID, channelID, len(prs), len(repos), len(unread))
+		callLogger(userID, channelID).Info("found open pull requests", logs.CountAttr(len(prs)), reposAttr(len(repos)), unreadableAttr(len(unread)))
 		return formatOpenPRs(owner, prs, min(limit, 200), byUpdated, strings.TrimSpace(args.LinesContaining), len(results)-len(unread), unread, truncated), true
 
 	case ToolListCommits:
@@ -1343,7 +1342,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		for _, cm := range commits {
 			fmt.Fprintf(&sb, "  • %s %s — @%s (%s) %s\n", cm.SHA, cm.Message, cm.Author, cm.Date.UTC().Format(time.RFC3339), cm.URL)
 		}
-		log.Printf("[user=%s channel=%s] listed %d commits in %s", userID, channelID, len(commits), args.Repo)
+		callLogger(userID, channelID).Info("listed commits", logs.CountAttr(len(commits)), logs.RepoAttr("", args.Repo))
 		return sb.String(), true
 
 	case ToolGetCommit:
@@ -1397,7 +1396,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 				sb.WriteString("(no textual diff available — binary or too large)\n")
 			}
 		}
-		log.Printf("[user=%s channel=%s] get_commit %s in %s (%d files)", userID, channelID, detail.SHA, args.Repo, len(detail.Files))
+		callLogger(userID, channelID).Info("fetched a commit", commitAttr(detail.SHA), logs.RepoAttr("", args.Repo), logs.CountAttr(len(detail.Files)))
 		return sb.String(), true
 
 	case ToolSearchCode:
@@ -1427,7 +1426,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 				fmt.Fprintf(&sb, "  ```\n  %s\n  ```\n", frag)
 			}
 		}
-		log.Printf("[user=%s channel=%s] searched code in %s for '%s' (%d matches)", userID, channelID, args.Repo, args.Query, len(results))
+		callLogger(userID, channelID).Info("searched code", logs.RepoAttr("", args.Repo), logs.QueryAttr(args.Query), logs.CountAttr(len(results)))
 		return sb.String(), true
 
 	case ToolSearchCodeOrg:
@@ -1469,7 +1468,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 				}
 			}
 		}
-		log.Printf("[user=%s channel=%s] searched code across org '%s' for '%s' (%d matches in %d repos)", userID, channelID, owner, args.Query, len(results), len(repoOrder))
+		callLogger(userID, channelID).Info("searched the code of an organization", ownerAttr(owner), logs.QueryAttr(args.Query), logs.CountAttr(len(results)), reposAttr(len(repoOrder)))
 		return sb.String(), true
 
 	case ToolGetWorkflowRun:
@@ -1493,16 +1492,16 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			if err != nil {
 				return fmt.Sprintf("Error reading the job log: %v", err), true
 			}
-			log.Printf("[user=%s channel=%s] searched job %q of workflow run %s/%s/%d (%d lines)", userID, channelID, lines.Job, owner, repo, runID, lines.Matched)
+			callLogger(userID, channelID).Info("searched the log of a job", ciJobAttr(lines.Job), logs.RepoAttr(owner, repo), logs.WorkflowRunAttr(runID), logs.CountAttr(lines.Matched))
 			return github.FormatJobLogLines(args.URL, args.Contains, lines), true
 		}
-		log.Printf("[user=%s channel=%s] fetching workflow run %s/%s/%d", userID, channelID, owner, repo, runID)
+		callLogger(userID, channelID).Info("fetching a workflow run", logs.RepoAttr(owner, repo), logs.WorkflowRunAttr(runID))
 		summary, err := h.ghClient.GetWorkflowRunSummary(ctx, owner, repo, runID)
 		if err != nil {
 			return fmt.Sprintf("Error fetching workflow run: %v", err), true
 		}
 		result := github.FormatWorkflowRunSummary(summary)
-		log.Printf("[user=%s channel=%s] fetched workflow run %s/%s/%d (conclusion: %s)", userID, channelID, owner, repo, runID, summary.Conclusion)
+		callLogger(userID, channelID).Info("fetched a workflow run", logs.RepoAttr(owner, repo), logs.WorkflowRunAttr(runID), logs.OutcomeAttr(summary.Conclusion))
 		return result, true
 
 	case ToolRerunFailedJobs:
@@ -1516,11 +1515,11 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error parsing workflow run URL: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] rerunning failed jobs for %s/%s/%d", userID, channelID, owner, repo, runID)
+		callLogger(userID, channelID).Info("re-running the failed jobs of a workflow run", logs.RepoAttr(owner, repo), logs.WorkflowRunAttr(runID))
 		if err := h.ghClient.RerunFailedJobs(ctx, owner, repo, runID); err != nil {
 			return fmt.Sprintf("Error rerunning failed jobs: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] successfully triggered rerun of failed jobs for %s/%s/%d", userID, channelID, owner, repo, runID)
+		callLogger(userID, channelID).Info("re-run of failed jobs triggered", logs.RepoAttr(owner, repo), logs.WorkflowRunAttr(runID))
 		return fmt.Sprintf("Successfully triggered re-run of failed jobs for workflow run %d in %s/%s. The run is now in progress: %s", runID, owner, repo, args.URL), true
 
 	case ToolRerunWorkflow:
@@ -1534,11 +1533,11 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error parsing workflow run URL: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] rerunning entire workflow %s/%s/%d", userID, channelID, owner, repo, runID)
+		callLogger(userID, channelID).Info("re-running a whole workflow run", logs.RepoAttr(owner, repo), logs.WorkflowRunAttr(runID))
 		if err := h.ghClient.RerunWorkflow(ctx, owner, repo, runID); err != nil {
 			return fmt.Sprintf("Error rerunning workflow: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] successfully triggered full rerun of %s/%s/%d", userID, channelID, owner, repo, runID)
+		callLogger(userID, channelID).Info("re-run of a whole workflow run triggered", logs.RepoAttr(owner, repo), logs.WorkflowRunAttr(runID))
 		return fmt.Sprintf("Successfully triggered full re-run of workflow run %d in %s/%s. All jobs will run again: %s", runID, owner, repo, args.URL), true
 
 	case ToolClosePullRequest:
@@ -1589,7 +1588,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			if err := h.ghClient.ClosePullRequest(ctx, owner, args.Repo, args.Number); err != nil {
 				return fmt.Sprintf("Error closing PR #%d: %v", args.Number, err), true
 			}
-			log.Printf("[user=%s channel=%s] closed PR #%d in %s/%s", userID, channelID, args.Number, owner, args.Repo)
+			callLogger(userID, channelID).Info("closed a pull request", logs.RepoAttr(owner, args.Repo), logs.PullRequestAttr(args.Number))
 			fmt.Fprintf(&sb, "Closed PR #%d in %s/%s without merging: %s\n", args.Number, owner, args.Repo, pr.URL)
 		} else {
 			fmt.Fprintf(&sb, "PR #%d in %s/%s was already %s: %s\n", args.Number, owner, args.Repo, github.PRStateLabel(pr), pr.URL)
@@ -1610,7 +1609,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		case kept != "":
 			fmt.Fprintf(&sb, "Branch %s was kept: %s.", pr.HeadRef, kept)
 		default:
-			log.Printf("[user=%s channel=%s] deleted branch %s in %s/%s", userID, channelID, pr.HeadRef, owner, args.Repo)
+			callLogger(userID, channelID).Info("deleted a branch", logs.RepoAttr(owner, args.Repo), logs.BranchAttr(pr.HeadRef))
 			fmt.Fprintf(&sb, "Deleted branch %s.", pr.HeadRef)
 		}
 		return sb.String(), true
@@ -1639,7 +1638,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			return fmt.Sprintf("Error: branch %s in %s/%s was not deleted: %s.", branch, owner, args.Repo, kept), true
 		}
 		h.branchMgr.Release(owner, args.Repo, branch)
-		log.Printf("[user=%s channel=%s] deleted branch %s in %s/%s", userID, channelID, branch, owner, args.Repo)
+		callLogger(userID, channelID).Info("deleted a branch", logs.RepoAttr(owner, args.Repo), logs.BranchAttr(branch))
 		return fmt.Sprintf("Deleted branch %s in %s/%s.", branch, owner, args.Repo), true
 
 	case ToolOpenPullRequest:
@@ -1703,7 +1702,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error opening the pull request: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] open_pull_request: %s (head=%s base=%s draft=%t)", userID, channelID, prURL, head, base, args.Draft)
+		callLogger(userID, channelID).Info("opened a pull request", logs.URLAttr(prURL), logs.BranchAttr(head), baseAttr(base), draftAttr(args.Draft))
 		return fmt.Sprintf("Pull request created: %s", prURL) + labelNote(labelPR(ctx, h.ghClient, prURL, labels)), true
 
 	case ToolCommentOnPullRequest:
@@ -1735,7 +1734,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error commenting on PR #%d: %v", args.Number, err), true
 		}
-		log.Printf("[user=%s channel=%s] commented on PR #%d in %s/%s", userID, channelID, args.Number, owner, args.Repo)
+		callLogger(userID, channelID).Info("commented on a pull request", logs.RepoAttr(owner, args.Repo), logs.PullRequestAttr(args.Number))
 		return fmt.Sprintf("Comment posted on PR #%d in %s/%s: %s", args.Number, owner, args.Repo, commentURL), true
 
 	default:

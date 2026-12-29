@@ -2,7 +2,7 @@ package slack
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
@@ -11,6 +11,7 @@ import (
 	"github.com/slack-go/slack/slackevents"
 	"github.com/slack-go/slack/socketmode"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -63,8 +64,9 @@ type Listener struct {
 // NewListener connects with the app-level token, to Slack's own API unless apiURL names another endpoint; set SOCKET_MODE_DEBUG=1 for wire logging.
 func NewListener(appToken, botToken, apiURL string, h Handlers) *Listener {
 	debug := os.Getenv("SOCKET_MODE_DEBUG") == "1"
-	api := slacklib.New(botToken, slacklib.OptionAppLevelToken(appToken), slacklib.OptionDebug(debug), slacklib.OptionAPIURL(APIURL(apiURL)))
-	sm := socketmode.New(api, socketmode.OptionDebug(debug))
+	library := slog.NewLogLogger(logger.Handler(), slog.LevelInfo)
+	api := slacklib.New(botToken, slacklib.OptionAppLevelToken(appToken), slacklib.OptionDebug(debug), slacklib.OptionLog(library), slacklib.OptionAPIURL(APIURL(apiURL)))
+	sm := socketmode.New(api, socketmode.OptionDebug(debug), socketmode.OptionLog(library))
 	return &Listener{sm: sm, acks: sm, h: h}
 }
 
@@ -75,13 +77,13 @@ func (l *Listener) Start() {
 			safego.Run("slack: event "+string(evt.Type), func() { l.dispatch(evt) })
 		}
 	})
-	log.Printf("[slack] listener stopped: %v", l.sm.Run())
+	logger.Error("listener stopped", logs.ErrAttr(l.sm.Run()))
 }
 
 func (l *Listener) ack(evt socketmode.Event, payload ...any) {
 	if evt.Request != nil {
 		if err := l.acks.Ack(*evt.Request, payload...); err != nil {
-			log.Printf("[slack] acknowledge %s: %v", evt.Type, err)
+			logger.Warn("an event could not be acknowledged", eventAttr(string(evt.Type)), logs.ErrAttr(err))
 		}
 	}
 }
@@ -113,14 +115,14 @@ func (l *Listener) dispatch(evt socketmode.Event) {
 	case socketmode.EventTypeSlashCommand:
 		if cmd, ok := evt.Data.(slacklib.SlashCommand); ok {
 			if _, seen := l.commands.LoadOrStore(cmd.Command, true); !seen {
-				log.Printf("[slack] answered slash command %s with how to ask instead; arbetern has none, so remove it from the Slack app", cmd.Command)
+				logger.Info("answered a slash command with how to ask instead: arbetern has none, so remove it from the Slack app", commandAttr(cmd.Command))
 			}
 		}
 		l.ack(evt, map[string]string{"response_type": "ephemeral", "text": commandsGone})
 	case socketmode.EventTypeConnected:
-		log.Printf("[slack] listener connected")
+		logger.Info("listener connected")
 	case socketmode.EventTypeConnectionError:
-		log.Printf("[slack] connection error, retrying")
+		logger.Warn("connection error, trying again")
 	case socketmode.EventTypeConnecting, socketmode.EventTypeHello:
 	default:
 		l.ack(evt)
@@ -133,7 +135,7 @@ func (l *Listener) store(evt socketmode.Event, m Inbound) {
 	select {
 	case err := <-done:
 		if err != nil {
-			log.Printf("[slack] message %s in %s was not stored, leaving it for redelivery: %v", m.TS, m.Channel, err)
+			logger.Warn("a message was not stored, so it is left for redelivery", logs.MessageAttr(m.TS), logs.ChannelAttr(m.Channel), logs.ErrAttr(err))
 			return
 		}
 	case <-time.After(storeBudget):

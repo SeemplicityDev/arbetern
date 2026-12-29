@@ -3,12 +3,12 @@ package gitopssync
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"sync/atomic"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 )
@@ -71,7 +71,7 @@ func RegisterRoutes(apiMux httpx.Router, kindPlural string, authorize func(*http
 				ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
 				defer cancel()
 				if err := syncFn(ctx); err != nil {
-					log.Printf("[gitops] %s manual sync failed: %v", kindPlural, err)
+					statusLogger.Error("a sync started by hand failed", logs.KindAttr(kindPlural), logs.ErrAttr(err))
 				}
 			})
 		}

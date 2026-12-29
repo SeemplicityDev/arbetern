@@ -2,9 +2,9 @@ package projects
 
 import (
 	"fmt"
-	"log"
 	"strings"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -25,7 +25,7 @@ func (r *Registry) notify(p *Project, text string) {
 	footer := r.mark(p, "").Slack()
 	safego.Go("projects: notify "+p.ID, func() {
 		if _, err := r.deps.Slack.PostMessageFooter(channel, "", text, footer); err != nil {
-			log.Printf("[projects] %s: posting to Slack: %v", p.ID, err)
+			logger.Warn("a notice was not posted to Slack", logs.ProjectAttr(p.ID), logs.ErrAttr(err))
 		}
 	})
 }

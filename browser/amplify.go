@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/url"
 	"sync"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/cognito"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // A sign-in is handed out again only while it lasts this long; sessions ask for a new one before 15 minutes remain.
@@ -63,7 +63,7 @@ func (a *Amplify) State(ctx context.Context) (State, time.Time, error) {
 	if data, err := a.pool.UserData(ctx, t.AccessToken); err == nil {
 		items = append(items, Item{Name: user + ".userData", Value: string(data)})
 	} else {
-		log.Printf("[browser] the sign-in carries no user data, so the app will ask Cognito for it: %v", err)
+		logger.Warn("the sign-in carries no user data, so the app will ask Cognito for it", logs.ErrAttr(err))
 	}
 	a.state = State{Cookies: []json.RawMessage{}, Origins: []Origin{{Origin: a.origin, LocalStorage: items}}}
 	a.expires = t.Expires

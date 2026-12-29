@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const (
@@ -40,7 +43,10 @@ type Containers struct {
 	Group int
 	// AddressPool is the IPv4 range the engine cuts its networks from, apart from the cluster's own ranges.
 	AddressPool string
-	Logf        func(string, ...any)
+	// Log is how the engine writes its own log; a zero value leaves the engine's defaults.
+	Log logs.Options
+	// Logger writes what happens before the engine starts; nil is the package's own.
+	Logger *slog.Logger
 
 	wait   time.Duration
 	become func(path string, argv, env []string) error
@@ -48,8 +54,8 @@ type Containers struct {
 
 // RunContainers starts the engine and becomes it, so the engine is the container's first process; it returns only when that fails.
 func RunContainers(ctx context.Context, c Containers) error {
-	if c.Logf == nil {
-		c.Logf = func(string, ...any) {}
+	if c.Logger == nil {
+		c.Logger = containersLogger
 	}
 	if c.wait <= 0 {
 		c.wait = downloadsWait
@@ -75,16 +81,16 @@ func RunContainers(ctx context.Context, c Containers) error {
 		}
 	}
 	if err := nestCgroups(cgroupRoot); err != nil {
-		c.Logf("containers will run without their own resource limits: %v", err)
+		c.Logger.Warn("containers will run without their own resource limits", logs.ErrAttr(err))
 	}
 	env := []string{"PATH=" + orDefault(os.Getenv("PATH"), "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"), "HOME=" + c.RunDir}
 	switch dl, err := awaitDownloads(ctx, c.RunDir, c.wait); {
 	case err == nil:
 		env = append(env, "HTTPS_PROXY="+dl.Proxy, "NO_PROXY="+dl.NoProxy, "SSL_CERT_FILE="+dl.Bundle)
 	case errors.Is(err, errNoDownloads):
-		c.Logf("this session has no downloads, so images cannot be pulled")
+		c.Logger.Info("this session has no downloads, so images cannot be pulled")
 	default:
-		c.Logf("images cannot be pulled: %v", err)
+		c.Logger.Warn("images cannot be pulled", logs.ErrAttr(err))
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -96,6 +102,12 @@ func RunContainers(ctx context.Context, c Containers) error {
 		"--exec-root", filepath.Join(c.RunDir, engineState),
 		"--group", strconv.Itoa(c.Group),
 		"--default-address-pool", fmt.Sprintf("base=%s,size=%d", pool.Masked(), networkBits),
+	}
+	if c.Log.Format != "" {
+		argv = append(argv, "--log-format", c.Log.Format)
+	}
+	if c.Log.Level != "" {
+		argv = append(argv, "--log-level", c.Log.Level)
 	}
 	return fmt.Errorf("containers: start %s: %w", engineBinary, c.become(bin, argv, env))
 }

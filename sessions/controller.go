@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/tokenhash"
@@ -111,8 +111,6 @@ func (c *Controller) Hooks(k Kind) Hooks {
 	defer c.mu.Unlock()
 	return c.hooks[k]
 }
-
-func (c *Controller) logf(format string, a ...any) { log.Printf("[sessions] "+format, a...) }
 
 func (c *Controller) waiter(id string) <-chan struct{} {
 	c.mu.Lock()
@@ -251,7 +249,7 @@ func (c *Controller) start(ctx context.Context, s *Session, token string) (*Sess
 	name, err := c.runner.Start(ctx, s, token)
 	if err != nil {
 		if _, ferr := c.finish(context.WithoutCancel(ctx), s.ID, ReasonNotStarted, err.Error()); ferr != nil {
-			c.logf("end %s after its start failed: %v", s.ID, ferr)
+			logger.Error("a session whose start failed could not be ended", logs.SessionAttr(s.ID), logs.ErrAttr(ferr))
 		}
 		return nil, fmt.Errorf("sessions: start %s: %w", s.ID, err)
 	}
@@ -329,7 +327,7 @@ func (c *Controller) releaseKey(ctx context.Context, key, id string) {
 		return
 	}
 	if err := c.b.Delete(ctx, keyIndexKey(key), tag); err != nil && !errors.Is(err, store.ErrConflict) {
-		c.logf("release key of %s: %v", id, err)
+		logger.Warn("the key of a session could not be released", logs.SessionAttr(id), logs.ErrAttr(err))
 	}
 }
 
@@ -337,7 +335,7 @@ func (c *Controller) discard(ctx context.Context, key, id string) {
 	ctx = context.WithoutCancel(ctx)
 	c.releaseKey(ctx, key, id)
 	if err := c.b.Delete(ctx, recordKey(id), ""); err != nil {
-		c.logf("remove %s, which did not get its key: %v", id, err)
+		logger.Warn("a session that did not get its key could not be removed", logs.SessionAttr(id), logs.ErrAttr(err))
 	}
 }
 
@@ -521,7 +519,7 @@ func (c *Controller) NoteUse(ctx context.Context, s *Session, integration string
 		return true
 	})
 	if err != nil {
-		c.logf("note use on %s: %v", s.ID, err)
+		logger.Error("use of an integration not recorded", logs.SessionAttr(s.ID), logs.IntegrationAttr(integration), logs.ErrAttr(err))
 	}
 }
 
@@ -539,7 +537,7 @@ func (c *Controller) BeginWrite(ctx context.Context, s *Session, integration str
 		return true
 	})
 	if err != nil {
-		c.logf("note write on %s: %v", s.ID, err)
+		logger.Error("write to an integration not recorded, so it was not made", logs.SessionAttr(s.ID), logs.IntegrationAttr(integration), logs.ErrAttr(err))
 		return false
 	}
 	return ok
@@ -559,7 +557,7 @@ func (c *Controller) BeginSensitive(ctx context.Context, s *Session, integration
 		return true
 	})
 	if err != nil {
-		c.logf("note sensitive read on %s: %v", s.ID, err)
+		logger.Error("sensitive read not recorded, so it was not made", logs.SessionAttr(s.ID), logs.IntegrationAttr(integration), logs.ErrAttr(err))
 		return false
 	}
 	return true

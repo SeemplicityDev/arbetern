@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/justmike1/arbetern/integrations/datadog"
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -157,7 +157,7 @@ func (r *Registry) Load(ctx context.Context) error {
 		return fmt.Errorf("load projects: %w", err)
 	}
 	r.docs.Range(func(_ string, p *Project) {
-		log.Printf("[projects] loaded %s (%q, repo=%s, enabled=%t)", p.ID, p.Name, p.Repo, p.Enabled)
+		logger.Info("project loaded", logs.ProjectAttr(p.ID), logs.NameAttr(p.Name), logs.RepoAttr("", p.Repo.String()), logs.EnabledAttr(p.Enabled))
 	})
 	return nil
 }
@@ -206,7 +206,7 @@ func (r *Registry) trigger(ctx context.Context, id string) error {
 		if err == nil {
 			return nil
 		}
-		log.Printf("[projects] queueing a tick of %s failed, running locally: %v", id, err)
+		logger.Warn("a tick could not be queued, so it runs here", logs.ProjectAttr(id), logs.ErrAttr(err))
 	}
 	safego.Go("projects: tick "+id, func() {
 		tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queueTimeout)
@@ -438,7 +438,7 @@ func (r *Registry) defaultBranch(ctx context.Context, repo Repo) (string, error)
 func (r *Registry) tokenLogin(ctx context.Context) string {
 	login, err := r.login.Get(ctx)
 	if err != nil {
-		log.Printf("[projects] reading the GitHub token login: %v", err)
+		logger.Warn("the login of the GitHub token could not be read", logs.ErrAttr(err))
 		return ""
 	}
 	return login
@@ -462,7 +462,7 @@ func (r *Registry) create(ctx context.Context, draft Project, enabled bool, crea
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[projects] created %s (%q, repo=%s)", p.ID, p.Name, p.Repo)
+	logger.Info("project created", logs.ProjectAttr(p.ID), logs.NameAttr(p.Name), logs.RepoAttr("", p.Repo.String()))
 	return p, nil
 }
 
@@ -706,7 +706,7 @@ func (r *Registry) update(ctx context.Context, id string, pt projectPatch) (*Pro
 		return nil, err
 	}
 	r.states.Invalidate(id)
-	log.Printf("[projects] updated %s (%q, enabled=%t)", id, updated.Name, updated.Enabled)
+	logger.Info("project updated", logs.ProjectAttr(id), logs.NameAttr(updated.Name), logs.EnabledAttr(updated.Enabled))
 	return updated, nil
 }
 
@@ -776,7 +776,7 @@ func (r *Registry) Delete(id string) error {
 	lease := store.NewLease(r.b, "locks/projects/"+id, store.InstanceID(), leaseTTL)
 	switch _, release, acquired, err := lease.Acquire(ctx); {
 	case err != nil:
-		log.Printf("[projects] %s delete: lease unavailable, continuing without it: %v", id, err)
+		logger.Warn("no lease for a delete, continuing without it", logs.ProjectAttr(id), logs.ErrAttr(err))
 	case !acquired:
 		return errBusy
 	default:
@@ -795,12 +795,12 @@ func (r *Registry) Delete(id string) error {
 	}
 	r.states.Invalidate(id)
 	if lerr != nil {
-		log.Printf("[projects] reading the ledger of %s before deleting its sessions: %v", id, lerr)
+		logger.Warn("the ledger could not be read before the sessions of a deleted project are closed", logs.ProjectAttr(id), logs.ErrAttr(lerr))
 	} else {
 		r.closeSessions(ctx, id, led)
 	}
 	r.deleteState(ctx, id)
-	log.Printf("[projects] deleted %s", id)
+	logger.Info("project deleted", logs.ProjectAttr(id))
 	return nil
 }
 
@@ -809,7 +809,7 @@ func (r *Registry) deleteState(ctx context.Context, id string) {
 	keys := []string{ledgerKey(id), memoryKey(id)}
 	objs, err := r.b.List(ctx, StatePrefix+id+"/")
 	if err != nil {
-		log.Printf("[projects] listing the state of %s: %v", id, err)
+		logger.Warn("the state of a project could not be listed", logs.ProjectAttr(id), logs.ErrAttr(err))
 	}
 	for _, o := range objs {
 		if !slices.Contains(keys, o.Key) {
@@ -818,7 +818,7 @@ func (r *Registry) deleteState(ctx context.Context, id string) {
 	}
 	for _, obj := range keys {
 		if err := r.b.Delete(ctx, obj, ""); err != nil {
-			log.Printf("[projects] deleting %s: %v", obj, err)
+			logger.Warn("an object of a deleted project could not be removed", logs.ObjectAttr(obj), logs.ErrAttr(err))
 		}
 	}
 }
@@ -879,14 +879,14 @@ func (r *Registry) view(id string) (*projectView, bool) {
 	p, err := r.project(ctx, id)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			log.Printf("[projects] reading %s: %v", id, err)
+			logger.Warn("a project could not be read", logs.ProjectAttr(id), logs.ErrAttr(err))
 		}
 		return nil, false
 	}
 	v := &projectView{Project: *p, Tasks: []taskView{}, Backlog: []Candidate{}, Memory: []Note{}}
 	st, err := r.states.Get(ctx, id)
 	if err != nil {
-		log.Printf("[projects] reading the state of %s: %v", id, err)
+		logger.Warn("the state of a project could not be read", logs.ProjectAttr(id), logs.ErrAttr(err))
 		v.StateError = "The tasks, backlog and memory could not be read; try again shortly."
 		return v, true
 	}
@@ -1031,6 +1031,6 @@ func (r *Registry) refreshStats(id string, led *Ledger) {
 		return nil
 	})
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("[projects] refreshing the stats of %s: %v", id, err)
+		logger.Warn("the stats of a project could not be refreshed", logs.ProjectAttr(id), logs.ErrAttr(err))
 	}
 }

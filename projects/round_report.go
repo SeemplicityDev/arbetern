@@ -6,12 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -257,7 +257,7 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 	}
 	changed, err := r.apply(pctx, s, func(l *Ledger) bool { return l.finishRound(taskID, n, report, now) })
 	if err != nil {
-		log.Printf("[projects] %s task %s round %d: recording the report: %v", s.project.ID, taskID, n, err)
+		taskLogger(s.project.ID, taskID).Error("the report of a round was not recorded", roundAttr(n), logs.ErrAttr(err))
 		return "Your replies and summary are posted, but arbetern could not record the round. Do not report again; you can stop now.", false, nil
 	}
 	if !changed {
@@ -265,13 +265,13 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 		if rd = s.round(); rd != nil {
 			status = string(rd.Status)
 		}
-		log.Printf("[projects] %s task %s round %d was %s before its report landed; its replies stay posted", s.project.ID, taskID, n, status)
+		taskLogger(s.project.ID, taskID).Info("the round ended before its report landed, and its replies stay posted", roundAttr(n), logs.StateAttr(string(status)))
 		if _, err := r.apply(pctx, s, func(l *Ledger) bool { return l.recordRoundReplies(taskID, n, report, now) }); err != nil {
-			log.Printf("[projects] %s task %s round %d: recording the replies: %v", s.project.ID, taskID, n, err)
+			taskLogger(s.project.ID, taskID).Error("the replies of a round were not recorded", roundAttr(n), logs.ErrAttr(err))
 		}
 		return "Your replies and summary are posted, but arbetern had already ended this round (" + status + "). Do not report again; you can stop now.", false, nil
 	}
-	log.Printf("[projects] %s task %s round %d reported %s (%d of %d replies posted)", s.project.ID, taskID, n, o.Status, posted, len(replies))
+	taskLogger(s.project.ID, taskID).Info("round reported", roundAttr(n), logs.OutcomeAttr(string(o.Status)), repliesAttr(posted), logs.CountAttr(len(replies)))
 	r.refreshStats(s.project.ID, s.ledger)
 	r.notify(s.project, noteRound(s.task, o))
 	if description != "" && (target == nil || target.result.described == nil) {
@@ -349,7 +349,7 @@ func (r *Registry) landPulls(ctx context.Context, s *workOrder, pulls []*pullRep
 func (r *Registry) postAnswers(ctx context.Context, s *workOrder, pl *pullReport, rerunAsked bool) {
 	p, rd := s.project, pl.rd
 	if pl.landing.rewritten {
-		log.Printf("[projects] %s task %s round %d: the pull request branch no longer contains %s", p.ID, s.task.ID, s.roundN, shortSHA(rd.HeadBefore))
+		taskLogger(p.ID, s.task.ID).Warn("the pull request branch no longer contains the commit the round started from", roundAttr(s.roundN), headAttr(shortSHA(rd.HeadBefore)))
 		pl.facts = append(pl.facts, "The pull request branch no longer contains `"+shortSHA(rd.HeadBefore)+"`, the head this round started from: its history was rewritten while the round ran.")
 	}
 	var botThreads []int64
@@ -357,7 +357,7 @@ func (r *Registry) postAnswers(ctx context.Context, s *workOrder, pl *pullReport
 	if pl.said.Status != OutcomeCannotFix && len(botThreads) > 0 {
 		resolved, err := r.gh.ResolveReviewThreads(ctx, pl.owner, pl.repo, pl.number, botThreads)
 		if err != nil {
-			log.Printf("[projects] %s task %s round %d: resolving the review threads it answered: %v", p.ID, s.task.ID, s.roundN, err)
+			taskLogger(p.ID, s.task.ID).Warn("the review threads a round answered were not resolved", roundAttr(s.roundN), logs.ErrAttr(err))
 		}
 		if resolved > 0 {
 			pl.facts = append(pl.facts, "Resolved "+plural(resolved, "review thread")+" an automated reviewer started, each answered in its thread.")
@@ -389,7 +389,7 @@ func (r *Registry) postSummary(ctx, pctx context.Context, s *workOrder, pl *pull
 	}
 	summary := roundComment(p, rd, pl.said, pl.owner, pl.repo, head, pl.result.replies, pl.result.rerun, pl.facts)
 	if err := r.comment(ctx, p, s.task.ID, pl.owner, pl.repo, pl.number, summary); err != nil {
-		log.Printf("[projects] %s task %s round %d: posting the round summary: %v", p.ID, s.task.ID, s.roundN, err)
+		taskLogger(p.ID, s.task.ID).Warn("the round summary was not posted", roundAttr(s.roundN), logs.ErrAttr(err))
 	}
 }
 
@@ -435,7 +435,7 @@ func (r *Registry) planDescription(ctx context.Context, s *workOrder, at pullAt,
 	}
 	pr, err := r.gh.PullRequestState(ctx, at.owner, at.repo, at.number)
 	if err != nil {
-		log.Printf("[projects] %s task %s round %d: reading the pull request description: %v", s.project.ID, t.ID, s.roundN, err)
+		taskLogger(s.project.ID, t.ID).Warn("the pull request description could not be read", roundAttr(s.roundN), logs.ErrAttr(err))
 		return descriptionPlan{reason: "GitHub could not be read"}
 	}
 	// The ledger may hold none of the text, so what the round leaves alone comes from the live description.
@@ -472,13 +472,13 @@ func (r *Registry) retitle(ctx context.Context, s *workOrder, at pullAt, title s
 	pr, err := r.gh.PullRequestState(ctx, at.owner, at.repo, at.number)
 	switch {
 	case err != nil:
-		log.Printf("[projects] %s task %s round %d: reading the pull request title: %v", s.project.ID, t.ID, s.roundN, err)
+		taskLogger(s.project.ID, t.ID).Warn("the pull request title could not be read", roundAttr(s.roundN), logs.ErrAttr(err))
 		return "", "The pull request title was left as is: GitHub could not be read."
 	case pr.Title != c.PR.Title:
 		return "", "The pull request title was left as is: someone renamed it on GitHub since arbetern set it."
 	}
 	if err := r.gh.EditPullRequest(ctx, at.owner, at.repo, at.number, next, ""); err != nil {
-		log.Printf("[projects] %s task %s round %d: renaming the pull request: %v", s.project.ID, t.ID, s.roundN, err)
+		taskLogger(s.project.ID, t.ID).Warn("the pull request could not be renamed", roundAttr(s.roundN), logs.ErrAttr(err))
 		return "", "The pull request title could not be updated: GitHub refused the edit."
 	}
 	return next, "Renamed the pull request to " + codeSpan(next) + "."
@@ -498,7 +498,7 @@ func (r *Registry) applyDescription(ctx context.Context, s *workOrder, at pullAt
 	if err := r.gh.EditPullRequest(ctx, at.owner, at.repo, at.number, "", plan.body); err != nil {
 		// GitHub may have applied the edit and failed only to answer.
 		if pr, rerr := r.gh.PullRequestState(ctx, at.owner, at.repo, at.number); rerr != nil || bodySHA(pr.Body) != bodySHA(plan.body) {
-			log.Printf("[projects] %s task %s round %d: updating the pull request description: %v", s.project.ID, s.task.ID, s.roundN, err)
+			taskLogger(s.project.ID, s.task.ID).Warn("the pull request description could not be updated", roundAttr(s.roundN), logs.ErrAttr(err))
 			return nil, "", "The pull request description could not be updated: GitHub refused the edit."
 		}
 	}
@@ -515,7 +515,7 @@ func (r *Registry) releaseRoundReport(s *workOrder, guard string) {
 	defer cancel()
 	taskID, n := s.task.ID, s.roundN
 	if _, err := r.apply(ctx, s, func(l *Ledger) bool { return l.clearRoundReport(taskID, n, guard) }); err != nil {
-		log.Printf("[projects] %s task %s round %d: clearing the report guard: %v", s.project.ID, taskID, n, err)
+		taskLogger(s.project.ID, taskID).Warn("the report guard could not be cleared", roundAttr(n), logs.ErrAttr(err))
 	}
 }
 
@@ -577,7 +577,7 @@ func (r *Registry) landRound(ctx context.Context, rd *Round, at pullAt, branch s
 	}
 	if other, err := gh.FindOpenPullRequestByHead(ctx, owner, repo, branch); err == nil && other == nil {
 		if err := gh.DeleteBranch(ctx, owner, repo, branch); err != nil {
-			log.Printf("[projects] deleting the merged-in branch %s of %s/%s: %v", branch, owner, repo, err)
+			logger.Warn("a merged-in branch could not be deleted", logs.RepoAttr(owner, repo), logs.BranchAttr(branch), logs.ErrAttr(err))
 		}
 	}
 	return landing{head: sha, moved: true}, ""
@@ -596,7 +596,7 @@ func (r *Registry) postReplies(ctx context.Context, p *Project, taskID, owner, r
 			_, err = r.gh.CommentOnPullRequest(ctx, owner, repo, number, quotedReply(rp.item, body))
 		}
 		if err != nil {
-			log.Printf("[projects] replying to %s on %s/%s#%d: %v", rp.item.ID, owner, repo, number, err)
+			logger.Warn("a reply could not be posted", logs.RepoAttr(owner, repo), logs.PullRequestAttr(number), logs.CommentAttr(fmt.Sprint(rp.item.ID)), logs.ErrAttr(err))
 			continue
 		}
 		posted++
@@ -633,7 +633,7 @@ func (r *Registry) rerunChecks(ctx context.Context, at pullAt, rd *Round) bool {
 	rerun := false
 	for id := range runs {
 		if err := r.gh.RerunFailedJobs(ctx, at.owner, at.repo, id); err != nil {
-			log.Printf("[projects] re-running the failed jobs of run %d in %s: %v", id, at.name(), err)
+			logger.Warn("the failed jobs of a run could not be re-run", logs.RepoAttr("", at.name()), logs.WorkflowRunAttr(id), logs.ErrAttr(err))
 			continue
 		}
 		rerun = true
@@ -644,7 +644,7 @@ func (r *Registry) rerunChecks(ctx context.Context, at pullAt, rd *Round) bool {
 func (r *Registry) recheck(ctx context.Context, owner, repo, head, check string) bool {
 	checks, err := r.gh.ChecksForRef(ctx, owner, repo, head)
 	if err != nil {
-		log.Printf("[projects] reading the checks of %s in %s/%s: %v", shortSHA(head), owner, repo, err)
+		logger.Warn("the checks of a commit could not be read", logs.RepoAttr(owner, repo), headAttr(shortSHA(head)), logs.ErrAttr(err))
 		return false
 	}
 	for _, c := range checks {
@@ -656,7 +656,7 @@ func (r *Registry) recheck(ctx context.Context, owner, repo, head, check string)
 			continue
 		}
 		if err := r.gh.RerunWorkflow(ctx, owner, repo, id); err != nil {
-			log.Printf("[projects] re-running run %d in %s/%s for a new description: %v", id, owner, repo, err)
+			logger.Warn("a run could not be re-run for a new description", logs.RepoAttr(owner, repo), logs.WorkflowRunAttr(id), logs.ErrAttr(err))
 			return false
 		}
 		return true

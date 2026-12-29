@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"regexp"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/clickhouse"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/sqlguard"
 	"github.com/justmike1/arbetern/internal/sqlguard/chguard"
 	"github.com/justmike1/arbetern/llm"
@@ -335,8 +335,7 @@ func (h *GeneralHandler) executeClickHouseBillingTool(ctx context.Context, userI
 		if err != nil {
 			return fmt.Sprintf("Error fetching ClickHouse usage cost: %v", err), true
 		}
-		log.Printf("[user=%s channel=%s] clickhouse_usage_cost (org=%s, window=%s..%s, records=%d, grandTotalCHC=%.2f)",
-			userID, channelID, res.OrganizationID, res.FromDate, res.ToDate, len(res.Records), res.GrandTotalCHC)
+		callLogger(userID, channelID).Info("read the ClickHouse usage cost", logs.OrganizationAttr(res.OrganizationID), logs.FromAttr(res.FromDate), logs.UntilAttr(res.ToDate), logs.CountAttr(len(res.Records)), grandTotalAttr(res.GrandTotalCHC))
 		return clickhouse.FormatUsageCost(res), true
 
 	default:

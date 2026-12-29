@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -129,7 +130,7 @@ func (c *Controller) indexOpen(ctx context.Context, s *Session) {
 		ix.Sessions[s.ID] = summarize(s)
 	})
 	if err != nil {
-		c.logf("index of open sessions: %v", err)
+		logger.Error("index of open sessions not updated", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}
 }
 
@@ -143,11 +144,11 @@ func (c *Controller) indexDone(ctx context.Context, s *Session) {
 		ix.Sessions[s.ID] = summarize(s)
 	})
 	if err != nil {
-		c.logf("index of ended sessions: %v", err)
+		logger.Error("index of ended sessions not updated", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return
 	}
 	if _, err := store.Merge(ctx, c.b, openIndex, recordAttempts, func(ix *index) { delete(ix.Sessions, s.ID) }); err != nil {
-		c.logf("index of open sessions: %v", err)
+		logger.Error("index of open sessions not updated", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}
 }
 

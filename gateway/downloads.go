@@ -3,9 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -16,14 +14,11 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/downloads"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/sessions"
 )
 
 const (
-	// A burst of requests to one host is one audit entry, written once the host has been quiet for this long.
-	defaultDownloadQuiet = 10 * time.Second
-	maxDownloadBurst     = 2 * time.Minute
-
 	noDownloadsText     = "This session has no downloads: that takes the code pod size and access to downloads."
 	downloadsNoTurnText = "No request is in progress in this session, so nothing can be downloaded."
 	downloadUsage       = "name the host and the path to download: " + sessions.PathDownload + "/<host>/<path>"
@@ -48,7 +43,7 @@ type Downloads struct {
 }
 
 type download struct {
-	key           downloadKey
+	burst         burst
 	url           *url.URL
 	authorization string
 }
@@ -116,9 +111,12 @@ func (g *gateway) handleDownload(w http.ResponseWriter, req *http.Request) {
 	if reason == "" && !listed {
 		reason = "Nothing can be downloaded from " + upstream.Host + ": it is not one of the download hosts."
 	}
-	key := downloadKey{session: s.ID, principal: who.ID, target: upstream.Host, reason: reason}
+	requests := burst{
+		session: s.ID, principal: who.ID, tool: downloads.Integration, integration: downloads.Integration,
+		action: access.Read, target: upstream.Host, reason: reason,
+	}
 	if reason != "" {
-		g.downloads.add(g, key, 0)
+		g.bursts.add(g, requests, 0)
 		http.Error(w, reason, http.StatusForbidden)
 		return
 	}
@@ -127,11 +125,11 @@ func (g *gateway) handleDownload(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, notMarkedText, http.StatusServiceUnavailable)
 		return
 	}
-	dl := download{key: key, url: upstream, authorization: req.Header.Get(sessions.HeaderUpstreamAuthorization)}
+	dl := download{burst: requests, url: upstream, authorization: req.Header.Get(sessions.HeaderUpstreamAuthorization)}
 	if cred := d.Credentials[upstream.Host]; cred != nil {
 		auth, err := cred.Authorization(req.Context())
 		if err != nil {
-			log.Printf("[gateway] %s: the credential for downloads from %s: %v", s.ID, upstream.Host, err)
+			logger.Error("no credential for a download host", logs.SessionAttr(s.ID), logs.TargetAttr(upstream.Host), logs.ErrAttr(err))
 			http.Error(w, "arbetern could not sign in to "+upstream.Host, http.StatusBadGateway)
 			return
 		}
@@ -171,13 +169,13 @@ func (g *gateway) newDownloadProxy(d *Downloads) *httputil.ReverseProxy {
 				resp.Header.Del(name)
 			}
 			dl, _ := resp.Request.Context().Value(downloadCtxKey{}).(download)
-			resp.Body = &countedBody{ReadCloser: resp.Body, done: func(n int64) { g.downloads.add(g, dl.key, n) }}
+			resp.Body = &countedBody{ReadCloser: resp.Body, done: func(n int64) { g.bursts.add(g, dl.burst, n) }}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
 			dl, _ := req.Context().Value(downloadCtxKey{}).(download)
 			if !errors.Is(err, context.Canceled) {
-				log.Printf("[gateway] %s: download from %s: %v", dl.key.session, dl.key.target, err)
+				logger.Warn("download failed", logs.SessionAttr(dl.burst.session), logs.TargetAttr(dl.burst.target), logs.ErrAttr(err))
 			}
 			http.Error(w, "the host could not be reached", http.StatusBadGateway)
 		},
@@ -216,74 +214,4 @@ func (b *countedBody) Read(p []byte) (int, error) {
 func (b *countedBody) Close() error {
 	b.once.Do(func() { b.done(b.n) })
 	return b.ReadCloser.Close()
-}
-
-type downloadKey struct {
-	session, principal, target, reason string
-}
-
-type downloadTally struct {
-	requests    int
-	bytes       int64
-	first, last time.Time
-}
-
-// downloadLog turns the many requests of one install or pull into one audit entry per host.
-type downloadLog struct {
-	mu   sync.Mutex
-	open map[downloadKey]*downloadTally
-}
-
-func (l *downloadLog) add(g *gateway, k downloadKey, bytes int64) {
-	now := time.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	t := l.open[k]
-	if t == nil {
-		if len(l.open) == 0 {
-			go l.flush(g)
-		}
-		t = &downloadTally{first: now}
-		l.open[k] = t
-	}
-	t.requests++
-	t.bytes += bytes
-	t.last = now
-}
-
-func (l *downloadLog) flush(g *gateway) {
-	quiet := g.o.downloadQuiet
-	tick := time.NewTicker(quiet / 2)
-	defer tick.Stop()
-	for now := range tick.C {
-		var due []access.Entry
-		l.mu.Lock()
-		for k, t := range l.open {
-			if now.Sub(t.last) >= quiet || now.Sub(t.first) >= maxDownloadBurst {
-				due = append(due, k.entry(t))
-				delete(l.open, k)
-			}
-		}
-		done := len(l.open) == 0
-		l.mu.Unlock()
-		for _, e := range due {
-			g.audit(e)
-		}
-		if done {
-			return
-		}
-	}
-}
-
-func (k downloadKey) entry(t *downloadTally) access.Entry {
-	e := access.Entry{
-		At: t.first, Session: k.session, Principal: k.principal, Tool: downloads.Integration, Integration: downloads.Integration,
-		Action: access.Read, Args: k.target, TookMS: t.last.Sub(t.first).Milliseconds(),
-	}
-	if k.reason != "" {
-		e.Kind, e.Reason, e.Detail = access.AuditDeny, k.reason, fmt.Sprintf("%d requests refused", t.requests)
-		return e
-	}
-	e.Kind, e.Allowed, e.Detail = access.AuditTool, true, fmt.Sprintf("%d requests, %d bytes received", t.requests, t.bytes)
-	return e
 }

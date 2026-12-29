@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/ipgate"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const identityHeader = "X-Auth-Request-Email"
@@ -152,11 +152,11 @@ func (a *API) RequireRole(role string) func(*http.Request) bool {
 		if allowed(r) {
 			return true
 		}
-		who := fmt.Sprintf("email=%q", redactEmail(clientEmail(r)))
+		who := emailAttr(redactEmail(clientEmail(r)))
 		if p, ok := a.principalOf(r); ok && p.Kind == access.Key {
-			who = p.ID
+			who = logs.PrincipalAttr(p.ID)
 		}
-		log.Printf("[access] DENIED %s role=%s %s %s", who, role, r.Method, r.URL.Path)
+		accessLogger.Warn("request denied: the role is missing", who, roleAttr(string(role)), logs.MethodAttr(r.Method), logs.PathAttr(r.URL.Path))
 		return false
 	}
 }
@@ -289,7 +289,7 @@ func (s *statusWriter) WriteHeader(code int) {
 // serveKey holds an API key to its permission set, then audits each change it made.
 func (a *API) serveKey(w http.ResponseWriter, r *http.Request, p access.Principal, next http.Handler) {
 	if reason := a.keyRefusal(p, r); reason != "" {
-		log.Printf("[access] DENIED %s %s %s: %s", p.ID, r.Method, r.URL.EscapedPath(), reason)
+		accessLogger.Warn("request denied", logs.PrincipalAttr(p.ID), logs.MethodAttr(r.Method), logs.PathAttr(r.URL.EscapedPath()), logs.ReasonAttr(reason))
 		apiError(w, http.StatusForbidden, reason)
 		return
 	}

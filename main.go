@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,6 +25,7 @@ import (
 	"github.com/justmike1/arbetern/console"
 	"github.com/justmike1/arbetern/dashboards"
 	dashgitops "github.com/justmike1/arbetern/dashboards/gitopssync"
+	"github.com/justmike1/arbetern/guides"
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/integrations/aws"
 	"github.com/justmike1/arbetern/integrations/azure"
@@ -48,6 +49,7 @@ import (
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/ipgate"
 	"github.com/justmike1/arbetern/internal/journal"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/masking"
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/internal/safego"
@@ -73,6 +75,11 @@ import (
 
 //go:embed ui/*
 var uiFS embed.FS
+
+//go:embed README.md docs/*.md
+var guidesFS embed.FS
+
+var logger = logs.For("server")
 
 const (
 	// stateRefreshInterval is how often each replica reconciles its caches
@@ -100,12 +107,11 @@ func newDataAccess(cfg *config.Config, policy *dbpolicy.Policy, backend *store.B
 	if cfg.DatabaseMaskingKey != "" {
 		var err error
 		if masker, err = masking.New([]byte(cfg.DatabaseMaskingKey), policy.MaskingRules()); err != nil {
-			log.Fatalf("DATABASE_MASKING_KEY: %v", err)
+			logs.Fatal(logger, "DATABASE_MASKING_KEY cannot be used", logs.ErrAttr(err))
 		}
 	}
 	data := commands.NewDataAccess(policy, masker, budget.New(backend, policy.Lookup.RowsPerHour))
-	log.Printf("Database tools: masking key set=%t, %d lookup rows per person per hour, %d configuration table(s)",
-		masker != nil, policy.Lookup.RowsPerHour, len(policy.Config.Tenant)+len(policy.Config.Shared))
+	logger.Info("database tools ready", maskingAttr(masker != nil), lookupRowsAttr(policy.Lookup.RowsPerHour), configTablesAttr(len(policy.Config.Tenant)+len(policy.Config.Shared)))
 	return data
 }
 
@@ -120,10 +126,10 @@ func logSensitive(set sensitive.Set, box *commands.Toolbox) {
 	}
 	for _, id := range ids {
 		if !configured[id] && !strings.HasPrefix(id, mcp.IntegrationPrefix) {
-			log.Printf("WARNING: SENSITIVE_INTEGRATIONS names %q, which matches no configured integration", id)
+			logger.Warn("SENSITIVE_INTEGRATIONS names an integration that is not set up", logs.IntegrationAttr(id))
 		}
 	}
-	log.Printf("Sensitive integrations, whose results are kept in memory only: %s", strings.Join(ids, ", "))
+	logger.Info("sensitive integrations, whose results are kept in memory only", integrationsAttr(ids))
 }
 
 func openVectorIndex(ctx context.Context, cfg *config.Config) (*vectors.Index, error) {
@@ -135,7 +141,7 @@ func openVectorIndex(ctx context.Context, cfg *config.Config) (*vectors.Index, e
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("Vector index enabled: %s (metric %s, %s @ %d dims)", index.ARN(), index.Metric(), embedder.Model(), embedder.Dimensions())
+	logger.Info("vector index enabled", indexAttr(index.ARN()), logs.MetricAttr(index.Metric()), logs.ModelAttr(embedder.Model()), dimensionsAttr(embedder.Dimensions()))
 	return index, nil
 }
 
@@ -153,7 +159,7 @@ func retryVectorIndex(cfg *config.Config, apply func(*vectors.Index)) {
 				apply(index)
 				return
 			}
-			log.Printf("Vector index still unavailable: %v", err)
+			logger.Warn("vector index still unavailable", logs.ErrAttr(err))
 		}
 	})
 }
@@ -185,7 +191,7 @@ func buildEmbedder(ctx context.Context, cfg *config.Config) (*llm.Embedder, erro
 
 func openState(ctx context.Context, target string) (*store.Backend, error) {
 	if target == config.MemoryBackend {
-		log.Printf("WARNING: S3_BACKEND_ARN=%s keeps all state in this process: for local runs only, everything is lost on exit", config.MemoryBackend)
+		logger.Warn("S3_BACKEND_ARN=memory keeps all state in this process: for local runs only, everything is lost on exit")
 		return store.NewMemory(), nil
 	}
 	return store.Open(ctx, target)
@@ -199,9 +205,9 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 	case cfg.GitHubAppConfigured():
 		ghClient, err = github.NewAppClient(github.AppConfig{ID: cfg.GitHubAppID, InstallationID: cfg.GitHubAppInstallation(), PrivateKey: cfg.GitHubAppPrivateKey})
 		if err != nil {
-			log.Fatalf("GitHub App setup failed: %v", err)
+			logs.Fatal(logger, "GitHub App setup failed", logs.ErrAttr(err))
 		}
-		log.Printf("GitHub: authenticating as GitHub App %s", cfg.GitHubAppID)
+		logger.Info("authenticating to GitHub as a GitHub App", githubAppAttr(cfg.GitHubAppID))
 	case cfg.GitHubToken != "":
 		ghClient = github.NewClient(cfg.GitHubToken)
 	}
@@ -212,13 +218,13 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 		if cfg.AtlassianUseOAuth() {
 			jiraClient = atlassian.NewOAuthClient(cfg.AtlassianURL, cfg.AtlassianClientID, cfg.AtlassianClientSecret, cfg.JiraProject)
 			if jiraClient.Ready() {
-				log.Printf("Atlassian integration enabled (OAuth): %s (default project: %s)", cfg.AtlassianURL, cfg.JiraProject)
+				logger.Info("integration enabled", logs.IntegrationAttr("atlassian"), authAttr("oauth"), logs.URLAttr(cfg.AtlassianURL), logs.JiraProjectAttr(cfg.JiraProject))
 			} else {
-				log.Printf("Atlassian integration configured (OAuth) but not yet connected — retrying in background")
+				logger.Info("integration configured, not yet connected: retrying in the background", logs.IntegrationAttr("atlassian"), authAttr("oauth"))
 			}
 		} else {
 			jiraClient = atlassian.NewClient(cfg.AtlassianURL, cfg.AtlassianEmail, cfg.AtlassianAPIToken, cfg.JiraProject)
-			log.Printf("Atlassian integration enabled (Basic Auth): %s (default project: %s)", cfg.AtlassianURL, cfg.JiraProject)
+			logger.Info("integration enabled", logs.IntegrationAttr("atlassian"), authAttr("basic"), logs.URLAttr(cfg.AtlassianURL), logs.JiraProjectAttr(cfg.JiraProject))
 		}
 	}
 
@@ -226,10 +232,10 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 	var nvdClient *nvd.Client
 	if cfg.NVDAPIKey != "" {
 		nvdClient = nvd.NewClient(cfg.NVDAPIKey)
-		log.Printf("NVD integration enabled (API key set)")
+		logger.Info("integration enabled", logs.IntegrationAttr("nvd"), rateLimitedAttr(false))
 	} else {
 		nvdClient = nvd.NewClient("")
-		log.Printf("NVD integration enabled (no API key — rate-limited)")
+		logger.Info("integration enabled", logs.IntegrationAttr("nvd"), rateLimitedAttr(true))
 	}
 
 	// If the initial OAuth handshake fails the service continues and the client
@@ -238,23 +244,23 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 	if cfg.SalesforceConfigured() {
 		sfClient = salesforce.NewClient(cfg.SFConsumerKey, cfg.SFConsumerSecret, cfg.SFLoginURL)
 		if sfClient.Ready() {
-			log.Printf("Salesforce integration enabled (instance: %s)", sfClient.InstanceURL())
+			logger.Info("integration enabled", logs.IntegrationAttr("salesforce"), logs.URLAttr(sfClient.InstanceURL()))
 		} else {
-			log.Printf("Salesforce integration configured but not yet connected — retrying in background")
+			logger.Info("integration configured, not yet connected: retrying in the background", logs.IntegrationAttr("salesforce"))
 		}
 	}
 
 	var chorusClient *chorus.Client
 	if cfg.ChorusConfigured() {
 		chorusClient = chorus.NewClient(cfg.ChorusAPIToken, cfg.ChorusBaseURL)
-		log.Printf("Chorus integration enabled")
+		logger.Info("integration enabled", logs.IntegrationAttr("chorus"))
 	}
 
 	// Datadog multi-client — supports both US (datadoghq.com) and EU (datadoghq.eu) sites.
 	var datadogClients *datadog.MultiClient
 	if cfg.DatadogConfigured() {
 		datadogClients = datadog.NewMultiClient(cfg.DDAPIKeyUS, cfg.DDAppKeyUS, cfg.DDAPIKeyEU, cfg.DDAppKeyEU)
-		log.Printf("Datadog integration enabled (sites: %s)", datadogClients.Sites())
+		logger.Info("integration enabled", logs.IntegrationAttr("datadog"), logs.SiteAttr(datadogClients.Sites()))
 	}
 
 	// AWS tools client — Cost Explorer and Athena sign with the
@@ -274,10 +280,10 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 		})
 		cancel()
 		if err != nil {
-			log.Printf("AWS integration misconfigured (tools will be unavailable): %v", err)
+			logger.Warn("integration disabled: its configuration cannot be used", logs.IntegrationAttr("aws"), logs.ErrAttr(err))
 			awsClient = nil
 		} else {
-			log.Printf("AWS integration enabled (signing region: %s)", awsClient.Region())
+			logger.Info("integration enabled", logs.IntegrationAttr("aws"), logs.RegionAttr(awsClient.Region()))
 		}
 	}
 
@@ -291,13 +297,13 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 		azureClient, err = azure.NewClient(ctx, cfg.AzureTenantID, cfg.AzureClientID, cfg.AzureClientSecret, cfg.AzureManagementGroupID, cfg.AzureBillingAccountID, cfg.AzureAuthorityHost, cfg.AzureManagementHost)
 		cancel()
 		if err != nil {
-			log.Printf("Azure integration misconfigured (tools will be unavailable): %v", err)
+			logger.Warn("integration disabled: its configuration cannot be used", logs.IntegrationAttr("azure"), logs.ErrAttr(err))
 			azureClient = nil
 		} else {
 			if ba := azureClient.BillingAccountID(); ba != "" {
-				log.Printf("Azure integration enabled (billing account: %s, tenant: %s)", ba, azureClient.TenantID())
+				logger.Info("integration enabled", logs.IntegrationAttr("azure"), billingAccountAttr(ba), tenantAttr(azureClient.TenantID()))
 			} else {
-				log.Printf("Azure integration enabled (management group: %s, tenant: %s)", azureClient.ManagementGroupID(), azureClient.TenantID())
+				logger.Info("integration enabled", logs.IntegrationAttr("azure"), managementGroupAttr(azureClient.ManagementGroupID()), tenantAttr(azureClient.TenantID()))
 			}
 		}
 	}
@@ -312,9 +318,9 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 	if cfg.DatabricksConfigured() {
 		databricksAuth = databricks.NewAuth(cfg.DatabricksClientID, cfg.DatabricksClientSecret)
 		databricksClient = databricks.NewClient(databricksAuth, cfg.DatabricksHost, cfg.DatabricksWarehouseID, cfg.DatabricksAllowedHostList())
-		log.Printf("Databricks integration enabled (host: %s, warehouse: %s)", databricksClient.Host(), databricksClient.WarehouseID())
+		logger.Info("integration enabled", logs.IntegrationAttr("databricks"), logs.URLAttr(databricksClient.Host()), logs.WarehouseAttr(databricksClient.WarehouseID()))
 		if err := databricksClient.AddDataWorkspaces(policy.Databricks.Workspaces); err != nil {
-			log.Fatalf("DATABASE_POLICY: databricks.workspaces: %v", err)
+			logs.Fatal(logger, "DATABASE_POLICY: databricks.workspaces cannot be used", logs.ErrAttr(err))
 		}
 	}
 
@@ -325,14 +331,14 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 	var clickhouseClient *clickhouse.Client
 	if cfg.ClickHouseConfigured() || cfg.ClickHouseQueryConfigured() {
 		if c, err := clickhouse.NewClient(cfg.ClickHouseKeyID, cfg.ClickHouseKeySecret, cfg.ClickHouseOrganizationID, cfg.ClickHouseQueryDSNs); err != nil {
-			log.Printf("ClickHouse integration disabled — invalid configuration: %v", err)
+			logger.Warn("integration disabled: its configuration cannot be used", logs.IntegrationAttr("clickhouse"), logs.ErrAttr(err))
 		} else {
 			clickhouseClient = c
 			if cfg.ClickHouseConfigured() {
-				log.Printf("ClickHouse integration enabled (organization: %s)", c.OrganizationID())
+				logger.Info("integration enabled", logs.IntegrationAttr("clickhouse"), logs.OrganizationAttr(c.OrganizationID()))
 			}
 			if names := c.Connections(); len(names) > 0 {
-				log.Printf("ClickHouse SQL enabled (connections: %s)", strings.Join(names, ", "))
+				logger.Info("ClickHouse SQL enabled", connectionsAttr(names))
 			}
 		}
 	}
@@ -345,7 +351,7 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 	var freshworksClient *freshworks.Client
 	if cfg.FreshworksConfigured() {
 		freshworksClient = freshworks.NewClient(cfg.FreshdeskDomain, cfg.FreshdeskAPIKey, cfg.FreshchatURL, cfg.FreshchatAPIToken, cfg.FreshworksCRMDomain, cfg.FreshworksCRMAPIKey)
-		log.Printf("Freshworks integration enabled (products: %v)", freshworksClient.Products())
+		logger.Info("integration enabled", logs.IntegrationAttr("freshworks"), productsAttr(freshworksClient.Products()))
 	}
 
 	// Document360 client (read-only) — a scoped API key against the v3
@@ -354,40 +360,40 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 	var document360Client *document360.Client
 	if cfg.Document360Configured() {
 		if c, err := document360.NewClient(cfg.Document360APIKey, cfg.Document360ProjectID, cfg.Document360Region); err != nil {
-			log.Printf("Document360 integration disabled — invalid configuration: %v", err)
+			logger.Warn("integration disabled: its configuration cannot be used", logs.IntegrationAttr("document360"), logs.ErrAttr(err))
 		} else {
 			document360Client = c
-			log.Printf("Document360 integration enabled (region: %s, project: %s)", c.Region(), c.ProjectLabel())
+			logger.Info("integration enabled", logs.IntegrationAttr("document360"), logs.RegionAttr(c.Region()), logs.NameAttr(c.ProjectLabel()))
 		}
 	}
 
 	var grafanaClient *grafana.Client
 	if cfg.GrafanaConfigured() {
 		if c, err := grafana.NewClient(cfg.GrafanaURL, cfg.GrafanaServiceAccountToken); err != nil {
-			log.Printf("Grafana integration disabled — invalid configuration: %v", err)
+			logger.Warn("integration disabled: its configuration cannot be used", logs.IntegrationAttr("grafana"), logs.ErrAttr(err))
 		} else {
 			grafanaClient = c
-			log.Printf("Grafana integration enabled (instance: %s)", c.BaseURL())
+			logger.Info("integration enabled", logs.IntegrationAttr("grafana"), logs.URLAttr(c.BaseURL()))
 		}
 	}
 
 	var figmaClient *figma.Client
 	if cfg.FigmaConfigured() {
 		if c, err := figma.NewClient(cfg.FigmaAPIToken, cfg.FigmaTeamIDs); err != nil {
-			log.Printf("Figma integration disabled — invalid configuration: %v", err)
+			logger.Warn("integration disabled: its configuration cannot be used", logs.IntegrationAttr("figma"), logs.ErrAttr(err))
 		} else {
 			figmaClient = c
-			log.Printf("Figma integration enabled (%d configured teams)", len(c.Teams()))
+			logger.Info("integration enabled", logs.IntegrationAttr("figma"), logs.CountAttr(len(c.Teams())))
 		}
 	}
 
 	var postgresClient *postgres.Client
 	if cfg.PostgresConfigured() {
 		if c, err := postgres.NewClient(cfg.PostgresDSNs); err != nil {
-			log.Printf("PostgreSQL integration disabled — invalid configuration: %v", err)
+			logger.Warn("integration disabled: its configuration cannot be used", logs.IntegrationAttr("postgres"), logs.ErrAttr(err))
 		} else {
 			postgresClient = c
-			log.Printf("PostgreSQL integration enabled (databases: %s)", strings.Join(c.Connections(), ", "))
+			logger.Info("integration enabled", logs.IntegrationAttr("postgres"), connectionsAttr(c.Connections()))
 		}
 	}
 
@@ -408,29 +414,29 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 	if cfg.GoogleConfigured() {
 		googleClient, err = google.NewClient(cfg.GoogleCredentialsJSON, cfg.GoogleDriveFolderIDs, cfg.GoogleScopes)
 		if err != nil {
-			log.Printf("Google integration misconfigured (tools will be unavailable): %v", err)
+			logger.Warn("integration disabled: its configuration cannot be used", logs.IntegrationAttr("google"), logs.ErrAttr(err))
 			googleClient = nil
 		} else {
 			scope := "all folders shared with the account"
 			if pinned := googleClient.PinnedFolders(); len(pinned) > 0 {
 				scope = "pinned to " + strings.Join(pinned, ", ")
 			}
-			log.Printf("Google integration enabled (service account: %s, scope: %s)", googleClient.ServiceAccountEmail(), scope)
+			logger.Info("integration enabled", logs.IntegrationAttr("google"), logs.ServiceAccountAttr(googleClient.ServiceAccountEmail()), logs.ScopeAttr(scope))
 
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			roots, verr := googleClient.VerifyAccess(ctx)
 			cancel()
 			switch {
 			case verr != nil:
-				log.Printf("Google Drive access check failed — %v", verr)
+				logger.Warn("Google Drive access check failed", logs.ErrAttr(verr))
 			case len(roots) == 1:
-				log.Printf("Google Drive: 1 folder reachable (%q, %s) — it will be used automatically", roots[0].Name, roots[0].ID)
+				logger.Info("Google Drive: one folder reachable, which is used automatically", logs.NameAttr(roots[0].Name), logs.FolderAttr(roots[0].ID))
 			default:
 				names := make([]string, 0, len(roots))
 				for _, r := range roots {
-					names = append(names, fmt.Sprintf("%q", r.Name))
+					names = append(names, r.Name)
 				}
-				log.Printf("Google Drive: %d locations reachable: %s", len(roots), strings.Join(names, ", "))
+				logger.Info("Google Drive: locations reachable", logs.CountAttr(len(roots)), logs.FoldersAttr(names))
 			}
 		}
 	}
@@ -444,25 +450,28 @@ func connect(cfg *config.Config, policy *dbpolicy.Policy, slackClient *slack.Cli
 }
 
 func main() {
+	if _, err := logs.Setup(os.Stderr, logs.FromEnv()); err != nil {
+		logs.Fatal(logger, "the log settings cannot be used", logs.ErrAttr(err))
+	}
 	ui, err := fs.Sub(uiFS, "ui")
 	if err != nil {
-		log.Fatalf("console: %v", err)
+		logs.Fatal(logger, "the console's files cannot be read", logs.ErrAttr(err))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "design" {
 		if err := console.ServeDesign(ui, os.Args[2:]); err != nil {
-			log.Fatalf("design: %v", err)
+			logs.Fatal(logger, "the design guide could not be served", logs.ErrAttr(err))
 		}
 		return
 	}
 
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("configuration error: %v", err)
+		logs.Fatal(logger, "the configuration cannot be used", logs.ErrAttr(err))
 	}
 
 	policy, err := dbpolicy.Load(cfg.DatabasePolicy)
 	if err != nil {
-		log.Fatalf("DATABASE_POLICY: %v", err)
+		logs.Fatal(logger, "DATABASE_POLICY cannot be used", logs.ErrAttr(err))
 	}
 
 	slackClient := slack.NewClient(cfg.SlackBotToken, cfg.Runtime.SlackAPIURL)
@@ -475,9 +484,9 @@ func main() {
 	defer cancelBoot()
 	backend, err := openState(bootCtx, cfg.StateBackendARN)
 	if err != nil {
-		log.Fatalf("state backend: %v", err)
+		logs.Fatal(logger, "the state backend could not be opened", logs.ErrAttr(err))
 	}
-	log.Printf("State backend: %s (region %s, instance %s)", backend, backend.Region(), store.InstanceID())
+	logger.Info("state backend ready", logs.ObjectAttr(backend.String()), logs.RegionAttr(backend.Region()), logs.InstanceAttr(store.InstanceID()))
 	if clients.AWS != nil {
 		clients.AWS.Protect(backend.Bucket())
 	}
@@ -496,7 +505,7 @@ func main() {
 
 	userContextStore := commands.NewUserContextStore(backend, vectorIndex)
 	userContextStore.UseQueue(tasks)
-	log.Printf("User-context store: %suser-context/ (TTL=%s, semantic=%t)", backend, commands.UserContextTTL, userContextStore.Semantic())
+	logger.Info("user-context store ready", logs.ObjectAttr(backend.String()+"user-context/"), ttlAttr(commands.UserContextTTL), semanticAttr(userContextStore.Semantic()))
 
 	// Boot only loads state: sync tickers and workflow schedules start once this replica holds the scheduling lease.
 	sensitiveSet := sensitive.NewSet(cfg.Runtime.SensitiveIntegrations)
@@ -510,7 +519,7 @@ func main() {
 	}), sensitiveIDs)
 	dashRegistry := dashboards.New(backend, dashExec)
 	if err := dashRegistry.LoadAll(bootCtx); err != nil {
-		log.Fatalf("failed to load dashboards: %v", err)
+		logs.Fatal(logger, "dashboards could not be loaded", logs.ErrAttr(err))
 	}
 	defer dashRegistry.StopAll()
 
@@ -518,7 +527,7 @@ func main() {
 	wfRegistry.UseQueue(tasks)
 	wfRegistry.UseJournal(inflight)
 	if err := wfRegistry.LoadAll(bootCtx); err != nil {
-		log.Fatalf("failed to load workflows: %v", err)
+		logs.Fatal(logger, "workflows could not be loaded", logs.ErrAttr(err))
 	}
 	defer wfRegistry.StopAll()
 
@@ -527,9 +536,9 @@ func main() {
 
 	billingStore, err := billing.New(bootCtx, backend)
 	if err != nil {
-		log.Fatalf("failed to init billing store: %v", err)
+		logs.Fatal(logger, "the usage store could not be opened", logs.ErrAttr(err))
 	}
-	log.Printf("Usage & billing store: %sbilling/ (%d month(s))", backend, billingStore.Months())
+	logger.Info("usage store ready", logs.ObjectAttr(backend.String()+"billing/"), logs.MonthsAttr(billingStore.Months()))
 	billingStop := make(chan struct{})
 	billingDone := billingStore.StartFlusher(billingStop)
 	billing.StartPriceSync(billingStop)
@@ -537,9 +546,9 @@ func main() {
 	// Kept apart from the usage ledger on purpose: it records no requester, channel or owner.
 	perfStore, err := metrics.New(bootCtx, backend)
 	if err != nil {
-		log.Fatalf("failed to init metrics store: %v", err)
+		logs.Fatal(logger, "the performance store could not be opened", logs.ErrAttr(err))
 	}
-	log.Printf("Performance store: %smetrics/ (%d month(s))", backend, perfStore.Months())
+	logger.Info("performance store ready", logs.ObjectAttr(backend.String()+"metrics/"), logs.MonthsAttr(perfStore.Months()))
 	perfStop := make(chan struct{})
 	perfDone := perfStore.StartFlusher(perfStop)
 	perfStore.SetQueueStats(func() any { return tasks.Stats() })
@@ -551,26 +560,31 @@ func main() {
 	}
 	pullLedger, err := pullstats.New(bootCtx, backend, pullLister, pullSyncInterval)
 	if err != nil {
-		log.Fatalf("failed to init pull request ledger: %v", err)
+		logs.Fatal(logger, "the pull request ledger could not be opened", logs.ErrAttr(err))
 	}
-	log.Printf("Pull request ledger: %s%s (%d pull request(s), synced every %s)", backend, pullstats.Prefix, pullLedger.Count(), pullSyncInterval)
+	logger.Info("pull request ledger ready", logs.ObjectAttr(backend.String()+pullstats.Prefix), logs.CountAttr(pullLedger.Count()), logs.IntervalAttr(pullSyncInterval))
 
 	skillRegistry, err := skills.New(bootCtx, backend)
 	if err != nil {
-		log.Fatalf("failed to load skills: %v", err)
+		logs.Fatal(logger, "skills could not be loaded", logs.ErrAttr(err))
 	}
-	log.Printf("Skills store: %sskills/ (%d custom skill(s))", backend, skillRegistry.Count())
+	logger.Info("skills store ready", logs.ObjectAttr(backend.String()+"skills/"), logs.CountAttr(skillRegistry.Count()))
 	mcpRegistry, err := mcp.New(bootCtx, backend)
 	if err != nil {
-		log.Fatalf("failed to load MCP connectors: %v", err)
+		logs.Fatal(logger, "MCP connectors could not be loaded", logs.ErrAttr(err))
 	}
-	log.Printf("MCP connectors store: %smcp/ (%d connector(s))", backend, mcpRegistry.Count())
+	logger.Info("MCP connectors store ready", logs.ObjectAttr(backend.String()+"mcp/"), logs.CountAttr(mcpRegistry.Count()))
 	mcp.SetAllowedEnv(cfg.MCPAllowedEnv)
 	if len(cfg.MCPAllowedEnv) > 0 {
-		log.Printf("MCP connectors may expand MCP_* and %v", cfg.MCPAllowedEnv)
+		logger.Info("MCP connectors may expand MCP_* and the listed variables", variablesAttr(cfg.MCPAllowedEnv))
 	}
 
+	library, err := guides.Load(guidesFS, "README.md", "docs/*.md")
+	if err != nil {
+		logs.Fatal(logger, "arbetern's own guides could not be read", logs.ErrAttr(err))
+	}
 	tools := commands.NewRouter(clients, cfg.AppURL)
+	tools.SetGuides(library)
 	tools.SetRegistries(dashRegistry, wfRegistry)
 	tools.SetMCP(mcpRegistry)
 	tools.SetCatalog(catalogIndex)
@@ -585,7 +599,7 @@ func main() {
 		Sensitive: sensitive.Union{sensitiveIDs, mcpRegistry}, Databricks: databricksAuth,
 	})
 	if err != nil {
-		log.Fatalf("runtime: %v", err)
+		logs.Fatal(logger, "the session runtime could not be put together", logs.ErrAttr(err))
 	}
 	profiles := rt.Planner
 	if cfg.Runtime.PlannerProfilesPerHour == 0 {
@@ -626,10 +640,10 @@ func main() {
 		rt.Sessions.Register(sessions.KindProject, projRegistry.SessionHooks())
 		projRegistry.UseQueue(tasks)
 		if err := projRegistry.Load(bootCtx); err != nil {
-			log.Fatalf("projects: %v", err)
+			logs.Fatal(logger, "projects could not be loaded", logs.ErrAttr(err))
 		}
 		defer projRegistry.StopAll()
-		log.Printf("Projects: %s%s (%d project(s), sessions run as %q unless a project names another service principal)", backend, projects.Prefix, projRegistry.Count(), projects.DefaultRunAs)
+		logger.Info("projects ready", logs.ObjectAttr(backend.String()+projects.Prefix), logs.CountAttr(projRegistry.Count()), logs.RunAsAttr(projects.DefaultRunAs))
 	}
 
 	gitOps := api.GitOps{
@@ -648,13 +662,13 @@ func main() {
 			return projgitops.New(c, clients.GitHub, projRegistry)
 		})
 	} else if cfg.ProjectsGitOps.Repo != "" {
-		log.Printf("warn: PROJECTS_GITOPS_REPO is set but PROJECTS_ENABLED is not — gitops sync disabled")
+		logger.Warn("PROJECTS_GITOPS_REPO is set but PROJECTS_ENABLED is not, so projects are not synced from git")
 	}
 
 	// The shell is public; what it shows comes from the API, which is where access is decided.
 	pages, err := console.New(ui, cfg.ProjectsEnabled)
 	if err != nil {
-		log.Fatalf("console: %v", err)
+		logs.Fatal(logger, "the console could not be prepared", logs.ErrAttr(err))
 	}
 	consoleAPI := api.New(api.Options{
 		Config: cfg, State: backend, Slack: slackClient, GitHub: clients.GitHub, Jira: clients.Jira,
@@ -669,7 +683,7 @@ func main() {
 	mcpRegistry.SetAuthorizer(consoleAPI.RequireRole(access.RoleConnectorAdmin))
 	consoleAPI.SetVectorIndex(vectorIndex)
 	if vectorErr != nil {
-		log.Printf("Vector index disabled, retrying every %s: %v", vectorIndexRetry, vectorErr)
+		logger.Warn("vector index disabled, trying again later", logs.IntervalAttr(vectorIndexRetry), logs.ErrAttr(vectorErr))
 		retryVectorIndex(cfg, func(index *vectors.Index) {
 			userContextStore.SetIndex(index)
 			catalogIndex.SetIndex(index)
@@ -686,24 +700,20 @@ func main() {
 	ipgate.SetProxySecret(cfg.TrustedProxySecret)
 	switch {
 	case len(trusted) == 0:
-		log.Printf("WARNING: TRUSTED_PROXY_CIDRS is not set, so no console request carries an identity and the console API answers 401. " +
-			"Set it to the address range your auth proxy connects from.")
+		logger.Warn("TRUSTED_PROXY_CIDRS is not set, so no console request carries an identity and the console API answers 401: set it to the address range your auth proxy connects from")
 		if strings.TrimSpace(cfg.UIAllowedCIDRs) != "" && cfg.TrustedProxySecret == "" {
-			log.Printf("WARNING: TRUSTED_PROXY_CIDRS is not set, so the UI_ALLOWED_CIDRS gate reads the first " +
-				"X-Forwarded-For entry, which a client can set. Set TRUSTED_PROXY_CIDRS to your load balancer's " +
-				"address range to take the real client from the rightmost untrusted hop instead.")
+			logger.Warn("TRUSTED_PROXY_CIDRS is not set, so the UI_ALLOWED_CIDRS gate reads the first X-Forwarded-For entry, which a client can set: set it to your load balancer's address range to take the real client from the rightmost untrusted hop instead")
 		}
 	case cfg.TrustedProxySecret == "":
-		log.Printf("Identity headers trusted only from %s", cfg.TrustedProxyCIDRs)
-		log.Printf("WARNING: TRUSTED_PROXY_SECRET is not set, so any peer in %s can claim any identity and any client address. "+
-			"Set it, and have the auth proxy send it in %s.", cfg.TrustedProxyCIDRs, ipgate.ProxySecretHeader)
+		logger.Info("identity headers are trusted only from the listed ranges", cidrsAttr(cfg.TrustedProxyCIDRs))
+		logger.Warn("TRUSTED_PROXY_SECRET is not set, so any peer in the trusted ranges can claim any identity and any client address: set it, and have the auth proxy send it in the named header", cidrsAttr(cfg.TrustedProxyCIDRs), logs.HeaderAttr(ipgate.ProxySecretHeader))
 	default:
-		log.Printf("Identity headers trusted only from %s, with the proxy secret in %s", cfg.TrustedProxyCIDRs, ipgate.ProxySecretHeader)
+		logger.Info("identity headers are trusted only from the listed ranges, with the proxy secret in the named header", cidrsAttr(cfg.TrustedProxyCIDRs), logs.HeaderAttr(ipgate.ProxySecretHeader))
 	}
 
 	uiCIDRs := ipgate.ParseCIDRs(cfg.UIAllowedCIDRs)
 	if len(uiCIDRs) > 0 {
-		log.Printf("UI IP whitelist enabled: %s", cfg.UIAllowedCIDRs)
+		logger.Info("the console and the API are open only to the listed ranges", cidrsAttr(cfg.UIAllowedCIDRs))
 	}
 	files := httpx.Compress(pages)
 	http.Handle("/ui/", files)
@@ -722,11 +732,11 @@ func main() {
 	defer cancelRun()
 	rt.Start(runCtx)
 	safego.Go("slack: listener", rt.Listener.Start)
-	log.Printf("Listening for mentions, thread replies and direct messages over Socket Mode")
+	logger.Info("listening for mentions, thread replies and direct messages over Socket Mode")
 
 	tasks.Start(runCtx)
-	log.Printf("Deferred work: %squeue/ (topics %v)", backend, tasks.Topics())
-	log.Printf("In-flight journal: %s%s (kinds %v)", backend, journal.Prefix, inflight.Kinds())
+	logger.Info("deferred work ready", logs.ObjectAttr(backend.String()+"queue/"), topicsAttr(tasks.Topics()))
+	logger.Info("in-flight journal ready", logs.ObjectAttr(backend.String()+journal.Prefix), kindsAttr(inflight.Kinds()))
 
 	// Every replica keeps its caches in step with the bucket so console reads and tool calls see what other replicas wrote.
 	refreshers := []func(context.Context, time.Duration){
@@ -748,7 +758,7 @@ func main() {
 		defer close(leaderDone)
 		lease := store.NewLease(backend, "locks/scheduler", store.InstanceID(), schedulerLeaseTTL)
 		store.RunElection(leaderCtx, lease, func(held context.Context) {
-			log.Printf("[lease] %s is scheduling", store.InstanceID())
+			logger.Info("this replica is scheduling", logs.InstanceAttr(store.InstanceID()))
 			wfRegistry.StartAllEnabled(held)
 			dashRegistry.StartAll(held)
 			if projRegistry != nil {
@@ -770,16 +780,16 @@ func main() {
 			if projRegistry != nil {
 				projRegistry.StopAll()
 			}
-			log.Printf("[lease] %s stopped scheduling", store.InstanceID())
+			logger.Info("this replica stopped scheduling", logs.InstanceAttr(store.InstanceID()))
 		})
 	})
 
-	log.Printf("arbetern server starting on :%s", cfg.Port)
+	logger.Info("server starting", logs.AddrAttr(":"+cfg.Port))
 
 	// A new endpoint is locked down by UI_ALLOWED_CIDRS unless it is exempted here.
 	gatedHandler := ipgate.Gate(uiCIDRs, []string{"/healthz"}, http.DefaultServeMux)
 	if len(uiCIDRs) > 0 {
-		log.Printf("Global IP gate enabled — only /healthz bypasses the allow-list")
+		logger.Info("the address gate is on for every path but /healthz")
 	}
 
 	srv := &http.Server{
@@ -813,20 +823,20 @@ func main() {
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server failed: %v", err)
+			logs.Fatal(logger, "the console server failed", logs.ErrAttr(err))
 		}
 	}()
 	for name, s := range servers {
 		safego.Go(name, func() {
-			log.Printf("%s listening on %s", name, s.Addr)
+			logger.Info("listening", logs.NameAttr(name), logs.AddrAttr(s.Addr))
 			if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Fatalf("%s failed: %v", name, err)
+				logs.Fatal(logger, "a server failed", logs.NameAttr(name), logs.ErrAttr(err))
 			}
 		})
 	}
 
 	sig := <-shutdown
-	log.Printf("received %s — shutting down gracefully (30s deadline)...", sig)
+	logger.Info("shutting down, with 30 seconds to finish", signalAttr(sig.String()))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -836,13 +846,13 @@ func main() {
 	for name, s := range servers {
 		stopping.Go(func() {
 			if err := s.Shutdown(ctx); err != nil {
-				log.Printf("%s shutdown: %v", name, err)
+				logger.Warn("a server did not shut down cleanly", logs.NameAttr(name), logs.ErrAttr(err))
 			}
 		})
 	}
 	// Not fatal: the lease, the running tasks and the unwritten records below still have to be seen to.
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("console server shutdown: %v", err)
+		logger.Warn("the console server did not shut down cleanly", logs.ErrAttr(err))
 	}
 	stopping.Wait()
 	// Hand the scheduling lease over right away rather than letting it expire.
@@ -869,5 +879,47 @@ func main() {
 		case <-flushed:
 		}
 	}
-	log.Println("server stopped")
+	logger.Info("server stopped")
 }
+
+func maskingAttr(on bool) slog.Attr { return slog.Bool("masking", on) }
+
+func lookupRowsAttr(perHour int) slog.Attr { return slog.Int("lookup_rows_per_hour", perHour) }
+
+func configTablesAttr(n int) slog.Attr { return slog.Int("configuration_tables", n) }
+
+func integrationsAttr(ids []string) slog.Attr { return slog.Any("integrations", ids) }
+
+func indexAttr(arn string) slog.Attr { return slog.String("index", arn) }
+
+func dimensionsAttr(n int) slog.Attr { return slog.Int("dimensions", n) }
+
+func githubAppAttr(id string) slog.Attr { return slog.String("github_app", id) }
+
+func authAttr(scheme string) slog.Attr { return slog.String("auth", scheme) }
+
+func rateLimitedAttr(yes bool) slog.Attr { return slog.Bool("rate_limited", yes) }
+
+func billingAccountAttr(id string) slog.Attr { return slog.String("billing_account", id) }
+
+func managementGroupAttr(id string) slog.Attr { return slog.String("management_group", id) }
+
+func tenantAttr(id string) slog.Attr { return slog.String("tenant", id) }
+
+func connectionsAttr(names []string) slog.Attr { return slog.Any("connections", names) }
+
+func productsAttr(names []string) slog.Attr { return slog.Any("products", names) }
+
+func ttlAttr(d time.Duration) slog.Attr { return slog.Duration("ttl", d) }
+
+func semanticAttr(on bool) slog.Attr { return slog.Bool("semantic", on) }
+
+func variablesAttr(names []string) slog.Attr { return slog.Any("variables", names) }
+
+func cidrsAttr(list string) slog.Attr { return slog.String("cidrs", list) }
+
+func topicsAttr(names []string) slog.Attr { return slog.Any("topics", names) }
+
+func kindsAttr(names []string) slog.Attr { return slog.Any("kinds", names) }
+
+func signalAttr(name string) slog.Attr { return slog.String("signal", name) }

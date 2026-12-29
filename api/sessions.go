@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/justmike1/arbetern/entry"
 	"github.com/justmike1/arbetern/instructions"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
@@ -52,7 +52,7 @@ func (a *API) seat(w http.ResponseWriter, r *http.Request) (access.Principal, *s
 		return p, nil, standing{}, false
 	}
 	if err != nil {
-		log.Printf("[api] session %s: %v", r.PathValue("id"), err)
+		logger.Error("session not read", logs.SessionAttr(r.PathValue("id")), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not read the session")
 		return p, nil, standing{}, false
 	}
@@ -263,7 +263,7 @@ func (a *API) handleCompose(w http.ResponseWriter, r *http.Request) {
 	case err != nil && out.Session == nil && strings.Contains(err.Error(), "not allowed"):
 		apiError(w, http.StatusForbidden, err.Error())
 	case err != nil:
-		log.Printf("[api] compose for %s: %v", p.ID, err)
+		logger.Error("a console request could not be submitted", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not start the request")
 	default:
 		a.sessionLists.Invalidate("")
@@ -328,7 +328,7 @@ func (a *API) handleAskedOfMe(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	waiting, err := a.ctrl.Waiting(ctx, p.ID)
 	if err != nil {
-		log.Printf("[api] confirmations waiting for %s: %v", p.ID, err)
+		logger.Warn("waiting confirmations could not be listed", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not read the writes that wait for your answer")
 		return
 	}
@@ -337,7 +337,7 @@ func (a *API) handleAskedOfMe(w http.ResponseWriter, r *http.Request) {
 		s, err := a.ctrl.Get(ctx, q.Session)
 		if err != nil {
 			if !errors.Is(err, sessions.ErrNotFound) {
-				log.Printf("[api] session %s of a waiting confirmation: %v", q.Session, err)
+				logger.Warn("the session of a waiting confirmation could not be read", logs.SessionAttr(q.Session), logs.ErrAttr(err))
 			}
 			continue
 		}

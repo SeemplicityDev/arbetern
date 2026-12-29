@@ -6,13 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"maps"
 	"math"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/sessions"
@@ -323,7 +323,7 @@ func (rm *room) push(v *viewer, it item) bool {
 	rm.remove(v)
 	close(v.gone)
 	v.st.abort()
-	log.Printf("[live] session %s: dropped a viewer that fell behind (%s, %s)", rm.id, v.Person.ID, v.Client)
+	logger.Warn("a viewer that fell behind was dropped", logs.SessionAttr(rm.id), logs.PrincipalAttr(v.Person.ID), viewerClientAttr(v.Client))
 	return false
 }
 
@@ -360,7 +360,7 @@ func (rm *room) fail(what string, err error) {
 	}
 	rm.failures++
 	if rm.failures == 1 || rm.failures%30 == 0 {
-		log.Printf("[live] session %s: %s: %v (failure %d)", rm.id, what, err, rm.failures)
+		logger.Warn("a step of a live stream failed", logs.SessionAttr(rm.id), logs.OperationAttr(what), logs.ErrAttr(err), logs.FailuresAttr(rm.failures))
 	}
 }
 
@@ -436,7 +436,7 @@ func (rm *room) clearPresence() {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), clearTimeout)
 	defer cancel()
 	if err := r.b.Delete(ctx, rm.presenceKey(), rm.wroteTag); err != nil && !errors.Is(err, store.ErrConflict) {
-		log.Printf("[live] session %s: delete presence: %v", rm.id, err)
+		logger.Warn("presence not deleted", logs.SessionAttr(rm.id), logs.ErrAttr(err))
 	}
 	rm.wroteTag = ""
 }

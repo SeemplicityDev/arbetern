@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -46,18 +46,18 @@ func (r *Registry) tick(ctx context.Context, id, trigger string) {
 	p, err := r.fetchProject(ctx, id)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		log.Printf("[projects] skip %s (%s): the project no longer exists", k, trigger)
+		logger.Info("tick skipped: the project no longer exists", logs.ProjectAttr(k), logs.TriggerAttr(trigger))
 		r.stopRunner(id)
 		return
 	case err != nil:
-		log.Printf("[projects] skip %s (%s): reading the project: %v", k, trigger, err)
+		logger.Warn("tick skipped: the project could not be read", logs.ProjectAttr(k), logs.TriggerAttr(trigger), logs.ErrAttr(err))
 		return
 	case !p.Enabled:
-		log.Printf("[projects] skip %s (%s): the project is paused", k, trigger)
+		logger.Info("tick skipped: the project is paused", logs.ProjectAttr(k), logs.TriggerAttr(trigger))
 		return
 	}
 	if !r.tryBusy(k) {
-		log.Printf("[projects] skip %s (%s): a tick is already running here", k, trigger)
+		logger.Info("tick skipped: one is already running here", logs.ProjectAttr(k), logs.TriggerAttr(trigger))
 		return
 	}
 	defer r.releaseBusy(k)
@@ -65,9 +65,9 @@ func (r *Registry) tick(ctx context.Context, id, trigger string) {
 	held, release, acquired, err := lease.Acquire(ctx)
 	switch {
 	case err != nil:
-		log.Printf("[projects] %s tick lease unavailable, continuing without it: %v", k, err)
+		logger.Warn("no lease for a tick, continuing without it", logs.ProjectAttr(k), logs.ErrAttr(err))
 	case !acquired:
-		log.Printf("[projects] skip %s (%s): ticking on another replica", k, trigger)
+		logger.Info("tick skipped: one is running on another replica", logs.ProjectAttr(k), logs.TriggerAttr(trigger))
 		return
 	default:
 		defer release()
@@ -82,12 +82,7 @@ func (r *Registry) tick(ctx context.Context, id, trigger string) {
 	// A shutdown or a lost lease cut the tick short; that says nothing about the project.
 	out.interrupted = parent.Err() != nil
 	r.recordTick(p, out)
-	suffix := ""
-	if e := out.lastError(); e != "" {
-		suffix = ": " + e
-	}
-	log.Printf("[projects] tick %s (%s): %d events in %d groups, %d dispatched in %s%s",
-		k, trigger, out.scanned, out.groups, out.dispatched, time.Since(start).Round(time.Millisecond), suffix)
+	logger.Info("tick done", logs.ProjectAttr(k), logs.TriggerAttr(trigger), eventsAttr(out.scanned), groupsAttr(out.groups), dispatchedAttr(out.dispatched), logs.DurationAttr(time.Since(start)), logs.DetailAttr(out.lastError()))
 }
 
 func (r *Registry) runTick(ctx context.Context, p *Project, trigger string) *tickOutcome {
@@ -339,10 +334,10 @@ func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits 
 		switch {
 		case !changed:
 		case st.Merged:
-			log.Printf("[projects] %s task %s: pull request #%d merged", p.ID, t.ID, number)
+			taskLogger(p.ID, t.ID).Info("pull request merged", logs.PullRequestAttr(number))
 			r.notify(p, noteClosed(&t, &pull.change, true))
 		default:
-			log.Printf("[projects] %s task %s: pull request #%d closed without merging", p.ID, t.ID, number)
+			taskLogger(p.ID, t.ID).Info("pull request closed without merging", logs.PullRequestAttr(number))
 			r.noteReviewFeedback(ctx, p, pull, owner, repo, number)
 			r.notify(p, noteClosed(&t, &pull.change, false))
 		}
@@ -359,11 +354,11 @@ func (r *Registry) expireTasks(ctx context.Context, p *Project, led *Ledger, lim
 		return dropped > 0
 	})
 	if err != nil {
-		log.Printf("[projects] %s dropping finished tasks: %v", p.ID, err)
+		logger.Warn("finished tasks could not be dropped", logs.ProjectAttr(p.ID), logs.ErrAttr(err))
 		return led
 	}
 	if dropped > 0 {
-		log.Printf("[projects] %s dropped %s finished more than %s ago", p.ID, plural(dropped, "task"), plural(limits.TaskRetentionDays, "day"))
+		logger.Info("finished tasks dropped", logs.ProjectAttr(p.ID), logs.CountAttr(dropped), retentionDaysAttr(limits.TaskRetentionDays))
 	}
 	return next
 }
@@ -378,17 +373,17 @@ func (r *Registry) closeMergedTickets(ctx context.Context, p *Project, led *Ledg
 		err := r.deps.Tickets.ResolveTicket(cctx, t.Ticket)
 		cancel()
 		if err != nil {
-			log.Printf("[projects] %s task %s: moving %s to Done: %v", p.ID, t.ID, t.Ticket, err)
+			taskLogger(p.ID, t.ID).Warn("the ticket could not be moved to Done", logs.TicketAttr(t.Ticket), logs.ErrAttr(err))
 			continue
 		}
 		next, changed, err := r.mergeLedger(ctx, p.ID, led, func(l *Ledger) bool { return l.setTicketDone(t.ID, now) })
 		if err != nil {
-			log.Printf("[projects] %s task %s: recording that %s is done: %v", p.ID, t.ID, t.Ticket, err)
+			taskLogger(p.ID, t.ID).Error("that the ticket is done was not recorded", logs.TicketAttr(t.Ticket), logs.ErrAttr(err))
 			continue
 		}
 		led = next
 		if changed {
-			log.Printf("[projects] %s task %s: %s is done", p.ID, t.ID, t.Ticket)
+			taskLogger(p.ID, t.ID).Info("ticket done", logs.TicketAttr(t.Ticket))
 		}
 	}
 	return led
@@ -406,11 +401,11 @@ func (r *Registry) unreadablePR(ctx context.Context, p *Project, led *Ledger, pu
 	}
 	next, changed, err := r.mergeLedger(ctx, p.ID, led, transition)
 	if err != nil {
-		log.Printf("[projects] %s task %s: recording unreadable pull request #%d: %v", p.ID, t.ID, number, err)
+		taskLogger(p.ID, t.ID).Error("an unreadable pull request was not recorded", logs.PullRequestAttr(number), logs.ErrAttr(err))
 		return led
 	}
 	if changed {
-		log.Printf("[projects] %s task %s: pull request #%d is not readable on GitHub", p.ID, t.ID, number)
+		taskLogger(p.ID, t.ID).Warn("the pull request is not readable on GitHub", logs.PullRequestAttr(number))
 	}
 	return next
 }
@@ -428,7 +423,7 @@ func reviewNoteID(t *Task, c *Change) string {
 func (r *Registry) noteReviewFeedback(ctx context.Context, p *Project, pull openPull, owner, repo string, number int) {
 	fb, err := r.gh.PullRequestFeedback(ctx, owner, repo, number, r.tokenLogin(ctx))
 	if err != nil {
-		log.Printf("[projects] %s reading feedback on pull request #%d: %v", p.ID, number, err)
+		logger.Warn("the feedback on a pull request could not be read", logs.ProjectAttr(p.ID), logs.PullRequestAttr(number), logs.ErrAttr(err))
 		return
 	}
 	body := feedbackNote(number, fb)
@@ -437,7 +432,7 @@ func (r *Registry) noteReviewFeedback(ctx context.Context, p *Project, pull open
 	}
 	n := Note{ID: reviewNoteID(&pull.task, &pull.change), Text: body, Source: noteReview, Task: pull.task.ID, At: stamp(time.Now())}
 	if _, _, err := r.mergeMemory(ctx, p.ID, func(m *Memory) bool { return m.add(n) }); err != nil {
-		log.Printf("[projects] %s saving review feedback: %v", p.ID, err)
+		logger.Error("review feedback was not saved", logs.ProjectAttr(p.ID), logs.ErrAttr(err))
 	}
 }
 
@@ -527,7 +522,7 @@ func (r *Registry) scan(ctx context.Context, p *Project, led *Ledger, limits Lim
 			groups = append(groups, ng)
 		}
 		if res.Partial {
-			log.Printf("[projects] %s: Datadog %s reported a partial result for %s to %s", p.ID, strings.ToUpper(site), since.Format(time.RFC3339), until.Format(time.RFC3339))
+			logger.Warn("Datadog reported a partial result", logs.ProjectAttr(p.ID), logs.SiteAttr(site), logs.FromAttr(since.Format(time.RFC3339)), logs.UntilAttr(until.Format(time.RFC3339)))
 		}
 		out.scanned += res.Scanned
 		siteNext := res.Next
@@ -535,7 +530,7 @@ func (r *Registry) scan(ctx context.Context, p *Project, led *Ledger, limits Lim
 			siteNext = until
 		}
 		if res.Truncated && !catchesUp(since, siteNext, until, p.interval()) {
-			log.Printf("[projects] %s: the %s scan stopped after %d events, so the logs from %s to %s are skipped", p.ID, strings.ToUpper(site), res.Scanned, siteNext.Format(time.RFC3339), until.Format(time.RFC3339))
+			logger.Warn("the scan stopped at its limit of events, so the logs after it are skipped", logs.ProjectAttr(p.ID), logs.SiteAttr(site), eventsAttr(res.Scanned), logs.FromAttr(siteNext.Format(time.RFC3339)), logs.UntilAttr(until.Format(time.RFC3339)))
 			siteNext = until
 		}
 		next[site] = siteNext
@@ -642,7 +637,7 @@ func (r *Registry) fireTask(ctx context.Context, p *Project, led *Ledger, taskID
 			transition = func(l *Ledger) bool { return l.postponeTask(taskID, reason, now) }
 		}
 		if next, _, merr := r.mergeLedger(pctx, p.ID, led, transition); merr != nil {
-			log.Printf("[projects] %s recording the failure of task %s: %v", p.ID, taskID, merr)
+			taskLogger(p.ID, taskID).Error("the failure of a task was not recorded", logs.ErrAttr(merr))
 		} else {
 			led = next
 		}
@@ -665,10 +660,10 @@ func (r *Registry) fireTask(ctx context.Context, p *Project, led *Ledger, taskID
 			out.fail("recording the session of task %s: %v", taskID, err)
 			return led, false
 		}
-		log.Printf("[projects] %s task %s was no longer dispatching when its session started", p.ID, taskID)
+		taskLogger(p.ID, taskID).Warn("the task was no longer dispatching when its session started")
 		return next, true
 	}
-	log.Printf("[projects] %s dispatched task %s (session %s)", p.ID, taskID, st.SessionID)
+	taskLogger(p.ID, taskID).Info("task dispatched", logs.SessionAttr(st.SessionID))
 	return next, true
 }
 
@@ -720,9 +715,9 @@ func (r *Registry) recordTick(p *Project, out *tickOutcome) {
 		// Deleted while this tick ran; its ledger writes may have recreated state nobody owns.
 		r.deleteState(ctx, p.ID)
 	case err != nil:
-		log.Printf("[projects] persisting the tick of %s: %v", p.ID, err)
+		logger.Error("the tick was not persisted", logs.ProjectAttr(p.ID), logs.ErrAttr(err))
 	case autoDisabled:
-		log.Printf("[projects] AUTO-DISABLED %s after %d consecutive failed dispatches: %s", p.ID, MaxConsecutiveFailures, lastErr)
+		logger.Warn("project paused after consecutive failed dispatches", logs.ProjectAttr(p.ID), logs.FailuresAttr(MaxConsecutiveFailures), logs.DetailAttr(lastErr))
 		r.stopRunner(p.ID)
 		r.notify(p, notePaused(p, reason))
 	}

@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -91,7 +91,7 @@ func (c *Client) execute(req *http.Request) ([]byte, error) {
 	}
 
 	ct := resp.Header.Get("Content-Type")
-	log.Printf("[chorus] %s %s → %d (%s, %d bytes)", req.Method, req.URL.Path, resp.StatusCode, ct, len(data))
+	logger.Debug("request answered", logs.MethodAttr(req.Method), logs.PathAttr(req.URL.Path), logs.HTTPStatusAttr(resp.StatusCode), logs.ContentTypeAttr(ct), logs.BytesAttr(len(data)))
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("chorus HTTP %d: %s", resp.StatusCode, text.Truncate(string(data), 500))
@@ -228,7 +228,7 @@ func (c *Client) ListEngagements(filter EngagementFilter) ([]Engagement, error) 
 		// First try our expected struct.
 		var pg engagementsPage
 		if err := json.Unmarshal(data, &pg); err != nil {
-			log.Printf("[chorus] engagements page %d parse error: %v", page+1, err)
+			logger.Warn("a page of engagements could not be parsed", logs.PageNumberAttr(page+1), logs.ErrAttr(err))
 			break
 		}
 
@@ -238,13 +238,12 @@ func (c *Client) ListEngagements(filter EngagementFilter) ([]Engagement, error) 
 		if len(pg.Engagements) == 0 && len(data) > 50 {
 			pg.Engagements = probeEngagements(data)
 			if len(pg.Engagements) > 0 {
-				log.Printf("[chorus] engagements page %d: recovered %d items via dynamic key probe", page+1, len(pg.Engagements))
+				logger.Info("a page of engagements was recovered by probing its keys", logs.PageNumberAttr(page+1), logs.CountAttr(len(pg.Engagements)))
 			}
 		}
 
 		allEngagements = append(allEngagements, pg.Engagements...)
-		log.Printf("[chorus] engagements page %d: %d items (continuation_key=%q)",
-			page+1, len(pg.Engagements), text.Truncate(pg.ContinuationKey, 40))
+		logger.Info("read a page of engagements", logs.PageNumberAttr(page+1), logs.CountAttr(len(pg.Engagements)), cursorAttr(text.Truncate(pg.ContinuationKey, 40)))
 
 		if pg.ContinuationKey == "" || len(pg.Engagements) == 0 {
 			break
@@ -252,7 +251,7 @@ func (c *Client) ListEngagements(filter EngagementFilter) ([]Engagement, error) 
 		path = base + "&continuation_key=" + url.QueryEscape(pg.ContinuationKey)
 	}
 
-	log.Printf("[chorus] listed engagements: %d total", len(allEngagements))
+	logger.Info("listed engagements", logs.CountAttr(len(allEngagements)))
 	return allEngagements, nil
 }
 
@@ -270,7 +269,7 @@ func probeEngagements(data []byte) []Engagement {
 	for k := range raw {
 		keys = append(keys, k)
 	}
-	log.Printf("[chorus] response top-level keys: %v", keys)
+	logger.Info("the answer has no engagements under a known key", keysAttr(keys))
 
 	for _, key := range keys {
 		v := raw[key]
@@ -279,7 +278,7 @@ func probeEngagements(data []byte) []Engagement {
 		}
 		var engagements []Engagement
 		if err := json.Unmarshal(v, &engagements); err == nil && len(engagements) > 0 {
-			log.Printf("[chorus] found engagements under key %q (%d items)", key, len(engagements))
+			logger.Info("found engagements under another key", jsonKeyAttr(key), logs.CountAttr(len(engagements)))
 			return engagements
 		}
 	}
@@ -457,7 +456,7 @@ func (c *Client) GetConversation(id string) (*Conversation, error) {
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, fmt.Errorf("parse conversation: %w", err)
 	}
-	log.Printf("[chorus] fetched conversation %s (%q)", id, resp.Data.Attributes.Name)
+	logger.Info("fetched a conversation", logs.ConversationAttr(id), logs.NameAttr(resp.Data.Attributes.Name))
 	return &Conversation{
 		ID:         resp.Data.ID,
 		Type:       resp.Data.Type,
@@ -784,7 +783,7 @@ func (c *Client) CreateSalesQualification(recordingID string) (*SalesQualificati
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, fmt.Errorf("parse sales qualification: %w", err)
 	}
-	log.Printf("[chorus] created sales qualification for recording %s (framework: %s)", recordingID, resp.Data.Attributes.SQFName)
+	logger.Info("created a sales qualification", logs.RecordingAttr(recordingID), frameworkAttr(resp.Data.Attributes.SQFName))
 	return &SalesQualification{
 		ID:         resp.Data.ID,
 		Type:       resp.Data.Type,
@@ -804,7 +803,7 @@ func (c *Client) GetSalesQualification(recordingID string) (*SalesQualification,
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, fmt.Errorf("parse sales qualification: %w", err)
 	}
-	log.Printf("[chorus] fetched sales qualification for recording %s (framework: %s)", recordingID, resp.Data.Attributes.SQFName)
+	logger.Info("fetched a sales qualification", logs.RecordingAttr(recordingID), frameworkAttr(resp.Data.Attributes.SQFName))
 	return &SalesQualification{
 		ID:         resp.Data.ID,
 		Type:       resp.Data.Type,
@@ -837,7 +836,7 @@ func (c *Client) WritebackCRM(meetingID, objectType, opportunityID string, chang
 	if err != nil {
 		return err
 	}
-	log.Printf("[chorus] wrote back %d CRM changes for meeting %s (opp: %s)", len(changes), meetingID, opportunityID)
+	logger.Info("wrote CRM changes back from a meeting", logs.CountAttr(len(changes)), logs.MeetingAttr(meetingID), opportunityAttr(opportunityID))
 	return nil
 }
 

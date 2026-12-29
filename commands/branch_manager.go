@@ -5,10 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // ErrDuplicateOpenPR is returned by CommitAndPR when an equivalent pull request is already open; nothing was created.
@@ -77,7 +77,7 @@ func (bm *BranchManager) noteCreated(ctx context.Context, owner, repo, branch st
 		return
 	}
 	if err := bm.ownership.Record(ctx, owner, repo, branch); err != nil {
-		log.Printf("[branch-manager] recording %s in %s/%s as this conversation's: %v", branch, owner, repo, err)
+		branchLogger.Error("a branch could not be recorded as this conversation's", logs.RepoAttr(owner, repo), logs.BranchAttr(branch), logs.ErrAttr(err))
 	}
 }
 
@@ -126,7 +126,7 @@ func (bm *BranchManager) Target(ctx context.Context, owner, repo, base, requeste
 	t := WriteTarget{Branch: requested, Base: base}
 	switch pr, err := bm.ghClient.FindOpenPullRequestByHead(ctx, owner, repo, requested); {
 	case err != nil:
-		log.Printf("[branch-manager] could not look up an open PR for branch %s: %v", requested, err)
+		branchLogger.Warn("an open pull request could not be looked up for a branch", logs.BranchAttr(requested), logs.ErrAttr(err))
 	case pr != nil:
 		t.Base, t.PrURL = pr.BaseRef, pr.URL
 	}
@@ -148,13 +148,13 @@ func (bm *BranchManager) resolveActiveBranch(ctx context.Context, owner, repo st
 	if err != nil {
 		// Inconclusive: keep the branch. A commit against a branch that really
 		// is gone still recovers via the not-found fallback in CommitAndPR.
-		log.Printf("[branch-manager] could not verify branch %s, assuming it exists: %v", active.BranchName, err)
+		branchLogger.Warn("a branch could not be verified, assuming it exists", logs.BranchAttr(active.BranchName), logs.ErrAttr(err))
 		return active
 	}
 	if exists {
 		return active
 	}
-	log.Printf("[branch-manager] active branch %s no longer exists (PR likely merged); a new branch will be created", active.BranchName)
+	branchLogger.Info("the active branch no longer exists, so a new one is created", logs.BranchAttr(active.BranchName))
 	bm.forget(owner + "/" + repo)
 	return nil
 }
@@ -232,7 +232,7 @@ func (bm *BranchManager) CommitAndPR(
 	}
 
 	bm.remember(repoKey, &ActiveBranchInfo{BranchName: t.Branch, BaseBranch: t.Base, PrURL: prURL, Into: t.Into})
-	log.Printf("[branch-manager] PR created on branch %s into %s: %s", t.Branch, t.Base, prURL)
+	branchLogger.Info("pull request created", logs.BranchAttr(t.Branch), baseAttr(t.Base), logs.URLAttr(prURL))
 	return &CommitResult{PrURL: prURL, IsNew: true, Into: t.Into, LabelErr: labelPR(ctx, bm.ghClient, prURL, prLabels)}, nil
 }
 
@@ -267,7 +267,7 @@ func (bm *BranchManager) commitToExisting(
 	switch err := commitFn(t.Branch); {
 	case err == nil:
 	case github.IsMissingBranchError(err):
-		log.Printf("[branch-manager] branch %s vanished mid-commit; falling back to a new branch", t.Branch)
+		branchLogger.Warn("a branch vanished during a commit, falling back to a new one", logs.BranchAttr(t.Branch))
 		return nil, nil
 	default:
 		return nil, fmt.Errorf("committing to existing branch: %w", err)
@@ -280,9 +280,9 @@ func (bm *BranchManager) commitToExisting(
 			return nil, fmt.Errorf("changes committed to branch %s but PR creation failed: %w", t.Branch, err)
 		}
 		result = &CommitResult{PrURL: prURL, IsNew: true, Into: t.Into, LabelErr: labelPR(ctx, bm.ghClient, prURL, prLabels)}
-		log.Printf("[branch-manager] PR opened for existing branch %s: %s", t.Branch, prURL)
+		branchLogger.Info("pull request opened for an existing branch", logs.BranchAttr(t.Branch), logs.URLAttr(prURL))
 	} else {
-		log.Printf("[branch-manager] additional commit to branch %s for PR: %s", t.Branch, t.PrURL)
+		branchLogger.Info("another commit on the branch of a pull request", logs.BranchAttr(t.Branch), logs.URLAttr(t.PrURL))
 	}
 	bm.remember(owner+"/"+repo, &ActiveBranchInfo{BranchName: t.Branch, BaseBranch: t.Base, PrURL: result.PrURL, Into: t.Into})
 	return result, nil

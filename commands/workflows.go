@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/catalog"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/workflows"
 )
@@ -121,7 +121,7 @@ func (h *GeneralHandler) findWorkflows(ctx context.Context, label, query string)
 			}
 			return out
 		}
-		log.Printf("[catalog] workflow search failed, falling back to text match: %v", err)
+		catalogLogger.Warn("search by meaning failed, falling back to a text match", logs.KindAttr("workflow"), logs.ErrAttr(err))
 	}
 	var out []*workflows.Workflow
 	for _, w := range h.workflows.List(label) {

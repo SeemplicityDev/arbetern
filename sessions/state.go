@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -34,7 +35,7 @@ func (s sessionState) Get(ctx context.Context, key string) ([]byte, bool) {
 	body, _, err := s.c.b.Get(ctx, stateKey(s.id, key))
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			s.c.logf("state %s of %s: %v", key, s.id, err)
+			logger.Error("session state not read", logs.SessionAttr(s.id), stateNameAttr(key), logs.ErrAttr(err))
 		}
 		return nil, false
 	}
@@ -43,11 +44,11 @@ func (s sessionState) Get(ctx context.Context, key string) ([]byte, bool) {
 
 func (s sessionState) Put(ctx context.Context, key string, value []byte) {
 	if !stateNameRe.MatchString(key) || !ValidID(s.id) {
-		s.c.logf("state of %s: refused name %q", s.id, key)
+		logger.Warn("session state refused: its name cannot be used", logs.SessionAttr(s.id), stateNameAttr(key))
 		return
 	}
 	if _, err := s.c.b.Put(ctx, stateKey(s.id, key), value, "application/octet-stream", store.Condition{}); err != nil {
-		s.c.logf("state %s of %s: %v", key, s.id, err)
+		logger.Error("session state not written", logs.SessionAttr(s.id), stateNameAttr(key), logs.ErrAttr(err))
 	}
 }
 
@@ -70,7 +71,7 @@ func (s sessionState) Hold(ctx context.Context, name string) (func(), error) {
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			s.c.logf("lock %s of %s: %v", name, s.id, err)
+			logger.Warn("session lock not taken, trying again", logs.SessionAttr(s.id), stateNameAttr(name), logs.ErrAttr(err))
 		}
 		select {
 		case <-ctx.Done():

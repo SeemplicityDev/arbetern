@@ -7,14 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
 	core "github.com/justmike1/arbetern/internal/gitopssync"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/skills"
 )
+
+var syncLogger = logs.For("skills/gitopssync")
 
 type (
 	Config = core.Config
@@ -37,8 +39,7 @@ func New(cfg Config, gh *github.Client, reg *skills.Registry) (*Syncer, error) {
 
 type backend struct{ reg *skills.Registry }
 
-func (b *backend) Kind() string            { return "skills" }
-func (b *backend) DefaultBasePath() string { return "arbetern/skills" }
+func (b *backend) Kind() string { return "skills" }
 
 func (b *backend) ListManaged() []core.ManagedItem {
 	managed := b.reg.ListBySource(SourceMarker)
@@ -73,7 +74,7 @@ func (b *backend) Parse(ctx context.Context, repoPath string, body []byte, fetch
 	}
 	if ref := strings.TrimSpace(spec.InstructionsPath); ref != "" {
 		if strings.TrimSpace(spec.Instructions) != "" {
-			log.Printf("[skills/gitopssync] %s: both 'instructions' and 'instructions_path' set — instructions_path wins", repoPath)
+			syncLogger.Warn("a descriptor sets a field both inline and by path, and the path wins", logs.PathAttr(repoPath), logs.FieldAttr("instructions"))
 		}
 		content, err := fetch(ctx, ref)
 		if err != nil {

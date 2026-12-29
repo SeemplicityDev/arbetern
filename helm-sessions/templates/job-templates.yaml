@@ -63,6 +63,7 @@ spec:
               value: "10001"
             - name: ARBETERN_CONTAINERS_ADDRESS_POOL
               value: {{ $.Values.containers.addressPool | quote }}
+            {{- include "sessions.logEnv" $ | nindent 12 }}
           resources:
             {{- toYaml $.Values.containers.resources | nindent 12 }}
           securityContext:
@@ -100,6 +101,7 @@ spec:
             - name: ARBETERN_CONTAINERS_DIR
               value: /run
             {{- end }}
+            {{- include "sessions.logEnv" $ | nindent 12 }}
             {{- range $key, $value := $.Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}

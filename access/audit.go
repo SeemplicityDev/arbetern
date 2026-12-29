@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -125,7 +125,7 @@ func (a *Audit) Start(ctx context.Context, every time.Duration) <-chan struct{} 
 		return done
 	}
 	if every <= 0 {
-		log.Printf("[audit] flush interval %s is not positive, using %s", every, auditEvery)
+		auditLogger.Warn("the flush interval is not positive, so the default is used", givenIntervalAttr(every), logs.IntervalAttr(auditEvery))
 		every = auditEvery
 	}
 	go func() {
@@ -136,7 +136,7 @@ func (a *Audit) Start(ctx context.Context, every time.Duration) <-chan struct{} 
 			select {
 			case <-t.C:
 				if err := a.Flush(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("[audit] flush failed: %v", err)
+					auditLogger.Error("audit entries not written, keeping them for the next flush", logs.ErrAttr(err))
 				}
 				continue
 			case <-ctx.Done():
@@ -144,7 +144,7 @@ func (a *Audit) Start(ctx context.Context, every time.Duration) <-chan struct{} 
 			}
 			last, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditFinalTimeout)
 			if err := a.Flush(last); err != nil {
-				log.Printf("[audit] final flush failed: %v", err)
+				auditLogger.Error("the last audit entries were not written", logs.ErrAttr(err))
 			}
 			cancel()
 			return
@@ -227,7 +227,7 @@ func (a *Audit) writeDay(ctx context.Context, key string, entries []Entry) ([]En
 	for _, e := range entries {
 		line, err := json.Marshal(e)
 		if err != nil {
-			log.Printf("[audit] entry skipped, it cannot be encoded: %v", err)
+			auditLogger.Error("an audit entry cannot be encoded and was skipped", logs.ErrAttr(err))
 			skipped += 1 + e.Dropped
 			continue
 		}

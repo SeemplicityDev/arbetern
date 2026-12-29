@@ -9,13 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/justmike1/arbetern/dashboards"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
@@ -170,7 +170,7 @@ func (c *Index) Sync(ctx context.Context) error {
 		}
 	}
 	if len(upserts) > 0 || len(removals) > 0 {
-		log.Printf("[catalog] indexed %d, removed %d (%d catalogued)", len(upserts), len(removals), len(next))
+		logger.Info("catalog synced", indexedAttr(len(upserts)), removedAttr(len(removals)), logs.CountAttr(len(next)))
 	}
 	_, err := store.PutJSON(ctx, c.b, manifestKey, manifest{Items: next}, store.Condition{})
 	return err
@@ -187,7 +187,7 @@ func (c *Index) StartSync(ctx context.Context, interval time.Duration) {
 	run := func() {
 		safego.Run("catalog: sync", func() {
 			if err := c.Sync(ctx); err != nil && !errors.Is(err, ErrDisabled) {
-				log.Printf("[catalog] sync failed: %v", err)
+				logger.Warn("catalog sync failed", logs.ErrAttr(err))
 			}
 		})
 	}

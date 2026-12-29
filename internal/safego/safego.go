@@ -12,10 +12,11 @@ package safego
 
 import (
 	"context"
-	"log"
 	"runtime/debug"
 	"sync"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 // Go runs fn in a new goroutine under Recover, for one-shot dispatch work.
@@ -96,6 +97,6 @@ func Every(name string, interval time.Duration, stop <-chan struct{}, fn func())
 // the others.
 func Recover(name string) {
 	if v := recover(); v != nil {
-		log.Printf("[panic] recovered in %s: %v\n%s", name, v, debug.Stack())
+		logger.Error("recovered from a panic", logs.NameAttr(name), logs.PanicAttr(v), logs.StackAttr(debug.Stack()))
 	}
 }

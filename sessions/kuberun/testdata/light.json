@@ -39,6 +39,14 @@
               {
                 "name": "ARBETERN_WORKSPACE",
                 "value": "/workspace"
+              },
+              {
+                "name": "LOG_FORMAT",
+                "value": "json"
+              },
+              {
+                "name": "LOG_LEVEL",
+                "value": "info"
               }
             ],
             "image": "registry.example.com/arbetern/session@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

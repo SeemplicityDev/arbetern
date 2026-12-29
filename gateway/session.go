@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"net/http"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/metrics"
@@ -57,7 +57,7 @@ func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusGone, "the session is closed")
 		return
 	case err != nil:
-		log.Printf("[gateway] check-in of %s: %v", c.s.ID, err)
+		logger.Error("check-in failed", logs.SessionAttr(c.s.ID), logs.ErrAttr(err))
 		writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
@@ -88,11 +88,11 @@ func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
 	if g.o.GitAuthor != nil {
 		name, email, err := g.o.GitAuthor(req.Context())
 		if err != nil {
-			log.Printf("[gateway] the commit identity is unknown, so %s commits as its pod is set up: %v", s.ID, err)
+			logger.Warn("the commit identity is unknown, so the session commits as its pod is set up", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		}
 		out.GitName, out.GitEmail = clean(name, maxEventField), clean(email, maxEventField)
 	}
-	log.Printf("[gateway] %s session %s checked in (supervisor %q, engine %q)", s.Kind, s.ID, clean(in.Supervisor, 64), clean(in.Engine, 64))
+	logger.Info("session checked in", logs.SessionAttr(s.ID), logs.SessionKindAttr(string(s.Kind)), supervisorAttr(clean(in.Supervisor, 64)), engineAttr(clean(in.Engine, 64)))
 	writeJSON(w, out)
 }
 
@@ -117,7 +117,7 @@ func (g *gateway) handlePoll(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, sessions.PollResponse{})
 		return
 	case err != nil:
-		log.Printf("[gateway] poll of %s: %v", c.s.ID, err)
+		logger.Error("poll failed", logs.SessionAttr(c.s.ID), logs.ErrAttr(err))
 		writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
@@ -169,7 +169,7 @@ func (g *gateway) handleEvents(w http.ResponseWriter, req *http.Request) {
 	g.nameSpentTurn(c.s, runs)
 	for _, run := range runs {
 		if err := g.c.Record(req.Context(), c.s.ID, run); err != nil {
-			log.Printf("[gateway] events of %s: %v", c.s.ID, err)
+			logger.Error("events not recorded", logs.SessionAttr(c.s.ID), logs.ErrAttr(err))
 			writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
@@ -212,7 +212,7 @@ func (g *gateway) noteTurns(ctx context.Context, s *sessions.Session, runs [][]s
 			if cur == nil {
 				var err error
 				if cur, err = g.c.Get(ctx, s.ID); err != nil {
-					log.Printf("[gateway] the turn of %s that just ended is measured as it stood before: %v", s.ID, err)
+					logger.Warn("the turn that just ended is measured as it stood before", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 					cur = s
 				}
 			}
@@ -386,11 +386,11 @@ func (g *gateway) handleEnded(w http.ResponseWriter, req *http.Request) {
 	reason, detail := endReason(in)
 	err := g.c.Finish(req.Context(), c.s.ID, reason, detail)
 	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
-		log.Printf("[gateway] ending %s: %v", c.s.ID, err)
+		logger.Error("end of session not recorded", logs.SessionAttr(c.s.ID), logs.ErrAttr(err))
 		writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	log.Printf("[gateway] %s session %s ended: %s", c.s.Kind, c.s.ID, reason)
+	logger.Info("session ended", logs.SessionAttr(c.s.ID), logs.SessionKindAttr(string(c.s.Kind)), logs.ReasonAttr(reason))
 	w.WriteHeader(http.StatusNoContent)
 }
 

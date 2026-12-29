@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/pypi"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -57,7 +57,7 @@ func (h *GeneralHandler) executePyPITool(ctx context.Context, userID, channelID,
 			if err != nil {
 				return fmt.Sprintf("Error reading %s from PyPI: %v", args.Package, err), true
 			}
-			log.Printf("[user=%s channel=%s] listed PyPI releases of %s", userID, channelID, p.Name)
+			callLogger(userID, channelID).Info("listed the releases of a PyPI package", packageAttr(p.Name))
 			return pypi.FormatProject(p, pypiReleaseList), true
 		}
 		requiresPython := strings.TrimSpace(args.RequiresPython)
@@ -72,7 +72,7 @@ func (h *GeneralHandler) executePyPITool(ctx context.Context, userID, channelID,
 		if err != nil {
 			return "Error: " + err.Error(), true
 		}
-		log.Printf("[user=%s channel=%s] read PyPI release %s %s", userID, channelID, rel.Name, rel.Version)
+		callLogger(userID, channelID).Info("read a PyPI release", packageAttr(rel.Name), logs.VersionAttr(rel.Version))
 		return pypi.FormatRelease(rel, lock, skipped, requiresPython), true
 
 	default:

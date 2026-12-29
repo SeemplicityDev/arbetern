@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -99,7 +99,7 @@ func (c *Controller) Ask(ctx context.Context, s *Session, speaker access.Princip
 	// The marker follows the confirmation, so a reader never finds one whose confirmation is still to be written.
 	if key := askedKey(q); key != "" {
 		if _, err := store.PutJSON(ctx, c.b, key, askedMark{AnswerBy: q.AnswerBy}, store.Condition{}); err != nil {
-			log.Printf("[sessions] %s: marking confirmation %s as waiting: %v", s.ID, id, err)
+			logger.Warn("a confirmation could not be marked as waiting", logs.SessionAttr(s.ID), logs.ConfirmationAttr(id), logs.ErrAttr(err))
 		}
 	}
 	ask(ctx, s, q)

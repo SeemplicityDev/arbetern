@@ -2,11 +2,10 @@ package gitopssync
 
 import (
 	"context"
-	"log"
-	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -27,7 +26,7 @@ func PersistStatus(b *store.Backend, kind string) func(Status) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if _, err := store.PutJSON(ctx, b, statusKey(kind), storedStatus{Status: st, UpdatedAt: time.Now().UTC()}, store.Condition{}); err != nil {
-			log.Printf("[gitops] persist %s status: %v", kind, err)
+			statusLogger.Warn("the sync status was not stored", logs.KindAttr(kind), logs.ErrAttr(err))
 		}
 	}
 }
@@ -59,12 +58,12 @@ func Open(b *store.Backend, gh *github.Client, kindPlural string, settings Confi
 		return nil
 	}
 	if gh == nil {
-		log.Printf("warn: %s_GITOPS_REPO is set but GitHub access is not — gitops sync disabled", strings.ToUpper(kindPlural))
+		statusLogger.Warn("a GitOps repository is set but GitHub access is not, so nothing is synced from git", logs.KindAttr(kindPlural))
 		return nil
 	}
 	s, err := build(settings)
 	if err != nil {
-		log.Printf("warn: %s gitops sync init failed: %v", kindPlural, err)
+		statusLogger.Warn("a sync could not be set up", logs.KindAttr(kindPlural), logs.ErrAttr(err))
 		return nil
 	}
 	s.OnStatus(PersistStatus(b, kindPlural))

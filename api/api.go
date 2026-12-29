@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -28,6 +27,7 @@ import (
 	"github.com/justmike1/arbetern/internal/apidoc"
 	"github.com/justmike1/arbetern/internal/gitopssync"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -143,7 +143,7 @@ func New(o Options) *API {
 				text := fmt.Sprintf("%s shared a session with you: *%s*\n<%s/ui/session/%s|Open it in the console>",
 					slackText.Replace(cmp.Or(by.Name, by.Email, "Someone")), slackText.Replace(cmp.Or(s.Title, "untitled")), appURL, s.ID)
 				if _, err := o.Slack.PostMessage(slackID, text); err != nil {
-					log.Printf("[api] telling %s about a shared session: %v", slackID, err)
+					logger.Warn("a person was not told about a shared session", logs.UserAttr(slackID), logs.ErrAttr(err))
 				}
 			})
 		}

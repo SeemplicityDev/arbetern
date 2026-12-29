@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/dbpolicy"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -40,7 +40,7 @@ func githubAppPermissions(ctx context.Context, client *github.Client) []permissi
 	}
 	granted, err := client.AppPermissions(ctx)
 	if err != nil {
-		log.Printf("[status] reading the GitHub App's permissions: %v", err)
+		logger.Warn("the GitHub App's permissions could not be read", logs.ErrAttr(err))
 	}
 	rank := map[string]int{"read": 1, "write": 2, "admin": 3}
 	out := make([]permission, 0, len(need))
@@ -810,5 +810,5 @@ func (in *Integrations) refresh(cfg *config.Config, slackClient *slack.Client, c
 	in.mu.Lock()
 	in.cards = result
 	in.mu.Unlock()
-	log.Println("Integration permissions refreshed")
+	logger.Info("integration permissions refreshed")
 }

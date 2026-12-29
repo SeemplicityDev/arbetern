@@ -22,7 +22,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"regexp"
 	"runtime"
@@ -31,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -405,7 +405,7 @@ func New(ctx context.Context, b *store.Backend) (*Store, error) {
 		return nil, fmt.Errorf("load metrics: %w", err)
 	}
 	if n := s.Months(); n > 0 {
-		log.Printf("[metrics] loaded %d month(s) of performance data from %s", n, b)
+		logger.Info("performance data loaded", logs.MonthsAttr(n), logs.ObjectAttr(fmt.Sprint(b)))
 	}
 	return s, nil
 }
@@ -515,7 +515,7 @@ func (s *Store) flush(ctx context.Context) {
 			continue
 		}
 		if err := s.mergeMonth(ctx, mk, p); err != nil {
-			log.Printf("[metrics] persist %s failed: %v", mk, err)
+			logger.Error("a month of performance data was not stored", logs.MonthAttr(mk), logs.ErrAttr(err))
 			s.mu.Lock()
 			_, cur := s.bufferFor(mk)
 			cur.turns = append(p.turns, cur.turns...)
@@ -528,7 +528,7 @@ func (s *Store) flush(ctx context.Context) {
 	}
 	if len(flushed) > 0 {
 		if err := s.mergeRecent(ctx, flushed); err != nil {
-			log.Printf("[metrics] persist recent failed: %v", err)
+			logger.Error("recent performance data was not stored", logs.ErrAttr(err))
 		}
 	}
 }
@@ -672,7 +672,7 @@ func (s *Store) loadRecent(ctx context.Context, have string) ([]Turn, string, er
 func (s *Store) load(ctx context.Context) error {
 	err := store.LoadMatching(ctx, s.b, Prefix, "perf-", func(key string, m *monthData) {
 		if !monthRe.MatchString(m.Month) {
-			log.Printf("[metrics] skipping %s: invalid month %q", key, m.Month)
+			logger.Warn("a stored month is skipped: its month cannot be read", logs.ObjectAttr(key), logs.MonthAttr(m.Month))
 			return
 		}
 		s.months[m.Month] = m
@@ -692,7 +692,7 @@ func (s *Store) load(ctx context.Context) error {
 func (s *Store) StartRefresh(ctx context.Context, interval time.Duration) {
 	safego.Tick(ctx, "metrics: refresh", interval, func() {
 		if err := s.Refresh(ctx); err != nil {
-			log.Printf("[metrics] refresh: %v", err)
+			logger.Warn("performance data not refreshed", logs.ErrAttr(err))
 		}
 	})
 }

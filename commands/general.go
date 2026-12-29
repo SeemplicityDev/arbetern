@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 
 	"github.com/justmike1/arbetern/catalog"
 	"github.com/justmike1/arbetern/dashboards"
+	"github.com/justmike1/arbetern/guides"
 	"github.com/justmike1/arbetern/integrations/atlassian"
 	"github.com/justmike1/arbetern/integrations/aws"
 	"github.com/justmike1/arbetern/integrations/azure"
@@ -25,6 +25,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/postgres"
 	"github.com/justmike1/arbetern/integrations/pypi"
 	"github.com/justmike1/arbetern/integrations/salesforce"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
@@ -56,6 +57,7 @@ type GeneralHandler struct {
 	mcp               *mcp.Registry
 	mcpTools          map[string]mcp.ConnectorTool
 	catalog           *catalog.Index
+	guides            *guides.Library
 	mayView           ViewerCheck
 	appURL            string
 	currentChannelID  string
@@ -124,6 +126,7 @@ func (h *GeneralHandler) families() []toolFamily {
 		{h.figmaTools, h.executeFigmaTool},
 		{h.dashboardTools, h.executeDashboardTool},
 		{h.workflowTools, h.executeWorkflowTool},
+		{h.guideTools, h.executeGuideTool},
 		{h.httpTools, h.executeHTTPTool},
 	}
 }
@@ -153,7 +156,7 @@ func (h *GeneralHandler) executeTool(ctx context.Context, channelID, userID, nam
 		}
 	}
 	if t, ok := h.mcpTools[name]; ok {
-		log.Printf("[user=%s channel=%s] mcp tool %s via %s", userID, channelID, t.Tool.Name, t.ConnectorName)
+		callLogger(userID, channelID).Info("calling an MCP tool", logs.ToolAttr(t.Tool.Name), logs.ConnectorAttr(t.ConnectorName))
 		out, err := h.mcp.Call(ctx, t.ConnectorID, t.Tool.Name, json.RawMessage(argsJSON))
 		if err != nil {
 			return fmt.Sprintf("Error calling %s on MCP connector %s: %v", t.Tool.Name, t.ConnectorName, err)

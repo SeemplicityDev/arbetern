@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
@@ -118,7 +118,7 @@ func (d *Documents[T]) Load(ctx context.Context) error {
 			switch {
 			case errors.Is(err, ErrNotFound):
 			case errors.Is(err, errInvalid):
-				log.Printf("[store] skipping %s%s: %v", d.prefix, key, err)
+				logger.Warn("a stored document is skipped: it cannot be read", logs.ObjectAttr(d.prefix+key), logs.ErrAttr(err))
 				rejected[key] = o.ETag
 			case err != nil:
 				if firstErr == nil {
@@ -381,7 +381,7 @@ func (d *Documents[T]) Refresh(ctx context.Context) ([]Change[T], error) {
 		switch {
 		case err == nil, errors.Is(err, ErrNotFound):
 		case errors.Is(err, errInvalid):
-			log.Printf("[store] skipping %s%s: %v", d.prefix, key, err)
+			logger.Warn("a stored document is skipped: it cannot be read", logs.ObjectAttr(d.prefix+key), logs.ErrAttr(err))
 			d.mu.Lock()
 			d.rejected[key] = remote[key]
 			d.mu.Unlock()
@@ -432,7 +432,7 @@ func (d *Documents[T]) StartRefresh(ctx context.Context, interval time.Duration,
 			case <-t.C:
 				safego.Run(name, func() {
 					if err := d.CatchUp(ctx); err != nil {
-						log.Printf("[store] refresh %s: %v", d.prefix, err)
+						logger.Warn("stored documents not refreshed", logs.ObjectAttr(d.prefix), logs.ErrAttr(err))
 					}
 				})
 			}

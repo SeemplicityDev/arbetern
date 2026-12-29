@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -72,7 +73,7 @@ func (s *supervisor) emit(e sessions.Event) int64 {
 }
 
 func (s *supervisor) withoutToken(value string) string {
-	return strings.ReplaceAll(value, s.cfg.Token, "[session token]")
+	return s.cfg.withoutToken(value)
 }
 
 func (s *supervisor) logEvent(e sessions.Event) {
@@ -80,23 +81,19 @@ func (s *supervisor) logEvent(e sessions.Event) {
 	tool := orDefault(e.Tool, e.CallID)
 	switch e.Type {
 	case sessions.EventTurnStarted:
-		s.logf("turn %s started", e.Turn)
+		s.log.Info("turn started", logs.TurnAttr(e.Turn))
 	case sessions.EventToolCalled:
-		s.logf("turn %s: %s called", e.Turn, tool)
+		s.log.Info("tool called", logs.TurnAttr(e.Turn), logs.ToolAttr(tool))
 	case sessions.EventToolDone:
 		if e.Failed {
-			s.logf("turn %s: %s failed: %s", e.Turn, tool, e.Text)
+			s.log.Warn("tool failed", logs.TurnAttr(e.Turn), logs.ToolAttr(tool), logs.DetailAttr(e.Text))
 			return
 		}
-		s.logf("turn %s: %s done", e.Turn, tool)
+		s.log.Info("tool done", logs.TurnAttr(e.Turn), logs.ToolAttr(tool))
 	case sessions.EventNote:
-		if e.Turn == "" {
-			s.logf("note: %s", e.Text)
-			return
-		}
-		s.logf("turn %s: %s", e.Turn, e.Text)
+		s.log.Info("note", logs.TurnAttr(e.Turn), logs.DetailAttr(e.Text))
 	case sessions.EventTurnEnded:
-		s.logf("turn %s ended: %s after %d steps", e.Turn, e.Outcome, e.Steps)
+		s.log.Info("turn ended", logs.TurnAttr(e.Turn), logs.OutcomeAttr(e.Outcome), stepsAttr(e.Steps))
 	}
 }
 
@@ -131,7 +128,7 @@ func (s *supervisor) begin(p sessions.WirePrompt) {
 			return
 		}
 	}
-	s.logf("prompt %s: %v", t.key, err)
+	s.log.Error("the prompt could not be handed to the engine", logs.TurnAttr(t.key), logs.ErrAttr(err))
 	s.note(t.key, "the prompt could not be handed to the engine")
 	s.closeTurn(sessions.OutcomeFailed)
 }
@@ -323,7 +320,7 @@ func (s *supervisor) interrupt(cause string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.api.interrupt(ctx, s.session); err != nil {
-		s.logf("interrupt: %v", err)
+		s.log.Warn("the engine could not be interrupted", logs.ErrAttr(err))
 		return
 	}
 	t.interruptAt = time.Now()
@@ -336,7 +333,7 @@ func (s *supervisor) refuse(t *turn, d eventData) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.api.reject(ctx, s.session, d.ID, refusal); err != nil {
-		s.logf("refuse permission %s: %v", d.ID, err)
+		s.log.Warn("a permission request could not be refused", permissionAttr(d.ID), logs.ErrAttr(err))
 		return
 	}
 	t.refused[d.ID] = true

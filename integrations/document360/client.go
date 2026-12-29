@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -24,6 +23,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -142,10 +142,10 @@ func NewClient(apiKey, projectID, region string) (*Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if _, err := c.resolveProject(ctx); err != nil {
-		log.Printf("[document360] initial project probe failed, will retry every %s: %v", connectRetryInterval, ErrorDetail(err))
+		logger.Warn("the first project check failed, trying again", logs.IntervalAttr(connectRetryInterval), logs.DetailAttr(ErrorDetail(err)))
 		safego.Go("document360: connect retry", c.retryConnect)
 	} else {
-		log.Printf("[document360] connected (region %s, project %s)", c.region, c.ProjectLabel())
+		logger.Info("connected", logs.RegionAttr(c.region), logs.NameAttr(c.ProjectLabel()))
 	}
 	return c, nil
 }
@@ -188,10 +188,10 @@ func (c *Client) retryConnect() {
 		_, err := c.resolveProject(ctx)
 		cancel()
 		if err != nil {
-			log.Printf("[document360] project probe retry failed: %v", ErrorDetail(err))
+			logger.Warn("the project check failed again", logs.DetailAttr(ErrorDetail(err)))
 			continue
 		}
-		log.Printf("[document360] connected after retry (region %s, project %s)", c.region, c.ProjectLabel())
+		logger.Info("connected after a retry", logs.RegionAttr(c.region), logs.NameAttr(c.ProjectLabel()))
 		return
 	}
 }
@@ -767,8 +767,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any, pg
 		case httpx.RetryableStatus(resp.StatusCode) && attempt < maxRetries:
 			lastErr = newAPIError(resp.StatusCode, body)
 			nextWait = httpx.Backoff(attempt+1, httpx.RetryAfter(resp.Header))
-			log.Printf("[document360] retrying in %s (attempt %d/%d) on GET %s — %s",
-				nextWait.Round(time.Millisecond), attempt+1, maxRetries, path, ErrorDetail(lastErr))
+			logger.Warn("a request failed, trying again", logs.DelayAttr(nextWait), logs.AttemptAttr(attempt+1), logs.LimitAttr(maxRetries), logs.MethodAttr("GET"), logs.PathAttr(path), logs.DetailAttr(ErrorDetail(lastErr)))
 			continue
 		default:
 			return newAPIError(resp.StatusCode, body)

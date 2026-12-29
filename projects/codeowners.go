@@ -3,13 +3,13 @@ package projects
 import (
 	"context"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 var passedConclusions = []string{"success", "neutral", "skipped"}
@@ -22,7 +22,7 @@ func (r *Registry) mergePastCodeOwners(ctx context.Context, p *Project, led *Led
 	}
 	decision, err := r.gh.ReviewDecision(ctx, w.pr.NodeID)
 	if err != nil {
-		log.Printf("[projects] %s task %s: reading the review decision of pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Warn("the review decision could not be read", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led
 	}
 	if decision != github.ReviewRequired {
@@ -30,7 +30,7 @@ func (r *Registry) mergePastCodeOwners(ctx context.Context, p *Project, led *Led
 	}
 	rules, err := r.gh.BranchMergeRules(ctx, w.owner, w.repo, w.pr.BaseRef)
 	if err != nil {
-		log.Printf("[projects] %s task %s: reading the branch rules of pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Warn("the branch rules could not be read", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led
 	}
 	if !rules.CodeOwners {
@@ -40,7 +40,7 @@ func (r *Registry) mergePastCodeOwners(ctx context.Context, p *Project, led *Led
 	hold, err := r.otherRulesHold(ctx, w, review, rules, approval)
 	switch {
 	case err != nil:
-		log.Printf("[projects] %s task %s: checking the branch rules of pull request #%d: %v", k, w.taskID, w.number, err)
+		taskLogger(k, w.taskID).Warn("the branch rules could not be checked", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		return led
 	case hold != "":
 		return r.noteMerge(ctx, p, led, w, hold+" A code owner's review is still needed.", w.pr.HeadSHA, true)
@@ -48,7 +48,7 @@ func (r *Registry) mergePastCodeOwners(ctx context.Context, p *Project, led *Led
 	if rules.Strict {
 		behind, err := r.gh.CommitsBehind(ctx, w.owner, w.repo, w.pr.BaseRef, w.pr.HeadSHA)
 		if err != nil {
-			log.Printf("[projects] %s task %s: comparing pull request #%d with its base: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Warn("the pull request could not be compared with its base", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 			return led
 		}
 		if behind > 0 {
@@ -58,7 +58,7 @@ func (r *Registry) mergePastCodeOwners(ctx context.Context, p *Project, led *Led
 	next, claimed, err := r.mergeLedger(ctx, k, led, func(l *Ledger) bool { return l.claimBypass(w.ref(), w.pr.HeadSHA, now) })
 	if err != nil || !claimed {
 		if err != nil {
-			log.Printf("[projects] %s task %s: claiming the merge of pull request #%d: %v", k, w.taskID, w.number, err)
+			taskLogger(k, w.taskID).Error("the merge could not be claimed", logs.PullRequestAttr(w.number), logs.ErrAttr(err))
 		}
 		return next
 	}

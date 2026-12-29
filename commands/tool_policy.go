@@ -238,6 +238,8 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolFindDashboard:   reads(IntegrationPlatform),
 	ToolListDashboards:  reads(IntegrationPlatform),
 	ToolDeleteDashboard: writes(IntegrationPlatform).confirmed(),
+
+	ToolReadPlatformGuide: reads(IntegrationPlatform),
 }
 
 // PolicyFor returns the policy of a built-in tool a session may be offered.

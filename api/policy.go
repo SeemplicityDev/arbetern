@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/downloads"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 )
 
 const (
@@ -64,7 +64,7 @@ func (a *API) handleSetPolicy(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, access.ErrForbidden):
 		apiError(w, http.StatusForbidden, "access admins only")
 	case err != nil:
-		log.Printf("[api] policy save by %s: %v", p.ID, err)
+		logger.Error("policy not saved", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not save the policy")
 	default:
 		a.auditDays.Invalidate(time.Now().UTC().Format(time.DateOnly))
@@ -97,7 +97,7 @@ func (a *API) handlePolicyCatalog(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), groupListWait)
 	defer cancel()
 	if groups, err := a.directory.Groups(ctx); err != nil {
-		log.Printf("[api] policy catalog: %v", err)
+		logger.Error("policy catalog not built", logs.ErrAttr(err))
 	} else {
 		out["groups"] = groups
 	}

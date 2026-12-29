@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -153,7 +153,7 @@ func (e *Embedder) post(ctx context.Context, apiURL string, payload []byte, auth
 			break
 		}
 		wait := retryDelay(retryAfter, attempt)
-		log.Printf("[llm] embeddings retryable %d, backing off %s", resp.StatusCode, wait)
+		logger.Warn("an embeddings call answered a status worth a retry, backing off", logs.HTTPStatusAttr(resp.StatusCode), logs.DelayAttr(wait))
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():

@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"reflect"
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/store"
 )
+
+var logger = logs.For("skills")
 
 var errUnchanged = errors.New("unchanged")
 
@@ -56,7 +58,7 @@ func (r *Registry) Upsert(ctx context.Context, spec UpsertSpec) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	log.Printf("[skills] upsert %s %s (%q, source=%s)", verb, s.ID, s.Name, s.Source)
+	logger.Info("skill written by a sync", logs.ChangeAttr(verb), logs.SkillAttr(s.ID), logs.NameAttr(s.Name), logs.ManagedByAttr(s.Source))
 	return true, nil
 }
 

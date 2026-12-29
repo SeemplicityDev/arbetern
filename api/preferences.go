@@ -2,11 +2,11 @@ package api
 
 import (
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/httpx"
+	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/preferences"
 )
 
@@ -30,7 +30,7 @@ func (a *API) handlePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 	pick, err := a.preferences.Console(r.Context(), p.ID)
 	if err != nil {
-		log.Printf("[api] %v", err)
+		logger.Error("preferences not read", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not read your preferences")
 		return
 	}
@@ -57,7 +57,7 @@ func (a *API) handleSetPreferences(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &invalid):
 		apiError(w, http.StatusBadRequest, invalid.Error())
 	case err != nil:
-		log.Printf("[api] %v", err)
+		logger.Error("preferences not saved", logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not save your preferences")
 	default:
 		httpx.WriteJSON(w, http.StatusOK, pick)

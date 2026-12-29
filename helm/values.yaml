@@ -111,6 +111,13 @@ env:
   # PRICE_SOURCE_URL: ""  # Where the model price table is fetched from daily; set it empty to keep the built-in table.
   # SOCKET_MODE_DEBUG: "1"  # Wire-level logging of the Slack Socket Mode connection.
 
+# The server's log (docs/LOGGING.md). json writes one JSON object a line, which a log collector indexes without
+# parsing rules; text is easier to read in a terminal. level is the least severe level written: debug, info, warn
+# or error. The bundled oauth2-proxy has its own setting, oauth2-proxy.extraArgs below.
+logging:
+  format: json
+  level: info
+
 # Sessions: every request (a Slack mention, a console conversation, a workflow
 # tick, a dashboard render, a project round) runs as an opencode process in its
 # own pod. arbetern creates those pods as Jobs in sessions.namespace, from the
@@ -705,6 +712,12 @@ oauth2-proxy:
         secretKeyRef:
           name: "{{ .Release.Name }}-proxy-secret"
           key: proxy-secret
+  # The proxy's three kinds of log line as one JSON object each, like the server's own (docs/LOGGING.md). The
+  # proxy has no switch for JSON, only a template for each kind of line. Set extraArgs to [] for its own format.
+  extraArgs:
+    - '--standard-logging-format={"time":{{printf "%q" .Timestamp}},"msg":{{printf "%q" .Message}},"component":"oauth2-proxy","file":{{printf "%q" .File}}}'
+    - '--auth-logging-format={"time":{{printf "%q" .Timestamp}},"msg":{{printf "%q" .Message}},"component":"oauth2-proxy","outcome":{{printf "%q" .Status}},"user":{{printf "%q" .Username}},"client":{{printf "%q" .Client}},"request_id":{{printf "%q" .RequestID}}}'
+    - '--request-logging-format={"time":{{printf "%q" .Timestamp}},"msg":"request","component":"oauth2-proxy","method":{{printf "%q" .RequestMethod}},"path":{{.RequestURI}},"http_status":{{.StatusCode}},"bytes":{{.ResponseSize}},"duration_seconds":{{.RequestDuration}},"user":{{printf "%q" .Username}},"client":{{printf "%q" .Client}},"request_id":{{printf "%q" .RequestID}},"upstream":{{printf "%q" .Upstream}},"user_agent":{{.UserAgent}}}'
   # Prometheus metrics endpoint is enabled by default upstream.
   metrics:
     enabled: false
