@@ -478,8 +478,8 @@ func parseInlineMarkdown(text string) []adfInline {
 		// Handle markdown link: [text](url)
 		if marker == "[" {
 			rest := remaining[nextIdx+1:]
-			closeB := strings.Index(rest, "](")
-			if closeB >= 0 {
+			closeB := closingBracket(rest)
+			if closeB >= 0 && strings.HasPrefix(rest[closeB:], "](") {
 				linkText := rest[:closeB]
 				urlStart := rest[closeB+2:]
 				closeP := strings.Index(urlStart, ")")
@@ -527,6 +527,22 @@ func parseInlineMarkdown(text string) []adfInline {
 		remaining = rest[closeIdx+len(marker):]
 	}
 	return inlines
+}
+
+func closingBracket(s string) int {
+	depth := 0
+	for i, r := range s {
+		switch r {
+		case '[':
+			depth++
+		case ']':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		}
+	}
+	return -1
 }
 
 // CreateIssue creates a new issue in Jira and returns its details.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/integrations/github"
+	"github.com/justmike1/arbetern/internal/provenance"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/safego"
 	"github.com/justmike1/arbetern/internal/store"
@@ -315,7 +316,7 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 	r.refreshStats(s.project.ID, s.ledger)
 	r.notify(s.project, noteNoFix(s.task.withOutcome(o), o))
 	if key := s.task.Ticket; key != "" && r.deps.Tickets != nil {
-		note := defuseMentions("No pull request was opened for this issue. The session reported " + strings.ReplaceAll(string(o.Status), "_", " ") + ": " + oneLine(o.Summary, 2000))
+		note := r.mark(s.project, taskID).SignMarkdown(defuseMentions("No pull request was opened for this issue. The session reported " + strings.ReplaceAll(string(o.Status), "_", " ") + ": " + oneLine(o.Summary, 2000)))
 		projectID := s.project.ID
 		safego.Go("projects: ticket note "+taskID, func() {
 			cctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
@@ -379,18 +380,19 @@ func (r *Registry) openPullRequest(ctx context.Context, s *workOrder, repo Repo,
 	log.Printf("[projects] %s task %s opened %s", p.ID, taskID, url)
 	r.refreshStats(p.ID, s.ledger)
 	r.notify(p, noteOpened(s.task.withOutcome(o), o))
-	key, labels := s.task.Ticket, slices.Clone(p.Conventions.Labels)
+	key, labels, mark := s.task.Ticket, slices.Clone(p.Conventions.Labels), r.mark(p, taskID)
 	safego.Go("projects: after opening "+taskID, func() {
-		r.afterOpening(p.ID, repo, taskID, key, sessionBranch, branch, url, number, labels)
+		r.afterOpening(mark, repo, key, sessionBranch, branch, url, number, labels)
 	})
 	return "Opened pull request " + url + ". You can stop now.", false, nil
 }
 
-func (r *Registry) afterOpening(projectID string, repo Repo, taskID, ticket, sessionBranch, branch, url string, number int, labels []string) {
+func (r *Registry) afterOpening(mark provenance.Mark, repo Repo, ticket, sessionBranch, branch, url string, number int, labels []string) {
+	projectID, taskID := mark.ProjectID, mark.TaskID
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	if ticket != "" && r.deps.Tickets != nil {
-		if err := r.deps.Tickets.CommentTicket(ctx, ticket, "Pull request: "+url); err != nil {
+		if err := r.deps.Tickets.CommentTicket(ctx, ticket, mark.SignMarkdown("Pull request: "+url)); err != nil {
 			log.Printf("[projects] %s task %s: linking %s from %s: %v", projectID, taskID, url, ticket, err)
 		}
 	}
@@ -483,7 +485,7 @@ func (r *Registry) pullRequestFor(ctx context.Context, s *workOrder, target Repo
 	if opensDraft(p, o) {
 		create = gh.CreateDraftPullRequest
 	}
-	body = prBody(p, s.task, o)
+	body = prBody(p, s.task, o, r.repoMark(ctx, p, s.task.ID, owner, repo))
 	url, err = create(ctx, owner, repo, base, branch, prTitle(p, s.task, o.Title), body)
 	if err != nil {
 		return "", "", "", "GitHub did not open the pull request (" + githubProblem(err) + "); call report_outcome again in a minute, and report cannot_fix if it keeps failing."
@@ -501,8 +503,7 @@ func (r *Registry) fileTaskTicket(ctx context.Context, s *workOrder, req TicketR
 	if req.Description == "" {
 		req.Description = req.Summary
 	}
-	req.Summary, req.Description = defuseMentions(req.Summary), defuseMentions(req.Description)
-	req.Description += "\n\nFiled by the arbetern project \"" + oneLine(s.project.Name, 80) + "\" (task " + s.task.ID + ")."
+	req.Summary, req.Description = defuseMentions(req.Summary), r.mark(s.project, s.task.ID).SignMarkdown(defuseMentions(req.Description))
 	key, url, dropped, err := fileTicket(ctx, r.deps.Tickets, req)
 	var refused *refusedFieldsError
 	switch {

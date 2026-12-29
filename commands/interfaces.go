@@ -18,14 +18,13 @@ type SlackClient interface {
 	FetchChannelHistory(channelID string, limit int) ([]slacklib.Message, error)
 	FetchChannelHistoryWindow(channelID, oldest, latest string, limit int) ([]slacklib.Message, error)
 	FetchThreadReplies(channelID, threadTS string, limit int) ([]slacklib.Message, error)
-	PostMessageInThread(channelID, threadTS, text string) (string, error)
-	PostThreadReply(channelID, threadTS, text string) error
-	PostMessageBlocks(channelID, threadTS, text string, blocks []json.RawMessage) (string, error)
+	PostMessageFooter(channelID, threadTS, text, footer string) (string, error)
+	PostMessageBlocks(channelID, threadTS, text string, blocks []json.RawMessage, footer string) (string, error)
 	GetPermalink(channelID, messageTS string) (string, error)
 	GetUserInfo(userID string) (*slacklib.User, error)
 	GetUserByEmail(email string) (*slacklib.User, error)
 	GetUserByName(name string) (*slacklib.User, bool, error)
-	UploadFileSnippet(channelID, threadTS, filename, title, content, filetype string) (string, error)
+	UploadFileSnippet(channelID, threadTS, filename, title, content, filetype, comment string) (string, error)
 }
 
 // OAuthClient is implemented by any integration client that uses OAuth and

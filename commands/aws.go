@@ -292,7 +292,7 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 		if errMsg != "" {
 			return errMsg, true
 		}
-		res, err := h.awsClient.S3PutObject(ctx, args.Bucket, args.Key, []byte(args.Content), args.ContentType)
+		res, err := h.awsClient.S3PutObject(ctx, args.Bucket, args.Key, []byte(args.Content), args.ContentType, h.mark(userID))
 		if err != nil {
 			return fmt.Sprintf("Error writing S3 object: %v", err), true
 		}

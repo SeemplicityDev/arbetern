@@ -42,6 +42,7 @@ type Deps struct {
 	Issues     IssueReader          // nil → no project can have a Jira signal
 	Sessions   *sessions.Controller // nil → nothing is dispatched
 	Launcher   Launcher             // nil → nothing is dispatched
+	ConsoleURL string               // empty → what projects write carries no link to the console
 }
 
 // ConnectorLookup tells whether an MCP connector a project names exists.

@@ -111,7 +111,7 @@ func (e *Entry) showProgress(ctx context.Context, s *sessions.Session, ev sessio
 	blocks := progressBlocks(s.ID, line)
 	st.updated = now
 	if st.ts == "" {
-		ts, err := e.o.Slack.PostMessageBlocks(s.Channel, s.ThreadTS, line, blocks)
+		ts, err := e.o.Slack.PostMessageBlocks(s.Channel, s.ThreadTS, line, blocks, "")
 		if err != nil {
 			logf("session %s: post progress: %v", s.ID, err)
 			return
@@ -330,7 +330,7 @@ func (e *Entry) askInThread(_ context.Context, s *sessions.Session, q sessions.C
 	}
 	actions, _ := json.Marshal(map[string]any{"type": "actions", "elements": []any{button(ActionApprove, "Approve", "primary"), button(ActionDeny, "Deny", "danger")}})
 	blocks := append([]json.RawMessage{intro}, literalBlocks(q.Summary)...)
-	if _, err := e.o.Slack.PostMessageBlocks(s.Channel, s.ThreadTS, head, append(blocks, actions)); err != nil {
+	if _, err := e.o.Slack.PostMessageBlocks(s.Channel, s.ThreadTS, head, append(blocks, actions), ""); err != nil {
 		logf("session %s: ask for confirmation: %v", s.ID, err)
 	}
 }

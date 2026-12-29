@@ -86,7 +86,7 @@ func (h *GeneralHandler) createPage(ctx context.Context, userID, channelID, args
 	}
 	out, err := h.datadogClients.CreatePage(ctx, args.Site, datadog.Page{
 		TargetType: args.TargetType, Target: args.Target, Title: args.Title,
-		Description: args.Description, Urgency: args.Urgency, Tags: args.Tags,
+		Description: h.mark(userID).SignText(args.Description), Urgency: args.Urgency, Tags: args.Tags,
 	})
 	if err != nil {
 		return integrationToolErr(integrationDatadog, "paging through Datadog On-Call", userID, channelID, err)

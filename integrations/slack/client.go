@@ -152,10 +152,17 @@ func (c *Client) PostMessageInThread(channelID, threadTS, text string) (string, 
 	return c.reply(channelID, threadTS, text)
 }
 
-// PostMessageFooter posts a threaded reply with footer as a line of secondary text under it.
+// PostMessageFooter posts a message, threaded when threadTS is set, with footer as a line of secondary text under it; an empty footer adds none.
 func (c *Client) PostMessageFooter(channelID, threadTS, text, footer string) (string, error) {
+	return c.reply(channelID, threadTS, text, footerOptions(footer)...)
+}
+
+func footerOptions(footer string) []slack.MsgOption {
+	if strings.TrimSpace(footer) == "" {
+		return nil
+	}
 	note := slack.NewContextBlock("", slack.NewTextBlockObject(slack.MarkdownType, footer, false, false))
-	return c.reply(channelID, threadTS, text, slack.MsgOptionAttachments(slack.Attachment{Blocks: slack.Blocks{BlockSet: []slack.Block{note}}}))
+	return []slack.MsgOption{slack.MsgOptionAttachments(slack.Attachment{Blocks: slack.Blocks{BlockSet: []slack.Block{note}}})}
 }
 
 func (c *Client) reply(channelID, threadTS, text string, extra ...slack.MsgOption) (string, error) {
@@ -231,19 +238,6 @@ func (c *Client) DeleteMessage(channelID, ts string) error {
 	return nil
 }
 
-func (c *Client) PostThreadReply(channelID, threadTS, text string) error {
-	_, _, err := c.api.PostMessage(channelID,
-		slack.MsgOptionText(text, false),
-		slack.MsgOptionTS(threadTS),
-		slack.MsgOptionDisableLinkUnfurl(),
-		slack.MsgOptionDisableMediaUnfurl(),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to post thread reply: %w", err)
-	}
-	return nil
-}
-
 // PostBlocks posts a Block Kit message with a fallback text string (shown by
 // clients that can't render blocks, e.g. mobile notifications). Returns the
 // message ts on success. Blocks must be built by the caller using
@@ -281,18 +275,18 @@ var ErrBlocksRejected = errors.New("slack rejected the blocks")
 
 var blockErrorCodes = map[string]bool{"invalid_blocks": true, "invalid_blocks_format": true, "msg_blocks_too_long": true}
 
-// PostMessageBlocks posts blocks exactly as given, with text as the notification fallback.
-func (c *Client) PostMessageBlocks(channelID, threadTS, text string, blocks []json.RawMessage) (string, error) {
+// PostMessageBlocks posts blocks exactly as given, with text as the notification fallback and footer, when set, as a line of secondary text under them.
+func (c *Client) PostMessageBlocks(channelID, threadTS, text string, blocks []json.RawMessage, footer string) (string, error) {
 	set := make([]slack.Block, len(blocks))
 	for i, b := range blocks {
 		set[i] = rawBlock(b)
 	}
-	opts := []slack.MsgOption{
+	opts := append([]slack.MsgOption{
 		slack.MsgOptionText(text, false),
 		slack.MsgOptionBlocks(set...),
 		slack.MsgOptionDisableLinkUnfurl(),
 		slack.MsgOptionDisableMediaUnfurl(),
-	}
+	}, footerOptions(footer)...)
 	if strings.TrimSpace(threadTS) != "" {
 		opts = append(opts, slack.MsgOptionTS(threadTS))
 	}
@@ -562,8 +556,9 @@ func (c *Client) GetBotScopes() ([]string, error) {
 
 // UploadFileSnippet uploads a text snippet as a Slack file using the
 // files.getUploadURLExternal / files.completeUploadExternal flow.
-// It posts the snippet into the given channel (and optionally a thread).
-func (c *Client) UploadFileSnippet(channelID, threadTS, filename, title, content, filetype string) (string, error) {
+// It posts the snippet into the given channel (and optionally a thread), with
+// comment, when set, as the message beside it.
+func (c *Client) UploadFileSnippet(channelID, threadTS, filename, title, content, filetype, comment string) (string, error) {
 	ctx := context.Background()
 	urlResp, err := c.api.GetUploadURLExternalContext(ctx, slack.GetUploadURLExternalParameters{
 		FileName:    filename,
@@ -585,8 +580,9 @@ func (c *Client) UploadFileSnippet(channelID, threadTS, filename, title, content
 	}
 
 	completeParams := slack.CompleteUploadExternalParameters{
-		Files:   []slack.FileSummary{{ID: urlResp.FileID, Title: title}},
-		Channel: channelID,
+		Files:          []slack.FileSummary{{ID: urlResp.FileID, Title: title}},
+		Channel:        channelID,
+		InitialComment: comment,
 	}
 	if threadTS != "" {
 		completeParams.ThreadTimestamp = threadTS

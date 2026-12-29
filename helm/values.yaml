@@ -95,7 +95,7 @@ containerPort: 8080
 # names here.
 env:
   PORT: "8080"
-  APP_URL: ""  # Public base URL of the console (e.g. "https://ai.example.com"). Used for links in Slack messages and Jira stamps.
+  APP_URL: ""  # Public base URL of the console (e.g. "https://ai.example.com"). Used for links in Slack messages and in the line that marks what arbetern writes.
   # UI_HEADER: ""  # Title shown in the console header.
   # UI_ALLOWED_CIDRS: "10.0.0.0/8,203.0.113.10/32"  # Comma-separated CIDRs that may reach the console and API at all; empty = no restriction. /healthz is exempt.
   # MCP_ALLOWED_ENV: "SOME_TOKEN,OTHER_TOKEN"  # Extra env vars an MCP connector header may expand via ${NAME}. MCP_* is always allowed (set them as secretValues mcp-<name>); nothing else is, so a connector cannot exfiltrate platform credentials.

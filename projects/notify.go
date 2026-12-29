@@ -8,9 +8,9 @@ import (
 	"github.com/justmike1/arbetern/internal/safego"
 )
 
-// Poster posts a message to a Slack channel.
+// Poster posts a message to a Slack channel with a line of secondary text under it.
 type Poster interface {
-	PostMessage(channelID, text string) (string, error)
+	PostMessageFooter(channelID, threadTS, text, footer string) (string, error)
 }
 
 var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
@@ -22,8 +22,9 @@ func (r *Registry) notify(p *Project, text string) {
 	if channel == "" || r.deps.Slack == nil || text == "" {
 		return
 	}
+	footer := r.mark(p, "").Slack()
 	safego.Go("projects: notify "+p.ID, func() {
-		if _, err := r.deps.Slack.PostMessage(channel, text); err != nil {
+		if _, err := r.deps.Slack.PostMessageFooter(channel, "", text, footer); err != nil {
 			log.Printf("[projects] %s: posting to Slack: %v", p.ID, err)
 		}
 	})

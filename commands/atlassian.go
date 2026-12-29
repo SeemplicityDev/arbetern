@@ -374,16 +374,12 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if args.UseActiveSprint && args.UseNextSprint {
 			return "Error: set use_active_sprint or use_next_sprint, not both.", true
 		}
-		stamp := "\n\n---\nCreated via Arbetern"
-		if h.appURL != "" {
-			stamp += fmt.Sprintf(" | %s/ui/", strings.TrimRight(h.appURL, "/"))
-		}
+		args.Description = h.mark(userID).SignMarkdown(args.Description)
 		if h.currentChannelID != "" && h.currentThreadTS != "" {
 			if permalink, err := h.slackClient.GetPermalink(h.currentChannelID, h.currentThreadTS); err == nil && permalink != "" {
-				stamp += fmt.Sprintf(" | [Slack message](%s)", permalink)
+				args.Description += fmt.Sprintf(" | [Slack message](%s)", permalink)
 			}
 		}
-		args.Description += stamp
 
 		// Resolve assignee. Prefer an explicit account_id (skips fuzzy search
 		// and any silent mismatches); fall back to name-based search otherwise.
@@ -688,7 +684,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		given(len(args.RemoveLabels) > 0, "labels", atlassian.EditRemove, args.RemoveLabels)
 		given(args.Priority != "", "priority", atlassian.EditSet, args.Priority)
 		given(args.AccountID != "", "assignee", atlassian.EditSet, args.AccountID)
-		edits = append(edits, jiraFieldEdits(args.Fields)...)
+		edits = h.signDescription(append(edits, jiraFieldEdits(args.Fields)...), userID)
 		if len(edits) == 0 {
 			return "Error: nothing to change; pass summary, description, labels, remove_labels, priority, account_id or fields.", true
 		}
@@ -832,7 +828,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if errMsg != "" {
 			return errMsg, true
 		}
-		comment, err := h.jiraClient.AddComment(args.IssueKey, args.Body)
+		comment, err := h.jiraClient.AddComment(args.IssueKey, h.mark(userID).SignMarkdown(args.Body))
 		if err != nil {
 			return fmt.Sprintf("Error adding comment to %s: %v", args.IssueKey, err), true
 		}
@@ -1237,7 +1233,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		result, err := h.jiraClient.CreateConfluencePage(atlassian.CreateConfluencePageInput{
 			SpaceKey: args.SpaceKey,
 			Title:    args.Title,
-			Body:     args.Body,
+			Body:     h.mark(userID).SignHTML(args.Body),
 			ParentID: args.ParentID,
 		})
 		if err != nil {
@@ -1323,6 +1319,15 @@ func jiraFieldLine(f atlassian.FieldValue) string {
 		return label + ": (empty)"
 	}
 	return label + ": " + text.Truncate(value, 300)
+}
+
+func (h *GeneralHandler) signDescription(edits []atlassian.FieldEdit, userID string) []atlassian.FieldEdit {
+	for i, e := range edits {
+		if text, ok := e.Value.(string); ok && text != "" && strings.EqualFold(strings.TrimSpace(e.Field), "description") {
+			edits[i].Value = h.mark(userID).SignMarkdown(text)
+		}
+	}
+	return edits
 }
 
 func jiraFieldEdits(fields map[string]any) []atlassian.FieldEdit {

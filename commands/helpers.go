@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/provenance"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -54,30 +56,29 @@ func parseSlackBlocks(raw json.RawMessage) ([]json.RawMessage, error) {
 	return blocks, nil
 }
 
-func (h *GeneralHandler) attribution(userID, userName string) github.Attribution {
-	a := github.Attribution{Source: h.source()}
-	switch a.Source {
+func (h *GeneralHandler) mark(userID string) provenance.Mark {
+	m := provenance.Mark{Source: h.source(), SessionID: h.sessionID, Console: h.appURL}
+	switch m.Source {
 	case origin.Workflow, origin.Dashboard:
-		a.Label, a.WorkflowID, a.WorkflowName = h.itemLabel, h.workflowID, h.workflowName
-		return a
+		m.Label, m.WorkflowID, m.WorkflowName = h.itemLabel, h.workflowID, h.workflowName
+		return m
 	case origin.Project:
-		a.ProjectID, a.TaskID = h.workflowID, h.taskID
-		return a
+		m.ProjectID, m.ProjectName, m.TaskID = h.workflowID, h.workflowName, h.taskID
+		return m
 	}
 	if userID = strings.TrimSpace(userID); slack.IsUserID(userID) {
-		a.UserID = userID
+		m.UserID = userID
 	}
-	a.UserName = userName
-	return a
+	m.UserName = cmp.Or(h.requesterName, h.slackUserName(userID))
+	return m
 }
 
-func (h *GeneralHandler) buildPRBody(userID, userName, supplied, fallback string) string {
-	a := h.attribution(userID, userName)
-	if strings.TrimSpace(supplied) != "" {
-		return a.Attribute(supplied)
-	}
-	// Every fallback already names a.Phrase().
-	return fallback + "\n" + a.Marker()
+func (h *GeneralHandler) repoMark(ctx context.Context, owner, repo, userID string) provenance.Mark {
+	return h.ghClient.MarkFor(ctx, owner, repo, h.mark(userID))
+}
+
+func (h *GeneralHandler) prBody(ctx context.Context, owner, repo, userID, supplied, fallback string) string {
+	return github.Sign(cmp.Or(strings.TrimSpace(supplied), fallback), h.repoMark(ctx, owner, repo, userID))
 }
 
 // requireDescription rejects a write-tool call that arrived with a blank

@@ -63,7 +63,7 @@ func (r *Registry) mergePastCodeOwners(ctx context.Context, p *Project, led *Led
 		return next
 	}
 	why := "only a code owner's review was missing, and " + approval.Author + " approved"
-	done, err := r.merge(ctx, p, next, w, review, why, standInComment(p, review, approval.Author, w.pr.HeadSHA), now)
+	done, err := r.merge(ctx, p, next, w, review, why, standInComment(review, approval.Author, w.pr.HeadSHA), now)
 	if err != nil {
 		return r.noteMerge(ctx, p, next, w, "GitHub did not merge it past the missing code-owner review: "+github.APIMessage(err), w.pr.HeadSHA, true)
 	}
@@ -222,7 +222,7 @@ func globRegexp(p string) string {
 	return b.String()
 }
 
-func standInComment(p *Project, review Review, approver, head string) string {
-	return fmt.Sprintf("**Merged.** Every check passed on `%s` and %s approved these changes. A code owner's review was the only thing GitHub still asked for, and this project lets %s's approval stand in for it, so arbetern merged it (%s) with its bypass.\n\n%s",
-		shortSHA(head), approver, approver, review.MergeMethod, projectFooter(p))
+func standInComment(review Review, approver, head string) string {
+	return fmt.Sprintf("**Merged.** Every check passed on `%s` and %s approved these changes. A code owner's review was the only thing GitHub still asked for, and this project lets %s's approval stand in for it, so arbetern merged it (%s) with its bypass.",
+		shortSHA(head), approver, approver, review.MergeMethod)
 }

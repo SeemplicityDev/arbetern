@@ -621,6 +621,7 @@ func main() {
 			Issues:     projects.JiraIssues(clients.Jira),
 			Sessions:   rt.Sessions,
 			Launcher:   rt.Projects(),
+			ConsoleURL: cfg.AppURL,
 		})
 		rt.Sessions.Register(sessions.KindProject, projRegistry.SessionHooks())
 		projRegistry.UseQueue(tasks)

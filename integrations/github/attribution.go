@@ -1,89 +1,72 @@
 package github
 
 import (
+	"context"
 	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/provenance"
 )
 
-const (
-	prMarkerPrefix = "<!-- arbetern"
-	unresolvedUser = "an unresolved user"
-)
+const markerPrefix = "<!-- arbetern"
 
 var (
-	prMarkerRe       = regexp.MustCompile(`<!-- arbetern((?: [a-z]+=[^\s>]+)*) -->`)
-	prFooterRe       = regexp.MustCompile(`(?m)(?:^---[ \t]*\r?\n)?^_Automated via .*_[ \t]*\r?$`)
-	requesterRe      = regexp.MustCompile(`(?:Automated|requested) via [A-Za-z][A-Za-z ]{0,40}? by (.+?)[._]*(?:\r?\n|$)`)
-	itemPhraseRe     = regexp.MustCompile(`via the "([^"\n]{1,200})" (?:workflow|dashboard)`)
-	slackMentionRe   = regexp.MustCompile(`\s*\(?<@([A-Z0-9]+)(?:\|[^>]*)?>\)?`)
-	workflowNameRepl = strings.NewReplacer(`"`, "'", "\n", " ", "\r", " ")
+	markerRe       = regexp.MustCompile(`<!-- arbetern((?: [a-z]+=[^\s>]+)*) -->`)
+	footerRe       = regexp.MustCompile(`(?m)(?:^---[ \t]*\r?\n)?^_Automated via .*_[ \t]*\r?$`)
+	requesterRe    = regexp.MustCompile(`(?:Automated|requested) via [A-Za-z][A-Za-z ]{0,40}? by (.+?)(?: in (?:\[` + provenance.Product + `\]\([^)\s]*\)|` + provenance.Product + `))?[._]*(?:\r?\n|$)`)
+	itemPhraseRe   = regexp.MustCompile(`via the "([^"\n]{1,200})" (?:workflow|dashboard)`)
+	slackMentionRe = regexp.MustCompile(`\s*\(?<@([A-Z0-9]+)(?:\|[^>]*)?>\)?`)
 )
 
-// Attribution says what is behind a pull request arbetern opened: the entry path, and the person, workflow or project it acted for.
-type Attribution struct {
-	Label        string
-	Source       origin.Source
-	UserID       string // Slack member id of the person who asked
-	UserName     string
-	WorkflowID   string
-	WorkflowName string
-	ProjectID    string
-	TaskID       string
-}
-
-// Marker renders the hidden comment that ends every pull request body arbetern writes; empty attributes are left out.
-func (a Attribution) Marker() string {
+// Marker renders the hidden comment that ends what arbetern writes on GitHub; unset facts are left out.
+func Marker(m provenance.Mark) string {
 	var b strings.Builder
-	b.WriteString(prMarkerPrefix)
-	for _, kv := range [][2]string{
-		{"label", a.Label}, {"source", string(a.Source)}, {"user", a.UserID},
-		{"workflow", markerValue(a.WorkflowID)}, {"project", markerValue(a.ProjectID)}, {"task", markerValue(a.TaskID)},
-	} {
-		if v := strings.TrimSpace(kv[1]); v != "" {
-			b.WriteString(" " + kv[0] + "=" + v)
-		}
+	b.WriteString(markerPrefix)
+	for _, a := range m.Attrs() {
+		b.WriteString(" " + a.Key + "=" + a.Value)
 	}
 	b.WriteString(" -->")
 	return b.String()
 }
 
-// Phrase names the entry path and who asked, as it reads after "via" in the visible attribution: a workflow is named itself, never its owner.
-func (a Attribution) Phrase() string {
-	kind := ""
-	switch a.Source {
-	case origin.Workflow:
-		kind = "workflow"
-	case origin.Dashboard:
-		kind = "dashboard"
-	case origin.Project:
-		return "a project"
-	case origin.Chat:
-		return "the console by " + a.requester()
-	default:
-		return "Slack by " + a.requester()
-	}
-	name := strings.TrimSpace(workflowNameRepl.Replace(a.WorkflowName))
-	if name == "" {
-		return "a " + kind
-	}
-	return `the "` + name + `" ` + kind
+// Line is the visible sentence naming what a pull request or a comment was written for.
+func Line(m provenance.Mark) string {
+	m.UserName = requester(m)
+	return "_" + m.Markdown() + "_"
 }
 
-// Attribute ends a description with the attribution line and the marker, in place of any it already carries.
-func (a Attribution) Attribute(description string) string {
-	description = prFooterRe.ReplaceAllString(prMarkerRe.ReplaceAllString(description, ""), "")
-	return strings.TrimSpace(description) + "\n\n---\n_Automated via " + a.Phrase() + "_\n" + a.Marker()
+// Sign ends a pull request description with a rule, the line and the marker, in place of any it already carries.
+func Sign(description string, m provenance.Mark) string { return sign(description, "---\n", m) }
+
+// SignComment ends a comment with the line and the marker, in place of any it already carries.
+func SignComment(body string, m provenance.Mark) string { return sign(body, "", m) }
+
+func sign(text, rule string, m provenance.Mark) string {
+	if m.IsZero() {
+		return text
+	}
+	text = footerRe.ReplaceAllString(markerRe.ReplaceAllString(text, ""), "")
+	return strings.TrimSpace(text) + "\n\n" + rule + Line(m) + "\n" + Marker(m)
+}
+
+// MarkFor returns the mark as a repository may show it: without the console's address when the repository is public or its visibility cannot be read.
+func (c *Client) MarkFor(ctx context.Context, owner, repo string, m provenance.Mark) provenance.Mark {
+	if m.Console == "" {
+		return m
+	}
+	if public, err := c.IsPublic(ctx, owner, repo); err != nil || public {
+		m.Console = ""
+	}
+	return m
 }
 
 // GitHub does not render <@U…>, so the name leads and the mention stays as the key back to the Slack profile.
-func (a Attribution) requester() string {
-	id, name := strings.TrimSpace(a.UserID), strings.TrimSpace(a.UserName)
+func requester(m provenance.Mark) string {
+	id, name := strings.TrimSpace(m.UserID), strings.TrimSpace(m.UserName)
 	switch {
 	case id == "" && name == "":
-		return unresolvedUser
+		return provenance.Unresolved
 	case id == "":
 		return name
 	case name == "":
@@ -92,34 +75,28 @@ func (a Attribution) requester() string {
 	return name + " (<@" + id + ">)"
 }
 
-// ParseAttribution reads back what Marker and Phrase wrote into a pull request body; bodies older than the marker yield the requester only.
-func ParseAttribution(body string) Attribution {
-	attrs := markerAttrs(body)
-	a := Attribution{
-		Label:      attrs["label"],
-		Source:     origin.Source(attrs["source"]),
-		WorkflowID: attrs["workflow"],
-		ProjectID:  attrs["project"],
-		TaskID:     attrs["task"],
-	}
-	switch a.Source {
+// ParseMark reads back what Sign wrote into a pull request description; descriptions older than the marker yield the requester only.
+func ParseMark(body string) provenance.Mark {
+	m := provenance.FromAttrs(markerAttrs(body))
+	switch m.Source {
 	case origin.Project:
 	case origin.Workflow, origin.Dashboard:
-		if m := itemPhraseRe.FindStringSubmatch(body); m != nil {
-			a.WorkflowName = strings.TrimSpace(m[1])
+		if found := itemPhraseRe.FindStringSubmatch(body); found != nil {
+			m.WorkflowName = strings.TrimSpace(found[1])
 		}
 	default:
-		a.UserName, a.UserID = parseRequester(body)
-		if id := attrs["user"]; id != "" {
-			a.UserID = id
+		name, id := parseRequester(body)
+		m.UserName = name
+		if m.UserID == "" {
+			m.UserID = id
 		}
 	}
-	return a
+	return m
 }
 
 func markerAttrs(body string) map[string]string {
 	attrs := map[string]string{}
-	m := prMarkerRe.FindStringSubmatch(body)
+	m := markerRe.FindStringSubmatch(body)
 	if m == nil {
 		return attrs
 	}
@@ -141,16 +118,17 @@ func parseRequester(body string) (name, id string) {
 		id = mm[1]
 		who = strings.TrimSpace(slackMentionRe.ReplaceAllString(who, ""))
 	}
-	if who == unresolvedUser || strings.HasPrefix(who, "<@") {
+	if who == provenance.Unresolved || strings.HasPrefix(who, "<@") {
 		who = ""
 	}
 	return who, id
 }
 
+// MarkerIndex is where the hidden comment starts in a body arbetern wrote, or -1.
+func MarkerIndex(body string) int { return strings.LastIndex(body, markerPrefix) }
+
 // IsAutomatedPRBody reports whether a pull request body was written by arbetern.
-func IsAutomatedPRBody(body string) bool {
-	return strings.Contains(body, prMarkerPrefix)
-}
+func IsAutomatedPRBody(body string) bool { return MarkerIndex(body) >= 0 }
 
 // OriginKind is what stands behind a pull request on the console's Pull requests page.
 type OriginKind string
@@ -169,26 +147,17 @@ type Origin struct {
 	Name string     `json:"name,omitempty"`
 }
 
-// Origin returns who or what the pull request is listed under, or nil when the body names nobody.
-func (a Attribution) Origin() *Origin {
+// OriginOf returns who or what a pull request is listed under, or nil when its description names nobody.
+func OriginOf(m provenance.Mark) *Origin {
 	switch {
-	case a.Source == origin.Project:
-		return &Origin{Kind: OriginProject, ID: a.ProjectID}
-	case a.Source == origin.Workflow:
-		return &Origin{Kind: OriginWorkflow, ID: a.WorkflowID, Name: a.WorkflowName}
-	case a.Source == origin.Dashboard:
-		return &Origin{Kind: OriginDashboard, ID: a.WorkflowID, Name: a.WorkflowName}
-	case a.UserID != "" || a.UserName != "":
-		return &Origin{Kind: OriginUser, ID: a.UserID, Name: a.UserName}
+	case m.Source == origin.Project:
+		return &Origin{Kind: OriginProject, ID: m.ProjectID}
+	case m.Source == origin.Workflow:
+		return &Origin{Kind: OriginWorkflow, ID: m.WorkflowID, Name: m.WorkflowName}
+	case m.Source == origin.Dashboard:
+		return &Origin{Kind: OriginDashboard, ID: m.WorkflowID, Name: m.WorkflowName}
+	case m.UserID != "" || m.UserName != "":
+		return &Origin{Kind: OriginUser, ID: m.UserID, Name: m.UserName}
 	}
 	return nil
-}
-
-// markerValue drops a value that would not survive prMarkerRe and markerAttrs intact.
-func markerValue(v string) string {
-	v = strings.TrimSpace(v)
-	if strings.ContainsFunc(v, func(r rune) bool { return r == '>' || unicode.IsSpace(r) }) {
-		return ""
-	}
-	return v
 }

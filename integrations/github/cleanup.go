@@ -41,10 +41,11 @@ func (c *Client) DeleteOwnBranch(ctx context.Context, owner, repo, branch, base 
 	if err != nil {
 		return "", err
 	}
-	def, err := c.fetchDefaultBranch(ctx, repoName{owner, repo})
+	facts, err := c.fetchRepo(ctx, repoName{owner, repo})
 	if err != nil {
 		return "", err
 	}
+	def := facts.defaultBranch
 	if branch == def {
 		return "it is the default branch", nil
 	}

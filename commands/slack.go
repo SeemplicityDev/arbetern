@@ -26,6 +26,22 @@ func (h *GeneralHandler) resolveUploadChannel(channelID, argChannelID string) st
 	return strings.TrimSpace(h.currentChannelID)
 }
 
+func (h *GeneralHandler) slackFooter(channelID, threadTS, userID string) string {
+	// The thread a session answers in is where it was asked, so a post there needs no line saying so.
+	if h.currentThreadTS != "" && strings.TrimSpace(channelID) == h.currentChannelID && strings.TrimSpace(threadTS) == h.currentThreadTS {
+		return ""
+	}
+	return h.mark(userID).Slack()
+}
+
+func (h *GeneralHandler) uploadComment(channelID, threadTS, userID string) string {
+	footer := h.slackFooter(channelID, threadTS, userID)
+	if footer == "" {
+		return ""
+	}
+	return "_" + footer + "_"
+}
+
 func (h *GeneralHandler) resolveUploadThread(argThreadTS string) string {
 	if t := strings.TrimSpace(argThreadTS); t != "" {
 		return t
@@ -259,7 +275,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if errMsg != "" {
 			return errMsg, true
 		}
-		if err := h.slackClient.PostThreadReply(channelID, args.ThreadTS, args.Text); err != nil {
+		if _, err := h.slackClient.PostMessageFooter(channelID, args.ThreadTS, args.Text, h.slackFooter(channelID, args.ThreadTS, userID)); err != nil {
 			return fmt.Sprintf("Error posting thread reply: %v", err), true
 		}
 		log.Printf("[user=%s channel=%s] posted thread reply to ts=%s", userID, channelID, args.ThreadTS)
@@ -296,15 +312,23 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 				return fmt.Sprintf("Already posted this exact message to channel %s (ts=%s). Did not post a duplicate — use ts=%s as the thread parent for any follow-up reply.", args.ChannelID, prevTS, prevTS), true
 			}
 		}
+		footer := h.slackFooter(args.ChannelID, args.ThreadTS, userID)
 		var (
 			ts     string
 			pieces []string
 		)
+		postPiece := func(i int) (string, error) {
+			under := ""
+			if i == len(pieces)-1 {
+				under = footer
+			}
+			return h.slackClient.PostMessageFooter(args.ChannelID, args.ThreadTS, pieces[i], under)
+		}
 		if len(blocks) > 0 {
-			ts, err = h.slackClient.PostMessageBlocks(args.ChannelID, args.ThreadTS, args.Text, blocks)
+			ts, err = h.slackClient.PostMessageBlocks(args.ChannelID, args.ThreadTS, args.Text, blocks, footer)
 		} else {
 			pieces = slack.SplitForSlack(slack.RenderPipeTables(args.Text), slack.MaxMessageRunes)
-			ts, err = h.slackClient.PostMessageInThread(args.ChannelID, args.ThreadTS, pieces[0])
+			ts, err = postPiece(0)
 		}
 		if errors.Is(err, slack.ErrBlocksRejected) {
 			return fmt.Sprintf("Error: %v. Nothing was posted; fix 'blocks' and call again.", err), true
@@ -316,9 +340,9 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			h.notePosted(sig, ts)
 		}
 		if len(pieces) > 1 {
-			for i, piece := range pieces[1:] {
-				if _, err := h.slackClient.PostMessageInThread(args.ChannelID, args.ThreadTS, piece); err != nil {
-					return fmt.Sprintf("Error posting part %d/%d to channel %s (part 1 posted, ts=%s; do not re-post the message): %v", i+2, len(pieces), args.ChannelID, ts, err), true
+			for i := 1; i < len(pieces); i++ {
+				if _, err := postPiece(i); err != nil {
+					return fmt.Sprintf("Error posting part %d/%d to channel %s (part 1 posted, ts=%s; do not re-post the message): %v", i+1, len(pieces), args.ChannelID, ts, err), true
 				}
 			}
 			log.Printf("[user=%s channel=%s] post_slack_message split a %d-rune message into %d parts", userID, channelID, utf8.RuneCountInString(args.Text), len(pieces))
@@ -417,7 +441,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return "Error: no Slack channel to upload to. This session was not started from a Slack thread, so there is no current channel: pass an explicit 'channel_id' (the same channel you post the report to).", true
 		}
 		threadTS := h.resolveUploadThread(args.ThreadTS)
-		fileID, err := h.slackClient.UploadFileSnippet(targetChannel, threadTS, args.Filename, args.Title, args.Content, args.Filetype)
+		fileID, err := h.slackClient.UploadFileSnippet(targetChannel, threadTS, args.Filename, args.Title, args.Content, args.Filetype, h.uploadComment(targetChannel, threadTS, userID))
 		if err != nil {
 			return fmt.Sprintf("Error uploading snippet: %v", err), true
 		}
@@ -456,7 +480,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if title == "" {
 			title = args.Filename
 		}
-		fileID, err := h.slackClient.UploadFileSnippet(targetChannel, threadTS, args.Filename, title, content, "csv")
+		fileID, err := h.slackClient.UploadFileSnippet(targetChannel, threadTS, args.Filename, title, content, "csv", h.uploadComment(targetChannel, threadTS, userID))
 		if err != nil {
 			return fmt.Sprintf("Error uploading aggregate CSV: %v", err), true
 		}
@@ -469,7 +493,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if s3Bucket := strings.TrimSpace(args.S3Bucket); s3Bucket != "" {
 			if h.awsClient == nil {
 				result += " (S3 archive skipped: the AWS integration is not configured.)"
-			} else if putRes, putErr := h.awsClient.S3PutObject(ctx, s3Bucket, args.S3Key, []byte(content), "text/csv"); putErr != nil {
+			} else if putRes, putErr := h.awsClient.S3PutObject(ctx, s3Bucket, args.S3Key, []byte(content), "text/csv", h.mark(userID)); putErr != nil {
 				log.Printf("[user=%s channel=%s] aggregate CSV S3 archive failed (bucket=%s key=%s): %v", userID, channelID, s3Bucket, args.S3Key, putErr)
 				result += fmt.Sprintf(" (S3 archive FAILED: %v — the Slack upload still succeeded.)", putErr)
 			} else {
@@ -574,7 +598,7 @@ func (h *GeneralHandler) slackUserName(userID string) string {
 	h.requesterNameLookedUp = true
 	user, err := h.slackClient.GetUserInfo(userID)
 	if err != nil {
-		log.Printf("[user=%s] PR attribution: Slack users.info lookup failed: %v", userID, err)
+		log.Printf("[user=%s] Slack users.info lookup for the requester's name failed: %v", userID, err)
 		return ""
 	}
 	h.requesterName = slack.DisplayName(user)

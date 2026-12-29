@@ -293,7 +293,7 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 	known := w.content != "" && rv.DoneContent != ""
 	repeat := rv.DoneAt != "" && (known && rv.DoneContent == w.content || !known && w.pr.AutoMerge)
 	if !repeat {
-		if _, err := r.gh.CommentOnPullRequest(ctx, w.owner, w.repo, w.number, doneComment(p, rv, w.pr.HeadSHA)); err != nil {
+		if err := r.comment(ctx, p, w.taskID, w.owner, w.repo, w.number, doneComment(p, rv, w.pr.HeadSHA)); err != nil {
 			log.Printf("[projects] %s task %s: posting the ready note on pull request #%d: %v", k, w.taskID, w.number, err)
 			return led
 		}
@@ -315,7 +315,7 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 
 func (r *Registry) stopFollowing(ctx context.Context, p *Project, led *Ledger, w prWatch, rv *ReviewState, need []Trigger) *Ledger {
 	k := p.ID
-	if _, err := r.gh.CommentOnPullRequest(ctx, w.owner, w.repo, w.number, exhaustedComment(p, rv, w, need)); err != nil {
+	if err := r.comment(ctx, p, w.taskID, w.owner, w.repo, w.number, exhaustedComment(rv, w, need)); err != nil {
 		log.Printf("[projects] %s task %s: posting the stop note on pull request #%d: %v", k, w.taskID, w.number, err)
 		return led
 	}
@@ -529,12 +529,9 @@ func shortSHA(sha string) string { return sha[:min(len(sha), 7)] }
 
 const (
 	commentMarker = "<!-- arbetern project comment -->"
-	footerPrefix  = "_Posted by the arbetern project "
+	// footerPrefix starts the last line of comments written before every write shared one line.
+	footerPrefix = "_Posted by the arbetern project "
 )
-
-func projectFooter(p *Project) string {
-	return footerPrefix + "\"" + cleanPRText(oneLine(p.Name, 80), 80) + "\"._\n" + commentMarker
-}
 
 func doneComment(p *Project, rv *ReviewState, head string) string {
 	rounds := 0
@@ -553,15 +550,14 @@ func doneComment(p *Project, rv *ReviewState, head string) string {
 		b.WriteString(" and there are no review comments to answer")
 	}
 	if review := p.Review.effective(); review.AutoMerge && (rv.AutoMerge == nil || !rv.AutoMerge.Held) {
-		fmt.Fprintf(&b, ". If nothing changes for %s, arbetern turns on auto-merge (%s), and it merges once a person approves it.\n\n", plural(review.AutoMergeDelayMinutes, "minute"), review.MergeMethod)
+		fmt.Fprintf(&b, ". If nothing changes for %s, arbetern turns on auto-merge (%s), and it merges once a person approves it.", plural(review.AutoMergeDelayMinutes, "minute"), review.MergeMethod)
 	} else {
-		b.WriteString(". This change still needs a person's review before it merges.\n\n")
+		b.WriteString(". This change still needs a person's review before it merges.")
 	}
-	b.WriteString(projectFooter(p))
 	return b.String()
 }
 
-func exhaustedComment(p *Project, rv *ReviewState, w prWatch, need []Trigger) string {
+func exhaustedComment(rv *ReviewState, w prWatch, need []Trigger) string {
 	var left []string
 	if slices.Contains(need, triggerFeedback) {
 		left = append(left, plural(len(w.items), "unanswered review comment"))
@@ -576,8 +572,8 @@ func exhaustedComment(p *Project, rv *ReviewState, w prWatch, need []Trigger) st
 	if slices.Contains(need, triggerConflict) {
 		left = append(left, "a conflict with the base branch")
 	}
-	return fmt.Sprintf("**Stopping here.** The %s are used up and %s remain. Over to a person.\n\n%s",
-		plural(rv.used(), "follow-up round"), strings.Join(left, " and "), projectFooter(p))
+	return fmt.Sprintf("**Stopping here.** The %s are used up and %s remain. Over to a person.",
+		plural(rv.used(), "follow-up round"), strings.Join(left, " and "))
 }
 
 func plural(n int, noun string) string {

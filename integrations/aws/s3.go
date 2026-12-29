@@ -24,6 +24,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"github.com/justmike1/arbetern/internal/provenance"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -86,7 +87,7 @@ type S3ListResult struct {
 // otherwise left for S3 to default. bucket may be a bare name, an
 // "s3://bucket/key" URI, or an "arn:aws:s3:::bucket/key" ARN — any embedded
 // key path is merged with key.
-func (c *Client) S3PutObject(ctx context.Context, bucket, key string, body []byte, contentType string) (*S3PutResult, error) {
+func (c *Client) S3PutObject(ctx context.Context, bucket, key string, body []byte, contentType string, mark provenance.Mark) (*S3PutResult, error) {
 	bucket, key = normalizeS3Target(bucket, key)
 	if bucket == "" {
 		return nil, fmt.Errorf("bucket is required")
@@ -99,9 +100,10 @@ func (c *Client) S3PutObject(ctx context.Context, bucket, key string, body []byt
 		return nil, err
 	}
 	in := &s3.PutObjectInput{
-		Bucket: awsv2.String(bucket),
-		Key:    awsv2.String(key),
-		Body:   bytes.NewReader(body),
+		Bucket:   awsv2.String(bucket),
+		Key:      awsv2.String(key),
+		Body:     bytes.NewReader(body),
+		Metadata: markMetadata(mark),
 	}
 	if ct := strings.TrimSpace(contentType); ct != "" {
 		in.ContentType = awsv2.String(ct)
@@ -120,6 +122,17 @@ func (c *Client) S3PutObject(ctx context.Context, bucket, key string, body []byt
 		ETag:      strings.Trim(awsv2.ToString(out.ETag), `"`),
 		VersionID: awsv2.ToString(out.VersionId),
 	}, nil
+}
+
+func markMetadata(m provenance.Mark) map[string]string {
+	meta := map[string]string{}
+	for _, a := range m.Attrs() {
+		// S3 sends metadata as headers, which carry printable ASCII only.
+		if !strings.ContainsFunc(a.Value, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
+			meta[provenance.Product+"-"+a.Key] = a.Value
+		}
+	}
+	return meta
 }
 
 // S3GetObject reads s3://bucket/key, returning the body as a string. Bodies

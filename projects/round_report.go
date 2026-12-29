@@ -162,7 +162,7 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 		r.releaseRoundReport(s, guard)
 		return "The pull request description was edited on GitHub since arbetern wrote it, so arbetern will not replace it: call report_outcome again without description, and say in your reply what the description should change.", true, nil
 	}
-	posted, botThreads := r.postReplies(ctx, owner, repo, number, replies)
+	posted, botThreads := r.postReplies(ctx, s.project, taskID, owner, repo, number, replies)
 	if o.Status != OutcomeCannotFix && len(botThreads) > 0 {
 		resolved, err := r.gh.ResolveReviewThreads(ctx, owner, repo, number, botThreads)
 		if err != nil {
@@ -193,7 +193,7 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 	if fact != "" {
 		extra = append(extra, fact)
 	}
-	if _, err := r.gh.CommentOnPullRequest(ctx, owner, repo, number, roundComment(s.project, rd, o, owner, repo, head, posted, rerun, extra)); err != nil {
+	if err := r.comment(ctx, s.project, taskID, owner, repo, number, roundComment(s.project, rd, o, owner, repo, head, posted, rerun, extra)); err != nil {
 		log.Printf("[projects] %s task %s round %d: posting the round summary: %v", s.project.ID, taskID, n, err)
 	}
 	res := roundResult{outcome: s.kept(o), head: head, replies: posted, rerun: rerun, described: described, bodySHA: sha, title: title}
@@ -267,7 +267,7 @@ func (r *Registry) planDescription(ctx context.Context, s *workOrder, owner, rep
 	// The ledger may hold none of the text, so what the round leaves alone comes from the live description.
 	callout, rest := splitCallout(pr.Body)
 	if description != "" {
-		_, rest = splitCallout(prBody(s.project, t, next))
+		_, rest = splitCallout(prBody(s.project, t, next, r.repoMark(ctx, s.project, t.ID, owner, repo)))
 	}
 	if next.Question != t.Outcome.Question {
 		callout = questionCallout(next.Question)
@@ -384,11 +384,11 @@ func (r *Registry) landRound(ctx context.Context, rd *Round, owner, repo string,
 	return sha, "", false
 }
 
-func (r *Registry) postReplies(ctx context.Context, owner, repo string, number int, replies []plannedReply) (int, []int64) {
+func (r *Registry) postReplies(ctx context.Context, p *Project, taskID, owner, repo string, number int, replies []plannedReply) (int, []int64) {
 	posted := 0
 	var botThreads []int64
 	for _, rp := range replies {
-		body := cleanPRText(rp.body, maxReplyChars) + "\n\n" + commentMarker
+		body := r.signComment(ctx, p, taskID, owner, repo, cleanPRText(rp.body, maxReplyChars))
 		inline := strings.HasPrefix(rp.item.ID, github.DiscussionInline+":") && rp.item.Thread != 0
 		var err error
 		if inline {
@@ -505,6 +505,5 @@ func roundComment(p *Project, rd *Round, o Outcome, owner, repo, head string, po
 	if len(facts) > 0 {
 		b.WriteString("\n\n- " + strings.Join(facts, "\n- "))
 	}
-	b.WriteString("\n\n" + projectFooter(p))
 	return b.String()
 }

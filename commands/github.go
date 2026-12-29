@@ -872,8 +872,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 				"Re-read the file with get_file_content, then submit a modify_file with a substantive content difference.", true
 		}
 
-		userName := h.slackUserName(userID)
-		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated change requested via %s.\n\nChange: %s", h.attribution(userID, userName).Phrase(), args.Description))
+		prBody := h.prBody(ctx, owner, args.Repo, userID, args.PRBody, "Change: "+args.Description)
 		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
 			func(branch string) error {
 				commitMsg := args.Description
@@ -917,8 +916,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			return errMsg, true
 		}
 
-		userName := h.slackUserName(userID)
-		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file creation requested via %s.\n\nChange: %s\nNew file: `%s`", h.attribution(userID, userName).Phrase(), args.Description, args.Path))
+		prBody := h.prBody(ctx, owner, args.Repo, userID, args.PRBody, fmt.Sprintf("Change: %s\nNew file: `%s`", args.Description, args.Path))
 		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
 			func(branch string) error {
 				commitMsg := args.Description
@@ -967,8 +965,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			return fmt.Sprintf("Error reading file to delete: %v", err), true
 		}
 
-		userName := h.slackUserName(userID)
-		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file deletion requested via %s.\n\nChange: %s\nDeleted file: `%s`", h.attribution(userID, userName).Phrase(), args.Description, args.Path))
+		prBody := h.prBody(ctx, owner, args.Repo, userID, args.PRBody, fmt.Sprintf("Change: %s\nDeleted file: `%s`", args.Description, args.Path))
 		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
 			func(branch string) error {
 				commitMsg := args.Description
@@ -1028,8 +1025,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			return fmt.Sprintf("Error: %s already exists; move_file will not overwrite it.", toPath), true
 		}
 
-		userName := h.slackUserName(userID)
-		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated file rename requested via %s.\n\nChange: %s\nRenamed: `%s` → `%s`", h.attribution(userID, userName).Phrase(), args.Description, fromPath, toPath))
+		prBody := h.prBody(ctx, owner, args.Repo, userID, args.PRBody, fmt.Sprintf("Change: %s\nRenamed: `%s` → `%s`", args.Description, fromPath, toPath))
 		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{fromPath, toPath},
 			func(branch string) error {
 				commitMsg := args.Description
@@ -1092,8 +1088,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		log.Printf("[user=%s channel=%s] regex_replace_file: %d matches of %q in %s/%s",
 			userID, channelID, matches, args.Pattern, args.Repo, args.Path)
 
-		userName := h.slackUserName(userID)
-		prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated regex replacement requested via %s.\n\nChange: %s\nPattern: `%s` → `%s`\nMatches replaced: %d", h.attribution(userID, userName).Phrase(), args.Description, args.Pattern, args.Replacement, matches))
+		prBody := h.prBody(ctx, owner, args.Repo, userID, args.PRBody, fmt.Sprintf("Change: %s\nPattern: `%s` → `%s`\nMatches replaced: %d", args.Description, args.Pattern, args.Replacement, matches))
 		result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, []string{args.Path},
 			func(branch string) error {
 				commitMsg := args.Description
@@ -1586,6 +1581,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		var sb strings.Builder
 		if pr.State == github.PRStateOpen {
 			if comment := strings.TrimSpace(args.Comment); comment != "" {
+				comment = github.SignComment(comment, h.repoMark(ctx, owner, args.Repo, userID))
 				if _, err := h.ghClient.CommentOnPullRequest(ctx, owner, args.Repo, args.Number, comment); err != nil {
 					fmt.Fprintf(&sb, "The comment could not be posted: %v\n", err)
 				}
@@ -1695,8 +1691,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err), true
 		}
-		userName := h.slackUserName(userID)
-		body := h.buildPRBody(userID, userName, args.Body, fmt.Sprintf("Automated change requested via %s.\n\nChange: %s", h.attribution(userID, userName).Phrase(), title))
+		body := h.prBody(ctx, owner, args.Repo, userID, args.Body, "Change: "+title)
 		open := h.ghClient.CreatePullRequest
 		if args.Draft {
 			open = h.ghClient.CreateDraftPullRequest
@@ -1733,7 +1728,7 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if args.Repo == "" || args.Number <= 0 || body == "" {
 			return "Error: pass body with repo and number, or with url.", true
 		}
-		commentURL, err := h.ghClient.CommentOnPullRequest(ctx, owner, args.Repo, args.Number, body)
+		commentURL, err := h.ghClient.CommentOnPullRequest(ctx, owner, args.Repo, args.Number, github.SignComment(body, h.repoMark(ctx, owner, args.Repo, userID)))
 		if err != nil {
 			return fmt.Sprintf("Error commenting on PR #%d: %v", args.Number, err), true
 		}

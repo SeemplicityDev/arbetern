@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/integrations/github"
-	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/provenance"
 	"github.com/justmike1/arbetern/internal/text"
 )
 
@@ -25,9 +25,10 @@ const (
 )
 
 const (
-	calloutHead  = "> [!IMPORTANT]\n> **Decision needed:** "
-	calloutTail  = "\n> Reply in this pull request; a follow-up round applies the answer.\n\n"
-	footerRule   = "\n\n---\n"
+	calloutHead = "> [!IMPORTANT]\n> **Decision needed:** "
+	calloutTail = "\n> Reply in this pull request; a follow-up round applies the answer.\n\n"
+	footerRule  = "\n\n---\n"
+	// footerOpened starts the last line of descriptions written before every write shared one line.
 	footerOpened = "_Opened by the arbetern project \""
 )
 
@@ -737,7 +738,7 @@ func summaryBlock(p *Project, t *Task, o Outcome) string {
 }
 
 // prBody renders the pull request description; every session-supplied string goes through cleanPRText.
-func prBody(p *Project, t *Task, o Outcome) string {
+func prBody(p *Project, t *Task, o Outcome, mark provenance.Mark) string {
 	var b strings.Builder
 	b.WriteString(questionCallout(o.Question))
 	summary := summaryBlock(p, t, o)
@@ -769,8 +770,7 @@ func prBody(p *Project, t *Task, o Outcome) string {
 			codeSpan(cleanPRText(oneLine(g.Kind, 200), 200)),
 			g.Count, cmp.Or(g.FirstSeen, "unknown"), cmp.Or(g.LastSeen, "unknown"))
 	}
-	b.WriteString(footerOpened + cleanPRText(oneLine(p.Name, 80), 80) + "\"._\n\n")
-	b.WriteString(prMarker(p, t))
+	b.WriteString(github.Line(mark) + "\n\n" + github.Marker(mark))
 	return b.String()
 }
 
@@ -794,8 +794,8 @@ func splitCallout(body string) (callout, rest string) {
 
 func readDescription(body string) (question, said string) {
 	callout, said := splitCallout(body)
-	if opened := strings.LastIndex(said, footerOpened); opened >= 0 {
-		if rule := strings.LastIndex(said[:opened], footerRule); rule >= 0 {
+	if footer := footerStart(said); footer >= 0 {
+		if rule := strings.LastIndex(said[:footer], footerRule); rule >= 0 {
 			said = said[:rule]
 		}
 	}
@@ -803,8 +803,11 @@ func readDescription(body string) (question, said string) {
 	return strings.ReplaceAll(question, "\n> ", "\n"), strings.TrimSpace(said)
 }
 
-func prMarker(p *Project, t *Task) string {
-	return github.Attribution{Source: origin.Project, ProjectID: p.ID, TaskID: t.ID}.Marker()
+func footerStart(body string) int {
+	if marker := github.MarkerIndex(body); marker >= 0 {
+		return marker
+	}
+	return strings.LastIndex(body, footerOpened)
 }
 
 func alertsLine(p *Project, g Group) string {

@@ -808,7 +808,8 @@ The pull request is titled with the session's title. Its body holds a
 **Decision needed** callout when the session asked a `question`, the summary,
 a **Testing** section, one line describing the error group (fingerprint,
 service, kind, occurrences and time range) or the series (tags, site, sum,
-share and dominant cause), the project name and the hidden marker
+share and dominant cause), the line that names the project
+([SESSIONS.md](SESSIONS.md#what-arbetern-writes-is-marked)) and the hidden marker
 `<!-- arbetern source=project project=<id> task=<task> -->`. As for every pull
 request arbetern opens, a Copilot review is requested best effort.
 

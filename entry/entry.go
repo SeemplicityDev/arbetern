@@ -25,7 +25,7 @@ import (
 type Slack interface {
 	PostMessageInThread(channelID, threadTS, text string) (string, error)
 	PostMessageFooter(channelID, threadTS, text, footer string) (string, error)
-	PostMessageBlocks(channelID, threadTS, text string, blocks []json.RawMessage) (string, error)
+	PostMessageBlocks(channelID, threadTS, text string, blocks []json.RawMessage, footer string) (string, error)
 	UpdateMessage(channelID, ts, text string) error
 	DeleteMessage(channelID, ts string) error
 	PostEphemeral(channelID, userID, text string) error

@@ -620,7 +620,7 @@ func (r *Registry) mergeNow(ctx context.Context, p *Project, led *Ledger, w prWa
 	case approver == "":
 		return r.mergeWaits(ctx, p, led, w, "GitHub has nothing left to wait for, so auto-merge cannot be turned on. arbetern merges once a person with write access approves these changes, or GitHub reports them approved, and no review asks for changes.", false, now)
 	}
-	next, err := r.merge(ctx, p, led, w, review, "nothing was left to wait for", mergedComment(p, review, approver, w.pr.HeadSHA), now)
+	next, err := r.merge(ctx, p, led, w, review, "nothing was left to wait for", mergedComment(review, approver, w.pr.HeadSHA), now)
 	if err != nil {
 		return r.mergeWaits(ctx, p, led, w, "GitHub did not merge it: "+github.APIMessage(err), true, now)
 	}
@@ -636,7 +636,7 @@ func (r *Registry) merge(ctx context.Context, p *Project, led *Ledger, w prWatch
 	log.Printf("[projects] %s task %s: merged pull request #%d (head %s, %s): %s", k, w.taskID, w.number, shortSHA(w.pr.HeadSHA), review.MergeMethod, why)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	if _, err := r.gh.CommentOnPullRequest(pctx, w.owner, w.repo, w.number, comment); err != nil {
+	if err := r.comment(pctx, p, w.taskID, w.owner, w.repo, w.number, comment); err != nil {
 		log.Printf("[projects] %s task %s: posting the merge note on pull request #%d: %v", k, w.taskID, w.number, err)
 	}
 	next, _, err := r.mergeLedger(pctx, k, led, func(l *Ledger) bool { return l.mergedByArbetern(w.taskID, now) })
@@ -737,7 +737,7 @@ func heldNote(by string) string {
 	return by + " turned auto-merge off, so arbetern leaves it off."
 }
 
-func mergedComment(p *Project, review Review, approver, head string) string {
-	return fmt.Sprintf("**Merged.** Every check passed on `%s`, %s approved these changes, and nothing changed for %s. GitHub had nothing left to wait for, so arbetern merged it (%s) instead of turning on auto-merge.\n\n%s",
-		shortSHA(head), approver, plural(review.AutoMergeDelayMinutes, "minute"), review.MergeMethod, projectFooter(p))
+func mergedComment(review Review, approver, head string) string {
+	return fmt.Sprintf("**Merged.** Every check passed on `%s`, %s approved these changes, and nothing changed for %s. GitHub had nothing left to wait for, so arbetern merged it (%s) instead of turning on auto-merge.",
+		shortSHA(head), approver, plural(review.AutoMergeDelayMinutes, "minute"), review.MergeMethod)
 }

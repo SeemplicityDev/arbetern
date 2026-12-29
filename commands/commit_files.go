@@ -81,8 +81,7 @@ func (h *GeneralHandler) commitFiles(ctx context.Context, channelID, userID, arg
 		paths[i] = ch.Path
 	}
 
-	userName := h.slackUserName(userID)
-	prBody := h.buildPRBody(userID, userName, args.PRBody, fmt.Sprintf("Automated change requested via %s.\n\nChange: %s\n\n%s", h.attribution(userID, userName).Phrase(), args.Description, fileList(changes)))
+	prBody := h.prBody(ctx, owner, args.Repo, userID, args.PRBody, fmt.Sprintf("Change: %s\n\n%s", args.Description, fileList(changes)))
 	result, err := h.branchMgr.CommitAndPR(ctx, owner, args.Repo, target, args.Description, prBody, args.PRTitle, args.Labels, paths,
 		func(branch string) error {
 			return h.ghClient.CommitFiles(ctx, owner, args.Repo, branch, args.Description, changes)

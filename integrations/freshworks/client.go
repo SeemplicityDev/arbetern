@@ -21,6 +21,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/justmike1/arbetern/internal/provenance"
 )
 
 const (
@@ -244,7 +246,7 @@ func (d *DeskClient) ListTicketFields(ctx context.Context) ([]TicketField, error
 
 // AddPrivateNote appends an internal note to a ticket. Private notes are
 // visible to Freshdesk agents only and are never shown to the requester.
-func (d *DeskClient) AddPrivateNote(ctx context.Context, ticketID int64, body string) (*TicketConversation, error) {
+func (d *DeskClient) AddPrivateNote(ctx context.Context, ticketID int64, body string, mark provenance.Mark) (*TicketConversation, error) {
 	if !d.Ready() {
 		return nil, fmt.Errorf("freshdesk not configured")
 	}
@@ -255,7 +257,7 @@ func (d *DeskClient) AddPrivateNote(ctx context.Context, ticketID int64, body st
 	if body == "" {
 		return nil, fmt.Errorf("note body is required")
 	}
-	payload := map[string]any{"body": noteHTML(body), "private": true}
+	payload := map[string]any{"body": mark.SignHTML(noteHTML(body)), "private": true}
 	var note TicketConversation
 	if err := d.send(ctx, http.MethodPost, fmt.Sprintf("/api/v2/tickets/%d/notes", ticketID), payload, &note); err != nil {
 		return nil, err

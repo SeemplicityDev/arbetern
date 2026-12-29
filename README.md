@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/justmike1/arbetern/stargazers"><img src="https://img.shields.io/github/stars/justmike1/arbetern?style=social" alt="Stars"></a>
   <a href="https://go.dev"><img src="https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white" alt="Go"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/justmike1/arbetern" alt="License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0%20%2B%20Commons%20Clause-blue" alt="License: Apache 2.0 with the Commons Clause"></a>
   <a href="Dockerfile"><img src="https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white" alt="Docker"></a>
 </p>
 
@@ -154,4 +154,10 @@ Pull requests are disabled on this repository. Contributions are accepted throug
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE).
+arbetern is source-available under the Apache License 2.0 with the Commons Clause, see [LICENSE](LICENSE). In short:
+
+- You may use it, change it and share it free of charge, inside a company and in production too.
+- You may not sell it. That covers any product or service offered for a fee whose value comes entirely or substantially from arbetern, including hosting it and paid consulting or support for it.
+- Only its licensor sells arbetern or grants the right to: Mike Joseph ([GitHub](https://github.com/justmike1), [LinkedIn](https://www.linkedin.com/in/mikejoseph1999/)). Write to him for a commercial license.
+
+This is a summary, and the terms are those of the file. The vendored parts under [`ui/js/vendor/`](ui/js/vendor) and [`ui/vendor/`](ui/vendor) keep their own licenses, which are beside them.

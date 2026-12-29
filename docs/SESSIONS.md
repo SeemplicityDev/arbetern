@@ -159,6 +159,33 @@ A workflow session whose run has a task with a `result_schema` also lists `submi
 
 Every workflow session also lists `session_usage`. It answers with what the session has spent so far: its model calls, tool calls and tokens, and their cost at the prices of the Usage page. Each model call is priced when it is made; a call to a model with no price makes the cost a lower bound, which the answer says.
 
+## What arbetern writes is marked
+
+What a session writes to another system through a tool ends with one line that names what it was written for:
+
+> Automated via the "Nightly drift" workflow in arbetern
+
+The line names the workflow, the dashboard or the project behind the session, never the person who owns it. For a request a person made it names the person and where they asked: `Automated via Slack by Jane Doe in arbetern`. The word "arbetern" links to the console page of the workflow, the dashboard or the project, and for a person's request to the session. The link needs `APP_URL`; without it the line has no link.
+
+arbetern adds the line itself, so it does not depend on the skills, the organization context or the prompt a session runs with, and a session cannot leave it out. A text that already carries the line, such as a description that is read and written again, ends with it once.
+
+| Written | Where the line goes |
+|---|---|
+| Pull request description | Under a rule at the end, followed by a hidden marker, `<!-- arbetern source=… -->`, that records the same for programs: the label, the source, the person's Slack id, the workflow or the project and its task, and the session. |
+| Pull request comment, reply in a review thread | The last line, followed by the hidden marker. |
+| Jira issue description, new or replaced; Jira comment | Under a rule at the end. An issue created from a Slack thread also links the message. |
+| Confluence page | Under a rule at the end. |
+| Freshdesk private note | Under a rule at the end. |
+| Slack message, file upload | A line of secondary text under the message; for a file, the comment beside it. A post into the thread the session answers in has none, since the thread is where it was asked. |
+| Datadog On-Call page | The last line of the description, with the link after it. |
+| S3 object | The object's metadata (`arbetern-source`, `arbetern-workflow` and so on). The content is not touched. |
+
+Projects end what they write themselves with the same line: pull request descriptions, their comments and replies, the tickets they file and comment on, and their Slack notes.
+
+In a public GitHub repository the line has no link, so the console's address is not published.
+
+Some writes have nowhere to carry a line and stay unmarked: rows appended to a Google Sheet, a copied Drive file, Chorus fields, Freshdesk tags, Jira transitions and sprint, team and link changes, commits (their pull request carries the line), and the tools of MCP connectors, whose arguments arbetern does not interpret.
+
 ## The session image
 
 [runner/Dockerfile](../runner/Dockerfile) builds the image a session pod runs. Build it from the repository root:

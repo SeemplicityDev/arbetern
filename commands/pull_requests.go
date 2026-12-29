@@ -134,7 +134,7 @@ func (h *GeneralHandler) replyToReviewComment(ctx context.Context, channelID, us
 	if errMsg != "" {
 		return errMsg
 	}
-	url, err := h.ghClient.ReplyToReviewComment(ctx, pr.owner, pr.repo, pr.number, int64(args.ThreadID), body)
+	url, err := h.ghClient.ReplyToReviewComment(ctx, pr.owner, pr.repo, pr.number, int64(args.ThreadID), github.SignComment(body, h.repoMark(ctx, pr.owner, pr.repo, userID)))
 	if err != nil {
 		return fmt.Sprintf("Error replying in thread %d of %s: %v", args.ThreadID, pr, err)
 	}
@@ -220,12 +220,13 @@ func (h *GeneralHandler) updatePullRequest(ctx context.Context, channelID, userI
 	if !own {
 		return fmt.Sprintf("Error: %s (author %s) was not opened by you, so it was left as it is. Only pull requests you opened, whose description carries your marker, can be edited; post the corrected text with comment_on_pull_request.", ref, pr.Author)
 	}
-	opened := github.ParseAttribution(pr.Body)
+	opened := github.ParseMark(pr.Body)
 	if opened.Source == origin.Project {
 		return fmt.Sprintf("Error: %s belongs to a project, which keeps its title and description itself, so it was left as it is. A person can ask for the change in a comment on the pull request; a project session passes it to report_outcome.", ref)
 	}
 	if body != "" {
-		body = opened.Attribute(body)
+		opened.Console = h.appURL
+		body = github.Sign(body, h.ghClient.MarkFor(ctx, ref.owner, ref.repo, opened))
 	}
 	if err := h.ghClient.EditPullRequest(ctx, ref.owner, ref.repo, ref.number, title, body); err != nil {
 		return fmt.Sprintf("Error updating %s: %v", ref, err)

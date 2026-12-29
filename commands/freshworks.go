@@ -327,7 +327,7 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if strings.TrimSpace(args.Body) == "" {
 			return "Error: body is required. Nothing was written.", true
 		}
-		note, err := h.freshworksClient.Desk.AddPrivateNote(ctx, args.TicketID, args.Body)
+		note, err := h.freshworksClient.Desk.AddPrivateNote(ctx, args.TicketID, args.Body, h.mark(userID))
 		if err != nil {
 			return fmt.Sprintf("Error adding note to Freshdesk ticket #%d: %v", args.TicketID, err), true
 		}

@@ -28,18 +28,23 @@ type Client struct {
 	token string
 	app   *appAuth
 
-	author          *ttlcache.Cache[commitAuthor]
-	defaultBranches *ttlcache.Keyed[repoName, string]
+	author *ttlcache.Cache[commitAuthor]
+	repos  *ttlcache.Keyed[repoName, repoFacts]
 }
 
 type repoName struct{ owner, repo string }
 
+type repoFacts struct {
+	defaultBranch string
+	public        bool
+}
+
 type commitAuthor struct{ name, email string }
 
 const (
-	commitAuthorTTL   = 24 * time.Hour
-	defaultBranchTTL  = 10 * time.Minute
-	maxCachedBranches = 1024
+	commitAuthorTTL = 24 * time.Hour
+	repoFactsTTL    = 10 * time.Minute
+	maxCachedRepos  = 1024
 )
 
 // apiTimeout bounds every GitHub call. go-github defaults to a client with no
@@ -74,7 +79,7 @@ func NewAppClient(cfg AppConfig) (*Client, error) {
 
 func (c *Client) withCaches() *Client {
 	c.author = ttlcache.New(commitAuthorTTL, c.fetchCommitAuthor)
-	c.defaultBranches = ttlcache.NewKeyed(defaultBranchTTL, maxCachedBranches, ttlcache.Detached(apiTimeout, c.fetchDefaultBranch))
+	c.repos = ttlcache.NewKeyed(repoFactsTTL, maxCachedRepos, ttlcache.Detached(apiTimeout, c.fetchRepo))
 	return c
 }
 
@@ -214,25 +219,32 @@ func (c *Client) GetFileContent(ctx context.Context, owner, repo, path, branch s
 
 // GetDefaultBranch returns a repository's default branch, up to 10 minutes old.
 func (c *Client) GetDefaultBranch(ctx context.Context, owner, repo string) (string, error) {
-	return c.defaultBranches.Get(ctx, repoName{owner, repo})
+	facts, err := c.repos.Get(ctx, repoName{owner, repo})
+	return facts.defaultBranch, err
 }
 
 // CurrentDefaultBranch reads a repository's default branch from GitHub, for a caller that keeps the answer.
 func (c *Client) CurrentDefaultBranch(ctx context.Context, owner, repo string) (string, error) {
 	name := repoName{owner, repo}
-	branch, err := c.fetchDefaultBranch(ctx, name)
+	facts, err := c.fetchRepo(ctx, name)
 	if err == nil {
-		c.defaultBranches.Set(name, branch)
+		c.repos.Set(name, facts)
 	}
-	return branch, err
+	return facts.defaultBranch, err
 }
 
-func (c *Client) fetchDefaultBranch(ctx context.Context, name repoName) (string, error) {
+// IsPublic reports whether anyone can read a repository, up to 10 minutes old.
+func (c *Client) IsPublic(ctx context.Context, owner, repo string) (bool, error) {
+	facts, err := c.repos.Get(ctx, repoName{owner, repo})
+	return facts.public, err
+}
+
+func (c *Client) fetchRepo(ctx context.Context, name repoName) (repoFacts, error) {
 	r, _, err := c.api.Repositories.Get(ctx, name.owner, name.repo)
 	if err != nil {
-		return "", fmt.Errorf("failed to get repository %s/%s: %w", name.owner, name.repo, err)
+		return repoFacts{}, fmt.Errorf("failed to get repository %s/%s: %w", name.owner, name.repo, err)
 	}
-	return r.GetDefaultBranch(), nil
+	return repoFacts{defaultBranch: r.GetDefaultBranch(), public: !r.GetPrivate()}, nil
 }
 
 // BranchExists reports whether a branch still exists. A branch that is gone is

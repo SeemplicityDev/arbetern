@@ -76,16 +76,16 @@ func automatedPR(issue *gh.Issue) (AutomatedPR, bool) {
 	if err != nil {
 		return AutomatedPR{}, false
 	}
-	attribution := ParseAttribution(issue.GetBody())
+	mark := ParseMark(issue.GetBody())
 	return AutomatedPR{
 		Repo:      owner + "/" + repo,
 		Number:    number,
 		Title:     issue.GetTitle(),
 		URL:       issue.GetHTMLURL(),
 		Draft:     issue.GetDraft(),
-		Label:     attribution.Label,
-		Source:    attribution.Source,
-		Origin:    attribution.Origin(),
+		Label:     mark.Label,
+		Source:    mark.Source,
+		Origin:    OriginOf(mark),
 		Comments:  issue.GetComments(),
 		CreatedAt: issue.GetCreatedAt().Time,
 		UpdatedAt: issue.GetUpdatedAt().Time,

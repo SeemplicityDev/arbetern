@@ -18,7 +18,7 @@ How to install arbetern is in [SETUP.md](SETUP.md); the guide of each subject ex
 | Variable | What it does | Default | Chart value |
 |---|---|---|---|
 | `PORT` | Console and API listener. | `8080` | `env.PORT` (must equal `containerPort`) |
-| `APP_URL` | Public base URL of the console, used for links in Slack messages and Jira stamps. | empty | `env.APP_URL` |
+| `APP_URL` | Public base URL of the console, used for links in Slack messages and in the line that marks [what arbetern writes](SESSIONS.md#what-arbetern-writes-is-marked). | empty | `env.APP_URL` |
 | `UI_HEADER` | Title shown in the console header. | `arbetern` | `env.UI_HEADER` |
 | `TRUSTED_PROXY_CIDRS` | Comma-separated ranges whose `X-Auth-Request-Email` and `X-Forwarded-For` headers are believed. Empty: every console request is anonymous. | empty | `console.trustedProxyCIDRs` |
 | `TRUSTED_PROXY_SECRET` | The secret the auth proxy sends in `X-Arbetern-Proxy-Secret`. When set, those headers are believed only from a peer in `TRUSTED_PROXY_CIDRS` that sends it exactly once. Empty: the ranges alone are trusted, and startup warns. See [ACCESS.md](ACCESS.md#console-identity). | empty | `console.proxySecret`; with the bundled oauth2-proxy the chart generates it and keeps it in the Secret `<release>-proxy-secret` |
