@@ -64,7 +64,7 @@ func (h *GeneralHandler) datadogTools() []llm.Tool {
 					"type":"object",
 					"properties":{
 						"query":{"type":"string","description":"Datadog log search query (e.g. 'service:my-service status:error', 'pod_name:my-pod', 'env:prod @http.status_code:>499')"},
-						"from":{"type":"string","description":"Start of time range: ISO-8601 ('2026-03-12T10:00:00Z'), unix milliseconds, Datadog date math ('now-24h'), or a relative duration ('-24h', '-15m'). Defaults to 1 hour ago."},
+						"from":{"type":"string","description":"Start of time range: ISO-8601 ('2026-03-12T10:00:00Z'; UTC without an offset, and a date alone is its 00:00), unix seconds or milliseconds, or an offset from now ('-15m', '-7d', 'now-24h'). Defaults to 1 hour ago."},
 						"to":{"type":"string","description":"End of time range, same formats as 'from'. Defaults to now."},
 						"limit":{"type":"integer","description":"Max log entries to return (default: 20, max: 50)"},
 						"site":{"type":"string","enum":["us","eu"],"description":"Datadog site to query: 'us' (datadoghq.com), 'eu' (datadoghq.eu). Infer from URLs in the user's message. Omit to query all configured sites."}
@@ -84,7 +84,7 @@ func (h *GeneralHandler) datadogTools() []llm.Tool {
 						"group_by":{"description":"Facet(s) to group by. Either a single facet string (e.g. '@resource_name') or an array of up to 4 facets for a composite breakdown (e.g. ['@resource_name','@http.method']). Datadog allows 10,000 groups per call, so each facet keeps its top values within its parent row: 100 per facet for one or two facets, 50/20/10 for three, 20/10/10/5 for four. Put the facet whose totals matter first. Omit for a single overall bucket (no grouping).","oneOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},
 						"measure":{"type":"string","description":"OPTIONAL. Numeric measure facet to compute p50/p95/p99 over (e.g. '@duration', '@network.bytes_written'). Omit for a count-only aggregation (just the event count per bucket). Must be a registered Datadog measure facet when provided."},
 						"interval":{"type":"string","description":"OPTIONAL. Time bucket such as '1m', '5m', '1h' or '1d': returns counts over time per group instead of one total. Pick one that gives tens of buckets over the window (at most 1500)."},
-						"from":{"type":"string","description":"Start of time range: ISO-8601, unix milliseconds, Datadog date math ('now-14d'), or a relative duration ('-24h', '-15m'). Defaults to 14 days ago."},
+						"from":{"type":"string","description":"Start of time range: ISO-8601 (UTC without an offset, and a date alone is its 00:00), unix seconds or milliseconds, or an offset from now ('-15m', '-7d', 'now-24h'). Defaults to 14 days ago."},
 						"to":{"type":"string","description":"End of time range, same formats as 'from'. Defaults to now."},
 						"site":{"type":"string","enum":["us","eu"],"description":"Datadog site to query: 'us' (datadoghq.com), 'eu' (datadoghq.eu). Omit to query all configured sites (recommended for platform-wide baselines)."}
 					},

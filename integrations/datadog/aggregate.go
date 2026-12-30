@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,9 +73,10 @@ type AggregateResponse struct {
 	} `json:"data"`
 }
 
+const aggregateLookback = 14 * 24 * time.Hour
+
 // LogsAggregate runs a server-side aggregation against the Logs Aggregate API.
-// from/to accept ISO-8601, unix-ms, or Datadog date-math ("now-14d"); they
-// default to the last 14 days.
+// from/to default to the last 14 days.
 func (c *Client) LogsAggregate(ctx context.Context, query, from, to string, compute []AggregateCompute, groupBy []AggregateGroupBy) (*AggregateResponse, error) {
 	var resp AggregateResponse
 	if err := c.aggregate(ctx, query, from, to, compute, groupBy, &resp); err != nil {
@@ -84,7 +86,10 @@ func (c *Client) LogsAggregate(ctx context.Context, query, from, to string, comp
 }
 
 func (c *Client) aggregate(ctx context.Context, query, from, to string, compute []AggregateCompute, groupBy []AggregateGroupBy, out any) error {
-	from, to = logsWindow(from, to)
+	from, to, err := logsWindow(from, to, aggregateLookback)
+	if err != nil {
+		return err
+	}
 	body := aggregateRequest{
 		Compute: compute,
 		Filter: map[string]interface{}{
@@ -98,14 +103,30 @@ func (c *Client) aggregate(ctx context.Context, query, from, to string, compute 
 	return c.post(ctx, "/api/v2/logs/analytics/aggregate", body, out)
 }
 
-func logsWindow(from, to string) (string, string) {
-	if from == "" {
-		from = time.Now().Add(-14 * 24 * time.Hour).UTC().Format(time.RFC3339)
+func logsWindow(from, to string, lookback time.Duration) (string, string, error) {
+	now := time.Now()
+	start, err := logsTime(from, now.Add(-lookback))
+	if err != nil {
+		return "", "", fmt.Errorf("invalid from: %w", err)
 	}
-	if to == "" {
-		to = time.Now().UTC().Format(time.RFC3339)
+	end, err := logsTime(to, now)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid to: %w", err)
 	}
-	return NormalizeLogsTime(from), NormalizeLogsTime(to)
+	return start, end, nil
+}
+
+var dateMathRe = regexp.MustCompile(`^now(\s*([+-]\s*\d*|/\s*)[smhHdwMy])+$`)
+
+func logsTime(v string, def time.Time) (string, error) {
+	t, err := parseTime(v, def)
+	switch {
+	case err == nil:
+		return strconv.FormatInt(t.UnixMilli(), 10), nil
+	case dateMathRe.MatchString(strings.TrimSpace(v)):
+		return v, nil // Datadog reads more date math than parseTime, such as now/d
+	}
+	return "", err
 }
 
 // percentilePreset is the compute set for AggregatePercentiles: always count
@@ -407,10 +428,13 @@ func (mc *MultiClient) LogCountsOverTime(ctx context.Context, site, query, from,
 	if err != nil || step <= 0 {
 		return "", fmt.Errorf("interval must be a duration such as 1m, 5m, 1h or 1d, got %q", interval)
 	}
-	from, to = logsWindow(from, to)
-	start, startOK := logsInstant(from)
-	end, endOK := logsInstant(to)
-	if startOK && endOK && start.Before(end) {
+	from, to, err = logsWindow(from, to, aggregateLookback)
+	if err != nil {
+		return "", err
+	}
+	start, startErr := parseTime(from, time.Time{})
+	end, endErr := parseTime(to, time.Time{})
+	if startErr == nil && endErr == nil && start.Before(end) {
 		if n := int(end.Sub(start)/step) + 1; n > maxCountBuckets {
 			return "", fmt.Errorf("interval %s gives %d buckets over this window; use a larger interval (at most %d buckets)", interval, n, maxCountBuckets)
 		}
@@ -487,14 +511,6 @@ func formatLogCounts(resp *countSeriesResponse, siteLabel string, facets []strin
 		fmt.Fprintf(&sb, "_Top %d groups by count only._\n", maxCountGroups)
 	}
 	return sb.String()
-}
-
-func logsInstant(v string) (time.Time, bool) {
-	if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 1e11 {
-		return time.UnixMilli(n), true
-	}
-	s, err := parseTimeArg(v, time.Time{})
-	return time.Unix(s, 0), err == nil
 }
 
 func bucketTime(v any) (time.Time, bool) {

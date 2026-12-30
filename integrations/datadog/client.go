@@ -90,14 +90,10 @@ func (c *Client) SearchLogs(ctx context.Context, query string, from, to string, 
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
-	if from == "" {
-		// Default: last 1 hour.
-		from = time.Now().Add(-1 * time.Hour).UTC().Format(time.RFC3339)
+	from, to, err := logsWindow(from, to, time.Hour)
+	if err != nil {
+		return nil, err
 	}
-	if to == "" {
-		to = time.Now().UTC().Format(time.RFC3339)
-	}
-	from, to = NormalizeLogsTime(from), NormalizeLogsTime(to)
 
 	body := map[string]interface{}{
 		"filter": map[string]interface{}{
@@ -1028,59 +1024,51 @@ func (mc *MultiClient) QueryMetricsRaw(ctx context.Context, site, query, from, t
 	return payload, nil
 }
 
-// NormalizeLogsTime converts a relative Go duration ("-24h", "-15m") into the
-// RFC3339 instant the Logs API expects. Every other accepted form — ISO-8601,
-// unix milliseconds, Datadog date math ("now-14d") — is passed through
-// untouched. The metrics endpoint takes relative durations via parseTimeArg
-// while the logs endpoints reject them with a 400, so a caller that learned
-// "-24h" from a metrics query would otherwise get an opaque validation error
-// the moment it reuses that window on logs.
-func NormalizeLogsTime(v string) string {
-	t := strings.TrimSpace(v)
-	if !strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "+") {
-		return v
-	}
-	d, err := time.ParseDuration(t)
-	if err != nil {
-		return v
-	}
-	return time.Now().Add(d).UTC().Format(time.RFC3339)
+var timeLayouts = []string{
+	time.RFC3339, "2006-01-02T15:04:05Z0700", "2006-01-02T15:04:05",
+	"2006-01-02T15:04Z07:00", "2006-01-02T15:04Z0700", "2006-01-02T15:04",
+	time.DateOnly,
 }
 
-// parseTimeArg accepts ISO-8601, unix seconds, "now", or relative shorthand
-// like "-1h", "-30m", "-7d", "now-24h". Empty falls back to the provided default.
-func parseTimeArg(v string, def time.Time) (int64, error) {
+func parseTime(v string, def time.Time) (time.Time, error) {
 	v = strings.TrimSpace(v)
-	if v == "" {
-		return def.Unix(), nil
+	switch v {
+	case "":
+		return def, nil
+	case "now":
+		return time.Now(), nil
 	}
-	if v == "now" {
-		return time.Now().Unix(), nil
-	}
-	if rel := strings.TrimPrefix(v, "now"); strings.HasPrefix(rel, "-") || strings.HasPrefix(rel, "+") {
-		if d, err := parseRelativeDuration(rel); err == nil {
-			return time.Now().Add(d).Unix(), nil
+	if offset := strings.TrimPrefix(v, "now"); strings.HasPrefix(offset, "-") || strings.HasPrefix(offset, "+") {
+		if d, err := parseRelativeDuration(offset); err == nil {
+			return time.Now().Add(d), nil
 		}
 	}
-	if len(v) >= 8 && strings.IndexFunc(v, func(r rune) bool { return r < '0' || r > '9' }) == -1 {
-		var n int64
-		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {
-			return n, nil
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 1e9 { // a shorter number is a date such as 20260312
+		if n >= 1e11 {
+			return time.UnixMilli(n), nil
+		}
+		return time.Unix(n, 0), nil
+	}
+	iso := strings.Replace(strings.TrimSuffix(v, " UTC"), " ", "T", 1)
+	for _, layout := range timeLayouts {
+		if t, err := time.Parse(layout, iso); err == nil {
+			return t, nil
 		}
 	}
-	if t, err := time.Parse(time.RFC3339, v); err == nil {
-		return t.Unix(), nil
-	}
-	return 0, fmt.Errorf("unrecognized time format %q (use ISO-8601, unix seconds, or a duration like -1h)", v)
+	return time.Time{}, fmt.Errorf("unrecognized time %q (use an offset from now such as -1h or now-7d, ISO-8601, or unix seconds or milliseconds)", v)
+}
+
+func parseTimeArg(v string, def time.Time) (int64, error) {
+	t, err := parseTime(v, def)
+	return t.Unix(), err
 }
 
 func parseRelativeDuration(s string) (time.Duration, error) {
-	if days, ok := strings.CutSuffix(s, "d"); ok {
-		n, err := strconv.Atoi(days)
-		if err != nil {
-			return 0, err
+	for unit, length := range map[string]time.Duration{"d": 24 * time.Hour, "w": 7 * 24 * time.Hour} {
+		if count, ok := strings.CutSuffix(s, unit); ok {
+			n, err := strconv.Atoi(count)
+			return time.Duration(n) * length, err
 		}
-		return time.Duration(n) * 24 * time.Hour, nil
 	}
 	return time.ParseDuration(s)
 }
