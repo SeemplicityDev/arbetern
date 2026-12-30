@@ -44,7 +44,7 @@ const SAMPLES: PageSample[] = [
   { name: 'Profile', at: '/ui/profile' },
   { name: 'What’s new', at: '/ui/changelog' },
   { name: 'API reference', at: '/ui/api' },
-  { name: 'Link the desktop app', at: '/ui/desktop/link?challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&state=example&port=53124&name=Dana%E2%80%99s+MacBook+Pro&platform=macos&version=0.1.1' },
+  { name: 'Link the desktop app', at: '/ui/desktop/link?challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&state=example&port=53124&name=Dana%E2%80%99s+MacBook+Pro&platform=macos&version=0.1.4' },
   { name: 'No page at the address', at: '/ui/nowhere' },
   { name: 'Not signed in', at: 'signed-out', draw: () => gate('anonymous') },
   { name: 'May not use the assistant', at: 'no-access', draw: () => gate('forbidden', 'Your account is in no group that the access policy lets in.') },

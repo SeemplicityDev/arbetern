@@ -32,8 +32,10 @@ const POLICY: Made<Answer<'GET', '/api/access/policy'>> = {
   },
   services: {
     platform: { read: ['github', 'datadog', 'grafana', 'atlassian'], write: ['slack'], channels: ['C0EXAMPLE10'], trigger: ['group:S0EXAMPLE77'] },
+    application: { read: ['github', 'atlassian'], write: ['github', 'slack'], channels: ['C0EXAMPLE11'], trigger: ['group:S0EXAMPLE77'] },
     data: { read: ['clickhouse', 'aws', 'datadog'], write: ['slack'], trigger: ['group:S0EXAMPLE78'] },
     projects: { read: ['atlassian'], write: ['github'] },
+    'release-bot': { read: ['github'], write: [] },
     reports: { read: ['datadog', 'postgres-lookup'], write: ['slack'], channels: ['C0EXAMPLE21', 'C0EXAMPLE22'] },
   },
   derived: { github: 'shadow', atlassian: 'enforce' },

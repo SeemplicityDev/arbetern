@@ -25,11 +25,11 @@ const daily = (shift: number) => Array.from({ length: 30 }, (_, i) => {
 });
 
 const WORKFLOWS: Made<WorkflowsWorkflow>[] = [
-  { id: 'cert-check', label: 'platform', name: 'Certificate check', short_name: 'cert-check', description: 'Checks every public certificate and opens a ticket for those that end within 14 days.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'schedule' }, cron: '0 7 * * 1', last_run: at(-4933), last_error: 'datadog: 503 from the monitors API after 3 tries', consecutive_failures: 1, skills: ['oncall-triage'], source: 'gitops', source_ref: 'acme/automation@main:arbetern/workflows/cert-check.yaml', recent: ['failed', 'done', 'done', 'done', 'done', 'failed', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
-  { id: 'nightly-dependency-audit', label: 'platform', name: 'Nightly dependency audit', short_name: 'nightly-dependency-audit', description: 'Lists dependencies with known advisories and opens one pull request per repository.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'schedule' }, cron: '0 2 * * *', last_run: at(-2293), size: 'code', source: 'gitops', source_ref: 'acme/automation@main:arbetern/workflows/nightly-dependency-audit.yaml', recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
-  { id: 'oncall-alert-triage', label: 'platform', name: 'On-call alert triage', short_name: 'oncall-alert-triage', description: 'Reads each new page, checks the dashboards and posts what it finds in the incident channel.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'manual' }, running: true, last_run: at(-2103), inputs: [{ name: 'alert', description: 'The alert to triage, as its Datadog monitor ID.', default: '' }, { name: 'channel', description: 'Where to post.', default: 'incidents' }], items: { input: 'alert', source: 'slack', once: true, within: '2h', match: 'Triggered', query: 'in:#alerts from:Datadog' }, recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
-  { id: 'weekly-cost-report', label: 'data', name: 'Weekly cost report', short_name: 'weekly-cost-report', description: 'Sums the week\'s cloud and model spend by team and posts it on Monday morning.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'schedule' }, cron: '0 8 * * 1', last_run: at(-9253), model: 'sonnet', recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
-  { id: 'release-notes', label: 'application', name: 'Release notes', short_name: 'release-notes', description: 'Writes the notes of a release from its merged pull requests.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'on_success', ref: 'application/release-train' }, last_run: at(-3673), recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
+  { id: 'cert-check', label: 'platform', name: 'Certificate check', short_name: 'cert-check', description: 'Checks every public certificate and opens a ticket for those that end within 14 days.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'schedule' }, cron: '0 7 * * 1', last_run: at(-3320), last_error: 'datadog: 503 from the monitors API after 3 tries', consecutive_failures: 1, skills: ['oncall-triage'], source: 'gitops', source_ref: 'acme/automation@main:arbetern/workflows/cert-check.yaml', recent: ['failed', 'done', 'done', 'done', 'done', 'failed', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
+  { id: 'nightly-dependency-audit', label: 'platform', name: 'Nightly dependency audit', short_name: 'nightly-dependency-audit', description: 'Lists dependencies with known advisories and opens one pull request per repository.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'schedule' }, cron: '0 2 * * *', last_run: at(-740), size: 'code', source: 'gitops', source_ref: 'acme/automation@main:arbetern/workflows/nightly-dependency-audit.yaml', recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
+  { id: 'oncall-alert-triage', label: 'platform', name: 'On-call alert triage', short_name: 'oncall-alert-triage', description: 'Reads each new page, checks the dashboards and posts what it finds in the incident channel.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'manual' }, running: true, last_run: at(-17), inputs: [{ name: 'alert', description: 'The alert to triage, as its Datadog monitor ID.', default: '' }, { name: 'channel', description: 'Where to post.', default: 'incidents' }], items: { input: 'alert', source: 'slack', once: true, within: '2h', match: 'Triggered', query: 'in:#alerts from:Datadog' }, recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
+  { id: 'weekly-cost-report', label: 'data', name: 'Weekly cost report', short_name: 'weekly-cost-report', description: 'Sums the week\'s cloud and model spend by team and posts it on Monday morning.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'schedule' }, cron: '0 8 * * 1', last_run: at(-3260), model: 'sonnet', recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
+  { id: 'release-notes', label: 'application', name: 'Release notes', short_name: 'release-notes', description: 'Writes the notes of a release from its merged pull requests.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'on_success', ref: 'application/release-train' }, last_run: at(-8940), recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
   {
     id: 'release-train',
     label: 'application',
@@ -41,7 +41,7 @@ const WORKFLOWS: Made<WorkflowsWorkflow>[] = [
     enabled: true,
     trigger: { type: 'schedule' },
     cron: '0 9 * * 4',
-    last_run: at(-10693),
+    last_run: at(-8960),
     tasks: [
       {
         name: 'Cut the branch',
@@ -56,7 +56,7 @@ git push -u origin HEAD`,
   },
   { id: 'stale-branch-sweep', label: 'application', name: 'Stale branch sweep', short_name: 'stale-branch-sweep', description: 'Deletes branches of merged pull requests that are older than 30 days.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: false, trigger: { type: 'schedule' }, cron: '0 3 * * 0', paused: true, last_run: at(-30853), recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
   { id: 'flaky-test-report', label: 'application', name: 'Flaky test report', short_name: 'flaky-test-report', description: 'Finds tests that failed and passed on the same commit this week.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: false, trigger: { type: 'schedule' }, cron: '30 */6 * * *', disabled_reason: 'Disabled after 3 failures in a row: the CI API token was refused.', consecutive_failures: 3, last_error: 'github: 401 bad credentials', last_run: at(-6373), recent: ['failed', 'failed', 'failed', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'] },
-  { id: 'warehouse-freshness', label: 'data', name: 'Warehouse freshness', short_name: 'warehouse-freshness', description: 'Checks that every source table was loaded in the last day.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'schedule' }, cron: '*/15 * * * *', last_run: at(-2062), recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'failed', 'done', 'done', 'done', 'done'] },
+  { id: 'warehouse-freshness', label: 'data', name: 'Warehouse freshness', short_name: 'warehouse-freshness', description: 'Checks that every source table was loaded in the last day.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'schedule' }, cron: '*/15 * * * *', last_run: at(-5), recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'failed', 'done', 'done', 'done', 'done'] },
   { id: 'new-hire-access', label: 'platform', name: 'New hire access', short_name: 'new-hire-access', description: 'Prepares the access request of a new hire from their team\'s template.', created_by: 'U0EXAMPLE02', created_at: at(-131653), enabled: true, trigger: { type: 'manual' } },
 ];
 
@@ -540,6 +540,83 @@ KeyError: 'currency'`,
           { round: 0, session_id: 'arb_b9ae1ea0c59dc9df4e07eabf7d8e3cbb', status: 'pr_open', exit_reason: 'completed', started_at: at(-338), finished_at: at(-308) },
           { round: 1, session_id: 'arb_91e67c790b4928d54f110f52e82beb3a', status: 'done', exit_reason: 'completed', started_at: at(-248), finished_at: at(-224) },
           { round: 2, session_id: 'arb_289396ac281dbbcf993658231d0adc30', status: 'running', started_at: at(-15) },
+        ],
+      },
+      {
+        id: '5b7d1e90c2a4f683',
+        fingerprint: '0c9e2b7a41d8f365',
+        attempt: 1,
+        group: {
+          fingerprint: '0c9e2b7a41d8f365',
+          service: 'checkout-worker',
+          kind: 'CardDeclined',
+          pattern: 'card declined for good, attempt * of 3',
+          frame: 'services/checkout/payments/retry.py:58 in run',
+          count: 967,
+          first_seen: at(-7208),
+          last_seen: at(-1470),
+          site: 'us',
+          samples: [
+            {
+              at: at(-1470),
+              message: 'card declined for good, attempt 3 of 3',
+              stack: `Traceback (most recent call last):
+  File "/app/services/checkout/payments/retry.py", line 58, in run
+    raise CardDeclined(f"card declined for good, attempt {attempt} of {attempts}")
+CardDeclined: card declined for good, attempt 3 of 3`,
+            },
+          ],
+        },
+        status: 'pr_open',
+        session_id: 'arb_4d8f2a6c1e3b5079a8c6e4d2f0b1a395',
+        exit_reason: 'completed',
+        branch: 'fix/CHK-2284-no-retry-after-a-hard-decline',
+        ticket: 'CHK-2284',
+        ticket_url: 'https://jira.example.com/browse/CHK-2284',
+        pr: {
+          number: 428,
+          url: 'https://github.com/acme/checkout-api/pull/428',
+          title: 'CHK-2284: Do not retry a card the bank declined for good',
+          state: 'open',
+          created_at: at(-1452),
+          additions: 38,
+          deletions: 17,
+        },
+        outcome: {
+          status: 'fixed',
+          summary: 'The worker retried every decline three times, also one the bank had made for good. It now tells the two apart by the decline code and retries only a soft one.',
+          reported_at: at(-1452),
+          title: 'Do not retry a card the bank declined for good',
+          testing: 'Added test_hard_decline_is_not_retried; make test-unit passes (411 tests).',
+          branch: 'fix/CHK-2284-no-retry-after-a-hard-decline',
+        },
+        review: {
+          phase: 'waiting',
+          head: 'c1e5a90b3d7f264852097c43a8e6f1d0b2958ce7',
+          ci: 'passed',
+          waiting: 'Lin Chen asked in review whether a hard decline should still be retried once. That is a product decision: the old code retried every decline three times, this change never retries a hard one. Answer on the pull request and the next round follows it.',
+          rounds: [
+            {
+              n: 1,
+              trigger: ['feedback'],
+              status: 'done',
+              session_id: 'arb_7e1c9b5d3f20486aa4c8e6f0d2b1937c',
+              turns: 12,
+              replies: 1,
+              exit_reason: 'completed',
+              dispatched_at: at(-212),
+              finished_at: at(-203),
+              outcome: { status: 'answered', summary: 'Every review comment has its answer but one, which only a person can decide.', question: 'Should a hard decline still be retried once?', reported_at: at(-203) },
+            },
+          ],
+        },
+        dispatched_at: at(-1468),
+        updated_at: at(-203),
+        turns: 44,
+        created_at: at(-1468),
+        sessions: [
+          { round: 0, session_id: 'arb_4d8f2a6c1e3b5079a8c6e4d2f0b1a395', status: 'pr_open', exit_reason: 'completed', started_at: at(-1468), finished_at: at(-1452) },
+          { round: 1, session_id: 'arb_7e1c9b5d3f20486aa4c8e6f0d2b1937c', status: 'done', exit_reason: 'completed', started_at: at(-212), finished_at: at(-203) },
         ],
       },
       {
@@ -1144,8 +1221,8 @@ const DASHBOARDS: Made<DashboardsDashboard>[] = [
       { name: 'sla_breaches', type: 'jira_search', args: { jql: 'project = SUP AND "Time to resolution" = breached() AND resolution = Unresolved' } },
     ],
     created_by: 'U0EXAMPLE02',
-    created_at: at(-108562),
-    last_sync: at(-2005),
+    created_at: at(-106560),
+    last_sync: at(-3),
     source: 'gitops',
     source_ref: 'acme/automation@main:arbetern/dashboards/cluster-health.json',
   },
@@ -1159,7 +1236,7 @@ const DASHBOARDS: Made<DashboardsDashboard>[] = [
     sync_interval: '1h',
     sources: null,
     created_by: 'U0EXAMPLE02',
-    created_at: at(-75442),
+    created_at: at(-73440),
     prompt: `Write a review of the service {{SERVICE}} over the last {{WINDOW}}.
 
 1. Availability and latency: read the service's SLO monitors and its request metrics in Datadog. Give the availability as a percentage and the p50, p95 and p99 latency, each against the week before.
@@ -1195,8 +1272,8 @@ Write it as Markdown with one section per point. Lead with three sentences that 
     run_as: 'sre-reports',
     skills: ['oncall-triage'],
     created_by: 'U0EXAMPLE01',
-    created_at: at(-10642),
-    last_sync: at(-2024),
+    created_at: at(-8640),
+    last_sync: at(-22),
   },
   {
     id: 'finance-close',
@@ -1208,8 +1285,8 @@ Write it as Markdown with one section per point. Lead with three sentences that 
     sync_interval: '24h',
     sources: null,
     created_by: 'U0EXAMPLE04',
-    created_at: at(-174802),
-    last_sync: at(-2390),
+    created_at: at(-172800),
+    last_sync: at(-388),
     prompt: 'Read the close checklist in Confluence and the open FIN tickets in Jira. Say for each ledger whether it is reconciled, what it waits for and who owns that. End with the three things that put the close date at risk.',
     viewers: ['group:S0EXAMPLE78', 'user:U0EXAMPLE04', 'role:dashboard_admin'],
   },
@@ -1223,8 +1300,8 @@ Write it as Markdown with one section per point. Lead with three sentences that 
     sync_interval: '6h',
     sources: null,
     created_by: 'U0EXAMPLE03',
-    created_at: at(-49522),
-    last_sync: at(-2098),
+    created_at: at(-47520),
+    last_sync: at(-96),
     prompt: 'Read the pull requests merged into acme/storefront since its last release tag. Write release notes for customers: what is new, what was fixed, and what they have to do. Leave out refactors and dependency updates.',
     run_as: 'release-bot',
     skills: ['repo-conventions'],
@@ -1235,7 +1312,7 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
   'platform/cluster-health': {
     data: {
       cpu_by_pod: {
-        fetched_at: at(-2005),
+        fetched_at: at(-3),
         duration_ms: 1840,
         content: {
           kind: 'datadog_metrics',
@@ -1264,7 +1341,7 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
         },
       },
       memory_by_deployment: {
-        fetched_at: at(-2005),
+        fetched_at: at(-3),
         duration_ms: 1212,
         content: {
           kind: 'datadog_metrics',
@@ -1286,7 +1363,7 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
         },
       },
       error_rate: {
-        fetched_at: at(-2005),
+        fetched_at: at(-3),
         duration_ms: 961,
         content: {
           kind: 'datadog_metrics',
@@ -1303,9 +1380,9 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
           ],
         },
       },
-      open_escalations: { fetched_at: at(-2005), duration_ms: 388, content: [{ attributes: { type: 'AggregateResult' }, open_escalations: 3 }] },
+      open_escalations: { fetched_at: at(-3), duration_ms: 388, content: [{ attributes: { type: 'AggregateResult' }, open_escalations: 3 }] },
       open_incidents: {
-        fetched_at: at(-2005),
+        fetched_at: at(-3),
         duration_ms: 742,
         content: [
           {
@@ -1367,7 +1444,7 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
         ],
       },
       monitors: {
-        fetched_at: at(-2005),
+        fetched_at: at(-3),
         duration_ms: 655,
         content: `Found 5 monitor(s):
 
@@ -1400,12 +1477,12 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
 `,
       },
       recent_errors: {
-        fetched_at: at(-2005),
+        fetched_at: at(-3),
         duration_ms: 1104,
         content: 'Found 4 log entries:\n\n`2026-12-24T23:09:35Z` | service:checkout-api | host:ip-10-0-14-21 | error\n  card provider answered 504 after 30000 ms\n  env:prod team:platform\n  attrs: http.status_code:504 provider:cardco retry:2\n\n`2026-12-24T23:06:35Z` | service:checkout-api | host:ip-10-0-14-37 | error\n  card provider answered 504 after 30000 ms\n  env:prod team:platform\n  attrs: http.status_code:504 provider:cardco retry:1\n\n`2026-12-24T23:01:35Z` | service:cart-api | host:ip-10-0-9-112 | error\n  connection pool exhausted: 40 of 40 in use\n  env:prod team:platform\n  attrs: pool.size:40 pool.waiting:12\n\n`2026-12-24T22:44:35Z` | service:checkout-worker | host:ip-10-0-22-8 | warn\n  job settle-order took 18.4 s, above the 10 s budget\n  env:prod team:platform\n  attrs: job:settle-order duration_ms:18412\n',
       },
       pull_requests: {
-        fetched_at: at(-2005),
+        fetched_at: at(-3),
         duration_ms: 913,
         content: [
           {
@@ -1453,7 +1530,7 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
             Title: 'chore(deps): move the HTTP client to its newest release',
             State: 'closed',
             Merged: true,
-            MergedAt: at(-3102),
+            MergedAt: at(-1100),
             Repo: '',
             Author: 'arbetern[bot]',
             URL: 'https://github.com/acme/checkout-api/pull/4806',
@@ -1473,7 +1550,7 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
             Title: 'fix(payments): round the total once, after tax',
             State: 'closed',
             Merged: true,
-            MergedAt: at(-3502),
+            MergedAt: at(-1500),
             Repo: '',
             Author: 'priya-nair',
             URL: 'https://github.com/acme/checkout-api/pull/4803',
@@ -1490,8 +1567,8 @@ const DASHBOARD_DETAILS: Record<string, Made<DashboardsDashboard>> = {
           },
         ],
       },
-      refund_errors: { fetched_at: at(-2013), duration_ms: 188, error: 'datadog US: 403 Forbidden: the application key may not read logs' },
-      sla_breaches: { fetched_at: at(-2013), duration_ms: 304, content: [] },
+      refund_errors: { fetched_at: at(-11), duration_ms: 188, error: 'datadog US: 403 Forbidden: the application key may not read logs' },
+      sla_breaches: { fetched_at: at(-11), duration_ms: 304, content: [] },
     },
   },
   'platform/service-review': {},
@@ -1551,7 +1628,7 @@ const GITOPS: Record<'workflows' | 'projects' | 'dashboards', Made<GitOpsAnswer>
       repo: 'automation',
       branch: 'main',
       managed: 2,
-      last_sync: at(-2065),
+      last_sync: at(-4),
       running: false,
       warnings: { 'platform/cert-check': 'skill oncall-triage is pinned twice' },
       failed: {},
@@ -1567,7 +1644,7 @@ const GITOPS: Record<'workflows' | 'projects' | 'dashboards', Made<GitOpsAnswer>
       repo: 'automation',
       branch: 'main',
       managed: 2,
-      last_sync: at(-26),
+      last_sync: at(-3),
       running: false,
       warnings: { 'projects/deprecation-warnings': 'skill python-style does not exist; the project runs without it' },
       failed: { 'arbetern/projects/dependency-upgrades.json': 'limits.max_open_prs: 40 is over the most allowed, 20' },
@@ -1583,7 +1660,7 @@ const GITOPS: Record<'workflows' | 'projects' | 'dashboards', Made<GitOpsAnswer>
       repo: 'automation',
       branch: 'main',
       managed: 2,
-      last_sync: at(-2011),
+      last_sync: at(-4),
       running: false,
       warnings: {
         'platform/service-review': 'no service principal "sre-reports" in the access policy: add it under services, or set run_as to one that exists',

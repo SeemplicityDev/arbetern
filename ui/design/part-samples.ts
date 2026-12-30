@@ -2,6 +2,7 @@ import { html, render, nothing } from '../js/view.js';
 import { pageHead, sectionHead, facts, tabs, tag, outLink, fold } from '../js/parts/layout.js';
 import { table, pickTable, nextSort, sortRows } from '../js/parts/table.js';
 import type { Sort } from '../js/parts/table.js';
+import { pageOf, pager } from '../js/parts/pager.js';
 import { textField, textArea, selectField, checkField, search, select, textOf } from '../js/parts/fields.js';
 import { none, noMatch } from '../js/parts/states.js';
 import { mark, status } from '../js/parts/marks.js';
@@ -27,6 +28,12 @@ const CONNECTORS: Connector[] = [
 const STATES = ['Connected', 'Sign-in refused', 'Testing', 'Disabled'];
 const TEAMS = ['application', 'data', 'platform'];
 const COSTS = [{ team: 'application', sessions: 214, cost: 21.4 }, { team: 'data', sessions: 96, cost: 12.9 }, { team: 'platform', sessions: 131, cost: 8.2 }, { team: 'support', sessions: 38, cost: 3.4 }];
+const ENDED = [
+  { title: 'Warehouse freshness', at: '12:58' }, { title: 'Did the orders export finish?', at: '12:51' }, { title: 'Upgrade axios in acme/web-storefront', at: '12:44' },
+  { title: 'Release notes draft', at: '12:30' }, { title: 'Is the canary healthy enough to go on?', at: '12:12' }, { title: 'Certificate check', at: '11:58' },
+  { title: 'Which release has the new tax rates?', at: '11:40' }, { title: 'Draft the write-up of the queue backlog', at: '11:26' },
+];
+const ENDED_A_PAGE = 3;
 const PROMPT = 'List every certificate that expires within 14 days.\nPost the list to #platform, soonest first.';
 const HERE = '#parts';
 
@@ -140,6 +147,21 @@ function tableSample(host: HTMLElement) {
   draw();
 }
 
+function pagerSample(host: HTMLElement) {
+  let at = 0;
+  const draw = () => {
+    const page = pageOf(ENDED, at, ENDED_A_PAGE);
+    render(html`${table({
+      label: 'Sessions that ended today',
+      rows: page.rows,
+      key: r => r.title,
+      columns: [{ name: 'Session', head: true, cell: r => r.title }, { name: 'Ended (UTC)', width: '104px', num: true, cell: r => r.at }],
+    })}
+    ${pager(page, { label: 'Pages of the sessions that ended today', headId: 'part-pager', onPage: next => { at = next; draw() } })}`, host);
+  };
+  draw();
+}
+
 function factsSample(host: HTMLElement) {
   render(facts([
     ['Team', 'platform'],
@@ -240,6 +262,7 @@ const SAMPLES: Record<string, Sample> = {
   list: { title: 'A list and its pane', note: 'Search, filter and sort the list. The row you pick touches the pane that shows it.', place: 'across', draw: listSample },
   head: { title: 'Page and section heads', note: 'A way back, the name, one line, and the page’s main buttons', place: 'across', draw: headSample },
   table: { title: 'Table', note: 'Facts to read. A heading you can press sorts by its column.', place: 'left', draw: tableSample },
+  pager: { title: 'Pager', note: 'Shows a long list a page at a time, and moves nothing else on the page', place: 'left', draw: pagerSample },
   form: { title: 'Form', note: 'A label above each field, a hint under it, and the reason when a value is wrong', place: 'left', draw: formSample },
   people: { title: 'People', note: 'By name, never by an ID', place: 'left', draw: peopleSample },
   tabs: { title: 'Tabs', note: 'Views of one page. Each has an address.', place: 'right', draw: tabsSample },

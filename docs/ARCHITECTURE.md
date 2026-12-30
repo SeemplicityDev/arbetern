@@ -92,3 +92,4 @@ The guide describes arbetern as this repository has it, which is the same for ev
 - Step through the tour once with the buttons and once with the arrow keys.
 - Use the section once with the keyboard alone.
 - Run `go generate .`, and keep the type check at no findings ([DESIGN.md](DESIGN.md#check-a-page) has the commands).
+- When the tour's drawing changed, take the picture of this file again: `go run ./cmd/design-pictures architecture-guide`.

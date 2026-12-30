@@ -1,4 +1,6 @@
-import type { AccessPrincipal, ConfirmationsAnswer, RosterPerson, SessionView, SessionsAnswer, SessionsEvent, SessionsInference, SessionsSkill } from '../../js/api.gen.js';
+import type {
+  AccessPrincipal, ConfirmationsAnswer, OriginSource, RosterPerson, SessionView, SessionsAnswer, SessionsEvent, SessionsInference, SessionsKind, SessionsSkill, SessionsSummary,
+} from '../../js/api.gen.js';
 import type { Made, Reads, Streams } from '../sample-api.js';
 import { at, day, second } from './clock.js';
 
@@ -44,6 +46,10 @@ const PLATFORM: AccessPrincipal = { kind: 'service', id: 'svc:platform', name: '
 const APPLICATION: AccessPrincipal = { kind: 'service', id: 'svc:application', name: 'application' };
 const LIN: AccessPrincipal = { kind: 'person', id: 'U0EXAMPLE02', email: 'lin.chen@example.com', name: 'Lin Chen', groups: ['S0EXAMPLE77'] };
 const SAM: AccessPrincipal = { kind: 'person', id: 'U0EXAMPLE03', email: 'sam.ortiz@example.com', name: 'Sam Ortiz', groups: ['S0EXAMPLE78'] };
+const NOOR: AccessPrincipal = { kind: 'person', id: 'U0EXAMPLE05', email: 'noor.haddad@example.com', name: 'Noor Haddad', groups: ['S0EXAMPLE78'] };
+const TOMAS: AccessPrincipal = { kind: 'person', id: 'U0EXAMPLE06', email: 'tomas.vega@example.com', name: 'Tomas Vega', groups: ['S0EXAMPLE77'] };
+const DATA: AccessPrincipal = { kind: 'service', id: 'svc:data', name: 'data' };
+const PROJECTS: AccessPrincipal = { kind: 'service', id: 'svc:projects', name: 'projects' };
 
 const CEILING = { read: ['github', 'datadog', 'atlassian', 'slack', 'grafana'], write: ['github', 'atlassian'] };
 
@@ -523,9 +529,9 @@ Repositories they worked on lately: acme/payments-api, acme/checkout.`,
       source: 'workflow',
       opener: PLATFORM,
       ceiling: CEILING,
-      used: { read: ['grafana', 'atlassian', 'datadog'], write: [] },
-      title: 'Certificate check',
-      ref: { label: 'platform', workflow: 'cert-check', workflow_name: 'Certificate check' },
+      used: { read: ['datadog', 'grafana'], write: [] },
+      title: 'On-call alert triage',
+      ref: { label: 'platform', workflow: 'oncall-alert-triage', workflow_name: 'On-call alert triage' },
       state: 'live',
       runner: 'arbetern-run-e4a10b7c-6d2f4',
       created_at: at(-2),
@@ -536,9 +542,9 @@ Repositories they worked on lately: acme/payments-api, acme/checkout.`,
       idle_seconds: 1800,
       max_steps: 60,
       turn: {
-        key: 'workflow:cert-check:run-0412',
-        text: 'List every certificate that expires within 30 days, with its owner, and open a Jira ticket for each one that has none.',
-        original: 'List every certificate that expires within 30 days, with its owner, and open a Jira ticket for each one that has none.',
+        key: 'workflow:oncall-alert-triage:run-0412',
+        text: 'Read the monitor 1234567 and the dashboards it links to. Say what changed before it fired, and whether it is over. Post the answer in #incidents.',
+        original: 'Read the monitor 1234567 and the dashboards it links to. Say what changed before it fired, and whether it is over. Post the answer in #incidents.',
         speaker: PLATFORM,
         at: at(-2),
       },
@@ -568,12 +574,12 @@ Repositories they worked on lately: acme/payments-api, acme/checkout.`,
       },
     },
     events: [
-      { seq: 1, at: second(-135.1), type: 'turn.started', turn: 'workflow:cert-check:run-0412', by: 'platform', by_id: 'svc:platform' },
-      { seq: 2, at: second(-134.5), type: 'tool.called', turn: 'workflow:cert-check:run-0412', tool: 'arbetern_grafana_query_metrics', call_id: 'call_0001' },
-      { seq: 3, at: second(-132.7), type: 'tool.done', turn: 'workflow:cert-check:run-0412', tool: 'arbetern_grafana_query_metrics', call_id: 'call_0001' },
-      { seq: 4, at: second(-132.1), type: 'tool.called', turn: 'workflow:cert-check:run-0412', tool: 'arbetern_search_jira_issues', call_id: 'call_0002' },
-      { seq: 5, at: second(-131.4), type: 'tool.done', turn: 'workflow:cert-check:run-0412', tool: 'arbetern_search_jira_issues', call_id: 'call_0002' },
-      { seq: 6, at: second(-130.8), type: 'tool.called', turn: 'workflow:cert-check:run-0412', tool: 'arbetern_datadog_query_metrics', call_id: 'call_0003' },
+      { seq: 1, at: second(-135.1), type: 'turn.started', turn: 'workflow:oncall-alert-triage:run-0412', by: 'platform', by_id: 'svc:platform' },
+      { seq: 2, at: second(-134.5), type: 'tool.called', turn: 'workflow:oncall-alert-triage:run-0412', tool: 'arbetern_datadog_list_monitors', call_id: 'call_0001' },
+      { seq: 3, at: second(-132.7), type: 'tool.done', turn: 'workflow:oncall-alert-triage:run-0412', tool: 'arbetern_datadog_list_monitors', call_id: 'call_0001' },
+      { seq: 4, at: second(-132.1), type: 'tool.called', turn: 'workflow:oncall-alert-triage:run-0412', tool: 'arbetern_grafana_query_loki', call_id: 'call_0002' },
+      { seq: 5, at: second(-131.4), type: 'tool.done', turn: 'workflow:oncall-alert-triage:run-0412', tool: 'arbetern_grafana_query_loki', call_id: 'call_0002' },
+      { seq: 6, at: second(-130.8), type: 'tool.called', turn: 'workflow:oncall-alert-triage:run-0412', tool: 'arbetern_datadog_query_metrics', call_id: 'call_0003' },
     ],
   },
   arb_5f3b9d1e7a2c4064b8e6a4c2d0f1e3b5: {
@@ -1081,7 +1087,7 @@ const OPEN: Made<SessionsAnswer> = {
       key: 'workflow:svc:platform:e4a10b7c6d2f4985',
       opener: 'svc:platform',
       opener_name: 'platform',
-      title: 'Certificate check',
+      title: 'On-call alert triage',
       state: 'live',
       created_at: at(-2),
     },
@@ -1125,43 +1131,86 @@ const OPEN: Made<SessionsAnswer> = {
   ],
 };
 
-const ENDED: Record<string, Made<SessionsAnswer>> = {
-  [day(-1)]: {
-    sessions: [
-      {
-        id: 'arb_08c4e6a8b0d2f41639b7d5f3a1c0e208',
-        kind: 'console',
-        key: 'console:U0EXAMPLE01:08c4e6a8b0d2f416',
-        opener: 'U0EXAMPLE01',
-        opener_name: 'Dana Kim',
-        title: 'Find the customer hit by the upload errors',
-        state: 'done',
-        reason: 'idle',
-        created_at: at(-653),
-        ended_at: at(-628),
-      },
-      {
-        id: 'arb_09c4e6a8b0d2f41639b7d5f3a1c0e209',
-        kind: 'workflow',
-        key: 'workflow:svc:platform:09c4e6a8b0d2f416',
-        opener: 'svc:platform',
-        opener_name: 'platform',
-        title: 'Nightly dependency audit',
-        state: 'failed',
-        reason: 'error',
-        created_at: at(-1125),
-        ended_at: at(-1118),
-      },
+/** A session that comes back all day; without a reason it ends because it completed. */
+interface Routine { kind: SessionsKind; opener: AccessPrincipal; title: string; minutes: number; reason?: string }
+
+const ROUTINE: Routine[] = [
+  { kind: 'workflow', opener: DATA, title: 'Warehouse freshness', minutes: 2 },
+  { kind: 'thread', opener: PRIYA, title: 'Which release has the new tax rates?', minutes: 34, reason: 'idle' },
+  { kind: 'project', opener: PROJECTS, title: 'Give a cart without a currency the shop default', minutes: 22 },
+  { kind: 'console', opener: LIN, title: 'Compare the error rate of the last two releases', minutes: 41, reason: 'idle' },
+  { kind: 'workflow', opener: PLATFORM, title: 'On-call alert triage', minutes: 3 },
+  { kind: 'thread', opener: SAM, title: 'Did the orders export finish?', minutes: 32, reason: 'idle' },
+  { kind: 'project', opener: APPLICATION, title: 'Upgrade axios in acme/web-storefront', minutes: 48 },
+  { kind: 'workflow', opener: DATA, title: 'Warehouse freshness', minutes: 2 },
+  { kind: 'thread', opener: NOOR, title: 'Why is the October invoice so high?', minutes: 38, reason: 'idle' },
+  { kind: 'dashboard', opener: APPLICATION, title: 'Release notes draft', minutes: 5 },
+  { kind: 'console', opener: DANA, title: 'Draft the write-up of the queue backlog', minutes: 64, reason: 'idle' },
+  { kind: 'project', opener: PROJECTS, title: 'Answer the review of acme/checkout-api #431', minutes: 17 },
+  { kind: 'thread', opener: TOMAS, title: 'Who can approve a change to the staging database?', minutes: 31, reason: 'idle' },
+  { kind: 'workflow', opener: PLATFORM, title: 'On-call alert triage', minutes: 4 },
+  { kind: 'thread', opener: LIN, title: 'Is the canary healthy enough to go on?', minutes: 45, reason: 'stopped' },
+  { kind: 'project', opener: APPLICATION, title: 'Upgrade the HTTP client in acme/billing-service', minutes: 9, reason: 'error' },
+  { kind: 'workflow', opener: DATA, title: 'Warehouse freshness', minutes: 2 },
+  { kind: 'thread', opener: PRIYA, title: 'Summarise the support tickets about refunds', minutes: 36, reason: 'idle' },
+  { kind: 'console', opener: SAM, title: 'List the tables nobody has read this quarter', minutes: 52, reason: 'idle' },
+];
+
+const SOURCES: Record<SessionsKind, OriginSource> = { thread: 'slack', console: 'chat', workflow: 'workflow', dashboard: 'dashboard', project: 'project' };
+
+function past(id: string, { kind, opener, title, minutes, reason = 'completed' }: Routine, ended: number): [string, Sample] {
+  const failed = reason === 'error';
+  const turn = `${kind}:${id.slice(4, 20)}`;
+  const time = (ms: number) => new Date(ms).toISOString();
+  const opened = ended - minutes * 60_000;
+  return [id, {
+    view: {
+      id, kind, opener, title, reason,
+      key: `${kind}:${opener.id}:${id.slice(4, 20)}`,
+      source: SOURCES[kind],
+      ceiling: CEILING,
+      used: { read: ['github'], write: [] },
+      state: failed ? 'failed' : 'done',
+      runner: `arbetern-run-${id.slice(4, 12)}`,
+      created_at: time(opened), checked_in_at: time(opened), active_at: time(ended), ended_at: time(ended),
+      idle_seconds: 1800,
+      max_steps: 60,
+      last_speaker: opener,
+      events: 2,
+      turns: 1,
+      usage: { requests: 2, input: 18800, output: 1220, cache_read: 12200, cache_write: 1600, model_ms: 8400, cost_usd: 0.04 },
+      role: opener === DANA ? 'opener' : '',
+      may_ask: false,
+      may_share: false,
+      harness: { instructions: INSTRUCTIONS, skills: [], tools: LIGHT_TOOLS, model: 'sonnet', model_name: 'Sonnet', model_source: 'routed', api: 'messages', effort: 'medium', size: 'light', source: 'planner', notes: [] },
+    },
+    events: [
+      { seq: 1, at: time(opened), type: 'turn.started', turn, text: title, by: opener.name, by_id: opener.id },
+      { seq: 2, at: time(opened + 42_000), type: 'turn.ended', turn, outcome: failed ? 'failed' : 'succeeded', steps: 0, text: failed ? '' : 'Done. This is one of the made-up sessions that fill a busy day.' },
     ],
-    shared: [],
-  },
-  [day(-2)]: { sessions: [], shared: [] },
-};
+  }];
+}
+
+const DAY_MS = 86_400_000;
+
+function routineOf(days: number, count: number) {
+  const start = Date.parse(`${day(days)}T00:00:00Z`);
+  const passed = Math.min(Date.now() - start, DAY_MS);
+  return Array.from({ length: count }, (_, i) => ROUTINE[i % ROUTINE.length]).flatMap((routine, i) =>
+    routine ? [past(`arb_${(0xe0d00000 - days * 0x1000 + i).toString(16)}39b7d5f3a1c0e2096a8b0d2f`, routine, start + passed * (1 - (i + 0.5) / count))] : []);
+}
+
+Object.assign(SESSIONS, Object.fromEntries([...routineOf(0, 240), ...routineOf(-1, 9)]));
+
+const summaryOf = ({ id, kind, key, opener, title, state, reason, created_at, ended_at }: Made<SessionView>): Made<SessionsSummary> =>
+  ({ id, kind, key, opener: opener?.id, opener_name: opener?.name, title, state, reason, created_at, ended_at });
+
+const endedOn = (date: string): Made<SessionsAnswer> => ({ sessions: Object.values(SESSIONS).map(s => s.view).filter(view => view.ended_at?.startsWith(date)).map(summaryOf), shared: [] });
 
 export const reads: Reads = {
   '/api/sessions': ({ query }) => {
-    const on = query.get('day');
-    return on ? ENDED[on] ?? { sessions: [], shared: [] } : OPEN;
+    const date = query.get('day');
+    return date ? endedOn(date) : OPEN;
   },
   '/api/sessions/{id}': ({ parts }) => SESSIONS[parts.id ?? '']?.view,
   '/api/sessions/{id}/events': ({ parts, query }) => {

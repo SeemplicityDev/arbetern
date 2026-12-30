@@ -9,8 +9,10 @@
 [data-page="sessions"] .col-shared { width: 112px; }
 [data-page="sessions"] .col-time { width: 104px; }
 [data-page="sessions"] .table tbody th .dim { font-weight: 400; }
-[data-page="sessions"] .ended .day th { padding: 22px 0 7px; border-bottom-color: var(--edge); font-weight: 700; }
-[data-page="sessions"] .ended .day .dim { margin-left: 12px; font-weight: 400; }
+[data-page="sessions"] .ended .day > * { padding: 22px 0 7px; border-bottom-color: var(--edge); vertical-align: baseline; }
+[data-page="sessions"] .ended .day th { font-weight: 700; }
+[data-page="sessions"] .ended .day th .dim { margin-left: 12px; }
+[data-page="sessions"] .ended .day-end td { padding: 12px 0 8px; border-bottom: 0; }
 [data-page="sessions"] .day-pick { display: inline-flex; align-items: center; gap: 8px; }
 [data-page="sessions"] .day-pick .field { width: auto; min-height: 30px; padding: 3px 8px; }
 [data-page="sessions"] .more-days { margin-top: 16px; }

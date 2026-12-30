@@ -66,6 +66,12 @@ arb-person.avatar { cursor: default; }
 .table tfoot td,
 .table tfoot th { border-bottom: 0; border-top: 1.5px solid var(--ink); font-weight: 600; }
 
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.pager > span { margin-right: 6px; font-variant-numeric: tabular-nums; }
+.table + .pager { margin-top: 12px; }
+/* A pager moves the focus to its list's heading, which is no control and shows no ring. */
+:is(th, h2, h3)[tabindex="-1"] { outline: 0; }
+
 .no-match { padding: 26px 0; border-bottom: 1px solid var(--line); }
 .no-match p { margin: 4px 0 14px; }
 

@@ -65,24 +65,7 @@ func Build(o Options) (Report, error) {
 	if _, err := os.Stat(b.report.Dir); err == nil {
 		return Report{}, fmt.Errorf("%s already exists: name a new folder, so that no stale file is published", b.report.Dir)
 	}
-	var err error
-	if b.cat, err = readCatalogue(b.source(sourceDir, "catalogue.json")); err != nil {
-		return Report{}, err
-	}
-	markup, err := b.read(guideFile)
-	if err != nil {
-		return Report{}, err
-	}
-	b.guide = guide(markup)
-	b.notes = b.guide.tokenNotes()
-	css, err := b.read(tokensFile)
-	if err != nil {
-		return Report{}, err
-	}
-	if b.palette, err = readPalette(css); err != nil {
-		return Report{}, fmt.Errorf("%s: %w", tokensFile, err)
-	}
-	if err := b.guide.describeThemes(b.palette.Themes); err != nil {
+	if err := b.readSources(); err != nil {
 		return Report{}, err
 	}
 	for _, t := range b.palette.Themes {
@@ -96,6 +79,27 @@ func Build(o Options) (Report, error) {
 		}
 	}
 	return b.report, nil
+}
+
+func (b *builder) readSources() error {
+	var err error
+	if b.cat, err = readCatalogue(b.source(sourceDir, "catalogue.json")); err != nil {
+		return err
+	}
+	markup, err := b.read(guideFile)
+	if err != nil {
+		return err
+	}
+	b.guide = guide(markup)
+	b.notes = b.guide.tokenNotes()
+	css, err := b.read(tokensFile)
+	if err != nil {
+		return err
+	}
+	if b.palette, err = readPalette(css); err != nil {
+		return fmt.Errorf("%s: %w", tokensFile, err)
+	}
+	return b.guide.describeThemes(b.palette.Themes)
 }
 
 func (b *builder) source(parts ...string) string {

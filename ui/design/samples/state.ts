@@ -10,17 +10,17 @@ const SUMMARY: Made<BackendSummary> = {
 const LISTINGS: Record<string, Made<BackendListing>> = {
   '': {
     folders: ['api-keys/', 'audit/', 'journal/', 'sessions/', 'skills/', 'workflows/'],
-    objects: [{ key: 'policy.json', size: 2841, last_modified: at(-6439) }, { key: 'settings.json', size: 612, last_modified: at(-61039) }],
+    objects: [{ key: 'policy.json', size: 2841, last_modified: at(-4444) }, { key: 'settings.json', size: 612, last_modified: at(-59044) }],
   },
   'api-keys/': {
     folders: [],
     objects: [
-      { key: 'api-keys/aaaa1111bbbb2222.json', size: 640, last_modified: at(-6319) },
-      { key: 'api-keys/a41c5d9e0b7f2c13.json', size: 671, last_modified: at(-10639) },
-      { key: 'api-keys/0b6e8f2a9c4d1e75.json', size: 702, last_modified: at(-14959) },
-      { key: 'api-keys/c7d20e4f1a8b3956.json', size: 733, last_modified: at(-19279) },
-      { key: 'api-keys/e58b3a7c2d9f0146.json', size: 764, last_modified: at(-23599) },
-      { key: 'api-keys/9d14f6b0a2c85e37.json', size: 795, last_modified: at(-27919) },
+      { key: 'api-keys/aaaa1111bbbb2222.json', size: 640, last_modified: at(-4324) },
+      { key: 'api-keys/a41c5d9e0b7f2c13.json', size: 671, last_modified: at(-8644) },
+      { key: 'api-keys/0b6e8f2a9c4d1e75.json', size: 702, last_modified: at(-12964) },
+      { key: 'api-keys/c7d20e4f1a8b3956.json', size: 733, last_modified: at(-17284) },
+      { key: 'api-keys/e58b3a7c2d9f0146.json', size: 764, last_modified: at(-21604) },
+      { key: 'api-keys/9d14f6b0a2c85e37.json', size: 795, last_modified: at(-25924) },
     ],
   },
   'audit/': { folders: [`audit/${day(-5)}/`, `audit/${day(-4)}/`, `audit/${day(-3)}/`, `audit/${day(-2)}/`], objects: [] },
@@ -39,38 +39,38 @@ const LISTINGS: Record<string, Made<BackendListing>> = {
   'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/': {
     folders: ['sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/'],
     objects: [
-      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/events.bin', size: 18220, last_modified: at(-2239) },
-      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/gone.json', size: 310, last_modified: at(-2239) },
-      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/record.json', size: 1187, last_modified: at(-2239) },
-      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/transcript.jsonl', size: 40960, last_modified: at(-2239) },
-      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/workspace.tar.zst', size: 48234496, last_modified: at(-2299) },
+      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/events.bin', size: 18220, last_modified: at(-244) },
+      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/gone.json', size: 310, last_modified: at(-244) },
+      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/record.json', size: 1187, last_modified: at(-244) },
+      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/transcript.jsonl', size: 40960, last_modified: at(-244) },
+      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/workspace.tar.zst', size: 48234496, last_modified: at(-304) },
     ],
   },
   'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/': {
     folders: [],
     objects: [
-      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/plan.json', size: 4010, last_modified: at(-2239) },
-      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/route.json', size: 2110, last_modified: at(-2239) },
+      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/plan.json', size: 4010, last_modified: at(-244) },
+      { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/route.json', size: 2110, last_modified: at(-244) },
     ],
   },
   'skills/': {
     folders: [],
     objects: [
-      { key: 'skills/3f9a1c2b7d4e5a60.json', size: 1911, last_modified: at(-14959) },
-      { key: 'skills/8b2d6e0f1a3c4d57.json', size: 804, last_modified: at(-14959) },
-      { key: 'skills/oncall-triage.json', size: 1320, last_modified: at(-14959) },
-      { key: 'skills/release-notes.json', size: 1288, last_modified: at(-14959) },
-      { key: 'skills/repo-conventions.json', size: 1104, last_modified: at(-14959) },
+      { key: 'skills/3f9a1c2b7d4e5a60.json', size: 1911, last_modified: at(-12964) },
+      { key: 'skills/8b2d6e0f1a3c4d57.json', size: 804, last_modified: at(-12964) },
+      { key: 'skills/oncall-triage.json', size: 1320, last_modified: at(-12964) },
+      { key: 'skills/release-notes.json', size: 1288, last_modified: at(-12964) },
+      { key: 'skills/repo-conventions.json', size: 1104, last_modified: at(-12964) },
     ],
   },
   'workflows/': { folders: ['workflows/application/', 'workflows/data/', 'workflows/platform/'], objects: [] },
   'workflows/platform/': {
     folders: [],
     objects: [
-      { key: 'workflows/platform/cert-check.json', size: 2210, last_modified: at(-2293) },
-      { key: 'workflows/platform/new-hire-access.json', size: 940, last_modified: at(-21576) },
-      { key: 'workflows/platform/nightly-dependency-audit.json', size: 2480, last_modified: at(-3278) },
-      { key: 'workflows/platform/oncall-alert-triage.json', size: 3105, last_modified: at(-2062) },
+      { key: 'workflows/platform/cert-check.json', size: 2210, last_modified: at(-298) },
+      { key: 'workflows/platform/new-hire-access.json', size: 940, last_modified: at(-19581) },
+      { key: 'workflows/platform/nightly-dependency-audit.json', size: 2480, last_modified: at(-1283) },
+      { key: 'workflows/platform/oncall-alert-triage.json', size: 3105, last_modified: at(-67) },
     ],
   },
 };
@@ -78,36 +78,36 @@ const LISTINGS: Record<string, Made<BackendListing>> = {
 const TOTALS: Record<string, Made<BackendTotals>> = {
   '': {
     folders: {
-      'api-keys/': { objects: 6, bytes: 4310, last_modified: at(-2179) },
+      'api-keys/': { objects: 6, bytes: 4310, last_modified: at(-184) },
       'journal/': { objects: 0, bytes: 0 },
-      'sessions/': { objects: 20000, bytes: 912261120, last_modified: at(-2001), partial: true },
-      'skills/': { objects: 14, bytes: 88200, last_modified: at(-14959) },
-      'workflows/': { objects: 131, bytes: 1740800, last_modified: at(-2011) },
+      'sessions/': { objects: 20000, bytes: 912261120, last_modified: at(-6), partial: true },
+      'skills/': { objects: 14, bytes: 88200, last_modified: at(-12964) },
+      'workflows/': { objects: 131, bytes: 1740800, last_modified: at(-16) },
       'audit/': { objects: 1150, bytes: 4302848, last_modified: at(-43) },
     },
     counting: false,
   },
   'sessions/': {
     folders: {
-      'sessions/arb_0001ae38ef974d0f622c18cb3c4297ab/': { objects: 30, bytes: 697468, last_modified: at(-8328) },
-      'sessions/arb_040221eb43c562b988b7d32431a42032/': { objects: 27, bytes: 78623, last_modified: at(-19053) },
-      'sessions/arb_07b21bc690b0fda5445207d91c336fc9/': { objects: 31, bytes: 414293, last_modified: at(-28081) },
-      'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/': { objects: 12, bytes: 703877, last_modified: at(-23329) },
-      'sessions/arb_12b6bbfd9b4ee44689db1ea4a6301622/': { objects: 29, bytes: 14439, last_modified: at(-15403) },
-      'sessions/arb_17e9c3fb34fdff171f70fb98e15bcf9a/': { objects: 15, bytes: 808894, last_modified: at(-10297) },
+      'sessions/arb_0001ae38ef974d0f622c18cb3c4297ab/': { objects: 30, bytes: 697468, last_modified: at(-6333) },
+      'sessions/arb_040221eb43c562b988b7d32431a42032/': { objects: 27, bytes: 78623, last_modified: at(-17058) },
+      'sessions/arb_07b21bc690b0fda5445207d91c336fc9/': { objects: 31, bytes: 414293, last_modified: at(-26086) },
+      'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/': { objects: 12, bytes: 703877, last_modified: at(-21334) },
+      'sessions/arb_12b6bbfd9b4ee44689db1ea4a6301622/': { objects: 29, bytes: 14439, last_modified: at(-13408) },
+      'sessions/arb_17e9c3fb34fdff171f70fb98e15bcf9a/': { objects: 15, bytes: 808894, last_modified: at(-8302) },
     },
     counting: false,
   },
   'audit/': {
-    folders: { [`audit/${day(-5)}/`]: { objects: 280, bytes: 1048576, last_modified: at(-4879) }, [`audit/${day(-4)}/`]: { objects: 283, bytes: 1101004, last_modified: at(-3439) }, [`audit/${day(-3)}/`]: { objects: 286, bytes: 1153432, last_modified: at(-1999) }, [`audit/${day(-2)}/`]: { objects: 289, bytes: 1205860, last_modified: at(-559) } },
+    folders: { [`audit/${day(-5)}/`]: { objects: 280, bytes: 1048576, last_modified: at(-2884) }, [`audit/${day(-4)}/`]: { objects: 283, bytes: 1101004, last_modified: at(-1444) }, [`audit/${day(-3)}/`]: { objects: 286, bytes: 1153432, last_modified: at(-4) }, [`audit/${day(-2)}/`]: { objects: 289, bytes: 1205860, last_modified: at(-559) } },
     counting: false,
   },
-  'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/': { folders: { 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/': { objects: 2, bytes: 6120, last_modified: at(-2239) } }, counting: false },
+  'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/': { folders: { 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/': { objects: 2, bytes: 6120, last_modified: at(-244) } }, counting: false },
   'workflows/': {
     folders: {
-      'workflows/application/': { objects: 4, bytes: 9920, last_modified: at(-2098) },
-      'workflows/data/': { objects: 2, bytes: 4410, last_modified: at(-5798) },
-      'workflows/platform/': { objects: 4, bytes: 8735, last_modified: at(-2062) },
+      'workflows/application/': { objects: 4, bytes: 9920, last_modified: at(-103) },
+      'workflows/data/': { objects: 2, bytes: 4410, last_modified: at(-3803) },
+      'workflows/platform/': { objects: 4, bytes: 8735, last_modified: at(-67) },
     },
     counting: false,
   },
@@ -116,11 +116,11 @@ const TOTALS: Record<string, Made<BackendTotals>> = {
 const POLICY = { version: 14, use: ['domain:example.com', 'group:S0EXAMPLE77'], integrations: { github: { read: ['domain:example.com'], write: ['group:S0EXAMPLE77'] } } };
 
 const FILES: Record<string, Made<BackendFile>> = {
-  'policy.json': { key: 'policy.json', size: 2841, last_modified: at(-6439), kind: 'json', content: JSON.stringify(POLICY, null, 2) },
+  'policy.json': { key: 'policy.json', size: 2841, last_modified: at(-4444), kind: 'json', content: JSON.stringify(POLICY, null, 2) },
   'settings.json': {
     key: 'settings.json',
     size: 612,
-    last_modified: at(-61039),
+    last_modified: at(-59044),
     kind: 'json',
     content: `{
   "header": "arbetern",
@@ -130,7 +130,7 @@ const FILES: Record<string, Made<BackendFile>> = {
   'api-keys/aaaa1111bbbb2222.json': {
     key: 'api-keys/aaaa1111bbbb2222.json',
     size: 640,
-    last_modified: at(-6319),
+    last_modified: at(-4324),
     kind: 'json',
     content: `{
   "id": "aaaa1111bbbb2222",
@@ -143,7 +143,7 @@ const FILES: Record<string, Made<BackendFile>> = {
   'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/record.json': {
     key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/record.json',
     size: 1187,
-    last_modified: at(-2239),
+    last_modified: at(-244),
     kind: 'json',
     content: `{
   "id": "arb_102c46ca9ad7d0ac73f5737ef6accf6f",
@@ -167,11 +167,11 @@ const FILES: Record<string, Made<BackendFile>> = {
   "cost_usd": 0.4127
 }`,
   },
-  'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/events.bin': { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/events.bin', size: 18220, last_modified: at(-2239), kind: 'binary' },
+  'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/events.bin': { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/events.bin', size: 18220, last_modified: at(-244), kind: 'binary' },
   'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/transcript.jsonl': {
     key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/transcript.jsonl',
     size: 40960,
-    last_modified: at(-2239),
+    last_modified: at(-244),
     kind: 'text',
     content: `{"n":1,"role":"user","at":"2026-12-24T18:18:58Z","text":"Why did the checkout deploy fail?"}
 {"n":2,"role":"assistant","at":"2026-12-24T18:20:58Z","text":"The deploy of acme/checkout failed in its migration step: the job ran out of memory while it built the index. The two retries failed the same way, and the release was rolled back by the pipeline."}
@@ -205,11 +205,11 @@ const FILES: Record<string, Made<BackendFile>> = {
 {"n":30,"role":"assistant","at":"2026-12-24T19:16:58Z","text":"The deploy of acme/checkout failed in its migration step: the job ran out of memory while it built the index. The two retries failed the same way, and the release was rolled back by the pipeline."}
 `,
   },
-  'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/workspace.tar.zst': { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/workspace.tar.zst', size: 48234496, last_modified: at(-2299), kind: 'large' },
+  'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/workspace.tar.zst': { key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/workspace.tar.zst', size: 48234496, last_modified: at(-304), kind: 'large' },
   'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/plan.json': {
     key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/plan.json',
     size: 4010,
-    last_modified: at(-2239),
+    last_modified: at(-244),
     kind: 'json',
     content: `{
   "steps": [
@@ -227,7 +227,7 @@ const FILES: Record<string, Made<BackendFile>> = {
   'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/route.json': {
     key: 'sessions/arb_102c46ca9ad7d0ac73f5737ef6accf6f/inference/route.json',
     size: 2110,
-    last_modified: at(-2239),
+    last_modified: at(-244),
     kind: 'json',
     content: `{
   "model": "sonnet",
@@ -240,16 +240,16 @@ const FILES: Record<string, Made<BackendFile>> = {
 const VECTORS: Made<BackendVectors> = {
   index: { arn: 'arn:aws:s3vectors:eu-north-1:000000000000:bucket/acme-arbetern-vectors/index/search', region: 'eu-north-1', bucket: 'acme-arbetern-vectors', name: 'search', metric: 'cosine' },
   vectors: [
-    { key: 'skill/platform/cert-check#0', metadata: { kind: 'skill', label: 'platform', id: 'cert-check', chunk: 0, updated_at: at(-27062) } },
-    { key: 'workflow/data/cert-check#1', metadata: { kind: 'workflow', label: 'data', id: 'cert-check', chunk: 1, updated_at: at(-2590) } },
-    { key: 'dashboard/data/oncall-triage#2', metadata: { kind: 'dashboard', label: 'data', id: 'oncall-triage', chunk: 2, updated_at: at(-25967) } },
-    { key: 'memory/data/cert-check#3', metadata: { kind: 'memory', label: 'data', id: 'cert-check', chunk: 3, person: 'U0EXAMPLE04', updated_at: at(-42092) } },
-    { key: 'skill/platform/oncall-triage#4', metadata: { kind: 'skill', label: 'platform', id: 'oncall-triage', chunk: 4, updated_at: at(-34387) } },
-    { key: 'workflow/application/oncall-triage#5', metadata: { kind: 'workflow', label: 'application', id: 'oncall-triage', chunk: 5, updated_at: at(-36475) } },
-    { key: 'dashboard/data/weekly-cost-report#6', metadata: { kind: 'dashboard', label: 'data', id: 'weekly-cost-report', chunk: 6, updated_at: at(-15170) } },
-    { key: 'memory/data/release-notes#7', metadata: { kind: 'memory', label: 'data', id: 'release-notes', chunk: 0, person: 'U0EXAMPLE02', updated_at: at(-20524) } },
-    { key: 'skill/platform/cert-check#8', metadata: { kind: 'skill', label: 'platform', id: 'cert-check', chunk: 1, updated_at: at(-19276) } },
-    { key: 'workflow/platform/weekly-cost-report#9', metadata: { kind: 'workflow', label: 'platform', id: 'weekly-cost-report', chunk: 2, updated_at: at(-14839) } },
+    { key: 'skill/platform/cert-check#0', metadata: { kind: 'skill', label: 'platform', id: 'cert-check', chunk: 0, updated_at: at(-25067) } },
+    { key: 'workflow/data/cert-check#1', metadata: { kind: 'workflow', label: 'data', id: 'cert-check', chunk: 1, updated_at: at(-595) } },
+    { key: 'dashboard/data/oncall-triage#2', metadata: { kind: 'dashboard', label: 'data', id: 'oncall-triage', chunk: 2, updated_at: at(-23972) } },
+    { key: 'memory/data/cert-check#3', metadata: { kind: 'memory', label: 'data', id: 'cert-check', chunk: 3, person: 'U0EXAMPLE04', updated_at: at(-40097) } },
+    { key: 'skill/platform/oncall-triage#4', metadata: { kind: 'skill', label: 'platform', id: 'oncall-triage', chunk: 4, updated_at: at(-32392) } },
+    { key: 'workflow/application/oncall-triage#5', metadata: { kind: 'workflow', label: 'application', id: 'oncall-triage', chunk: 5, updated_at: at(-34480) } },
+    { key: 'dashboard/data/weekly-cost-report#6', metadata: { kind: 'dashboard', label: 'data', id: 'weekly-cost-report', chunk: 6, updated_at: at(-13175) } },
+    { key: 'memory/data/release-notes#7', metadata: { kind: 'memory', label: 'data', id: 'release-notes', chunk: 0, person: 'U0EXAMPLE02', updated_at: at(-18529) } },
+    { key: 'skill/platform/cert-check#8', metadata: { kind: 'skill', label: 'platform', id: 'cert-check', chunk: 1, updated_at: at(-17281) } },
+    { key: 'workflow/platform/weekly-cost-report#9', metadata: { kind: 'workflow', label: 'platform', id: 'weekly-cost-report', chunk: 2, updated_at: at(-12844) } },
   ],
   truncated: false,
 };

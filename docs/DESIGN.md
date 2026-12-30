@@ -33,7 +33,7 @@ Three columns, built for windows 1,024 px wide and up. There is no phone layout.
 | Sheet | Opens at the right, over the page, for a form or for a long text. It closes when you move to another page. |
 | Ask or find | Opens from the menu over the page, also with ⌘K or Ctrl K. It starts a session, or jumps to a session, workflow, dashboard, project, skill or page. |
 
-![A workflow's page in the Chalk theme, with its facts in the pane](../assets/design-workflows.png)
+![A workflow's page in the Chalk theme, with its facts in the pane](../assets/design-workflow.png)
 
 ## Themes
 
@@ -56,9 +56,43 @@ A theme sets 23 colours for light and 23 for dark, and nothing else. Sizes, spac
 <html data-theme="petrol" data-mode="dark">
 ```
 
-![A session in the Petrol theme, dark](../assets/design-session.png)
-
 To add a theme, add two blocks to `ui/css/tokens.css` with the same 23 names, and one row to the picker. The Colours table in the guide reads the values from the stylesheet as you look at it and works out the contrast of each text and border colour against every surface it sits on. A colour that falls short is marked "below" there. Text needs 4.5 to 1; borders, the focus ring and today's chart column need 3 to 1.
+
+## Pages
+
+Every page of the console, each in one of the themes. The Overview is at the top of this file. The data is made up: these are the pages of the [guide](#pages-in-the-guide), where they can be used too.
+
+| | |
+|---|---|
+| ![Sessions, in Workwear light](../assets/design-sessions.png)<br>**Sessions**, in Workwear light. What is open, what was shared with you, and what ended on each day, 100 at a time. | ![Pull requests, in Canary dark](../assets/design-pulls.png)<br>**Pull requests**, in Canary dark. The open pull requests that arbetern opened, and for whom. |
+| ![Tickets, in Copper dark](../assets/design-tickets.png)<br>**Tickets**, in Copper dark. The unresolved Jira issues that are assigned to arbetern or were reported by it. | ![Workflows, in House light](../assets/design-workflows.png)<br>**Workflows**, in House light. Each workflow with how its last runs ended, when it starts and its team. |
+| ![A workflow, in Chalk light](../assets/design-workflow.png)<br>**A workflow**, in Chalk light. Its status, its runs with the failed one open, and its facts in the pane. | ![Projects, in Workwear dark](../assets/design-projects.png)<br>**Projects**, in Workwear dark. Each standing goal with its sessions, its pull requests and how many were merged. |
+| ![A project, in Petrol dark](../assets/design-project.png)<br>**A project**, in Petrol dark. A pull request that waits for a person, and the open tasks with their sessions and rounds. | ![A project across repositories, in Copper light](../assets/design-project-repositories.png)<br>**A project across repositories**, in Copper light. The fix of the second task needed two of them, so it has a pull request in each. |
+| ![Dashboards, in Canary light](../assets/design-dashboards.png)<br>**Dashboards**, in Canary light. What each one shows, when it was refreshed and how often that happens. | ![A dashboard, in Chalk dark](../assets/design-dashboard.png)<br>**A dashboard**, in Chalk dark. The data of its sources, as charts and tables. |
+| ![Skills, in House dark](../assets/design-skills.png)<br>**Skills**, in House dark. The skills stored here or kept in git and the built-in ones, and who is offered each. | ![A skill, in Petrol light](../assets/design-skill.png)<br>**A skill**, in Petrol light. Its instructions, who is offered it and what it needs. |
+| ![Connections, integrations, in Workwear light](../assets/design-integrations.png)<br>**Connections, integrations**, in Workwear light. What arbetern is connected to. The pane shows the permissions of the picked one. | ![Connections, connectors, in Canary dark](../assets/design-connectors.png)<br>**Connections, connectors**, in Canary dark. The MCP servers whose tools sessions can be offered. |
+| ![Context, in Petrol dark](../assets/design-context.png)<br>**Context**, in Petrol dark. What arbetern remembers of the organization. | ![A channel, in Copper light](../assets/design-channel.png)<br>**A channel**, in Copper light. What is asked in it, by whom and about which repositories. |
+| ![A person’s profile, in House light](../assets/design-person.png)<br>**A person’s profile**, in House light. What arbetern remembers of one person. | ![Usage, cost, in Workwear dark](../assets/design-usage-cost.png)<br>**Usage, cost**, in Workwear dark. What the models cost, by team, entry path, person and workflow. |
+| ![Usage, performance, in Copper dark](../assets/design-usage-performance.png)<br>**Usage, performance**, in Copper dark. How long requests take and how turns end. | ![Usage, Git, in Chalk light](../assets/design-usage-git.png)<br>**Usage, Git**, in Chalk light. How many of its pull requests were merged, and how fast. |
+| ![Access, policy, in Petrol light](../assets/design-access.png)<br>**Access, policy**, in Petrol light. Who may do what, as boxes to tick. | ![Access, API keys, in House dark](../assets/design-access-keys.png)<br>**Access, API keys**, in House dark. The keys that scripts use. The pane shows what the picked one may do. |
+| ![Access, devices, in Chalk dark](../assets/design-access-devices.png)<br>**Access, devices**, in Chalk dark. Every desktop app that is linked to the console. | ![Access, audit, in Canary light](../assets/design-access-audit.png)<br>**Access, audit**, in Canary light. Every tool call and every refusal of a day. |
+| ![Stored state, in Copper light](../assets/design-state.png)<br>**Stored state**, in Copper light. What the bucket holds, one folder at a time. | ![Profile, in House dark](../assets/design-profile.png)<br>**Profile**, in House dark. Who arbetern takes you for, your roles and what you can reach. |
+| ![What’s new, in Workwear dark](../assets/design-changelog.png)<br>**What’s new**, in Workwear dark. The latest commits to arbetern. | ![API reference, in Petrol light](../assets/design-api.png)<br>**API reference**, in Petrol light. Every endpoint, to read about and to try. |
+| ![Link the desktop app, in House light](../assets/design-desktop-link.png)<br>**Link the desktop app**, in House light. The one question of the app’s first sign-in. | ![Sign in, in Chalk dark](../assets/design-sign-in.png)<br>**Sign in**, in Chalk dark. What someone sees whom the sign-in proxy did not name. |
+
+**A session**, in Petrol dark and as tall as its page: what was asked, the steps and the answer, a write that waits for approval, and in the pane the files it handed over, who is in it, what it can reach and how it was set up.
+
+![A session, in Petrol dark](../assets/design-session.png)
+
+### Take the pictures again
+
+```sh
+go run ./cmd/design-pictures
+```
+
+It takes every picture of this file, the one in [ARCHITECTURE.md](ARCHITECTURE.md) and those of the [design system](#share-it-as-a-design-system), and writes them to `assets/`. It serves the console with the guide's sample answers and opens each page in the Chrome or Chromium of the computer it runs on. To take only some, name them by their files without `design-` and `.png`, as in `go run ./cmd/design-pictures sessions projects`.
+
+The pictures are listed in `docs/design-system/catalogue.json`, in the group Pages: each with the address of its page, its theme and mode, and how much of the page shows, where `0` is all of it. Give a new one another theme than its neighbours in the table above. The clock of the pictures stands still, so a picture changes only when its page or its samples do. The command stops when a page could not be drawn, and when a page of the console has no picture.
 
 ## Files
 
@@ -80,6 +114,7 @@ To add a theme, add two blocks to `ui/css/tokens.css` with the same 23 names, an
 | `tsconfig.json` | The rules of the type check for `ui/js/`, `ui/design/`, `ui/architecture/` and `docs/design-system/` |
 | `docs/design-system/` | What the design system page adds to the console's own files: its brand book, the guidelines of each part and the list of what it shows |
 | `cmd/design-system`, `internal/designsystem/` | The command that writes the design system's files |
+| `cmd/design-pictures` | The command that takes the [pictures of the pages](#take-the-pictures-again) |
 
 Everything under `ui/` is embedded in the server binary and served under `/ui/`, which is how the guide reaches a deployment. The server adds a version to each stylesheet and module address in `ui/index.html`, so a browser never mixes files of two releases.
 
@@ -102,6 +137,7 @@ go run ./cmd/design-system <new folder>
 | The console's templates and chart modules, through `docs/design-system/preview.ts` | `components/bundle.js` |
 | `ui/js/parts/icons.ts` and the logo in the guide's menu | `assets/Icons/`, `assets/Logo/` |
 | `docs/design-system/` | The brand book, the guidelines of each part, the notes on each group of assets and the cover |
+| The [pictures](#take-the-pictures-again) in `assets/` | `assets/Pages/` |
 
 `docs/design-system/catalogue.json` lists what the page shows, in order: each part with the sample it comes from, each text style with the rule it is read from, and the groups of assets. To add a part, add its sample to the guide, an entry to the catalogue and its guidelines as `docs/design-system/components/<Name>.md`. A sample is markup in `ui/design/index.html`, which the entry names by `id` or `labelledBy`, or it is drawn by a template: then it goes into `ui/design/part-samples.ts`, and the entry names it by `part`. A drawn sample must not load a module that calls the API, because the previews have no server to ask. That is also why the pages are not in it as previews: the design system has pictures of them, and the guide has the pages themselves. The command stops when a sample, a rule, the note on a colour or a guidelines file is missing, and it prints each colour that falls short of the contrast the guide asks of it.
 
@@ -130,7 +166,7 @@ The console is written in TypeScript and has no build step. When the server star
 |---|---|
 | `ui/js/main.ts`, `router.ts`, `routes.ts` | The start of the console, the moves between its pages, and the list of pages with their addresses |
 | `ui/js/pages/` | One module for each page |
-| `ui/js/parts/` | Templates that pages share: page head, tables, fields, states, status marks, people, figures, the question asked in place, what is remembered, what is kept in git |
+| `ui/js/parts/` | Templates that pages share: page head, tables, the pager of a long list, fields, states, status marks, people, figures, the question asked in place, what is remembered, what is kept in git |
 | `ui/js/elements/` | Custom elements that keep themselves up to date: `arb-person`, `arb-time`, `arb-plot` |
 | `ui/js/lib/` | Logic without a page of its own: the sheet, toasts, the transcript of a session, schedules, charts, Markdown, the access policy |
 | `ui/js/shell/` | The menu, the profile menu and Ask or find |
@@ -162,7 +198,7 @@ A page module exports `{ mount(ctx) }` and nothing else. `ui/js/pages/workflows.
 | A view that two families use | `ui/js/parts/` |
 | Logic that two families use | `ui/js/lib/` |
 
-To add a page, write its module, add it to `PAGES` and its address to `ROUTES` in `ui/js/routes.ts`, and add the address to `pages` in `console/console.go`, or, for an address with an id, to the handler below that list, so the server answers it with `ui/index.html`. Styles of its own go into the stylesheet of its family or into a `ui/css/<page>.css` of its own, which `ui/index.html` and `ui/design/index.html` have to load. Then add the page to the guide, as [Pages in the guide](#pages-in-the-guide) says.
+To add a page, write its module, add it to `PAGES` and its address to `ROUTES` in `ui/js/routes.ts`, and add the address to `pages` in `console/console.go`, or, for an address with an id, to the handler below that list, so the server answers it with `ui/index.html`. Styles of its own go into the stylesheet of its family or into a `ui/css/<page>.css` of its own, which `ui/index.html` and `ui/design/index.html` have to load. Then add the page to the guide, as [Pages in the guide](#pages-in-the-guide) says, and [its picture](#take-the-pictures-again) to the table above.
 
 ### Types
 
@@ -196,6 +232,7 @@ The desktop app's three scripts stay JavaScript, because the app compiles them i
 | A button that opens and closes a part of the page | `fold` in `parts/layout.ts` |
 | A short word for a kind, a link that leaves the console | `tag`, `outLink` in `parts/layout.ts` |
 | A table, with sorting or with a row to pick | `table`, `pickTable` in `parts/table.ts` |
+| A list that can run to hundreds of rows, a page at a time | `pageOf`, `pager` in `parts/pager.ts` |
 | Form fields, a list's search box, and the fields a person changed | `textField`, `textArea`, `checkField`, `search`, `changedFields` in `parts/fields.ts` |
 | What a list's search box finds | `finder` in `lib/search.ts` |
 | A dropdown, for every choice from a list | `select` in a row of filters, `selectField` in a form, both in `parts/fields.ts` |
@@ -219,6 +256,7 @@ These rules keep the pages alike:
 - The `Content-Security-Policy` allows no `style` attributes and no inline scripts. A size that comes from data is set as a class, an SVG attribute or a `.style` property.
 - A choice from a list is the `select` part, never a `<select>` written by hand. The part keeps the control as wide as its longest choice and gives the open list the theme. Chrome and Edge from version 135 and Safari from 27 draw that list; any other browser opens its own.
 - A list's search box searches the list the browser already holds, with `finder`, and asks the server nothing while the person types. A page names the parts of an item the search reads and how much each counts, a name most and long text least. A word of the query is found as a word, as the start of one, inside one, as initials, shortened, or mistyped by a letter or two, and the best match comes first until the person sorts by a column.
+- A list that can run to hundreds of rows, such as the sessions that ended on one day, shows 100 of them at a time with `pager`. The pager belongs to its list: it stands at the end of the list's heading and again under its rows, and a press changes neither the address nor anything else on the page. A search or a filter still looks through the whole list and starts at the first page.
 - A form opens in the sheet at the right and sends only the fields that changed. A step that cannot be undone is asked about where its button was. What an action did is told in a toast.
 - A write that waits for a person's approval shows the server's description of it whole, never shortened.
 - A page's own styles are in the stylesheet of its family, such as `ui/css/context.css` for Context, a channel and a person's profile, and each selector starts with `[data-page="<page>"]`. A sheet opened with `page: '<page>'` gets the same styles.
@@ -267,5 +305,6 @@ Before a page is done:
 - Use it once with the keyboard alone.
 - Look at its loading, empty and failed states, not only at the full one.
 - Open it in the guide, under Pages. It is drawn there from made-up answers, and a new address it reads needs one.
+- [Take its picture again](#take-the-pictures-again) when it looks different.
 - When a shared template changes what it draws, change its sample in `ui/design/index.html` too. The menu, the theme picker, the page parts, the charts and the pages follow by themselves; the samples of buttons, fields, states and messages are written out.
 - Keep the type check at no findings. An editor that reads `tsconfig.json`, such as VS Code, shows the findings as you type. `npx -p typescript tsc -p tsconfig.json` lists them all, and `npx -p typescript tsc -p desktop/shell/jsconfig.json` lists those of the desktop app's scripts. The pre-commit hooks `console-types` and `desktop-types` run the two checks on a commit that changes a module, a desktop script or their settings. They need `node` on the `PATH`, and the `api-types` and `guide-facts` hooks need `go`; pre-commit keeps the compiler in its own cache, so the repository itself installs nothing.

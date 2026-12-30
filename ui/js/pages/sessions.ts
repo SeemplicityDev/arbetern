@@ -15,6 +15,7 @@ import { pageHead, sectionHead } from '../parts/layout.js';
 import { loading, couldNotLoad, none, noMatch } from '../parts/states.js';
 import { asker } from '../parts/ask.js';
 import { table } from '../parts/table.js';
+import { pageOf, pager } from '../parts/pager.js';
 import { select, search } from '../parts/fields.js';
 import { status, statusBlock } from '../parts/marks.js';
 import { person, faces, ago } from '../parts/people.js';
@@ -45,6 +46,8 @@ interface State {
   from: string;
   /** How many days are shown. */
   count: number;
+  /** The page of rows shown of a day, for each day that was moved past its first one. */
+  pages: Map<string, number>;
   find: string;
   kind: string;
 }
@@ -55,6 +58,7 @@ interface Handlers {
   clear: () => void;
   reload: () => void;
   day: (day: string) => void;
+  page: (day: string, at: number) => void;
   more: () => void;
   pickDay: (event: Event) => void;
 }
@@ -153,14 +157,27 @@ function endedRow(x: Summary) {
   </tr>`;
 }
 
-function dayRows(s: State, on: Handlers, day: string, matches: (x: Summary) => boolean) {
+function dayRows(s: State, on: Handlers, day: string, shown: Summary[]) {
   const got = s.days.get(day);
   const wide = (body: unknown) => html`<tr><td colspan=${ENDED_COLUMNS}>${body}</td></tr>`;
   if (!got) return wide(loading(`the sessions of ${dayName(day)}`, 1));
   if (got.error) return wide(couldNotLoad({ title: 'The sessions of this day could not be listed', error: got.error, retry: () => on.day(day) }));
-  const rows = got.rows.filter(matches);
-  if (!rows.length) return wide(html`<span class="dim">${got.rows.length ? 'No session of this day matches.' : 'No session ended on this day.'}</span>`);
-  return repeat(rows, x => x.id, endedRow);
+  if (!shown.length) return wide(html`<span class="dim">${got.rows.length ? 'No session of this day matches.' : 'No session ended on this day.'}</span>`);
+  return repeat(shown, x => x.id, endedRow);
+}
+
+function dayView(s: State, on: Handlers, day: string, matches: (x: Summary) => boolean) {
+  const page = pageOf((s.days.get(day)?.rows || []).filter(matches), s.pages.get(day));
+  const headId = `ended-${day}`;
+  const pages = pager(page, { label: `Pages of ${dayName(day)}`, headId, onPage: at => on.page(day, at) });
+  return html`<tbody>
+    <tr class="day">
+      <th id=${headId} scope="rowgroup">${dayName(day)}${page.total ? html`<span class="dim">${plural(page.total, 'session')}</span>` : nothing}</th>
+      <td colspan=${ENDED_COLUMNS - 1} aria-live="polite">${pages}</td>
+    </tr>
+    ${dayRows(s, on, day, page.rows)}
+    ${pages === nothing ? nothing : html`<tr class="day-end"><td colspan=${ENDED_COLUMNS}>${pages}</td></tr>`}
+  </tbody>`;
 }
 
 function endedView(s: State, on: Handlers, days: string[], matches: (x: Summary) => boolean) {
@@ -178,14 +195,7 @@ function endedView(s: State, on: Handlers, days: string[], matches: (x: Summary)
         <th scope="col"><span class="column-name">Shared with</span></th>
         <th scope="col" class="num"><span class="column-name">Ended (UTC)</span></th>
       </tr></thead>
-      ${repeat(days, day => day, day => {
-        const got = s.days.get(day);
-        const count = got && got.rows ? got.rows.filter(matches).length : 0;
-        return html`<tbody>
-          <tr class="day"><th colspan=${ENDED_COLUMNS} scope="rowgroup">${dayName(day)}${count ? html`<span class="dim">${plural(count, 'session')}</span>` : nothing}</th></tr>
-          ${dayRows(s, on, day, matches)}
-        </tbody>`;
-      })}
+      ${repeat(days, day => day, day => dayView(s, on, day, matches))}
     </table>
     ${s.count < DAYS_MOST
       ? html`<p class="more-days"><button type="button" class="button" @click=${on.more}>Show ${DAYS_MORE} earlier days</button></p>`
@@ -199,7 +209,7 @@ export default {
       models: [],
       open: null, shared: [], openError: null,
       days: new Map(),
-      from: utcDay(), count: DAYS_FIRST,
+      from: utcDay(), count: DAYS_FIRST, pages: new Map(),
       find: '', kind: '',
     };
     const ask = asker({ draw: () => draw(), go: ctx.go, alive: ctx.alive, onFail: () => loadOpen() });
@@ -258,14 +268,22 @@ export default {
       const asked = ctx.query.get('day') || '';
       s.from = DAY_RE.test(asked) && asked <= utcDay() ? asked : utcDay();
       s.count = DAYS_FIRST;
+      s.pages.clear();
+    }
+
+    function narrow(by: Partial<Pick<State, 'find' | 'kind'>>) {
+      Object.assign(s, by);
+      s.pages.clear();
+      draw();
     }
 
     const on: Handlers = {
-      find(value) { s.find = value; draw() },
-      kind(value) { s.kind = value; draw() },
-      clear() { s.find = ''; s.kind = ''; draw() },
+      find: value => narrow({ find: value }),
+      kind: value => narrow({ kind: value }),
+      clear: () => narrow({ find: '', kind: '' }),
       reload() { s.openError = null; draw(); loadOpen() },
       day(day) { s.days.delete(day); draw(); loadDay(day) },
+      page(day, at) { s.pages.set(day, at); draw() },
       more() {
         s.count = Math.min(DAYS_MOST, s.count + DAYS_MORE);
         draw();

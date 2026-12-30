@@ -62,7 +62,10 @@ type gitTarget struct {
 	owner, name, op, query string
 }
 
-type gitTargetKey struct{}
+type (
+	gitTargetKey struct{}
+	gitAnswerKey struct{}
+)
 
 func newGitProxy(up *url.URL, transport http.RoundTripper) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
@@ -88,6 +91,10 @@ func newGitProxy(up *url.URL, transport http.RoundTripper) *httputil.ReverseProx
 			}
 			if resp.StatusCode == http.StatusSwitchingProtocols {
 				return errors.New("the git host tried to switch protocols")
+			}
+			if answer, ok := resp.Request.Context().Value(gitAnswerKey{}).(*countedResponse); ok {
+				answer.status, answer.ReadCloser = resp.StatusCode, resp.Body
+				resp.Body = answer
 			}
 			// Without a length the client sees the end of a push only when its handler returns, after the branches it created are recorded.
 			if strings.HasSuffix(resp.Request.URL.Path, "/"+receivePack) {
@@ -191,20 +198,15 @@ func pushedBranches(updates []refUpdate, declined map[string]string) string {
 }
 
 type countedResponse struct {
-	http.ResponseWriter
+	io.ReadCloser
 	status int
 	bytes  int64
 	keep   int
 	body   []byte
 }
 
-func (r *countedResponse) WriteHeader(status int) {
-	r.status = status
-	r.ResponseWriter.WriteHeader(status)
-}
-
-func (r *countedResponse) Write(p []byte) (int, error) {
-	n, err := r.ResponseWriter.Write(p)
+func (r *countedResponse) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
 	r.bytes += int64(n)
 	if room := r.keep - len(r.body); room > 0 {
 		r.body = append(r.body, p[:min(n, room)]...)
@@ -212,9 +214,7 @@ func (r *countedResponse) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (r *countedResponse) Unwrap() http.ResponseWriter { return r.ResponseWriter }
-
-func (r *countedResponse) ok() bool { return r.status == 0 || r.status/100 == 2 }
+func (r *countedResponse) ok() bool { return r.status/100 == 2 }
 
 // A git host turns a ref update down inside an answer of status 200, so only its report says whether a push landed.
 func (r *countedResponse) pushOutcome(caps []string) (declined map[string]string, unknown string) {
@@ -389,12 +389,14 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 		req.Header.Del("Content-Encoding")
 	}
 	g.c.NoteUse(req.Context(), s, sessions.GitIntegration, access.Read)
-	answer := &countedResponse{ResponseWriter: w}
+	// The client is told 502 unless the git host answers, and then its status replaces this one.
+	answer := &countedResponse{status: http.StatusBadGateway}
 	if len(push.updates) > 0 {
 		answer.keep = maxPushAnswer
 	}
 	start := time.Now()
-	g.git.ServeHTTP(answer, req.WithContext(context.WithValue(req.Context(), gitTargetKey{}, target)))
+	ctx := context.WithValue(req.Context(), gitTargetKey{}, target)
+	g.git.ServeHTTP(w, req.WithContext(context.WithValue(ctx, gitAnswerKey{}, answer)))
 	g.noteGitUse(call, push, answer, time.Since(start))
 	// Recorded before the handler returns, so the pod's next push already finds the branches this one created.
 	if created := push.created(); scope.Created != nil && len(created) > 0 {

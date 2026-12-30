@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="petrol" data-mode="light">
+<head>
+  <meta charset="utf-8">
+  <title>The themes</title>
+  <link rel="stylesheet" href="/ui/css/tokens.css">
+  <link rel="stylesheet" href="/ui/css/base.css">
+  <style>
+    body { padding: 48px 48px 8px; font-size: 22px; }
+    section { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 32px; margin-bottom: 40px; }
+    h2 { grid-column: 1 / -1; font-size: 28px; }
+    h2 span { margin-left: 14px; font-size: 22px; font-weight: 400; }
+    img { display: block; width: 100%; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; }
+  </style>
+</head>
+<body>
+{{range .Themes}}<section>
+  <h2>{{.Name}}<span class="dim">{{.About}}</span></h2>
+  <figure><img src="{{$.Path}}/{{.ID}}-light.png" alt=""><figcaption class="dim">Light</figcaption></figure>
+  <figure><img src="{{$.Path}}/{{.ID}}-dark.png" alt=""><figcaption class="dim">Dark</figcaption></figure>
+</section>
+{{end}}</body>
+</html>

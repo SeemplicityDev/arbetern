@@ -139,7 +139,7 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | Who may do what: the policy, roles, service principals, API keys, confirmations, audit | [docs/ACCESS.md](docs/ACCESS.md) |
 | Sessions, their limits, sharing, live updates, the gateway and the Kubernetes side | [docs/SESSIONS.md](docs/SESSIONS.md) |
 | The desktop app: installing it, signing in, releasing it | [docs/DESKTOP.md](docs/DESKTOP.md) |
-| The console's design: layout, themes, parts, and the guide served at `/ui/design/` | [docs/DESIGN.md](docs/DESIGN.md) |
+| The console's design: layout, themes, parts, a picture of every page, and the guide served at `/ui/design/` | [docs/DESIGN.md](docs/DESIGN.md) |
 | How arbetern is built, as a guide to walk through at `/ui/architecture/`, and how that guide is kept true | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | The planner model | [docs/PLANNER.md](docs/PLANNER.md) |
 | Workflows and dashboards | [docs/WORKFLOWS.md](docs/WORKFLOWS.md) |

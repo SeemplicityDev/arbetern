@@ -33,6 +33,7 @@ linters:
           files:
             - "!$test"
             - "!**/cmd/codegen/**"
+            - "!**/cmd/design-pictures/**"
             - "!**/cmd/design-system/**"
             - "!**/cmd/runner-tools/**"
           deny:

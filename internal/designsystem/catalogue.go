@@ -56,6 +56,7 @@ type assetGroup struct {
 type assetFile struct {
 	From string `json:"from"`
 	As   string `json:"as"`
+	Shot *Shot  `json:"shot,omitempty"`
 }
 
 var identifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)

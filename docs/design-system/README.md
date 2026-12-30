@@ -69,6 +69,7 @@ Name a colour by its token, never by a value. Every theme sets the same 23 names
 - Show the views of one page as Tabs, each with an address of its own.
 - Show a list to pick from beside the pane that holds the picked row: ListAndPane. Put the search box and the filters above the list, with the count at their end.
 - Use Table for facts to read, with numbers to the right. A heading that sorts is a button.
+- Show a list that can run to hundreds of rows with a Pager, 100 rows at a time. It moves its own list and nothing else on the page.
 - Show names and their values as Facts, and leave out a row that has no value.
 - Mark a kind with Tags, never with a colour.
 - A link that leaves the console says so with its icon: Links.
@@ -114,7 +115,7 @@ Name a colour by its token, never by a value. Every theme sets the same 23 names
 - Every token is a CSS variable of the same name: `var(--ink)`, `var(--radius-band)`. Load the tokens first, then `components/bundle.css`. That stylesheet is the console's own, so the classes in a component's markup work as they are written.
 - Copy a component's markup from its preview. Its guidelines name the template that draws it in the console, under `ui/js/parts/`.
 - `components/bundle.js` serves the previews only: it draws the theme picker, the page parts and the chart examples with the console's own templates, and keeps the Light and Dark switch above each preview. It is not a component library.
-- The pictures under `assets/Pages` show whole pages, with what belongs to one page only and has no card here. The guide that is served beside the console, at `/ui/design/`, has every page itself: drawn by the page's own code from made-up answers, so it can be used.
+- The pictures under `assets/Pages` show every page of the console, across the six themes, with what belongs to one page only and has no card here. The guide that is served beside the console, at `/ui/design/`, has every page itself: drawn by the page's own code from made-up answers, so it can be used.
 
 ## Not synced
 
