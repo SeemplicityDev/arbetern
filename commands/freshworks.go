@@ -7,9 +7,14 @@ import (
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/freshworks"
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/logs"
+	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/llm"
 )
+
+// Freshdesk refuses a ticket whose attachments add up to more.
+const freshdeskAttachmentLimit = 20 << 20
 
 func (h *GeneralHandler) freshworksTools() []llm.Tool {
 	var tools []llm.Tool
@@ -95,7 +100,8 @@ func (h *GeneralHandler) freshworksTools() []llm.Tool {
 							"type":"object",
 							"properties":{
 								"ticket_id":{"type":"integer","description":"Numeric Freshdesk ticket ID."},
-								"body":{"type":"string","description":"Note text. Plain text, line breaks preserved. Include the references (ticket keys, document names, code paths) that back any conclusion you state."}
+								"body":{"type":"string","description":"Note text. Plain text, line breaks preserved. Include the references (ticket keys, document names, code paths) that back any conclusion you state."},
+								` + attachmentsParam("Each is attached to the note, which stays private. Freshdesk takes 20 MB of attachments a ticket.") + `
 							},
 							"required":["ticket_id","body"]
 						}`),
@@ -314,8 +320,9 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 			return "Error: Freshdesk integration is not connected.", true
 		}
 		args, errMsg := parseToolArgs[struct {
-			TicketID int64  `json:"ticket_id"`
-			Body     string `json:"body"`
+			TicketID    int64    `json:"ticket_id"`
+			Body        string   `json:"body"`
+			Attachments []string `json:"attachments"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg, true
@@ -326,11 +333,25 @@ func (h *GeneralHandler) executeFreshworksTool(ctx context.Context, userID, chan
 		if strings.TrimSpace(args.Body) == "" {
 			return "Error: body is required. Nothing was written.", true
 		}
-		note, err := h.freshworksClient.Desk.AddPrivateNote(ctx, args.TicketID, args.Body, h.mark(userID))
+		files, errMsg := h.pickFiles(ctx, args.Attachments)
+		if errMsg != "" {
+			return errMsg, true
+		}
+		if size := totalSize(files); size > freshdeskAttachmentLimit {
+			return fmt.Sprintf("Error: Freshdesk takes %s of attachments a ticket, and these are %s. Attach fewer or smaller files. Nothing was written.", text.Bytes(freshdeskAttachmentLimit), text.Bytes(size)), true
+		}
+		var note *freshworks.TicketConversation
+		err := h.sendFiles(ctx, files, func(out []httpx.File) (err error) {
+			note, err = h.freshworksClient.Desk.AddPrivateNote(ctx, args.TicketID, args.Body, h.mark(userID), out...)
+			return err
+		})
 		if err != nil {
 			return fmt.Sprintf("Error adding note to Freshdesk ticket #%d: %v", args.TicketID, err), true
 		}
-		callLogger(userID, channelID).Info("added a note to a Freshdesk ticket", logs.TicketAttr(fmt.Sprint(args.TicketID)), noteAttr(fmt.Sprint(note.ID)))
+		callLogger(userID, channelID).Info("added a note to a Freshdesk ticket", logs.TicketAttr(fmt.Sprint(args.TicketID)), noteAttr(fmt.Sprint(note.ID)), logs.CountAttr(len(files)))
+		if len(files) > 0 {
+			return freshworks.FormatNoteAdded(args.TicketID, note) + " Attached: " + fileSummary(files) + ".", true
+		}
 		return freshworks.FormatNoteAdded(args.TicketID, note), true
 
 	case ToolFreshdeskAddTags:

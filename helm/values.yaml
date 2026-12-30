@@ -71,6 +71,10 @@ crossplane:
   # Nothing here is ever deleted: removing the release, or turning this off, leaves the bucket and its settings in place.
   bucket:
     enabled: false
+    # Only the lifecycle rules, for a bucket that something else manages, such as Terraform: the
+    # BucketLifecycleConfiguration alone, from region and retention below. A bucket has one set of lifecycle rules, so
+    # whatever manages the bucket has to leave them alone. Not together with enabled.
+    lifecycleOnly: false
     region: ""             # the bucket's region
     tags: {}               # the bucket's tags: one it carries and this does not name is removed, the provider's own aside
     # Keeps what an object held before it was replaced or deleted, for retention.noncurrentVersions days. false

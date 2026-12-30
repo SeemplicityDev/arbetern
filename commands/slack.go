@@ -12,7 +12,9 @@ import (
 
 	"github.com/justmike1/arbetern/integrations/aws"
 	"github.com/justmike1/arbetern/integrations/slack"
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/logs"
+	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/llm"
 )
 
@@ -43,6 +45,37 @@ func (h *GeneralHandler) uploadComment(channelID, threadTS, userID string) strin
 		return ""
 	}
 	return h.mark(userID).SlackText()
+}
+
+func (h *GeneralHandler) slackFiles(ctx context.Context, userID, callChannel, channel, thread string, files []SessionFile) string {
+	channel, thread = strings.TrimSpace(channel), strings.TrimSpace(thread)
+	switch {
+	case len(files) == 0:
+		return ""
+	// A session that answers in Slack had its files posted where it answers, when it handed them over.
+	case h.source() == origin.Slack && channel != "" && channel == h.currentChannelID && thread == h.currentThreadTS:
+		return " The files were posted here when they were handed over, so they were not posted again."
+	}
+	var sent []SessionFile
+	err := h.sendFiles(ctx, files, func(out []httpx.File) error {
+		for i, f := range out {
+			if _, err := h.slackClient.UploadFile(ctx, channel, thread, f.Name, f.Size, f.Body, ""); err != nil {
+				return fmt.Errorf("%s: %w", f.Name, err)
+			}
+			sent = append(sent, files[i])
+		}
+		return nil
+	})
+	if err != nil {
+		callLogger(userID, callChannel).Warn("a file could not be uploaded to Slack", postedToAttr(channel), logs.ErrAttr(err))
+		uploaded := "none of the files is"
+		if len(sent) > 0 {
+			uploaded = "only " + fileSummary(sent) + " is"
+		}
+		return fmt.Sprintf(" The message is posted, but %s uploaded: %v. Do not post the message again.", uploaded, err)
+	}
+	callLogger(userID, callChannel).Info("uploaded files to Slack", postedToAttr(channel), logs.CountAttr(len(files)), logs.BytesAttr(totalSize(files)))
+	return " Attached: " + fileSummary(files) + "."
 }
 
 func (h *GeneralHandler) resolveUploadThread(channelID, argThreadTS string) string {
@@ -119,7 +152,8 @@ func (h *GeneralHandler) slackTools() []llm.Tool {
 					"type":"object",
 					"properties":{
 						"thread_ts":{"type":"string","description":"The thread_ts timestamp of the target human user's message to reply to. MUST be from a non-[BOT] message. Get this from the channel context."},
-						"text":{"type":"string","description":"The message text to post as a threaded reply. Supports Slack markdown formatting."}
+						"text":{"type":"string","description":"The message text to post as a threaded reply. Supports Slack markdown formatting."},
+						` + attachmentsParam("Each is uploaded into that thread, after the reply.") + `
 					},
 					"required":["thread_ts","text"]
 				}`),
@@ -136,7 +170,8 @@ func (h *GeneralHandler) slackTools() []llm.Tool {
 						"channel_id":{"type":"string","description":"Slack channel ID (e.g. 'C0123456789'). NOT a channel name."},
 						"text":{"type":"string","description":"Message body. Supports Slack markdown formatting. When 'blocks' is set, this is only the notification and screen-reader fallback: one summary line."},
 						"thread_ts":{"type":"string","description":"OPTIONAL. Parent message ts to reply under. Omit or leave empty to post as a new top-level channel message. Use the ts returned by a prior post_slack_message call to keep a multi-part report threaded together."},
-						"blocks":{"type":"array","items":{"type":"object"},"description":"OPTIONAL. Slack Block Kit blocks, sent to Slack exactly as given as one message: at most 50 blocks, never split. A native table: {\"type\":\"table\",\"column_settings\":[{\"align\":\"left\"},{\"align\":\"right\"}],\"rows\":[[{\"type\":\"raw_text\",\"text\":\"Name\"},{\"type\":\"raw_text\",\"text\":\"Cost\"}],[{\"type\":\"raw_text\",\"text\":\"web\"},{\"type\":\"raw_text\",\"text\":\"$1.20\"}]]}, header row first, at most 100 rows of 20 cells and 10,000 characters across all cells. If Slack rejects the blocks, nothing is posted and Slack's error is returned: fix the blocks and call again."}
+						"blocks":{"type":"array","items":{"type":"object"},"description":"OPTIONAL. Slack Block Kit blocks, sent to Slack exactly as given as one message: at most 50 blocks, never split. A native table: {\"type\":\"table\",\"column_settings\":[{\"align\":\"left\"},{\"align\":\"right\"}],\"rows\":[[{\"type\":\"raw_text\",\"text\":\"Name\"},{\"type\":\"raw_text\",\"text\":\"Cost\"}],[{\"type\":\"raw_text\",\"text\":\"web\"},{\"type\":\"raw_text\",\"text\":\"$1.20\"}]]}, header row first, at most 100 rows of 20 cells and 10,000 characters across all cells. If Slack rejects the blocks, nothing is posted and Slack's error is returned: fix the blocks and call again."},
+						` + attachmentsParam("Each is uploaded into the same channel after the message: into its thread when 'thread_ts' is set, otherwise as replies under it.") + `
 					},
 					"required":["channel_id","text"]
 				}`),
@@ -276,9 +311,14 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 
 	case ToolReplyInThread:
 		args, errMsg := parseToolArgs[struct {
-			ThreadTS string `json:"thread_ts"`
-			Text     string `json:"text"`
+			ThreadTS    string   `json:"thread_ts"`
+			Text        string   `json:"text"`
+			Attachments []string `json:"attachments"`
 		}](argsJSON)
+		if errMsg != "" {
+			return errMsg, true
+		}
+		files, errMsg := h.pickFiles(ctx, args.Attachments)
 		if errMsg != "" {
 			return errMsg, true
 		}
@@ -286,7 +326,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return fmt.Sprintf("Error posting thread reply: %v", err), true
 		}
 		callLogger(userID, channelID).Info("posted a thread reply", logs.ThreadAttr(args.ThreadTS))
-		return "Successfully posted reply in thread.", true
+		return "Successfully posted reply in thread." + h.slackFiles(ctx, userID, channelID, channelID, args.ThreadTS, files), true
 
 	case ToolPostSlackMessage:
 		args, errMsg := parseToolArgs[slackPostArgs](argsJSON)
@@ -299,6 +339,10 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		blocks, err := parseSlackBlocks(args.Blocks)
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err), true
+		}
+		files, errMsg := h.pickFiles(ctx, args.Attachments)
+		if errMsg != "" {
+			return errMsg, true
 		}
 		// An exact repeat answers with the first message's ts, so a reply threaded under it still has a parent.
 		sig := args.ChannelID + "\x00" + strings.TrimSpace(args.ThreadTS) + "\x00" + args.Text
@@ -356,10 +400,10 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		}
 		if strings.TrimSpace(args.ThreadTS) != "" {
 			callLogger(userID, channelID).Info("posted a threaded reply", postedToAttr(args.ChannelID), logs.ThreadAttr(args.ThreadTS), logs.MessageAttr(ts))
-			return fmt.Sprintf("Successfully posted threaded reply to channel %s under thread_ts=%s (ts=%s).", args.ChannelID, args.ThreadTS, ts), true
+			return fmt.Sprintf("Successfully posted threaded reply to channel %s under thread_ts=%s (ts=%s).", args.ChannelID, args.ThreadTS, ts) + h.slackFiles(ctx, userID, channelID, args.ChannelID, args.ThreadTS, files), true
 		}
 		callLogger(userID, channelID).Info("posted a message", postedToAttr(args.ChannelID), logs.MessageAttr(ts))
-		return fmt.Sprintf("Successfully posted to channel %s (ts=%s).", args.ChannelID, ts), true
+		return fmt.Sprintf("Successfully posted to channel %s (ts=%s).", args.ChannelID, ts) + h.slackFiles(ctx, userID, channelID, args.ChannelID, ts, files), true
 
 	case ToolSlackConversationsHistory:
 		args, errMsg := parseToolArgs[struct {

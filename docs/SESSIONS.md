@@ -120,6 +120,19 @@ What is refused, with the reason given to the session:
 - An empty file, a file over the size limit, a 21st file, and a file under a name the session has already used.
 - A name longer than 120 characters. Of a name only its last path element is kept, and what is not a letter, a digit, a dot, a hyphen or an underscore becomes a hyphen.
 
+A handed-over file can go on with what the session writes. The tool that writes takes the file's name in `attachments`:
+
+| Tool | What happens to the file |
+|---|---|
+| `create_jira_ticket`, `add_jira_comment` | Uploaded to the issue as an attachment. A comment names its files. |
+| `create_confluence_page` | Uploaded to the new page. Needs the `write:confluence-file` scope ([ATLASSIAN.md](ATLASSIAN.md)). |
+| `freshdesk_add_note` | Attached to the note, which stays private. Freshdesk takes 20 MB of attachments a ticket. |
+| `post_slack_message`, `reply_in_thread` | Uploaded into the same channel, under the message. Not into the thread the session answers in, where the file already is. |
+| `open_pull_request`, `update_pull_request`, `comment_on_pull_request`, `reply_to_review_comment` | Listed under the text with links into the console, since GitHub takes no file from an app. Refused for a public repository. |
+| `aws_s3_put_object` | Stored as the object, through `attachment` in place of `content`. |
+
+One call takes ten files at most, and only files the same session handed over and still keeps. A file that is not there stops the call before anything is written. When a ticket or a page was created and its files were then refused, the answer says so and what was created stays.
+
 A file is answered so that it can never act as a page of the console: a picture or a video opens in place, under a policy that lets no script run, and every other kind is a sandboxed download. Each hand-over, each refusal and each failure is in the [audit log](ACCESS.md#audit-log) as the tool `attach`, with the file's name and size. A session sends two files at a time; a third is asked to come back in a moment, and that alone is not recorded.
 
 The bucket removes the files through a lifecycle rule ([STATE.md](STATE.md#what-the-bucket-removes)), and the server stops serving a file once its days are over whether or not the bucket has removed it yet. What was posted in Slack stays there as long as Slack keeps files. The server's role needs `s3:PutObjectTagging` and `s3:AbortMultipartUpload` beside its other rights on the bucket ([AWS.md](AWS.md)), and the Slack app `files:write`.

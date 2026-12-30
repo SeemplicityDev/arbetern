@@ -38,6 +38,8 @@ type CallContext struct {
 	State     StateStore
 	// Branches answers which branches the session's conversation created; without it only those this session created count.
 	Branches BranchOwnership
+	// Files reads the files the session handed over; without it no tool takes attachments.
+	Files SessionFiles
 	// Sensitive keeps the results the call caches for later calls in this process, out of State.
 	Sensitive bool
 }
@@ -104,6 +106,7 @@ func (t *Toolbox) handler(cc CallContext) *GeneralHandler {
 	h.workflowID, h.workflowName = cc.WorkflowID, cc.WorkflowName
 	h.sessionID = cc.SessionID
 	h.itemLabel, h.taskID = cc.ItemLabel, cc.TaskID
+	h.files = cc.Files
 	return h
 }
 

@@ -23,6 +23,7 @@ const DefaultToolTimeout = 60 * time.Second
 const (
 	// chainedToolTimeout covers tools that make several requests in a row, or whose client waits a minute or more on one request or on a rate limit.
 	chainedToolTimeout    = 2 * time.Minute
+	uploadToolTimeout     = 5 * time.Minute
 	athenaToolTimeout     = 4 * time.Minute
 	databricksToolTimeout = 5 * time.Minute
 )
@@ -92,8 +93,8 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolUpdatePullRequest:      writes(integrationGitHub),
 
 	ToolFetchChannelContext:       reads(integrationSlack),
-	ToolReplyInThread:             writes(integrationSlack),
-	ToolPostSlackMessage:          writes(integrationSlack),
+	ToolReplyInThread:             writes(integrationSlack).within(uploadToolTimeout),
+	ToolPostSlackMessage:          writes(integrationSlack).within(uploadToolTimeout),
 	ToolSlackConversationsHistory: reads(integrationSlack),
 	ToolSlackConversationsReplies: reads(integrationSlack),
 	ToolUploadSnippet:             writes(integrationSlack),
@@ -116,7 +117,7 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolChorusGetSalesQualification:    reads(integrationChorus),
 	ToolChorusWritebackCRM:             writes(integrationChorus),
 
-	ToolCreateJiraTicket:       writes(integrationAtlassian).within(chainedToolTimeout),
+	ToolCreateJiraTicket:       writes(integrationAtlassian).within(uploadToolTimeout),
 	ToolListJiraProjects:       reads(integrationAtlassian),
 	ToolSearchJiraIssues:       reads(integrationAtlassian),
 	ToolGetJiraIssue:           reads(integrationAtlassian),
@@ -126,7 +127,7 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolAssignJiraActiveSprint: writes(integrationAtlassian).within(chainedToolTimeout),
 	ToolAssignJiraNextSprint:   writes(integrationAtlassian).within(chainedToolTimeout),
 	ToolAssignJiraTeam:         writes(integrationAtlassian).within(chainedToolTimeout),
-	ToolAddJiraComment:         writes(integrationAtlassian),
+	ToolAddJiraComment:         writes(integrationAtlassian).within(uploadToolTimeout),
 	ToolListJiraComments:       reads(integrationAtlassian),
 	ToolGetJiraComment:         reads(integrationAtlassian),
 	ToolLinkJiraIssues:         writes(integrationAtlassian),
@@ -137,7 +138,7 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolSearchConfluencePages:  reads(integrationAtlassian),
 	ToolGetConfluencePage:      reads(integrationAtlassian),
 	ToolListConfluenceSpaces:   reads(integrationAtlassian),
-	ToolCreateConfluencePage:   writes(integrationAtlassian),
+	ToolCreateConfluencePage:   writes(integrationAtlassian).within(uploadToolTimeout),
 
 	ToolDatadogSearchLogs:     reads(integrationDatadog).within(chainedToolTimeout),
 	ToolDatadogLogsAggregate:  reads(integrationDatadog).within(chainedToolTimeout),
@@ -158,7 +159,7 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolAWSAthenaQuery:         reads(integrationAWS).within(athenaToolTimeout),
 	ToolAWSS3GetObject:         reads(integrationAWS),
 	ToolAWSS3ListObjects:       reads(integrationAWS),
-	ToolAWSS3PutObject:         writes(integrationAWS).confirmed(),
+	ToolAWSS3PutObject:         writes(integrationAWS).confirmed().within(uploadToolTimeout),
 	ToolHTTPGet:                reads(IntegrationWeb),
 	ToolAWSAthenaSchema:        reads(integrationAWS).within(chainedToolTimeout),
 	ToolAWSAthenaCatalogs:      reads(integrationAWS),
@@ -323,10 +324,11 @@ type CallResources struct {
 }
 
 type slackPostArgs struct {
-	ChannelID string          `json:"channel_id"`
-	Text      string          `json:"text"`
-	ThreadTS  string          `json:"thread_ts"`
-	Blocks    json.RawMessage `json:"blocks"`
+	ChannelID   string          `json:"channel_id"`
+	Text        string          `json:"text"`
+	ThreadTS    string          `json:"thread_ts"`
+	Blocks      json.RawMessage `json:"blocks"`
+	Attachments []string        `json:"attachments"`
 }
 
 // SlackPostTarget reads the channel and thread a post_slack_message call names.

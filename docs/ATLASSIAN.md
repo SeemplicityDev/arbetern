@@ -96,6 +96,8 @@ In the app settings, go to **Permissions** and configure scopes for both Jira an
 
 `create_confluence_page` writes, so it also needs a Confluence write scope (`write:confluence-content`). Not verified against a live site: if page creation answers 403, check the scope first.
 
+Attaching a [file a session handed over](SESSIONS.md#attachments) to a new page takes one more Confluence scope, `write:confluence-file`. Attaching to a Jira issue takes none beyond `write:jira-work`, and the *Create attachments* project permission.
+
 #### 3. Get Client Credentials
 
 Go to **Settings** in your app and copy:
@@ -214,7 +216,7 @@ Once configured, sessions are offered these tools, each only to a person the pol
 
 | Tool | Description |
 |---|---|
-| **create_jira_ticket** | Create an issue with summary, description, type, labels, assignee, and team, optionally in the active sprint (`use_active_sprint`) or the next one (`use_next_sprint`) |
+| **create_jira_ticket** | Create an issue with summary, description, type, labels, assignee, and team, optionally in the active sprint (`use_active_sprint`) or the next one (`use_next_sprint`), and with files the session handed over (`attachments`) |
 | **list_jira_projects** | Discover available project keys |
 | **search_jira_issues** | Search for issues using JQL (e.g., find all in-progress tickets for a user); `fields` adds up to 10 more fields to each result, by id or name, such as a custom field's option values. A field Jira does not return is named as such, not shown as empty |
 | **get_jira_issue** | Fetch full details of a specific issue by key (including description); `fields` adds up to 10 more fields, by id or name |
@@ -223,7 +225,7 @@ Once configured, sessions are offered these tools, each only to a person the pol
 | **assign_jira_active_sprint** | Move an issue into the project's active sprint |
 | **assign_jira_next_sprint** | Move an issue into the project's next sprint: the first future sprint on the board running the active sprint, or the first future sprint when none is active |
 | **assign_jira_team** | Set the Team field of an issue |
-| **add_jira_comment**, **list_jira_comments**, **get_jira_comment** | Comment on an issue and read its comments: `list_jira_comments` lists the newest with their ids, each cut at 800 characters, and `get_jira_comment` reads one whole |
+| **add_jira_comment**, **list_jira_comments**, **get_jira_comment** | Comment on an issue and read its comments: `list_jira_comments` lists the newest with their ids, each cut at 800 characters, and `get_jira_comment` reads one whole. `add_jira_comment` takes files the session handed over (`attachments`): they are uploaded to the issue first, and the comment names them |
 | **link_jira_issues** | Link two issues |
 | **resolve_jira_user**, **resolve_jira_team** | Find a Jira account id or a team id by name |
 | **get_jira_label_author** | Read from the issue history who added or removed a label |
@@ -231,7 +233,7 @@ Once configured, sessions are offered these tools, each only to a person the pol
 | **search_confluence_pages** | Search for Confluence pages by keyword |
 | **get_confluence_page** | Fetch a Confluence page by ID. A long body comes in parts of `max_chars` characters (default 12,000, at most 50,000); each part ends with the `offset_chars` that reads the next |
 | **list_confluence_spaces** | List available Confluence spaces |
-| **create_confluence_page** | Create a Confluence page |
+| **create_confluence_page** | Create a Confluence page, with files the session handed over as its attachments (`attachments`) |
 
 Writes are `create_jira_ticket`, `update_jira_issue`, `transition_jira_issue`, the three `assign_jira_*` tools, `add_jira_comment`, `link_jira_issues` and `create_confluence_page`. Everything else is a read.
 

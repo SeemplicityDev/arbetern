@@ -90,7 +90,9 @@ With `crossplane.bucket.enabled` the server chart writes these rules itself,
 through Crossplane, together with the bucket's other settings: no public access,
 encryption at rest, versioning and, where you name a bucket for them, access
 logs. A bucket that already exists is taken over as it is, and nothing is ever
-deleted with the release: see [AWS.md](AWS.md#the-bucket-from-crossplane).
+deleted with the release. With `crossplane.bucket.lifecycleOnly` it writes the
+rules alone, for a bucket that is managed elsewhere: see
+[AWS.md](AWS.md#the-bucket-from-crossplane).
 
 A bucket you manage yourself needs the rules from you. arbetern counts on two
 of them. One removes the parts of uploads that never finished: a file of more

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"sync"
+	"time"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/commands"
@@ -22,6 +24,8 @@ type sessionTools struct {
 	box       *commands.Toolbox
 	ctrl      *sessions.Controller
 	sensitive sensitive.Classifier
+	// console is the console's address, for the links to the files a session handed over.
+	console string
 }
 
 func (t sessionTools) Tools() []sessions.ToolSpec {
@@ -58,6 +62,7 @@ func (t sessionTools) Call(ctx context.Context, call sessions.ToolCall) (string,
 	cc := callContext(call)
 	if t.ctrl != nil {
 		cc.Branches = t.branches(ctx, s)
+		cc.Files = sessionFiles{ctrl: t.ctrl, id: s.ID, console: t.console}
 	}
 	text, failed := t.box.Call(ctx, cc, call.Name, string(call.Args))
 	if !failed && s.Turn != nil && answersOwnThread(s, call) {
@@ -134,6 +139,45 @@ func (conversationBranches) MayOpen() error { return nil }
 
 func (b conversationBranches) Record(ctx context.Context, owner, repo, branch string) error {
 	return b.ctrl.RecordBranch(ctx, b.conversation, owner, repo, branch)
+}
+
+// sessionFiles reads the session's record at each call, so a file handed over a moment ago is there.
+type sessionFiles struct {
+	ctrl    *sessions.Controller
+	id      string
+	console string
+}
+
+func (f sessionFiles) List(ctx context.Context) ([]commands.SessionFile, error) {
+	s, err := f.ctrl.Get(ctx, f.id)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	var out []commands.SessionFile
+	for _, a := range s.Attachments {
+		if !a.Kept(now) {
+			continue
+		}
+		file := commands.SessionFile{Name: a.Name, Size: a.Size, ContentType: a.ContentType, ExpiresAt: a.ExpiresAt}
+		if f.console != "" {
+			file.URL = f.console + sessions.AttachmentPath(s.ID, a.Name)
+		}
+		out = append(out, file)
+	}
+	return out, nil
+}
+
+func (f sessionFiles) Open(ctx context.Context, name string) (io.ReadCloser, error) {
+	s, err := f.ctrl.Get(ctx, f.id)
+	if err != nil {
+		return nil, err
+	}
+	_, blob, err := f.ctrl.OpenAttachment(ctx, s, name, "")
+	if err != nil {
+		return nil, err
+	}
+	return blob.Body, nil
 }
 
 func firstOf(m map[string]string, keys ...string) string {

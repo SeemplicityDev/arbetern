@@ -25,6 +25,9 @@ const (
 	requestReserve = 5 * time.Second
 )
 
+// uploadClient has no deadline of its own: a note with files takes as long as the caller's context gives it.
+var uploadClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 type api struct {
 	product    string
 	baseURL    string
@@ -93,11 +96,43 @@ func (a *api) attempt(ctx context.Context, method, fullURL string, body []byte, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	return a.exchange(ctx, a.httpClient, req, out)
+}
+
+// sendForm posts a multipart form once: its files are read as they go out, so it cannot be sent a second time.
+func (a *api) sendForm(ctx context.Context, path string, fields [][2]string, fileField string, files []httpx.File, out any) error {
+	if wait := a.window.Left(); wait > 0 {
+		if !httpx.Fits(ctx, wait+requestReserve) {
+			return &APIError{Product: a.product, Status: http.StatusTooManyRequests, RetryAfter: max(wait.Round(time.Second), time.Second), write: true}
+		}
+		if err := httpx.SleepCtx(ctx, wait); err != nil {
+			return err
+		}
+	}
+	body, contentType, length, err := httpx.Form(fields, fileField, files)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+path, io.NopCloser(body))
+	if err != nil {
+		return err
+	}
+	req.ContentLength = length
+	req.Header.Set("Content-Type", contentType)
+	_, err = a.exchange(ctx, uploadClient, req, out)
+	if apiErr, ok := errors.AsType[*APIError](err); ok {
+		logger.Warn("a request failed", logs.MethodAttr(http.MethodPost), logs.PathAttr(path), logs.DetailAttr(apiErr.Detail()))
+	}
+	return err
+}
+
+func (a *api) exchange(ctx context.Context, client *http.Client, req *http.Request, out any) (retry bool, err error) {
+	method := req.Method
 	req.Header.Set("Authorization", a.authValue)
 	req.Header.Set("Accept", "application/json")
 
 	read := method == http.MethodGet
-	resp, err := a.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return read && ctx.Err() == nil, err
 	}

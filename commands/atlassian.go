@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/justmike1/arbetern/integrations/atlassian"
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/llm"
@@ -36,7 +37,8 @@ func (h *GeneralHandler) atlassianTools() []llm.Tool {
 						"team":{"type":"string","description":"Name of the team to assign the ticket to (e.g. 'Application', 'DevOps', 'Payments'). The system will search for a matching Jira team."},
 						"use_active_sprint":{"type":"boolean","description":"When true, drop the new ticket into the project's currently active sprint (if a scrum board with an active sprint exists). When there is none, the ticket is created outside a sprint and the result says so."},
 						"use_next_sprint":{"type":"boolean","description":"When true, put the new ticket in the project's next sprint: the first future sprint after the active one. Do not combine with use_active_sprint. When there is none, the ticket is created outside a sprint and the result says so."},
-						"fields":{"type":"object","additionalProperties":true,"description":"Arbitrary Jira fields to set at create time (e.g. {\"priority\":{\"name\":\"High\"}}, {\"components\":[{\"name\":\"API\"}]}, custom fields like {\"customfield_10010\":\"value\"}). Typed parameters above (summary, description, issue_type, labels, assignee/account_id) always win on conflict."}
+						"fields":{"type":"object","additionalProperties":true,"description":"Arbitrary Jira fields to set at create time (e.g. {\"priority\":{\"name\":\"High\"}}, {\"components\":[{\"name\":\"API\"}]}, custom fields like {\"customfield_10010\":\"value\"}). Typed parameters above (summary, description, issue_type, labels, assignee/account_id) always win on conflict."},
+						` + attachmentsParam("Each is uploaded to the new ticket as an attachment.") + `
 					},
 					"required":["summary","description"]
 				}`),
@@ -179,7 +181,8 @@ func (h *GeneralHandler) atlassianTools() []llm.Tool {
 					"type":"object",
 					"properties":{
 						"issue_key":{"type":"string","description":"Jira issue key (e.g. 'ENG-123')."},
-						"body":{"type":"string","description":"Comment body in markdown. Will be converted to ADF before posting."}
+						"body":{"type":"string","description":"Comment body in markdown. Will be converted to ADF before posting."},
+						` + attachmentsParam("Each is uploaded to the issue as an attachment, and the comment names them.") + `
 					},
 					"required":["issue_key","body"]
 				}`),
@@ -339,7 +342,8 @@ func (h *GeneralHandler) atlassianTools() []llm.Tool {
 						"space_key":{"type":"string","description":"Confluence space key (e.g. 'DO', 'ENG'). Use list_confluence_spaces to discover available spaces."},
 						"title":{"type":"string","description":"Page title."},
 						"body":{"type":"string","description":"Page body in Confluence storage format (XHTML). Use HTML tags for formatting."},
-						"parent_id":{"type":"string","description":"Optional parent page ID to nest under. Use search_confluence_pages or get_confluence_page to find the parent page ID."}
+						"parent_id":{"type":"string","description":"Optional parent page ID to nest under. Use search_confluence_pages or get_confluence_page to find the parent page ID."},
+						` + attachmentsParam("Each is uploaded to the new page as an attachment.") + `
 					},
 					"required":["space_key","title","body"]
 				}`),
@@ -349,7 +353,7 @@ func (h *GeneralHandler) atlassianTools() []llm.Tool {
 	return tools
 }
 
-func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channelID, name, argsJSON string) (string, bool) {
+func (h *GeneralHandler) executeAtlassianTool(ctx context.Context, userID, channelID, name, argsJSON string) (string, bool) {
 	switch name {
 	case ToolCreateJiraTicket:
 		if errMsg := requireReady("Jira", h.jiraClient); errMsg != "" {
@@ -367,12 +371,17 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			UseActiveSprint bool                   `json:"use_active_sprint"`
 			UseNextSprint   bool                   `json:"use_next_sprint"`
 			Fields          map[string]interface{} `json:"fields"`
+			Attachments     []string               `json:"attachments"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg, true
 		}
 		if args.UseActiveSprint && args.UseNextSprint {
 			return "Error: set use_active_sprint or use_next_sprint, not both.", true
+		}
+		files, errMsg := h.pickFiles(ctx, args.Attachments)
+		if errMsg != "" {
+			return errMsg, true
 		}
 		args.Description = h.mark(userID).SignMarkdown(args.Description)
 		if h.currentChannelID != "" && h.currentThreadTS != "" {
@@ -499,7 +508,7 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 		if reporterName != "" {
 			result += fmt.Sprintf("\nReporter: %s (the requesting user)", reporterName)
 		}
-		return result + sprintLine, true
+		return result + sprintLine + h.attachedToIssue(ctx, userID, channelID, issue.Key, files), true
 
 	case ToolListJiraProjects:
 		if errMsg := requireReady("Jira", h.jiraClient); errMsg != "" {
@@ -822,22 +831,39 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			return errMsg, true
 		}
 		args, errMsg := parseToolArgs[struct {
-			IssueKey string `json:"issue_key"`
-			Body     string `json:"body"`
+			IssueKey    string   `json:"issue_key"`
+			Body        string   `json:"body"`
+			Attachments []string `json:"attachments"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg, true
 		}
+		files, errMsg := h.pickFiles(ctx, args.Attachments)
+		if errMsg != "" {
+			return errMsg, true
+		}
 		body := args.Body
+		var attached string
+		if len(files) > 0 {
+			if err := h.attachToIssue(ctx, args.IssueKey, files); err != nil {
+				return fmt.Sprintf("Error attaching to %s: %v. Nothing was commented.", args.IssueKey, err), true
+			}
+			callLogger(userID, channelID).Info("attached files to a Jira issue", logs.TicketAttr(args.IssueKey), logs.CountAttr(len(files)), logs.BytesAttr(totalSize(files)))
+			body = strings.TrimSpace(body + "\n\nAttached: " + quotedFiles(files, "`"))
+			attached = " Attached: " + fileSummary(files) + "."
+		}
 		if strings.TrimSpace(body) != "" {
 			body = h.mark(userID).SignMarkdown(body)
 		}
 		comment, err := h.jiraClient.AddComment(args.IssueKey, body)
 		if err != nil {
+			if attached != "" {
+				return fmt.Sprintf("Error adding comment to %s: %v. The files are attached to the issue; comment again without 'attachments'.", args.IssueKey, err), true
+			}
 			return fmt.Sprintf("Error adding comment to %s: %v", args.IssueKey, err), true
 		}
 		callLogger(userID, channelID).Info("added a Jira comment", logs.CommentAttr(comment.ID), logs.TicketAttr(args.IssueKey))
-		return fmt.Sprintf("Comment added to %s (id %s) by %s.", args.IssueKey, comment.ID, comment.Author.DisplayName), true
+		return fmt.Sprintf("Comment added to %s (id %s) by %s.%s", args.IssueKey, comment.ID, comment.Author.DisplayName, attached), true
 
 	case ToolListJiraComments:
 		if errMsg := requireReady("Jira", h.jiraClient); errMsg != "" {
@@ -1223,16 +1249,21 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			return errMsg, true
 		}
 		args, errMsg := parseToolArgs[struct {
-			SpaceKey string `json:"space_key"`
-			Title    string `json:"title"`
-			Body     string `json:"body"`
-			ParentID string `json:"parent_id"`
+			SpaceKey    string   `json:"space_key"`
+			Title       string   `json:"title"`
+			Body        string   `json:"body"`
+			ParentID    string   `json:"parent_id"`
+			Attachments []string `json:"attachments"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg, true
 		}
 		if args.SpaceKey == "" || args.Title == "" {
 			return "Error: space_key and title are required.", true
+		}
+		files, errMsg := h.pickFiles(ctx, args.Attachments)
+		if errMsg != "" {
+			return errMsg, true
 		}
 		result, err := h.jiraClient.CreateConfluencePage(atlassian.CreateConfluencePageInput{
 			SpaceKey: args.SpaceKey,
@@ -1245,11 +1276,40 @@ func (h *GeneralHandler) executeAtlassianTool(_ context.Context, userID, channel
 			return fmt.Sprintf("Error creating Confluence page: %v", err), true
 		}
 		callLogger(userID, channelID).Info("created a Confluence page", confluencePageAttr(result.ID), logs.NameAttr(result.Title), spaceAttr(args.SpaceKey))
-		return fmt.Sprintf("Confluence page created: *%s* (id: %s)\n%s", result.Title, result.ID, result.WebURL), true
+		var attached string
+		if len(files) > 0 {
+			err := h.sendFiles(ctx, files, func(out []httpx.File) error { return h.jiraClient.AttachToPage(ctx, result.ID, out) })
+			if err != nil {
+				callLogger(userID, channelID).Warn("files could not be attached to a Confluence page", confluencePageAttr(result.ID), logs.ErrAttr(err))
+				attached = fmt.Sprintf("\nAttachments: not added: %v. The page exists.", err)
+			} else {
+				attached = "\nAttachments: " + fileSummary(files)
+			}
+		}
+		return fmt.Sprintf("Confluence page created: *%s* (id: %s)\n%s", result.Title, result.ID, result.WebURL) + attached, true
 
 	default:
 		return "", false
 	}
+}
+
+func (h *GeneralHandler) attachToIssue(ctx context.Context, issueKey string, files []SessionFile) error {
+	return h.sendFiles(ctx, files, func(out []httpx.File) error {
+		_, err := h.jiraClient.AddAttachments(ctx, issueKey, out)
+		return err
+	})
+}
+
+func (h *GeneralHandler) attachedToIssue(ctx context.Context, userID, channelID, issueKey string, files []SessionFile) string {
+	if len(files) == 0 {
+		return ""
+	}
+	if err := h.attachToIssue(ctx, issueKey, files); err != nil {
+		callLogger(userID, channelID).Warn("files could not be attached to a Jira issue", logs.TicketAttr(issueKey), logs.ErrAttr(err))
+		return fmt.Sprintf("\nAttachments: not added: %v. The ticket exists; attach them with add_jira_comment.", err)
+	}
+	callLogger(userID, channelID).Info("attached files to a Jira issue", logs.TicketAttr(issueKey), logs.CountAttr(len(files)), logs.BytesAttr(totalSize(files)))
+	return "\nAttachments: " + fileSummary(files)
 }
 
 // resolveJiraReporterByEmail resolves an email address to a Jira accountId for

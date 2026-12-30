@@ -14,6 +14,8 @@ import (
 	"github.com/justmike1/arbetern/llm"
 )
 
+const githubAttachments = "Each is listed under the text with a link to it in arbetern's console, which opens for people signed in there; a public repository takes none."
+
 const pullRequestParams = `"repo":{"type":"string","description":"Repository name (without owner)"},
 	"number":{"type":"integer","description":"Pull request number"},
 	"url":{"type":"string","description":"Full GitHub PR URL (alternative to repo+number)."}`
@@ -46,7 +48,8 @@ func reviewFollowUpTools() []llm.Tool {
 			"Answer an inline review comment on a pull request in its own thread: what was changed for it and in which commit, or why nothing was. Push a change before you report it. A review's summary and a conversation comment have no thread; answer those with comment_on_pull_request.",
 			`{"type":"object","properties":{`+pullRequestParams+`,
 				"thread_id":{"type":"integer","description":"The comment's thread id, as get_pull_request_comments shows it."},
-				"body":{"type":"string","description":"The reply, in GitHub Markdown"}
+				"body":{"type":"string","description":"The reply, in GitHub Markdown"},
+				`+attachmentsParam(githubAttachments)+`
 			},"required":["thread_id","body"]}`),
 		functionTool(ToolResolveReviewThreads,
 			"Mark inline review threads of a pull request as resolved, once what each asks for is fixed and pushed, or answered in the thread. Only threads a bot started, such as an AI reviewer, are resolved; a thread a person started stays open for that person.",
@@ -57,7 +60,8 @@ func reviewFollowUpTools() []llm.Tool {
 			"Change the title or the description of a pull request YOU opened, for example when a later push made them wrong. Pull requests anyone else opened are refused; post the corrected text on those with comment_on_pull_request.",
 			`{"type":"object","properties":{`+pullRequestParams+`,
 				"title":{"type":"string","description":"The new title. Omit it to keep the current one."},
-				"body":{"type":"string","description":"The whole new description. It replaces the current one, so read all of that with get_pull_request and full_description: true first, and change only what is wrong. The line naming who asked is kept for you. Omit it to keep the current description."}
+				"body":{"type":"string","description":"The whole new description. It replaces the current one, so read all of that with get_pull_request and full_description: true first, and change only what is wrong. The line naming who asked is kept for you. Omit it to keep the current description."},
+				`+attachmentsParam(githubAttachments+" They go under the new description, so pass body with them and leave an earlier list of them out of it.")+`
 			},"required":[]}`),
 	}
 }
@@ -120,8 +124,9 @@ func (h *GeneralHandler) readPullRequestComments(ctx context.Context, channelID,
 func (h *GeneralHandler) replyToReviewComment(ctx context.Context, channelID, userID, argsJSON string) string {
 	args, errMsg := parseToolArgs[struct {
 		pullRequestArgs
-		ThreadID flexInt `json:"thread_id"`
-		Body     string  `json:"body"`
+		ThreadID    flexInt  `json:"thread_id"`
+		Body        string   `json:"body"`
+		Attachments []string `json:"attachments"`
 	}](argsJSON)
 	if errMsg != "" {
 		return errMsg
@@ -134,7 +139,11 @@ func (h *GeneralHandler) replyToReviewComment(ctx context.Context, channelID, us
 	if errMsg != "" {
 		return errMsg
 	}
-	url, err := h.ghClient.ReplyToReviewComment(ctx, pr.owner, pr.repo, pr.number, int64(args.ThreadID), github.SignComment(body, h.repoMark(ctx, pr.owner, pr.repo, userID)))
+	files, errMsg := h.repoAttachments(ctx, pr.owner, pr.repo, args.Attachments)
+	if errMsg != "" {
+		return errMsg
+	}
+	url, err := h.ghClient.ReplyToReviewComment(ctx, pr.owner, pr.repo, pr.number, int64(args.ThreadID), github.SignComment(body+files, h.repoMark(ctx, pr.owner, pr.repo, userID)))
 	if err != nil {
 		return fmt.Sprintf("Error replying in thread %d of %s: %v", args.ThreadID, pr, err)
 	}
@@ -195,8 +204,9 @@ func (h *GeneralHandler) resolveReviewThreads(ctx context.Context, channelID, us
 func (h *GeneralHandler) updatePullRequest(ctx context.Context, channelID, userID, argsJSON string) string {
 	args, errMsg := parseToolArgs[struct {
 		pullRequestArgs
-		Title string `json:"title"`
-		Body  string `json:"body"`
+		Title       string   `json:"title"`
+		Body        string   `json:"body"`
+		Attachments []string `json:"attachments"`
 	}](argsJSON)
 	if errMsg != "" {
 		return errMsg
@@ -205,10 +215,18 @@ func (h *GeneralHandler) updatePullRequest(ctx context.Context, channelID, userI
 	if title == "" && body == "" {
 		return "Error: pass title, body or both."
 	}
+	if body == "" && len(args.Attachments) > 0 {
+		return "Error: 'attachments' are listed under the new description, so pass body with them."
+	}
 	ref, errMsg := h.locatePullRequest(ctx, args.pullRequestArgs)
 	if errMsg != "" {
 		return errMsg
 	}
+	files, errMsg := h.repoAttachments(ctx, ref.owner, ref.repo, args.Attachments)
+	if errMsg != "" {
+		return errMsg
+	}
+	body += files
 	pr, err := h.ghClient.GetPullRequestRefs(ctx, ref.owner, ref.repo, ref.number)
 	if err != nil {
 		return fmt.Sprintf("Error reading %s: %v", ref, err)
@@ -262,7 +280,8 @@ func pullRequestTools() []llm.Tool {
 						"title":{"type":"string","description":"Pull request title"},
 						"body":{"type":"string","description":"Description for the reviewer: what changed and why. A line naming who asked is added for you."},
 						"draft":{"type":"boolean","description":"Open as a draft. Default false."},
-						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"Labels for the pull request, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created."}
+						"labels":{"type":"array","maxItems":10,"items":{"type":"string"},"description":"Labels for the pull request, by name, such as ones the person or the repository's conventions ask for. Each must already exist in the repository; none is created."},
+						` + attachmentsParam(githubAttachments) + `
 					},
 					"required":["repo","head","title"]
 				}`),
@@ -279,7 +298,8 @@ func pullRequestTools() []llm.Tool {
 						"repo":{"type":"string","description":"Repository name (without owner)"},
 						"number":{"type":"integer","description":"Pull request number"},
 						"url":{"type":"string","description":"Full GitHub PR URL (alternative to repo+number)."},
-						"body":{"type":"string","description":"The comment, in GitHub Markdown"}
+						"body":{"type":"string","description":"The comment, in GitHub Markdown"},
+						` + attachmentsParam(githubAttachments) + `
 					},
 					"required":["body"]
 				}`),

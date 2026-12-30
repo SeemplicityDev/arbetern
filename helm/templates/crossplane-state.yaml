@@ -3,8 +3,9 @@
 {{- $provider := dict "kind" "ClusterProviderConfig" "name" $xp.providerConfig }}
 {{- /* Without Delete, removing one of these objects leaves what it manages in AWS as it is. */}}
 {{- $kept := list "Observe" "Create" "Update" "LateInitialize" }}
-{{- if $xp.bucket.enabled }}
 {{- $b := $xp.bucket }}
+{{- $lifecycle := or $b.enabled $b.lifecycleOnly }}
+{{- if $lifecycle }}
 {{- $state := include "arbetern.state.location" . | fromJson }}
 {{- $under := ternary (printf "%s/" $state.prefix) "" (ne $state.prefix "") }}
 {{- $days := $b.retention }}
@@ -24,6 +25,7 @@
 {{- $rules = append $rules (dict "id" (index $rule 0) "status" "Enabled" "filter" (list (dict "prefix" (printf "%s%s" $under (index $rule 2)))) "expiration" (list (dict "days" (int .)))) }}
 {{- end }}
 {{- end }}
+{{- if $b.enabled }}
 apiVersion: s3.aws.m.upbound.io/v1beta1
 kind: Bucket
 metadata:
@@ -99,6 +101,7 @@ spec:
     versioningConfiguration:
       status: {{ ternary "Enabled" "Suspended" (eq (toString $b.versioning) "true") }}
 ---
+{{- end }}
 apiVersion: s3.aws.m.upbound.io/v1beta1
 kind: BucketLifecycleConfiguration
 metadata:
@@ -115,7 +118,7 @@ spec:
     bucket: {{ $state.bucket | quote }}
     rule:
       {{- toYaml $rules | nindent 6 }}
-{{- with $b.logging.targetBucket }}
+{{- with and $b.enabled $b.logging.targetBucket }}
 ---
 apiVersion: s3.aws.m.upbound.io/v1beta1
 kind: BucketLogging
@@ -137,7 +140,7 @@ spec:
 {{- end }}
 {{- if $xp.vectors.enabled }}
 {{- $index := include "arbetern.state.vectorIndex" . | fromJson }}
-{{- if $xp.bucket.enabled }}
+{{- if $lifecycle }}
 ---
 {{- end }}
 apiVersion: s3vectors.aws.m.upbound.io/v1beta1

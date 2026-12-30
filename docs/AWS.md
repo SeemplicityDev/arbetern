@@ -357,6 +357,23 @@ bucket and its index `s3vectors:CreateVectorBucket`,
 `s3vectors:ListTagsForResource`, `s3vectors:TagResource` and
 `s3vectors:UntagResource`. It needs no right on any object.
 
+**Only the lifecycle rules.** A bucket that something else manages, such as
+Terraform, stays managed there while the chart writes its lifecycle rules:
+
+```yaml
+crossplane:
+  bucket:
+    lifecycleOnly: true
+    region: us-east-1
+```
+
+That is the `BucketLifecycleConfiguration` alone. It takes `provider-aws-s3`
+with only `bucketlifecycleconfigurations` active, and a provider role with
+`s3:GetLifecycleConfiguration` and `s3:PutLifecycleConfiguration` on the
+bucket. A bucket has one lifecycle configuration, so whatever manages the
+bucket has to leave its lifecycle rules alone, or the two keep overwriting
+each other.
+
 After a sync, `kubectl --namespace arbetern get managed` lists each resource
 with `SYNCED` and `READY`, and `kubectl describe` says why one is not.
 
@@ -420,7 +437,7 @@ tools disabled: sessions are not offered the `aws_*` tools at all.
 | **aws_get_cost_and_usage** | Query Cost Explorer for cost and usage over a date range. Supports DAILY / MONTHLY / HOURLY granularity, all standard metrics (`UnblendedCost`, `BlendedCost`, `AmortizedCost`, `NetUnblendedCost`, `NetAmortizedCost`, `UsageQuantity`), optional `group_by` dimension (`SERVICE`, `LINKED_ACCOUNT`, `REGION`, `USAGE_TYPE`, `INSTANCE_TYPE`, `OPERATION`, `PURCHASE_TYPE`, `RECORD_TYPE`, `AVAILABILITY_ZONE`, `PLATFORM`, `TENANCY`, `DATABASE_ENGINE`), and optional exact-match `service_filter`. Default window: last 8 days, DAILY, `AmortizedCost` (spreads Reserved Instance / Savings Plan up-front charges across their commitment term for accurate daily trend analysis) |
 | **aws_get_cost_forecast** | Project future spend using Cost Explorer's forecast model. `start` must be >= today; `end` within 12 months. Default window: tomorrow → +30 days, DAILY |
 | **aws_list_dimension_values** | Enumerate values for a dimension (e.g. list every SERVICE that accrued cost in the last 30 days). Useful for discovering the exact service strings AWS expects as `service_filter` — e.g. `"Amazon Elastic Compute Cloud - Compute"`, not `"EC2"` |
-| **aws_s3_put_object** | Write (upload) text content to an S3 object, creating or overwriting it at the given key — e.g. persist a daily CSV report. Accepts a bucket name, an `s3://bucket/key` URI, or an `arn:aws:s3:::bucket/key` ARN. S3 objects are immutable, so "append" means get + concatenate + put |
+| **aws_s3_put_object** | Write (upload) text content to an S3 object, creating or overwriting it at the given key — e.g. persist a daily CSV report. Accepts a bucket name, an `s3://bucket/key` URI, or an `arn:aws:s3:::bucket/key` ARN. S3 objects are immutable, so "append" means get + concatenate + put. `attachment` stores a [file the session handed over](SESSIONS.md#attachments), such as a recording, in place of `content` |
 | **aws_s3_get_object** | Read (download) the text content of an S3 object. Returns the body plus size and last-modified time; bodies over 1 MiB are truncated. A `NoSuchKey` error is the normal signal the object doesn't exist yet |
 | **aws_s3_list_objects** | List objects in a bucket, optionally under a key prefix, sorted by key (so date-stamped filenames come back chronologically). Single page, capped at 1000 keys |
 | **aws_athena_query** | Run read-only SQL (Trino dialect) in a named workgroup and database, returning the rows inline. Blocks until the query finishes, then reports the rows plus how many bytes it scanned. 500 rows by default, 5000 max; cancelled after 3 minutes. Optional `region` and `output_location` |

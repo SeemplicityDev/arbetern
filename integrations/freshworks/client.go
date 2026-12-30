@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/provenance"
 )
 
@@ -244,9 +245,9 @@ func (d *DeskClient) ListTicketFields(ctx context.Context) ([]TicketField, error
 	return fields, nil
 }
 
-// AddPrivateNote appends an internal note to a ticket. Private notes are
+// AddPrivateNote appends an internal note to a ticket, with any files as its attachments. Private notes are
 // visible to Freshdesk agents only and are never shown to the requester.
-func (d *DeskClient) AddPrivateNote(ctx context.Context, ticketID int64, body string, mark provenance.Mark) (*TicketConversation, error) {
+func (d *DeskClient) AddPrivateNote(ctx context.Context, ticketID int64, body string, mark provenance.Mark, files ...httpx.File) (*TicketConversation, error) {
 	if !d.Ready() {
 		return nil, fmt.Errorf("freshdesk not configured")
 	}
@@ -257,9 +258,16 @@ func (d *DeskClient) AddPrivateNote(ctx context.Context, ticketID int64, body st
 	if body == "" {
 		return nil, fmt.Errorf("note body is required")
 	}
-	payload := map[string]any{"body": mark.SignHTML(noteHTML(body)), "private": true}
+	path, signed := fmt.Sprintf("/api/v2/tickets/%d/notes", ticketID), mark.SignHTML(noteHTML(body))
 	var note TicketConversation
-	if err := d.send(ctx, http.MethodPost, fmt.Sprintf("/api/v2/tickets/%d/notes", ticketID), payload, &note); err != nil {
+	if len(files) > 0 {
+		// A request with files is a form, and a form carries a boolean as text.
+		if err := d.sendForm(ctx, path, [][2]string{{"body", signed}, {"private", "true"}}, "attachments[]", files, &note); err != nil {
+			return nil, err
+		}
+		return &note, nil
+	}
+	if err := d.send(ctx, http.MethodPost, path, map[string]any{"body": signed, "private": true}, &note); err != nil {
 		return nil, err
 	}
 	return &note, nil

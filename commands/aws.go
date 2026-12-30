@@ -1,11 +1,14 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/justmike1/arbetern/integrations/aws"
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/llm"
 )
@@ -73,16 +76,17 @@ func (h *GeneralHandler) awsTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolAWSS3PutObject,
-				Description: "Write (upload) text content to an object in an S3 bucket. The object is created or overwritten at the exact key you give (S3 objects are immutable: every write replaces the whole object, so to APPEND you must first read the object with aws_s3_get_object, concatenate your new content, and write the combined text back). 'bucket' is the bucket name — you may instead paste a full 's3://bucket/key' URI or an 'arn:aws:s3:::bucket/key' ARN and leave 'key' empty; the bucket and key are split for you. 'key' is the full object path including any folder prefixes and the filename (e.g. 'reports/2026-06-11.csv'). 'content' is the literal text stored as the object body. The bucket's region is detected automatically.",
+				Description: "Write (upload) text content, or a file this session handed over, to an object in an S3 bucket. The object is created or overwritten at the exact key you give (S3 objects are immutable: every write replaces the whole object, so to APPEND you must first read the object with aws_s3_get_object, concatenate your new content, and write the combined text back). 'bucket' is the bucket name — you may instead paste a full 's3://bucket/key' URI or an 'arn:aws:s3:::bucket/key' ARN and leave 'key' empty; the bucket and key are split for you. 'key' is the full object path including any folder prefixes and the filename (e.g. 'reports/2026-06-11.csv'). 'content' is the literal text stored as the object body; for a file that is not text, such as a recording or a screenshot, pass 'attachment' instead. The bucket's region is detected automatically.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
 						"bucket":{"type":"string","description":"S3 bucket name, or a full s3://bucket/key URI or arn:aws:s3:::bucket/key ARN (the key is split out automatically when embedded here)."},
 						"key":{"type":"string","description":"Full object key/path including prefixes and filename, e.g. 'reports/2026-06-11.csv'. May be omitted only when the full path is already embedded in 'bucket'."},
-						"content":{"type":"string","description":"The literal text to store as the object body (e.g. CSV or JSON text). Replaces the object entirely."},
+						"content":{"type":"string","description":"The literal text to store as the object body (e.g. CSV or JSON text). Replaces the object entirely. Leave it out when 'attachment' is set."},
+						"attachment":{"type":"string","description":"Instead of 'content': a file this session handed over with arbetern-session attach, by the name it printed. Its bytes become the object body, with the file's own type unless 'content_type' is set."},
 						"content_type":{"type":"string","description":"Optional MIME type. Inferred from the key extension (.csv/.json/.txt/.md) when omitted."}
 					},
-					"required":["bucket","content"]
+					"required":["bucket"]
 				}`),
 			},
 		}, llm.Tool{
@@ -281,15 +285,35 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 			return "Error: AWS integration is not configured. Set AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (or AWS_PROFILE, or EKS IRSA via AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN) to enable AWS S3 tools.", true
 		}
 		args, errMsg := parseToolArgs[struct {
-			Bucket      string `json:"bucket"`
-			Key         string `json:"key"`
-			Content     string `json:"content"`
-			ContentType string `json:"content_type"`
+			Bucket      string  `json:"bucket"`
+			Key         string  `json:"key"`
+			Content     *string `json:"content"`
+			Attachment  string  `json:"attachment"`
+			ContentType string  `json:"content_type"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg, true
 		}
-		res, err := h.awsClient.S3PutObject(ctx, args.Bucket, args.Key, []byte(args.Content), args.ContentType, h.mark(userID))
+		var (
+			res *aws.S3PutResult
+			err error
+		)
+		switch {
+		case (strings.TrimSpace(args.Attachment) != "") == (args.Content != nil):
+			return "Error: pass either 'content' or 'attachment'. Nothing was written.", true
+		case args.Content == nil:
+			files, errMsg := h.pickFiles(ctx, []string{args.Attachment})
+			if errMsg != "" {
+				return errMsg, true
+			}
+			err = h.sendFiles(ctx, files, func(out []httpx.File) error {
+				out[0].ContentType = cmp.Or(strings.TrimSpace(args.ContentType), out[0].ContentType)
+				res, err = h.awsClient.S3PutFile(ctx, args.Bucket, args.Key, out[0], h.mark(userID))
+				return err
+			})
+		default:
+			res, err = h.awsClient.S3PutObject(ctx, args.Bucket, args.Key, []byte(*args.Content), args.ContentType, h.mark(userID))
+		}
 		if err != nil {
 			return fmt.Sprintf("Error writing S3 object: %v", err), true
 		}

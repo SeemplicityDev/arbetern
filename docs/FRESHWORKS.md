@@ -38,7 +38,7 @@ work.
 | `freshdesk_search_tickets` | Freshdesk | Search tickets with the Freshdesk filter query syntax (e.g. `priority:4 AND status:2`, `agent_id:123`, `company_id:99`). Valid fields only: status, priority, type, tag, agent_id, group_id, company_id, created_at, updated_at, due_by, fr_due_by, cf_<custom> — there is no free-text/`company`/`subject` search. `page` (1..10, 30 per page) walks a longer backlog; `exclude_tags` drops matched tickets carrying a tag, since the query syntax has no negation operator |
 | `freshdesk_find_agent` | Freshdesk | Resolve an agent's `agent_id` by email or name (for `agent_id:<id>` searches of assigned tickets) |
 | `freshdesk_list_ticket_fields` | Freshdesk | List ticket fields (system + custom); use it to find a custom attribute's exact `cf_<name>` key (e.g. "Customer Name" → `cf_customer_name`) to scope a search by customer |
-| `freshdesk_add_note` | Freshdesk | Add a **private** (internal) note to a ticket — visible to Freshdesk agents only, never to the requester, and it notifies nobody |
+| `freshdesk_add_note` | Freshdesk | Add a **private** (internal) note to a ticket — visible to Freshdesk agents only, never to the requester, and it notifies nobody. `attachments` adds [files the session handed over](SESSIONS.md#attachments) to the note, up to the 20 MB of attachments Freshdesk takes a ticket |
 | `freshdesk_add_tags` | Freshdesk | Add tags to a ticket, keeping its existing tags. Re-adding a tag writes nothing and says so, which makes a tag a processed-once marker |
 | `freshchat_get_conversation` | Freshchat | Get a conversation header by conversation ID |
 | `freshchat_get_conversation_messages` | Freshchat | Get the messages in a conversation |

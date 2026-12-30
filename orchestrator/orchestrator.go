@@ -215,7 +215,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 		logger.Info("code sessions download through the gateway", logs.CountAttr(len(fetch.Hosts.Names())), withCredentialAttr(len(fetch.Credentials)))
 	}
 	opts := gateway.Options{
-		Controller: rt.Sessions, Toolbox: sessionTools{box: box, ctrl: rt.Sessions, sensitive: d.Sensitive}, Access: rt.Access, Audit: rt.Audit, Usage: d.Usage, Turns: d.Turns, Calls: d.Calls,
+		Controller: rt.Sessions, Toolbox: sessionTools{box: box, ctrl: rt.Sessions, sensitive: d.Sensitive, console: strings.TrimRight(strings.TrimSpace(d.Config.AppURL), "/")}, Access: rt.Access, Audit: rt.Audit, Usage: d.Usage, Turns: d.Turns, Calls: d.Calls,
 		Provider: provider, Instructions: gatewayInstructions, Browser: web,
 		Downloads: fetch, ContainersNote: instructions.Containers(), ConsoleURL: d.Config.AppURL,
 	}

@@ -420,9 +420,12 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- fail "crossplane.rolePath must start and end with /" }}
 {{- end }}
 {{- end }}
-{{- if .bucket.enabled }}
+{{- if and .bucket.enabled .bucket.lifecycleOnly }}
+{{- fail "crossplane.bucket.enabled writes the lifecycle rules too: set it or crossplane.bucket.lifecycleOnly, not both" }}
+{{- end }}
+{{- if or .bucket.enabled .bucket.lifecycleOnly }}
 {{- if not (include "arbetern.state.location" $ | fromJson).bucket }}
-{{- fail "crossplane.bucket.enabled needs state.s3.arn to name a bucket: that is the bucket it manages" }}
+{{- fail "crossplane.bucket needs state.s3.arn to name a bucket: that is the bucket it manages" }}
 {{- end }}
 {{- if not (regexMatch "^[a-z]{2}(-[a-z]+)+-[0-9]+$" (toString .bucket.region)) }}
 {{- fail "crossplane.bucket.region is required: the region of the state bucket, such as eu-central-1" }}
@@ -437,9 +440,9 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- fail (printf "crossplane.bucket.retention.%s cannot be empty: old versions and unfinished uploads are no state of arbetern and would be kept for good" $name) }}
 {{- end }}
 {{- end }}
-{{- if and .bucket.logging.targetPrefix (not .bucket.logging.targetBucket) }}
-{{- fail "crossplane.bucket.logging.targetPrefix needs crossplane.bucket.logging.targetBucket" }}
 {{- end }}
+{{- if and .bucket.enabled .bucket.logging.targetPrefix (not .bucket.logging.targetBucket) }}
+{{- fail "crossplane.bucket.logging.targetPrefix needs crossplane.bucket.logging.targetBucket" }}
 {{- end }}
 {{- if .vectors.enabled }}
 {{- $index := include "arbetern.state.vectorIndex" $ | fromJson }}

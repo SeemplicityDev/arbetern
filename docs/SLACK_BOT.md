@@ -33,7 +33,7 @@ These are the scopes the console's **Connections** page checks against the insta
 | `users:read.email` | Match a console sign-in to its Slack member, and `email:` and `domain:` subjects of the access policy. |
 | `usergroups:read` | Read user-group membership, which the `group:` subjects of the access policy are checked against, and list the groups the access-policy editor offers. |
 
-One more scope is used but not checked by the Integrations page: `files:write`, for the tools that upload a snippet or a CSV file. Add it if sessions should be able to upload files.
+One more scope is used but not checked by the Integrations page: `files:write`, for the tools that upload a snippet or a CSV file, and for the [files a session hands over](SESSIONS.md#attachments), which go into its thread and, through `attachments`, under the messages it posts. Add it if sessions should be able to upload files.
 
 ### Bot events
 

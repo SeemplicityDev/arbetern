@@ -70,6 +70,7 @@ type GeneralHandler struct {
 	itemLabel    string
 	taskID       string
 	sessionID    string
+	files        SessionFiles
 	perf         PerfRecorder
 	// unattended is set when no person is behind the call: a workflow, dashboard or project run.
 	unattended bool

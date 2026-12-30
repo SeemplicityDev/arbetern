@@ -1,7 +1,9 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 
 	slacklib "github.com/slack-go/slack"
 
@@ -25,6 +27,7 @@ type SlackClient interface {
 	GetUserByEmail(email string) (*slacklib.User, error)
 	GetUserByName(name string) (*slacklib.User, bool, error)
 	UploadFileSnippet(channelID, threadTS, filename, title, content, filetype, comment string) (string, error)
+	UploadFile(ctx context.Context, channelID, threadTS, filename string, size int64, body io.Reader, comment string) (string, error)
 }
 
 // OAuthClient is implemented by any integration client that uses OAuth and

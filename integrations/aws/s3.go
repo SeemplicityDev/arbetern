@@ -24,6 +24,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/provenance"
 	"github.com/justmike1/arbetern/internal/text"
 )
@@ -88,6 +89,15 @@ type S3ListResult struct {
 // "s3://bucket/key" URI, or an "arn:aws:s3:::bucket/key" ARN — any embedded
 // key path is merged with key.
 func (c *Client) S3PutObject(ctx context.Context, bucket, key string, body []byte, contentType string, mark provenance.Mark) (*S3PutResult, error) {
+	return c.putObject(ctx, bucket, key, bytes.NewReader(body), int64(len(body)), contentType, mark)
+}
+
+// S3PutFile writes a file to s3://bucket/key as it is read, without holding it in memory.
+func (c *Client) S3PutFile(ctx context.Context, bucket, key string, f httpx.File, mark provenance.Mark) (*S3PutResult, error) {
+	return c.putObject(ctx, bucket, key, f.Body, f.Size, f.ContentType, mark)
+}
+
+func (c *Client) putObject(ctx context.Context, bucket, key string, body io.Reader, size int64, contentType string, mark provenance.Mark) (*S3PutResult, error) {
 	bucket, key = normalizeS3Target(bucket, key)
 	if bucket == "" {
 		return nil, fmt.Errorf("bucket is required")
@@ -100,10 +110,11 @@ func (c *Client) S3PutObject(ctx context.Context, bucket, key string, body []byt
 		return nil, err
 	}
 	in := &s3.PutObjectInput{
-		Bucket:   awsv2.String(bucket),
-		Key:      awsv2.String(key),
-		Body:     bytes.NewReader(body),
-		Metadata: markMetadata(mark),
+		Bucket:        awsv2.String(bucket),
+		Key:           awsv2.String(key),
+		Body:          body,
+		ContentLength: awsv2.Int64(size),
+		Metadata:      markMetadata(mark),
 	}
 	if ct := strings.TrimSpace(contentType); ct != "" {
 		in.ContentType = awsv2.String(ct)
@@ -118,7 +129,7 @@ func (c *Client) S3PutObject(ctx context.Context, bucket, key string, body []byt
 		Bucket:    bucket,
 		Key:       key,
 		Region:    region,
-		Size:      len(body),
+		Size:      int(size),
 		ETag:      strings.Trim(awsv2.ToString(out.ETag), `"`),
 		VersionID: awsv2.ToString(out.VersionId),
 	}, nil

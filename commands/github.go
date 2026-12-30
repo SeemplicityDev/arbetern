@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1643,13 +1644,14 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 
 	case ToolOpenPullRequest:
 		args, errMsg := parseToolArgs[struct {
-			Repo   string   `json:"repo"`
-			Head   string   `json:"head"`
-			Base   string   `json:"base"`
-			Title  string   `json:"title"`
-			Body   string   `json:"body"`
-			Draft  bool     `json:"draft"`
-			Labels []string `json:"labels"`
+			Repo        string   `json:"repo"`
+			Head        string   `json:"head"`
+			Base        string   `json:"base"`
+			Title       string   `json:"title"`
+			Body        string   `json:"body"`
+			Draft       bool     `json:"draft"`
+			Labels      []string `json:"labels"`
+			Attachments []string `json:"attachments"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg, true
@@ -1693,7 +1695,11 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err), true
 		}
-		body := h.prBody(ctx, owner, args.Repo, userID, args.Body, "Change: "+title)
+		files, errMsg := h.repoAttachments(ctx, owner, args.Repo, args.Attachments)
+		if errMsg != "" {
+			return errMsg, true
+		}
+		body := h.prBody(ctx, owner, args.Repo, userID, cmp.Or(strings.TrimSpace(args.Body), "Change: "+title)+files, "")
 		open := h.ghClient.CreatePullRequest
 		if args.Draft {
 			open = h.ghClient.CreateDraftPullRequest
@@ -1707,10 +1713,11 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 
 	case ToolCommentOnPullRequest:
 		args, errMsg := parseToolArgs[struct {
-			Repo   string `json:"repo"`
-			Number int    `json:"number"`
-			URL    string `json:"url"`
-			Body   string `json:"body"`
+			Repo        string   `json:"repo"`
+			Number      int      `json:"number"`
+			URL         string   `json:"url"`
+			Body        string   `json:"body"`
+			Attachments []string `json:"attachments"`
 		}](argsJSON)
 		if errMsg != "" {
 			return errMsg, true
@@ -1730,7 +1737,11 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 		if args.Repo == "" || args.Number <= 0 || body == "" {
 			return "Error: pass body with repo and number, or with url.", true
 		}
-		commentURL, err := h.ghClient.CommentOnPullRequest(ctx, owner, args.Repo, args.Number, github.SignComment(body, h.repoMark(ctx, owner, args.Repo, userID)))
+		files, errMsg := h.repoAttachments(ctx, owner, args.Repo, args.Attachments)
+		if errMsg != "" {
+			return errMsg, true
+		}
+		commentURL, err := h.ghClient.CommentOnPullRequest(ctx, owner, args.Repo, args.Number, github.SignComment(body+files, h.repoMark(ctx, owner, args.Repo, userID)))
 		if err != nil {
 			return fmt.Sprintf("Error commenting on PR #%d: %v", args.Number, err), true
 		}
