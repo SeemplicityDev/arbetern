@@ -704,6 +704,7 @@ export interface KeysAnswer {
 
 export interface LiveSession {
   active_at: string;
+  attachments?: SessionsAttachment[];
   ceiling: AccessGrant;
   channel?: string;
   checked_in_at?: string;
@@ -1636,6 +1637,7 @@ export interface SessionFrames {
 
 export interface SessionView {
   active_at: string;
+  attachments?: SessionsAttachment[];
   ceiling: AccessGrant;
   channel?: string;
   checked_in_at?: string;
@@ -1688,6 +1690,15 @@ export interface SessionView {
 export interface SessionsAnswer {
   sessions: SessionsSummary[] | null;
   shared: SessionsSummary[] | null;
+}
+
+export interface SessionsAttachment {
+  at: string;
+  content_type: string;
+  expires_at: string;
+  name: string;
+  size: number;
+  turn?: string;
 }
 
 export interface SessionsBlock {
@@ -2102,6 +2113,7 @@ export interface Operations {
   "GET /api/pulls/summary": { query: { days?: number }; answer: PullstatsSummary };
   "GET /api/sessions": { query: { day?: string }; answer: SessionsAnswer };
   "GET /api/sessions/{id}": { path: { id: string }; answer: SessionView };
+  "GET /api/sessions/{id}/attachments/{name}": { path: { id: string; name: string }; answer: string };
   "GET /api/sessions/{id}/confirmations": { path: { id: string }; answer: ConfirmationsAnswer };
   "GET /api/sessions/{id}/events": { path: { id: string }; query: { after?: number }; answer: EventsAnswer };
   "GET /api/sessions/{id}/inference": { path: { id: string }; answer: InferenceAnswer };

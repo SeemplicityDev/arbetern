@@ -1,0 +1,182 @@
+{{- $xp := .Values.crossplane }}
+{{- $name := printf "%s-state" (include "arbetern.fullname" .) }}
+{{- $provider := dict "kind" "ClusterProviderConfig" "name" $xp.providerConfig }}
+{{- /* Without Delete, removing one of these objects leaves what it manages in AWS as it is. */}}
+{{- $kept := list "Observe" "Create" "Update" "LateInitialize" }}
+{{- if $xp.bucket.enabled }}
+{{- $b := $xp.bucket }}
+{{- $state := include "arbetern.state.location" . | fromJson }}
+{{- $under := ternary (printf "%s/" $state.prefix) "" (ne $state.prefix "") }}
+{{- $days := $b.retention }}
+{{- $rules := list }}
+{{- /* The rules on old versions do nothing in a bucket that never kept versions, and are what empties one that once did. */}}
+{{- $rules = append $rules (dict "id" "housekeeping" "status" "Enabled" "filter" (list (dict "prefix" ""))
+      "abortIncompleteMultipartUpload" (list (dict "daysAfterInitiation" (int $days.incompleteUploads)))
+      "noncurrentVersionExpiration" (list (dict "noncurrentDays" (int $days.noncurrentVersions)))
+      "expiration" (list (dict "expiredObjectDeleteMarker" true))) }}
+{{- /* A file is to be gone when its time is up, so its bytes do not wait out the days other old versions get. */}}
+{{- $rules = append $rules (dict "id" "attachments" "status" "Enabled"
+      "filter" (list (dict "and" (list (dict "prefix" (printf "%ssessions/" $under) "tags" (dict "arbetern-retention" "attachments")))))
+      "expiration" (list (dict "days" (int .Values.sessions.attachments.retentionDays)))
+      "noncurrentVersionExpiration" (list (dict "noncurrentDays" 1))) }}
+{{- range $rule := list (list "lookup-budgets" "lookupBudgets" "budgets/") (list "audit" "audit" "audit/") (list "sessions" "sessions" "sessions/") (list "session-index" "sessions" "session-index/done/") }}
+{{- with get $days (index $rule 1) | toString }}
+{{- $rules = append $rules (dict "id" (index $rule 0) "status" "Enabled" "filter" (list (dict "prefix" (printf "%s%s" $under (index $rule 2)))) "expiration" (list (dict "days" (int .)))) }}
+{{- end }}
+{{- end }}
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: Bucket
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ $state.bucket | quote }}
+spec:
+  managementPolicies: {{ toJson $kept }}
+  providerConfigRef: {{ toJson $provider }}
+  forProvider:
+    region: {{ $b.region | quote }}
+    {{- with $b.tags }}
+    tags:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: BucketPublicAccessBlock
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ $state.bucket | quote }}
+spec:
+  managementPolicies: {{ toJson $kept }}
+  providerConfigRef: {{ toJson $provider }}
+  forProvider:
+    region: {{ $b.region | quote }}
+    bucket: {{ $state.bucket | quote }}
+    blockPublicAcls: true
+    blockPublicPolicy: true
+    ignorePublicAcls: true
+    restrictPublicBuckets: true
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: BucketServerSideEncryptionConfiguration
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ $state.bucket | quote }}
+spec:
+  managementPolicies: {{ toJson $kept }}
+  providerConfigRef: {{ toJson $provider }}
+  forProvider:
+    region: {{ $b.region | quote }}
+    bucket: {{ $state.bucket | quote }}
+    rule:
+      - applyServerSideEncryptionByDefault:
+          sseAlgorithm: AES256
+        bucketKeyEnabled: true
+        blockedEncryptionTypes:
+          - SSE-C
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: BucketVersioning
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ $state.bucket | quote }}
+spec:
+  managementPolicies: {{ toJson $kept }}
+  providerConfigRef: {{ toJson $provider }}
+  forProvider:
+    region: {{ $b.region | quote }}
+    bucket: {{ $state.bucket | quote }}
+    versioningConfiguration:
+      status: {{ ternary "Enabled" "Suspended" (eq (toString $b.versioning) "true") }}
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: BucketLifecycleConfiguration
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ $state.bucket | quote }}
+spec:
+  managementPolicies: {{ toJson $kept }}
+  providerConfigRef: {{ toJson $provider }}
+  forProvider:
+    region: {{ $b.region | quote }}
+    bucket: {{ $state.bucket | quote }}
+    rule:
+      {{- toYaml $rules | nindent 6 }}
+{{- with $b.logging.targetBucket }}
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: BucketLogging
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" $ | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ $state.bucket | quote }}
+spec:
+  managementPolicies: {{ toJson $kept }}
+  providerConfigRef: {{ toJson $provider }}
+  forProvider:
+    region: {{ $b.region | quote }}
+    bucket: {{ $state.bucket | quote }}
+    targetBucket: {{ . | quote }}
+    targetPrefix: {{ $b.logging.targetPrefix | quote }}
+{{- end }}
+{{- end }}
+{{- if $xp.vectors.enabled }}
+{{- $index := include "arbetern.state.vectorIndex" . | fromJson }}
+{{- if $xp.bucket.enabled }}
+---
+{{- end }}
+apiVersion: s3vectors.aws.m.upbound.io/v1beta1
+kind: VectorBucket
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ $index.bucketArn | quote }}
+spec:
+  managementPolicies: {{ toJson $kept }}
+  providerConfigRef: {{ toJson $provider }}
+  forProvider:
+    region: {{ $index.region | quote }}
+    vectorBucketName: {{ $index.bucket | quote }}
+    encryptionConfiguration:
+      sseType: AES256
+    {{- with $xp.vectors.tags }}
+    tags:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+---
+apiVersion: s3vectors.aws.m.upbound.io/v1beta1
+kind: Index
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "arbetern.labels" . | nindent 4 }}
+  annotations:
+    crossplane.io/external-name: {{ .Values.state.vectors.indexArn | quote }}
+spec:
+  managementPolicies: {{ toJson $kept }}
+  providerConfigRef: {{ toJson $provider }}
+  forProvider:
+    region: {{ $index.region | quote }}
+    vectorBucketName: {{ $index.bucket | quote }}
+    indexName: {{ $index.index | quote }}
+    dataType: float32
+    dimension: {{ .Values.state.vectors.dimensions | default 1024 | int }}
+    distanceMetric: cosine
+{{- end }}

@@ -19,7 +19,7 @@ const KINDS: [kind: string, opened: string, as: string][] = [
   ['console', 'The console’s start box, or an API key', 'The person signed in, or the key'],
   ['workflow', 'A workflow that starts: on its schedule, by hand, or after another one', 'The workflow’s service principal'],
   ['dashboard', 'A prompt dashboard that is written again', 'The dashboard’s service principal'],
-  ['project', 'A task of a project, or a round on its pull request', 'The project’s service principal'],
+  ['project', 'A task of a project, or a round on its pull requests', 'The project’s service principal'],
 ];
 
 export function drawRequest(host: HTMLElement) {

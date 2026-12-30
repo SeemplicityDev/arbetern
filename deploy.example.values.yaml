@@ -52,6 +52,10 @@ sessions:
   # maxSteps: "200"
   # maxTokens: "60000000"
   # maxContext: "400000"
+  # Files a code session hands over (docs/SESSIONS.md#attachments).
+  # attachments:
+  #   maxSizeMB: 100
+  #   retentionDays: 7
   # A browser for code sessions (docs/BROWSER.md), signed in as a test account.
   # browser:
   #   hosts:

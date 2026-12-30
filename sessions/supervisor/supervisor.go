@@ -17,6 +17,9 @@ import (
 
 const supervisorName = "arbetern-session"
 
+// InSession reports whether this process was started by a session's engine or one of its scripts.
+func InSession() bool { return os.Getenv(insideEnv) != "" }
+
 // Config is what one supervisor run needs; only Gateway and Token are required.
 type Config struct {
 	Gateway   string
@@ -245,6 +248,9 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 			sections = append(sections, p.note)
 		}
 		s.downloads = p
+	}
+	if in.Attachments != nil {
+		sections = append(sections, in.Attachments.Note)
 	}
 	engine := s.startContainers(ctx)
 	if err := os.MkdirAll(cfg.Workspace, 0o755); err != nil {

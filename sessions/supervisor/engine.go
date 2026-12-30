@@ -189,6 +189,8 @@ func engineEnv(cfg Config, token string, shell bool) ([]string, error) {
 		"OPENCODE_DISABLE_CLAUDE_CODE=1",
 		"ANTHROPIC_API_KEY="+token,
 		tokenEnv+"="+token,
+		gatewayEnv+"="+cfg.Gateway,
+		insideEnv+"=1",
 	)
 	return append(env, gitEnv(cfg, token)...), nil
 }

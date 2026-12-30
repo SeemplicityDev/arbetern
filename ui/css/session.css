@@ -40,6 +40,9 @@
 [data-page="session"] .facts .with-action { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 [data-page="session"] .person { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 [data-page="session"] .person-role { margin-left: auto; text-align: right; }
+[data-page="session"] .file { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+[data-page="session"] .file svg { flex: none; margin-top: 1px; color: var(--dim); }
+[data-page="session"] .file > span { min-width: 0; overflow-wrap: anywhere; }
 
 [data-page="session"] .notice { margin-bottom: 18px; }
 [data-page="session"] .page-head-text > p.dim { margin-top: 0; }

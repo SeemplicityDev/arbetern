@@ -125,6 +125,7 @@ A script reaches what the model would, through the gateway and under the same ru
 | To | Use |
 |---|---|
 | Call a tool | `arbetern-session tool <name> '<arguments as a JSON object>'`, or `-` to read the arguments from standard input. It prints the tool's text and exits 0, 1 when the tool failed or was refused, and 2 when the call could not be made. |
+| Hand a file over | `arbetern-session attach <file> [<file> ...]` keeps a file the script made, such as a test report or a recording, with the run's session ([SESSIONS.md](SESSIONS.md#attachments)). It prints the file's name and links and exits 0, 1 when a file was refused, and 2 when one could not be sent. |
 | Clone a repository | `git clone https://github.com/<owner>/<repo>.git`. Git goes through the gateway, which needs `github` read for the principal. |
 | Push a branch | `git push origin HEAD:refs/heads/<branch>`, with `github` write for the principal: a new branch of any name, or one that a run of this workflow created. |
 | Drive the browser | Playwright for Python and pytest in `/opt/checks`, with the gateway as the proxy and the session's sign-in: see [BROWSER.md](BROWSER.md#scripts). |
@@ -135,7 +136,7 @@ The variables a script gets besides its inputs:
 
 | Variable | Value |
 |---|---|
-| `ARBETERN_GATEWAY_URL`, `ARBETERN_SESSION_TOKEN` | The gateway and the session's token, which `arbetern-session tool` and git use. |
+| `ARBETERN_GATEWAY_URL`, `ARBETERN_SESSION_TOKEN` | The gateway and the session's token, which `arbetern-session tool`, `arbetern-session attach` and git use. |
 | `ARBETERN_PREVIOUS_FAILURE` | Why the task before this one did not finish, when it continued on error. Unset otherwise. |
 | `ARBETERN_BROWSER_PROXY`, `ARBETERN_BROWSER_STATE` | When the session has the browser: the proxy, and the Playwright storage state file that holds the sign-in. |
 | `HTTPS_PROXY`, `SSL_CERT_FILE` and the like | When the session has downloads: what makes package managers fetch through the gateway. See [DOWNLOADS.md](DOWNLOADS.md#what-a-command-sees). |

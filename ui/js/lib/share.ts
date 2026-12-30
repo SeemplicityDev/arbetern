@@ -6,7 +6,7 @@ import { html, nothing, repeat, live } from '../view.js';
 import { sessionPath, plural, debounce, errorText } from '../format.js';
 import { openSheet } from './sheet.js';
 import { toast } from './toast.js';
-import { copyText, inDesktop } from './desktop.js';
+import { copyText, browserAddress } from './desktop.js';
 import { icon } from '../parts/icons.js';
 import { face } from '../parts/people.js';
 import { select, changedFields } from '../parts/fields.js';
@@ -55,7 +55,7 @@ export function missingText(m: AccessGrant | null | undefined) {
 
 /** The address a session is opened at from outside the console. */
 export function sessionLink(id: string) {
-  return (inDesktop() ? 'https://' + location.host : location.origin) + sessionPath(id);
+  return browserAddress(sessionPath(id));
 }
 
 // What a person's own access lets them do in the session, as [whether it needs a second look, the sentence].

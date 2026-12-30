@@ -94,6 +94,36 @@ A person a session is newly shared with gets a notice in the console and the des
 
 Slack-thread, workflow, dashboard and project sessions are not shared this way. Who sees them is unchanged, and a thread's session is still continued in its thread.
 
+## Attachments
+
+A session with a workspace makes things an answer cannot carry: a screen recording, screenshots, a test report, an export. When the person asks for such a file, the session hands it over, and arbetern keeps it and takes it to them:
+
+- **Kept** in the state bucket beside the session's record, for `SESSIONS_ATTACHMENT_DAYS` (7 days). A session that hands nothing over stores nothing for it.
+- **Listed** on the session's page in the console under **Files**, with its size and the time it is kept until. Whoever may see the session downloads it there, or from `GET /api/sessions/{id}/attachments/{name}`. The desktop app opens the file in the person's browser.
+- **Posted** in Slack by a session that answers there: the file arrives in the thread, or in the direct message, as soon as it is handed over.
+
+The session hands a file over from its shell with `arbetern-session attach <file> [<file> ...]`, which sends it through the gateway and prints the name it is kept under, until when, and its links. The session's instructions say when: a file the person asked for, or evidence only a file can show. Never unasked, and never a credential. A script of a workflow's [run task](WORKFLOWS.md#run-tasks) calls the same command.
+
+| Limit | Setting | Default |
+|---|---|---|
+| Size of one file | `SESSIONS_ATTACHMENT_MAX_MB` | 100 MB. `0` turns attachments off. |
+| Files of one session | | 20. A file that was handed over is never replaced: a link that was given keeps leading to the same file, and a changed file needs a new name. |
+| How long a file is kept | `SESSIONS_ATTACHMENT_DAYS` | 7 days |
+
+In the server chart these are `sessions.attachments.maxSizeMB` and `sessions.attachments.retentionDays`.
+
+What is refused, with the reason given to the session:
+
+- A file outside a request in progress, like every other call of a pod, and one whose request ended while it was still being sent.
+- A file from a session without a workspace, which is the `light` pod size.
+- Any file once the session has read a [sensitive](SENSITIVE.md) integration, since a file could carry that data into the bucket. Files handed over before the read stay.
+- An empty file, a file over the size limit, a 21st file, and a file under a name the session has already used.
+- A name longer than 120 characters. Of a name only its last path element is kept, and what is not a letter, a digit, a dot, a hyphen or an underscore becomes a hyphen.
+
+A file is answered so that it can never act as a page of the console: a picture or a video opens in place, under a policy that lets no script run, and every other kind is a sandboxed download. Each hand-over, each refusal and each failure is in the [audit log](ACCESS.md#audit-log) as the tool `attach`, with the file's name and size. A session sends two files at a time; a third is asked to come back in a moment, and that alone is not recorded.
+
+The bucket removes the files through a lifecycle rule ([STATE.md](STATE.md#what-the-bucket-removes)), and the server stops serving a file once its days are over whether or not the bucket has removed it yet. What was posted in Slack stays there as long as Slack keeps files. The server's role needs `s3:PutObjectTagging` and `s3:AbortMultipartUpload` beside its other rights on the bucket ([AWS.md](AWS.md)), and the Slack app `files:write`.
+
 ## Following a session live
 
 The console's session page follows a session over Server-Sent Events, `GET /api/sessions/{id}/stream`, instead of asking again every two seconds:
@@ -127,6 +157,7 @@ Every request carries the token of one session. The gateway reads that session f
 | `/git/<owner>/<repo>/...` | Git over smart HTTP to GitHub. arbetern adds its own GitHub credential. |
 | `CONNECT <host>:<port>`, `/v1/session/browser/login` | The browser of a code session: a TLS tunnel to a listed host, with the session token as the proxy password, and its sign-in. See [BROWSER.md](BROWSER.md). |
 | `/download/<host>/<path>` | A download for a code session's commands: `GET` or `HEAD` of an https address on a listed host, with arbetern's credential for the host where it has one. See [DOWNLOADS.md](DOWNLOADS.md). |
+| `PUT /v1/session/attachments/<name>` | A file the session hands over, as the body of the request. See [Attachments](#attachments). |
 
 What a pod can do through it:
 
@@ -142,7 +173,7 @@ What the gateway refuses:
 - **Another model.** A model request must name its model exactly once, it must be the harness's model, and it must come through the API that model is listed with.
 - **Another effort.** For a person's session the gateway sets the reasoning effort of every model call to the one the session started with, whatever the request says.
 - **Model features that reach beyond the conversation.** Server-side tools, remote MCP servers, fallbacks to another model, a faster price tier, stored files, and any request field the gateway does not know. The refusal names what was refused.
-- **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests, 16 tool calls, 24 browser tunnels and 32 downloads. More gets a 429.
+- **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests, 16 tool calls, 24 browser tunnels, 32 downloads and 2 files being handed over. More gets a 429.
 - **A browser tunnel outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a read-only task, or a person without `browser` write access. A tunnel ends with its request.
 - **A download outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a person without `downloads` read access, or any method but `GET` and `HEAD`.
 - **A partial confirmation.** A write that needs confirmation is shown to the person whole, with every argument, or it is not asked and does not run. A call that carries arguments its tool does not declare is not asked either.
@@ -176,7 +207,7 @@ arbetern adds the line itself, so it does not depend on the skills, the organiza
 | Jira issue description, new or replaced; Jira comment | Under a rule at the end, also when it is written through `fields` of `update_jira_issue`, as text or as a document. An issue created from a Slack thread also links the message, and keeps that link when its description is rewritten. |
 | Confluence page | Under a rule at the end. In a page with a layout, in a last row of the layout. |
 | Freshdesk private note | Under a rule at the end. |
-| Slack message, file upload | A line of secondary text under the message; for a file, the comment beside it, with the page as a plain address. A post into the thread the session answers in has none, since the thread is where it was asked. A session that reads the message back sees the line as text. |
+| Slack message, file upload | A line of secondary text under the message; for a file, the comment beside it, with the page as a plain address. A post into the thread the session answers in has none, since the thread is where it was asked, and neither has a file the session [hands over](#attachments) there. A session that reads the message back sees the line as text. |
 | Datadog On-Call page | The last line of the description, with the link after it. |
 | S3 object | The object's metadata (`arbetern-source`, `arbetern-workflow` and so on). The content is not touched. |
 
@@ -197,7 +228,7 @@ docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 \
 
 It contains:
 
-- `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode, runs the scripts of workflow [run tasks](WORKFLOWS.md#run-tasks) and reports events. `arbetern-session tool <name> '<JSON>'` calls one of the session's tools from a script.
+- `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode, runs the scripts of workflow [run tasks](WORKFLOWS.md#run-tasks) and reports events. `arbetern-session tool <name> '<JSON>'` calls one of the session's tools from a script, and `arbetern-session attach <file>` hands a file over ([Attachments](#attachments)).
 - `opencode`, at the version and checksum pinned in the Dockerfile (`OPENCODE_VERSION` and the two integrity arguments). To move to another version, change all of them together.
 - `git`, `ripgrep` and CA certificates on Debian slim.
 - The tools [runner/tools.yaml](../runner/tools.yaml) lists, among them `prek`, the browser: Chromium's headless shell with Playwright ([BROWSER.md](BROWSER.md#the-session-image)), pytest with Playwright for Python in `/opt/checks` for the scripts of run tasks ([BROWSER.md](BROWSER.md#scripts)), `uv` for a repository's own Python tooling, and the container engine: Docker with its compose and buildx plugins ([CONTAINERS.md](CONTAINERS.md)). The engine and `uv` add about 330 MiB to the image.
@@ -334,6 +365,7 @@ A session's page shows:
 
 - **Under the title**: the state in words, such as starting, working on a request, waiting for an approval or ready for the next request, and for an ended session when and why it ended. The detail the cluster gave when something went wrong is shown below it.
 - **This session**: who opened it and when, where it comes from (a thread, a workflow, a project), who sent the request in progress or the last one, when it closes, the requests and steps so far and the step limit, **Model use** (calls, tokens in, out and cached) and their cost, and the **Pod**, which is the Job name. No pod means no Job was created.
+- **Files**: what the session [handed over](#attachments), each with its size and the time it is kept until. A file whose time is over stays listed, without its link.
 - **People**: the opener, who has the session open now and, on a shared session, everyone it is shared with and what they are doing.
 - **What it can reach**: each integration with **Read** or **Read and write** (the ceiling), and under it whether the session has read or written there.
 - **How it was set up**: whether the planner, the skills the request named, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets. The model is shown by name with how it was chosen: picked by the planner, chosen by the person, named by the run's descriptor, or the default.

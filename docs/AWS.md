@@ -99,7 +99,7 @@ features you use.
     {
       "Sid": "StateObjects",
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:PutObjectTagging", "s3:DeleteObject", "s3:AbortMultipartUpload"],
       "Resource": "arn:aws:s3:::acme-arbetern-state/prod/*"
     },
     {
@@ -218,6 +218,10 @@ features you use.
 > **State bucket:** match `StateBucket` / `StateObjects` to `S3_BACKEND_ARN`
 > — the object statement covers the key prefix (or `/*` for the bucket root).
 > Conditional writes (`If-Match`, `If-None-Match`) need no extra actions.
+> `s3:PutObjectTagging` and `s3:AbortMultipartUpload` are for the
+> [files sessions hand over](SESSIONS.md#attachments): each is stored with a
+> tag the bucket's lifecycle rule selects by, and a large one goes up in parts.
+> Without them every hand-over fails, and nothing else does.
 > Drop `SemanticUserContext` and `EmbeddingModel` when `S3_VECTORS_INDEX_ARN`
 > is unset.
 
@@ -296,6 +300,65 @@ or from the annotation above, the chart passes `aws-access-key-id` and
 Athena alone, for example as a user in the management account that Cost
 Explorer reports from, and never shadow the role. The S3 tools sign with the
 role, so give it the buckets they write with `statements`.
+
+### The bucket from Crossplane
+
+The chart can manage the state bucket itself as well, and the vector bucket
+with its index. That takes two more packages of provider-upjet-aws,
+`provider-aws-s3` and `provider-aws-s3vectors`, with these namespaced kinds
+active: `buckets`, `bucketversionings`,
+`bucketserversideencryptionconfigurations`, `bucketpublicaccessblocks`,
+`bucketlifecycleconfigurations` and `bucketloggings` of `s3.aws.m.upbound.io`,
+and `vectorbuckets` and `indices` of `s3vectors.aws.m.upbound.io`.
+
+```yaml
+crossplane:
+  bucket:
+    enabled: true
+    region: us-east-1
+    tags:
+      Service: arbetern
+    retention:
+      audit: 365
+  vectors:
+    enabled: true
+```
+
+The bucket is the one `state.s3.arn` names, and the index the one
+`state.vectors.indexArn` names: neither is named a second time. On the bucket
+the chart sets:
+
+- No public access, encryption at rest with S3's own keys, and versioning.
+- The lifecycle rules of [STATE.md](STATE.md#what-the-bucket-removes), with
+  the days of `crossplane.bucket.retention` and of
+  `sessions.attachments.retentionDays`. They are the bucket's whole lifecycle
+  configuration: a rule made by hand is replaced.
+- Its tags: the ones under `tags`, beside the `crossplane-*` tags the provider puts on what it manages.
+- Access logs, when `logging.targetBucket` names the bucket they go to.
+
+**A bucket that exists is taken over.** Crossplane finds the bucket by its
+name, and the vector bucket and the index by their ARNs, and brings them to
+these settings. No object is touched. A bucket another tool manages, such as
+Terraform, has to leave that tool's state first, without being destroyed, or
+the two keep undoing each other's lifecycle rules.
+
+**Nothing is deleted.** No resource here may delete what it manages:
+uninstalling the release, turning `enabled` off or deleting one of the objects
+from the cluster leaves the bucket, its settings and everything in it as they
+are.
+
+**The provider's own role**, not arbetern's, needs on the buckets it manages:
+`s3:CreateBucket`, `s3:ListBucket`, the bucket's `s3:Get*` reads,
+`s3:PutBucketTagging`, `s3:PutBucketVersioning`,
+`s3:PutEncryptionConfiguration`, `s3:PutBucketPublicAccessBlock`,
+`s3:PutLifecycleConfiguration` and `s3:PutBucketLogging`; and for the vector
+bucket and its index `s3vectors:CreateVectorBucket`,
+`s3vectors:GetVectorBucket`, `s3vectors:CreateIndex`, `s3vectors:GetIndex`,
+`s3vectors:ListTagsForResource`, `s3vectors:TagResource` and
+`s3vectors:UntagResource`. It needs no right on any object.
+
+After a sync, `kubectl --namespace arbetern get managed` lists each resource
+with `SYNCED` and `READY`, and `kubectl describe` says why one is not.
 
 ### Fallback: Static Credentials
 
@@ -494,6 +557,11 @@ Create it in the console under **Workflows**, or sync it from a repository
   role has `s3:ListBucket` on the bucket plus `s3:GetObject` /
   `s3:PutObject` / `s3:DeleteObject` on the prefix. The process exits until
   this is fixed — it never runs without its state.
+
+**A session's `arbetern-session attach` answers "The file could not be stored"**
+- The server log has `a handed-over file was not stored` with S3's
+  `AccessDenied`: the role lacks `s3:PutObjectTagging` on the prefix, or
+  `s3:AbortMultipartUpload` for a file sent in parts.
 
 **`AccessDenied` from an `aws_s3_*` tool**
 - The IAM policy is missing `s3:GetObject` / `s3:PutObject` (objects ARN

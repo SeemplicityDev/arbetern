@@ -137,6 +137,10 @@ const SESSIONS: Record<string, Sample> = {
       usage: { requests: 11, input: 103400, output: 6710, cache_read: 67100, cache_write: 8800, model_ms: 46200, cost_usd: 0.42 },
       tool_calls: 9,
       inferences: 2,
+      attachments: [
+        { name: 'uploader-retry-before-after.webm', size: 5033164, content_type: 'video/webm', turn: 'console:5c1d0a7e9b3f4a61', at: at(-8), expires_at: at(7 * 1440 - 8) },
+        { name: 'retry-tests.log', size: 48211, content_type: 'text/plain', turn: 'console:5c1d0a7e9b3f4a61', at: at(-8), expires_at: at(7 * 1440 - 8) },
+      ],
       role: 'opener',
       may_ask: true,
       may_share: true,

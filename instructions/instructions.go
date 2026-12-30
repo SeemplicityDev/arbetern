@@ -23,6 +23,9 @@ var downloadsText string
 //go:embed containers.md
 var containersText string
 
+//go:embed attachments.md
+var attachmentsText string
+
 const (
 	blocksDir    = "blocks"
 	outputPrefix = "output_"
@@ -126,6 +129,17 @@ func Downloads(hosts []string) string {
 
 // Containers returns the section a session with a container engine gets.
 func Containers() string { return strings.TrimSpace(containersText) }
+
+// Attachments returns the section for a session that may hand files over.
+func Attachments(maxBytes int64, maxFiles, days int) string {
+	kept := fmt.Sprintf("%d days", days)
+	if days == 1 {
+		kept = "one day"
+	}
+	return text.FillPlaceholders(strings.TrimSpace(attachmentsText), map[string]string{
+		"kept": kept, "max_size": text.Bytes(maxBytes), "max_files": fmt.Sprint(maxFiles),
+	})
+}
 
 // Text returns every block joined by blank lines, with the output rules for dest last.
 func Text(dest origin.Source) string {

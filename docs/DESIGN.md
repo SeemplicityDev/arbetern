@@ -15,7 +15,7 @@ The same command serves the [architecture guide](ARCHITECTURE.md) at `/ui/archit
 
 From a checkout, a changed stylesheet or page shows on the next load. A changed `.ts` module shows after the command is started again, because the types are removed once, at the start.
 
-The guide has a section for each of these: layout with the menu and the sizes, themes, colours, type, status marks, icons, buttons, fields with the dropdown, page parts, states and messages, charts, the rules, and every page of the console. Its samples hold made-up data. The menu, the theme picker, the page parts, the charts and the pages are drawn by the console's own templates and modules, so they work as they do there: a table sorts, a row can be picked, the sheet opens, a link leads on. The samples of buttons, fields, states and messages are markup in the guide's own page, written to match what the templates draw. On a deployment its menu also opens the console's own Overview, Sessions and Workflows pages.
+The guide has a section for each of these: layout with the menu and the sizes, themes, colours, type, status marks, icons, buttons, fields with the dropdown, page parts, states and messages, charts, the rules, every page of the console, and how to build with it. Its samples hold made-up data. The menu, the theme picker, the page parts, the charts and the pages are drawn by the console's own templates and modules, so they work as they do there: a table sorts, a row can be picked, the sheet opens, a link leads on. The samples of buttons, fields, states and messages are markup in the guide's own page, written to match what the templates draw. On a deployment its menu also opens the console's own Overview, Sessions and Workflows pages.
 
 The theme switch at the bottom of the guide's menu repaints the whole guide, so every part can be checked in every theme, light and dark. The guide and the console share the pick.
 
@@ -31,7 +31,7 @@ Three columns, built for windows 1,024 px wide and up. There is no phone layout.
 | Page | What you work on. It never gets narrower than 560 px. |
 | Pane | Details of what you picked, or what comes next. It is 328 to 460 px wide. In a window narrower than 1,120 px it moves below the page, and on a list to pick from, such as Connections, it takes the page's place, with a button back to the list. |
 | Sheet | Opens at the right, over the page, for a form or for a long text. It closes when you move to another page. |
-| Ask or find | Opens from the menu over the page, also with ⌘K or Ctrl K. It starts a session, or jumps to a session, pull request, workflow or page. |
+| Ask or find | Opens from the menu over the page, also with ⌘K or Ctrl K. It starts a session, or jumps to a session, workflow, dashboard, project, skill or page. |
 
 ![A workflow's page in the Chalk theme, with its facts in the pane](../assets/design-workflows.png)
 
@@ -70,7 +70,7 @@ To add a theme, add two blocks to `ui/css/tokens.css` with the same 23 names, an
 | `ui/css/shell.css` | The menu, the profile menu with the theme picker, Ask or find, the page and the pane |
 | `ui/css/parts.css` | What pages share: tabs, tables you pick from, the sheet's form, the question asked in place |
 | `ui/css/chart.css` | Charts and the small figures |
-| `ui/css/<page>.css` | What only that page needs, such as `overview.css` or `session.css` |
+| `ui/css/<page>.css` | What only one page or one family of pages needs, such as `overview.css`, `session.css`, or `context.css` for Context, a channel and a person's profile |
 | `ui/js/` | The console's modules; [How a page is built](#how-a-page-is-built) names its folders |
 | `ui/design/index.html` | The guide |
 | `ui/design/guide.css`, `ui/design/*.ts` | Used by the guides only. `guide.css` is their layout and `place.ts` marks the menu entry of the section in view; the architecture guide uses these two as well. `theme-picker.ts` is behind this guide's theme switch, and the other modules draw its samples: `part-samples.ts` the page parts and the theme picker, `chart-samples.ts` the charts, `shell-sample.ts` the menu and `page-samples.ts` the pages |
@@ -130,11 +130,12 @@ The console is written in TypeScript and has no build step. When the server star
 |---|---|
 | `ui/js/main.ts`, `router.ts`, `routes.ts` | The start of the console, the moves between its pages, and the list of pages with their addresses |
 | `ui/js/pages/` | One module for each page |
-| `ui/js/parts/` | Templates that pages share: page head, tables, fields, states, status marks, people, figures, the question asked in place |
+| `ui/js/parts/` | Templates that pages share: page head, tables, fields, states, status marks, people, figures, the question asked in place, what is remembered, what is kept in git |
 | `ui/js/elements/` | Custom elements that keep themselves up to date: `arb-person`, `arb-time`, `arb-plot` |
 | `ui/js/lib/` | Logic without a page of its own: the sheet, toasts, the transcript of a session, schedules, charts, Markdown, the access policy |
 | `ui/js/shell/` | The menu, the profile menu and Ask or find |
 | `ui/js/api.ts`, `cache.ts`, `state.ts`, `format.ts`, `view.ts` | Requests, what the browser keeps of their answers, who is signed in, how numbers and times are written, and the template functions |
+| `ui/js/theme.ts`, `theme-boot.ts` | The theme a page is drawn in: the pick, and the script that applies it before the first paint |
 | `ui/js/api.gen.ts` | The API's operations and records as types, written by `go generate .` from the server's Go types. Never edited by hand |
 | `ui/js/dom.ts`, `data.ts` | The checked ways to reach an element, a field's value, or a value of a shape the types cannot know |
 | `ui/js/vendor/` | lit-html and uPlot, with a note on their versions |
@@ -161,7 +162,7 @@ A page module exports `{ mount(ctx) }` and nothing else. `ui/js/pages/workflows.
 | A view that two families use | `ui/js/parts/` |
 | Logic that two families use | `ui/js/lib/` |
 
-To add a page, write its module, add it to `PAGES` and its address to `ROUTES` in `ui/js/routes.ts`, and add the address to `pages` in `console/console.go`, so the server answers it with `ui/index.html`. Styles of its own go into `ui/css/<page>.css`, which `ui/index.html` and `ui/design/index.html` have to load. Then add the page to the guide, as [Pages in the guide](#pages-in-the-guide) says.
+To add a page, write its module, add it to `PAGES` and its address to `ROUTES` in `ui/js/routes.ts`, and add the address to `pages` in `console/console.go`, or, for an address with an id, to the handler below that list, so the server answers it with `ui/index.html`. Styles of its own go into the stylesheet of its family or into a `ui/css/<page>.css` of its own, which `ui/index.html` and `ui/design/index.html` have to load. Then add the page to the guide, as [Pages in the guide](#pages-in-the-guide) says.
 
 ### Types
 
@@ -203,6 +204,10 @@ The desktop app's three scripts stay JavaScript, because the app compiles them i
 | The box that starts a session | `asker` in `parts/ask.ts` |
 | A status | `status`, `statusBlock` in `parts/marks.ts` |
 | A person, a group of people, a moment | `person`, `faces`, `ago` in `parts/people.ts` |
+| A write that waits for the person's answer, asked where they are | `questionBand` in `parts/question.ts` |
+| What is kept in git: the notice on an item, where its kind is read from, what the last reading said | `managedNote`, `sourceFile`, `gitopsFacts`, `gitopsProblems` in `parts/gitops.ts` |
+| A person's desktop devices | `devicesPanel` in `parts/devices.ts` |
+| An icon, the logo | `icon`, `logo` in `parts/icons.ts` |
 | What arbetern remembers: the summary it wrote, and the list of remembered requests | `writtenProse`, `turnsList` in `parts/memory.ts` |
 | Loading, empty, failed and no-match states | `parts/states.ts` |
 | What an action did | `toast`, `act` in `lib/toast.ts` |
@@ -216,7 +221,7 @@ These rules keep the pages alike:
 - A list's search box searches the list the browser already holds, with `finder`, and asks the server nothing while the person types. A page names the parts of an item the search reads and how much each counts, a name most and long text least. A word of the query is found as a word, as the start of one, inside one, as initials, shortened, or mistyped by a letter or two, and the best match comes first until the person sorts by a column.
 - A form opens in the sheet at the right and sends only the fields that changed. A step that cannot be undone is asked about where its button was. What an action did is told in a toast.
 - A write that waits for a person's approval shows the server's description of it whole, never shortened.
-- A page's own styles are in `ui/css/<page>.css`, and each selector starts with `[data-page="<page>"]`. A sheet opened with `page: '<page>'` gets the same styles.
+- A page's own styles are in the stylesheet of its family, such as `ui/css/context.css` for Context, a channel and a person's profile, and each selector starts with `[data-page="<page>"]`. A sheet opened with `page: '<page>'` gets the same styles.
 - Text that has to keep its line breaks, such as a prompt or a tool's output, takes the class `as-written`.
 - A vendor's logo keeps its own colours. Everything else takes its colours from the theme.
 
@@ -240,7 +245,7 @@ The guide's Pages section shows every page of the console, drawn by the page's o
 | File in `ui/design/samples/` | What it answers |
 |---|---|
 | `account.ts` | Who is signed in, the settings, what waits for the person, their memory, their devices and the directory |
-| `sessions.ts` | The lists of sessions, and each session with its steps, questions, people and live stream |
+| `sessions.ts` | The lists of sessions, and each session with its steps, what the inference model did, its questions, its people, who it is shared with, the files it handed over and its live stream |
 | `activity.ts` | Pull requests, tickets and the latest commits |
 | `automation.ts` | Workflows, projects and dashboards |
 | `setup.ts` | Skills, the instructions, integrations and connectors |
@@ -250,7 +255,7 @@ The guide's Pages section shows every page of the console, drawn by the page's o
 | `state.ts` | The stored state |
 | `api-doc.ts` | A short description of the API |
 
-An answer has the type `Made<…>` of the API's own type from `api.gen.ts`, which means any part of what the server sends. The type check reports a sample that names a field the API no longer has. It stays quiet when the API gains a field, so a change to the server never has to touch the samples. Times are written from now, `at(-90)` for ninety minutes ago, so the samples do not age.
+An answer has the type `Made<…>` of the API's own type from `api.gen.ts`, which means any part of what the server sends. The type check reports a sample that names a field the API no longer has. It stays quiet when the API gains a field, so a change to the server never has to touch the samples. Times are written from now with the helpers of `clock.ts`, `at(-90)` for ninety minutes ago, so the samples do not age.
 
 When a page reads a new address, add the answer to the file of that area, and its path to `reads` there. An address that no file answers is "nothing at this address", which the page shows as a failure to load. A new page goes into the list in `page-samples.ts`.
 

@@ -10,11 +10,11 @@ import { isRecord, own } from '../data.js';
 import { html, nothing, repeat } from '../view.js';
 import { state, hasRole, policyCards } from '../state.js';
 import type { PolicyCard } from '../state.js';
-import { sessionPath, safeId, fmtInt, money, tok, plural, hasTime, millisOf, fmtTime, fmtDateTime, fmtDuration, personLabel, errorText, capital } from '../format.js';
+import { sessionPath, safeId, fmtInt, fmtBytes, money, tok, plural, hasTime, millisOf, fmtTime, fmtDateTime, fmtDuration, personLabel, errorText, capital } from '../format.js';
 import * as questions from '../lib/questions.js';
 import { openStream } from '../lib/live.js';
 import type { Frame, StreamStatus } from '../lib/live.js';
-import { desktop, inDesktop, sessionWindow, copyText } from '../lib/desktop.js';
+import { desktop, inDesktop, sessionWindow, copyText, browserAddress } from '../lib/desktop.js';
 import { subjectId } from '../lib/people.js';
 import { openSheet } from '../lib/sheet.js';
 import { toast, toastError, act } from '../lib/toast.js';
@@ -30,6 +30,7 @@ import { confirmer } from '../parts/confirm.js';
 import type { Confirmer } from '../parts/confirm.js';
 import { table } from '../parts/table.js';
 import { status } from '../parts/marks.js';
+import { icon } from '../parts/icons.js';
 import { person, face, ago } from '../parts/people.js';
 import { questionBand } from '../parts/question.js';
 
@@ -376,6 +377,28 @@ function factsView(d: State, on: Handlers) {
   ]);
 }
 
+function filesView(d: State) {
+  const s = d.record;
+  const files = s ? s.attachments || [] : [];
+  if (!s || !files.length) return nothing;
+  const id = String(s.id || '');
+  return html`<section aria-labelledby="files-title">
+    ${sectionHead('Files', plural(files.length, 'file'), { id: 'files-title' })}
+    <ul>${files.map(f => {
+      const kept = millisOf(f.expires_at) > Date.now();
+      const href = to('/api/sessions/{id}/attachments/{name}', { id, name: f.name });
+      // The app takes no downloads, so there the file opens in the person's browser, which the app does for an address outside it.
+      const link = inDesktop() ? html`<a href=${browserAddress(href)}>${f.name}</a>` : html`<a href=${href} download=${f.name}>${f.name}</a>`;
+      return html`<li class="file">
+        ${icon('file', { size: 18 })}
+        <span>${kept ? link : html`<span class="dim">${f.name}</span>`}
+          <br><span class="dim">${fmtBytes(f.size)}, ${kept ? `kept until ${fmtDateTime(f.expires_at)}` : 'no longer kept'}</span></span>
+      </li>`;
+    })}</ul>
+    <p class="dim small">What the session handed over. A file is kept for a limited time, and anyone who may see the session may download it.</p>
+  </section>`;
+}
+
 // Without a presence frame (the page is polling) the people are the ones the record names, with no state.
 function rosterOf(d: State): Listed[] {
   const s = d.record;
@@ -477,6 +500,7 @@ function setupView(d: State, on: Handlers) {
 function paneView(d: State, on: Handlers) {
   return html`<div class="pane-in">
     <section aria-labelledby="facts-title">${sectionHead('This session', null, { id: 'facts-title' })}${factsView(d, on)}</section>
+    ${filesView(d)}
     ${peopleView(d)}
     ${reachView(d)}
     <section aria-labelledby="setup-title">${sectionHead('How it was set up', null, { id: 'setup-title' })}${setupView(d, on)}</section>

@@ -95,7 +95,7 @@ function listSample(host: HTMLElement) {
 function headSample(host: HTMLElement) {
   render(html`<div class="sample-window"><div class="page">
     ${pageHead({
-      back: { href: HERE, label: 'Workflows' },
+      back: { href: HERE, label: 'All workflows' },
       title: 'Certificate check',
       note: 'Checks every certificate each morning and posts what expires within 14 days.',
       actions: html`<button type="button" class="button primary">Run now</button><button type="button" class="button">Pause</button>`,
@@ -106,7 +106,7 @@ function headSample(host: HTMLElement) {
 }
 
 function tabsSample(host: HTMLElement) {
-  const views = [{ href: '#cost', name: 'Cost' }, { href: '#performance', name: 'Performance' }, { href: '#pulls', name: 'Pull requests', count: 12 }];
+  const views = [{ href: '#cost', name: 'Cost' }, { href: '#performance', name: 'Performance' }, { href: '#git', name: 'Git', count: 12 }];
   let current = '#cost';
   // In the console a tab is an address. Here the page stays, and the tab that was pressed becomes the current one.
   const pick = (event: Event) => {

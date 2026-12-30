@@ -74,6 +74,33 @@ true
 {{- printf "arn:aws:iam::%s:role%s%s" (toString .Values.crossplane.accountId) .Values.crossplane.rolePath .Values.crossplane.roleName -}}
 {{- end }}
 
+{{/*
+The state bucket and the key prefix under it that state.s3.arn names, as JSON with "bucket" and "prefix"; both are empty for the in-memory backend.
+*/}}
+{{- define "arbetern.state.location" -}}
+{{- $state := regexReplaceAll "^arn:aws[a-z-]*:s3:::" (toString .Values.state.s3.arn) "" | trimPrefix "s3://" | trimSuffix "/" -}}
+{{- if or (not $state) (eq $state "memory") -}}
+{{- dict "bucket" "" "prefix" "" | toJson -}}
+{{- else -}}
+{{- $bucket := first (splitList "/" $state) -}}
+{{- dict "bucket" $bucket "prefix" (trimPrefix $bucket $state | trimPrefix "/") | toJson -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The region, the vector bucket and the index that state.vectors.indexArn names, as JSON, with the bucket's own ARN; "ok" is false for a value that is not such an ARN.
+*/}}
+{{- define "arbetern.state.vectorIndex" -}}
+{{- $arn := toString .Values.state.vectors.indexArn -}}
+{{- if regexMatch "^arn:aws[a-z-]*:s3vectors:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9-]+/index/[a-z0-9.-]+$" $arn -}}
+{{- $fields := splitList ":" $arn -}}
+{{- $path := splitList "/" (index $fields 5) -}}
+{{- dict "ok" true "region" (index $fields 3) "bucket" (index $path 1) "index" (index $path 3) "bucketArn" (regexFind "^.*:bucket/[a-z0-9-]+" $arn) | toJson -}}
+{{- else -}}
+{{- dict "ok" false | toJson -}}
+{{- end -}}
+{{- end }}
+
 {{- define "arbetern.image" -}}
 {{- if .Values.image.digest }}
 {{- printf "%s@%s" .Values.image.repository .Values.image.digest }}
@@ -392,6 +419,41 @@ Fails the render on values arbetern would reject at startup and on a console exp
 {{- if not (regexMatch "^/([^/]+/)*$" (toString .rolePath)) }}
 {{- fail "crossplane.rolePath must start and end with /" }}
 {{- end }}
+{{- end }}
+{{- if .bucket.enabled }}
+{{- if not (include "arbetern.state.location" $ | fromJson).bucket }}
+{{- fail "crossplane.bucket.enabled needs state.s3.arn to name a bucket: that is the bucket it manages" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z]{2}(-[a-z]+)+-[0-9]+$" (toString .bucket.region)) }}
+{{- fail "crossplane.bucket.region is required: the region of the state bucket, such as eu-central-1" }}
+{{- end }}
+{{- range $name, $days := .bucket.retention }}
+{{- if and (ne (toString $days) "") (not (regexMatch "^[1-9][0-9]*$" (toString $days))) }}
+{{- fail (printf "crossplane.bucket.retention.%s must be a whole number of days, 1 or more, or empty to keep the objects" $name) }}
+{{- end }}
+{{- end }}
+{{- range $name := list "noncurrentVersions" "incompleteUploads" }}
+{{- if eq (toString (get $.Values.crossplane.bucket.retention $name)) "" }}
+{{- fail (printf "crossplane.bucket.retention.%s cannot be empty: old versions and unfinished uploads are no state of arbetern and would be kept for good" $name) }}
+{{- end }}
+{{- end }}
+{{- if and .bucket.logging.targetPrefix (not .bucket.logging.targetBucket) }}
+{{- fail "crossplane.bucket.logging.targetPrefix needs crossplane.bucket.logging.targetBucket" }}
+{{- end }}
+{{- end }}
+{{- if .vectors.enabled }}
+{{- $index := include "arbetern.state.vectorIndex" $ | fromJson }}
+{{- if not $index.ok }}
+{{- fail "crossplane.vectors.enabled needs state.vectors.indexArn as arn:aws:s3vectors:<region>:<account>:bucket/<vector-bucket>/index/<index>: that is the bucket and the index it manages" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .Values.sessions.attachments }}
+{{- if not (regexMatch "^[0-9]+$" (toString .maxSizeMB)) }}
+{{- fail "sessions.attachments.maxSizeMB must be a whole number of megabytes; 0 turns attachments off" }}
+{{- end }}
+{{- if not (regexMatch "^[1-9][0-9]*$" (toString .retentionDays)) }}
+{{- fail "sessions.attachments.retentionDays must be a whole number of days, 1 or more" }}
 {{- end }}
 {{- end }}
 {{- end }}

@@ -532,6 +532,10 @@ spec:
               value: {{ include "arbetern.envValue" . | quote }}
             {{- end }}
             {{- end }}
+            - name: SESSIONS_ATTACHMENT_MAX_MB
+              value: {{ include "arbetern.envValue" .Values.sessions.attachments.maxSizeMB | quote }}
+            - name: SESSIONS_ATTACHMENT_DAYS
+              value: {{ include "arbetern.envValue" .Values.sessions.attachments.retentionDays | quote }}
             {{- with .Values.planner.url }}
             - name: PLANNER_URL
               value: {{ . | quote }}

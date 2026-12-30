@@ -24,6 +24,8 @@ const (
 	PathBrowserLogin = "/v1/session/browser/login"
 	// PathDownload fetches PathDownload/<host[:port]>/<path> from a listed host, with GET or HEAD.
 	PathDownload = "/download"
+	// PathAttachments takes a file the session hands over: PUT PathAttachments/<name> with the file as the body.
+	PathAttachments = "/v1/session/attachments"
 )
 
 // HeaderUpstreamAuthorization carries the Authorization header a download's own client sent, since the request's own names the session.
@@ -71,6 +73,8 @@ type CheckInResponse struct {
 	Downloads *Downloads `json:"downloads,omitempty"`
 	// Containers is set when the pod said it has a container engine.
 	Containers *Containers `json:"containers,omitempty"`
+	// Attachments is set when the session may hand files over through PathAttachments.
+	Attachments *Attachments `json:"attachments,omitempty"`
 	// MaxContext is how many tokens the conversation may hold before the engine summarises it; zero is as many as the model takes.
 	MaxContext int `json:"max_context,omitempty"`
 }
@@ -85,6 +89,23 @@ type Downloads struct {
 type Containers struct {
 	// Note is added to the session's instructions.
 	Note string `json:"note"`
+}
+
+// Attachments is what a session that may hand files over is told about it.
+type Attachments struct {
+	// Note is added to the session's instructions.
+	Note string `json:"note"`
+}
+
+// AttachResponse says what became of a file the pod handed over.
+type AttachResponse struct {
+	Attachment
+	// URL opens the file and Page the session it belongs to, in the console; both are empty where the console's address is not known.
+	URL  string `json:"url,omitempty"`
+	Page string `json:"page,omitempty"`
+	// Posted names where else the file was taken, such as the session's Slack thread; NotPosted says why it was not.
+	Posted    string `json:"posted,omitempty"`
+	NotPosted string `json:"not_posted,omitempty"`
 }
 
 // Browser tells the supervisor how to set up the session's browser; the gateway is its proxy and the session token its password.

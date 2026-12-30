@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -276,6 +277,30 @@ func (e *Entry) threadStillServed(ctx context.Context, s *sessions.Session) bool
 	return slices.ContainsFunc(open, func(o sessions.Summary) bool {
 		return o.ID != s.ID && (o.Key == thread || strings.HasPrefix(o.Key, thread+"#"))
 	})
+}
+
+type fileUploader interface {
+	UploadFile(ctx context.Context, channelID, threadTS, filename string, size int64, body io.Reader, comment string) (string, error)
+}
+
+func (e *Entry) shareFile(ctx context.Context, s *sessions.Session, a sessions.Attachment) (string, error) {
+	files, ok := e.o.Slack.(fileUploader)
+	if !ok || s.Channel == "" {
+		return "", nil
+	}
+	_, file, err := e.o.Sessions.OpenAttachment(ctx, s, a.Name, "")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Body.Close() }()
+	// No provenance line: the file goes to the place that asked for it.
+	if _, err := files.UploadFile(ctx, s.Channel, s.ThreadTS, a.Name, file.Size, file.Body, ""); err != nil {
+		return "", err
+	}
+	if s.ThreadTS == "" {
+		return "the Slack conversation", nil
+	}
+	return "the Slack thread", nil
 }
 
 // Slack's direct-message channel ids start with D; only there a reply never needs a mention.

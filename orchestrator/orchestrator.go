@@ -198,6 +198,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 		StartDeadline: cfg.SessionsStartDeadline, StartGrace: cfg.SessionsStartGrace,
 		MaxOpen: cfg.SessionsMaxOpen, MaxPerPerson: cfg.SessionsMaxPerPerson, MaxSteps: cfg.SessionsMaxSteps,
 		MaxTokens: cfg.SessionsMaxTokens, MaxContext: cfg.SessionsMaxContext,
+		MaxAttachmentBytes: int64(cfg.SessionsAttachmentMaxMB) << 20, AttachmentRetention: time.Duration(cfg.SessionsAttachmentDays) * 24 * time.Hour,
 	})
 	web, err := sessionBrowser(d.Config, d.Sensitive)
 	if err != nil {
@@ -216,7 +217,10 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 	opts := gateway.Options{
 		Controller: rt.Sessions, Toolbox: sessionTools{box: box, ctrl: rt.Sessions, sensitive: d.Sensitive}, Access: rt.Access, Audit: rt.Audit, Usage: d.Usage, Turns: d.Turns, Calls: d.Calls,
 		Provider: provider, Instructions: gatewayInstructions, Browser: web,
-		Downloads: fetch, ContainersNote: instructions.Containers(),
+		Downloads: fetch, ContainersNote: instructions.Containers(), ConsoleURL: d.Config.AppURL,
+	}
+	if limit := rt.Sessions.Config().MaxAttachmentBytes; limit > 0 {
+		opts.AttachmentsNote = instructions.Attachments(limit, sessions.MaxAttachments, cfg.SessionsAttachmentDays)
 	}
 	if d.GitHub != nil {
 		opts.GitToken, opts.GitAuthor = d.GitHub.Token, d.GitHub.CommitAuthor

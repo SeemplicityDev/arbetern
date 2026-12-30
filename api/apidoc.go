@@ -234,6 +234,10 @@ func Ops() []apidoc.Op {
 			Query: []apidoc.Param{{Name: "after", Type: "integer", Doc: "The last sequence number already read; 0 reads from the start."}}, Answer: eventsAnswer{}},
 		{Method: http.MethodGet, Path: session + "/inference", Tag: sessionsTag, Summary: "How the inference model prepared each request: what it read, what it answered and what the session got",
 			Notes: "For the person who opened the session and state viewers. The newest 100 records, oldest first.", Answer: inferenceAnswer{}},
+		{Method: http.MethodGet, Path: session + "/attachments/{name}", Tag: sessionsTag, Summary: "Download a file the session handed over",
+			Notes: "The session's record lists its files under attachments, each with the time it is kept until; after that the answer is 404. " +
+				"A picture or a video is answered to open in place, every other file as a download. A Range header reads a part.",
+			Answer: apidoc.Schema{"type": "string", "format": "binary"}},
 		{Method: http.MethodPost, Path: session + "/prompts", Tag: sessionsTag, Summary: "Send a request to an open console session",
 			Notes: "For the person who opened it and its collaborators; the turn runs for whoever sends it. A session keeps the model and the skills it started with, so naming either is refused. Answers 409 once the session has ended.",
 			Body:  composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},

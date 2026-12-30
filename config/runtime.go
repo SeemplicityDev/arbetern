@@ -39,6 +39,9 @@ const (
 	// session summarising instead of working.
 	minSessionsMaxContext = 200_000
 
+	DefaultSessionsAttachmentMaxMB = 100
+	DefaultSessionsAttachmentDays  = 7
+
 	DefaultPlannerRouteTimeout    = 15 * time.Second
 	DefaultPlannerPlanTimeout     = 30 * time.Second
 	DefaultPlannerSlots           = 2
@@ -66,6 +69,9 @@ type Runtime struct {
 	SessionsMaxContext    int
 	SessionsLocalRoot     string
 	SessionsOpencodeBin   string
+	// SessionsAttachmentMaxMB is in MiB; zero turns attachments off.
+	SessionsAttachmentMaxMB int
+	SessionsAttachmentDays  int
 
 	PlannerURL          string
 	PlannerModel        string
@@ -219,6 +225,8 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, DefaultSessionsMaxPerPerson},
 		{"SESSIONS_MAX_STEPS", &r.SessionsMaxSteps, DefaultSessionsMaxSteps},
 		{"SESSIONS_MAX_CONTEXT", &r.SessionsMaxContext, DefaultSessionsMaxContext},
+		{"SESSIONS_ATTACHMENT_MAX_MB", &r.SessionsAttachmentMaxMB, DefaultSessionsAttachmentMaxMB},
+		{"SESSIONS_ATTACHMENT_DAYS", &r.SessionsAttachmentDays, DefaultSessionsAttachmentDays},
 		{"PLANNER_SLOTS", &r.PlannerSlots, DefaultPlannerSlots},
 		{"PLANNER_PROFILES_PER_HOUR", &r.PlannerProfilesPerHour, DefaultPlannerProfilesPerHour},
 	}
@@ -229,6 +237,9 @@ func loadRuntime() (Runtime, error) {
 	}
 	if n := r.SessionsMaxContext; n != 0 && n < minSessionsMaxContext {
 		return r, fmt.Errorf("invalid SESSIONS_MAX_CONTEXT %d: must be 0 or at least %d", n, minSessionsMaxContext)
+	}
+	if r.SessionsAttachmentDays < 1 {
+		return r, fmt.Errorf("invalid SESSIONS_ATTACHMENT_DAYS %d: must be 1 or more; SESSIONS_ATTACHMENT_MAX_MB=0 turns attachments off", r.SessionsAttachmentDays)
 	}
 	maxTokens, err := envInt("SESSIONS_MAX_TOKENS", DefaultSessionsMaxTokens)
 	if err != nil {

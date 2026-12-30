@@ -63,6 +63,10 @@ type Options struct {
 	Downloads *Downloads
 	// ContainersNote is added to the instructions of a session whose pod has a container engine.
 	ContainersNote string
+	// AttachmentsNote is added to the instructions of a session that may hand files over; empty tells no session about them.
+	AttachmentsNote string
+	// ConsoleURL is the console's address, for the links a session is given to the files it handed over; empty gives none.
+	ConsoleURL string
 
 	tunnelCheck time.Duration
 	burstQuiet  time.Duration
@@ -116,6 +120,7 @@ func New(o Options) http.Handler {
 	if o.burstQuiet <= 0 {
 		o.burstQuiet = defaultBurstQuiet
 	}
+	o.ConsoleURL = strings.TrimRight(strings.TrimSpace(o.ConsoleURL), "/")
 	g := &gateway{
 		o: o, c: o.Controller, limits: newLimiter(), bodies: newReservoir(maxBufferedBodies),
 		tunnels: &tunnels{open: map[string]*turnTunnels{}}, bursts: newBurstLog(),
@@ -156,6 +161,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST "+sessions.PathGit+"/{owner}/{repo}/git-receive-pack", g.handleGit)
 	mux.HandleFunc("POST "+sessions.PathBrowserLogin, g.handleBrowserLogin)
 	mux.HandleFunc("GET "+sessions.PathDownload+"/", g.handleDownload)
+	mux.HandleFunc("PUT "+sessions.PathAttachments+"/{name}", g.handleAttach)
 	api := g.authenticate(mux)
 	if o.Browser == nil {
 		return api
@@ -234,7 +240,7 @@ func (g *gateway) deadline(w http.ResponseWriter, req *http.Request) (context.Co
 		d = g.c.Config().PollWait + pollGrace
 	case path == sessions.PathMCP:
 		d = g.o.ConfirmWait + toolGrace
-	case proxied(path):
+	case proxied(path), strings.HasPrefix(path, sessions.PathAttachments+"/"):
 		d = transferTimeout
 	default:
 		return context.WithTimeout(context.WithoutCancel(req.Context()), requestTimeout)

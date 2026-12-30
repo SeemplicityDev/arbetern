@@ -31,6 +31,7 @@ export function drawAccess(host: HTMLElement) {
       ['Git', 'Repositories are reached through the gateway, as arbetern’s own GitHub App. A push may create a branch, and may update only a branch that its conversation created. Anything else goes to a new branch and a pull request.'],
       ['The fence', html`The ${code('helm-sessions')} chart puts admission rules, network policies and a quota around the session pods. A pod’s token is good for one session and stops working the moment the session ends.`],
       ['Audit', html`Every tool call that runs, every clone and push, every refusal by the policy, every confirmation, and every change to the policy, an API key or a device goes to ${code('audit/<day>/')} in the bucket, with credentials taken out and long arguments cut.`],
+      ['Marks', 'What a session writes to another system, such as a pull request, a comment, a ticket or a Slack message outside its own thread, ends with one line that names the workflow, the project or the person it was written for, with a link to its page in the console. arbetern adds the line itself, so no prompt can leave it out.'],
     ])}
     ${more(open, 'gateway', 'The gateway, the pod’s only door', () => html`
       ${table({

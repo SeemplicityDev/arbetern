@@ -106,7 +106,7 @@ func command(path, body string) []string {
 }
 
 func (s *supervisor) scriptEnv(sc *sessions.Script) []string {
-	env := append(slices.Clone(s.env), "ARBETERN_GATEWAY_URL="+s.cfg.Gateway)
+	env := slices.Clone(s.env)
 	if p := strings.Join(strings.Fields(sc.Previous), " "); p != "" {
 		env = append(env, "ARBETERN_PREVIOUS_FAILURE="+p)
 	}

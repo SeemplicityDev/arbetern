@@ -65,6 +65,11 @@ for the rest of the session.
   names, outcomes, the exit status of a command, step counts and times.
 - The console's transcript says "Not stored" in place of the withheld text, and
   the session page lists the sensitive integrations it read.
+- The session hands no more [files](SESSIONS.md#attachments) over, since a file
+  could carry what it read into the bucket. The files it handed over before
+  the read stay. One that was still coming in is removed again; a bucket that
+  keeps versions holds its bytes as an older version, out of reach of every
+  arbetern API, until the lifecycle rule clears it a day later.
 
 **Answers still reach the thread.** The replica that receives the session's
 events posts the answer from memory, as before.

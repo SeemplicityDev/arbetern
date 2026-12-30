@@ -5,12 +5,10 @@
 {{- $oidc := toString $xp.oidcProvider }}
 {{- $trust := dict "Effect" "Allow" "Principal" (dict "Federated" (printf "arn:aws:iam::%s:oidc-provider/%s" (toString $xp.accountId) $oidc)) "Action" "sts:AssumeRoleWithWebIdentity" "Condition" (dict "StringEquals" (dict (printf "%s:aud" $oidc) "sts.amazonaws.com" (printf "%s:sub" $oidc) (printf "system:serviceaccount:%s:%s" .Release.Namespace $serviceAccount))) }}
 {{- $statements := list }}
-{{- $state := toString .Values.state.s3.arn | trimPrefix "arn:aws:s3:::" | trimPrefix "s3://" | trimSuffix "/" }}
-{{- if and $state (ne $state "memory") }}
-{{- $bucket := first (splitList "/" $state) }}
-{{- $prefix := trimPrefix $bucket $state | trimPrefix "/" }}
-{{- $statements = append $statements (dict "Sid" "StateBucket" "Effect" "Allow" "Action" "s3:ListBucket" "Resource" (printf "arn:aws:s3:::%s" $bucket)) }}
-{{- $statements = append $statements (dict "Sid" "StateObjects" "Effect" "Allow" "Action" (list "s3:GetObject" "s3:PutObject" "s3:DeleteObject") "Resource" (printf "arn:aws:s3:::%s/%s" $bucket (ternary (printf "%s/*" $prefix) "*" (ne $prefix "")))) }}
+{{- $state := include "arbetern.state.location" . | fromJson }}
+{{- with $state.bucket }}
+{{- $statements = append $statements (dict "Sid" "StateBucket" "Effect" "Allow" "Action" "s3:ListBucket" "Resource" (printf "arn:aws:s3:::%s" .)) }}
+{{- $statements = append $statements (dict "Sid" "StateObjects" "Effect" "Allow" "Action" (list "s3:GetObject" "s3:PutObject" "s3:PutObjectTagging" "s3:DeleteObject" "s3:AbortMultipartUpload") "Resource" (printf "arn:aws:s3:::%s/%s" . (ternary (printf "%s/*" $state.prefix) "*" (ne $state.prefix "")))) }}
 {{- end }}
 {{- with .Values.state.vectors.indexArn }}
 {{- $statements = append $statements (dict "Sid" "VectorIndex" "Effect" "Allow" "Action" (list "s3vectors:GetIndex" "s3vectors:PutVectors" "s3vectors:GetVectors" "s3vectors:ListVectors" "s3vectors:QueryVectors" "s3vectors:DeleteVectors") "Resource" (toString .)) }}

@@ -38,7 +38,7 @@ const SAMPLES: PageSample[] = [
   { name: 'A person’s profile', at: '/ui/profile/U0EXAMPLE02' },
   { name: 'Usage, cost', at: '/ui/billing' },
   { name: 'Usage, performance', at: '/ui/performance' },
-  { name: 'Usage, pull requests', at: '/ui/git' },
+  { name: 'Usage, Git', at: '/ui/git' },
   { name: 'Access', at: '/ui/access' },
   { name: 'Stored state', at: '/ui/backend' },
   { name: 'Profile', at: '/ui/profile' },

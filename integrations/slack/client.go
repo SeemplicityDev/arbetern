@@ -77,6 +77,8 @@ func APIURL(override string) string {
 // goroutine — and the answer — indefinitely.
 var outboundClient = &http.Client{Timeout: 30 * time.Second}
 
+var fileClient = &http.Client{Timeout: 10 * time.Minute}
+
 func (c *Client) FetchChannelHistory(channelID string, limit int) ([]slack.Message, error) {
 	params := &slack.GetConversationHistoryParameters{
 		ChannelID: channelID,
@@ -578,9 +580,37 @@ func (c *Client) UploadFileSnippet(channelID, threadTS, filename, title, content
 	if err := c.uploadContentToURL(ctx, urlResp.UploadURL, filename, content); err != nil {
 		return "", fmt.Errorf("failed to upload file content: %w", err)
 	}
+	return c.completeUpload(ctx, urlResp.FileID, title, channelID, threadTS, comment)
+}
 
+// UploadFile streams a file of size bytes into a channel, or into a thread when threadTS is set.
+func (c *Client) UploadFile(ctx context.Context, channelID, threadTS, filename string, size int64, body io.Reader, comment string) (string, error) {
+	urlResp, err := c.api.GetUploadURLExternalContext(ctx, slack.GetUploadURLExternalParameters{FileName: filename, FileSize: int(size)})
+	if err != nil {
+		return "", fmt.Errorf("failed to get upload URL: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlResp.UploadURL, io.NopCloser(body))
+	if err != nil {
+		return "", fmt.Errorf("failed to build upload request: %w", err)
+	}
+	// Slack's upload endpoint stores an empty file when the request does not say how long it is.
+	req.ContentLength = size
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := fileClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("failed to upload file content: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBody))
+		return "", fmt.Errorf("upload returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	}
+	return c.completeUpload(ctx, urlResp.FileID, filename, channelID, threadTS, comment)
+}
+
+func (c *Client) completeUpload(ctx context.Context, fileID, title, channelID, threadTS, comment string) (string, error) {
 	completeParams := slack.CompleteUploadExternalParameters{
-		Files:          []slack.FileSummary{{ID: urlResp.FileID, Title: title}},
+		Files:          []slack.FileSummary{{ID: fileID, Title: title}},
 		Channel:        channelID,
 		InitialComment: comment,
 	}
@@ -594,7 +624,7 @@ func (c *Client) UploadFileSnippet(channelID, threadTS, filename, title, content
 	if len(resp.Files) > 0 {
 		return resp.Files[0].ID, nil
 	}
-	return urlResp.FileID, nil
+	return fileID, nil
 }
 
 // uploadContentToURL POSTs content to a Slack external upload URL as a

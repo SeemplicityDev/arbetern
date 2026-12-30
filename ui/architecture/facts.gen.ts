@@ -14,6 +14,9 @@ export const DEFAULTS = {
     maxTokens: 60000000,
     wrapUpTokens: 6000000,
     maxContext: 400000,
+    attachmentMaxMB: 100,
+    attachmentDays: 7,
+    maxAttachments: 20,
   },
   unattended: {
     idleSeconds: 600,
@@ -38,7 +41,7 @@ export const PATHS = {
   server: ['main.go', 'orchestrator/', 'api/', 'entry/', 'gateway/', 'harness/', 'access/', 'sessions/', 'helm/'],
   planner: ['planner/', 'helm-planner/'],
   pods: ['cmd/arbetern-session/', 'sessions/supervisor/', 'sessions/kuberun/', 'runner/', 'helm-sessions/'],
-  instructions: ['instructions/blocks/', 'skills/'],
+  instructions: ['instructions/blocks/', 'skills/', 'deployment/', 'guides/'],
   integrations: ['integrations/', 'commands/', 'mcp/'],
   unattended: ['workflows/', 'dashboards/', 'projects/'],
   state: ['internal/store/', 'backend/'],

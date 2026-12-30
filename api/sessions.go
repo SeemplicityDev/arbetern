@@ -81,6 +81,7 @@ func (a *API) registerRoutes(mux httpx.Router) {
 	mux.HandleFunc("GET /api/sessions/{id}", a.handleSession)
 	mux.HandleFunc("GET /api/sessions/{id}/events", a.handleSessionEvents)
 	mux.HandleFunc("GET /api/sessions/{id}/inference", a.handleSessionInference)
+	mux.HandleFunc("GET /api/sessions/{id}/attachments/{name}", a.handleAttachment)
 	mux.HandleFunc("POST /api/sessions/{id}/prompts", a.handleCompose)
 	mux.HandleFunc("DELETE /api/sessions/{id}/prompts/{key}", a.handleWithdraw)
 	mux.HandleFunc("GET /api/sessions/{id}/share", a.handleShare)

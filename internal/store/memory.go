@@ -1,6 +1,9 @@
 package store
 
 import (
+	"bytes"
+	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -9,9 +12,10 @@ import (
 )
 
 type memObject struct {
-	body     []byte
-	etag     string
-	modified time.Time
+	body        []byte
+	etag        string
+	modified    time.Time
+	contentType string
 }
 
 type memory struct {
@@ -61,6 +65,70 @@ func (m *memory) put(key string, body []byte, cond Condition) (string, error) {
 	tag := strconv.FormatUint(m.version, 16)
 	m.objects[key] = memObject{body: append([]byte(nil), body...), etag: tag, modified: time.Now().UTC()}
 	return tag, nil
+}
+
+func (m *memory) putBlob(key string, body []byte, contentType string, cond Condition) error {
+	if _, err := m.put(key, body, cond); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o := m.objects[key]
+	o.contentType = contentType
+	m.objects[key] = o
+	return nil
+}
+
+func (m *memory) open(key, byteRange string) (*Blob, error) {
+	m.mu.Lock()
+	o, ok := m.objects[key]
+	m.mu.Unlock()
+	if !ok {
+		return nil, ErrNotFound
+	}
+	from, to, partial, ok := byteSpan(byteRange, int64(len(o.body)))
+	if !ok {
+		return nil, ErrRange
+	}
+	blob := &Blob{Body: io.NopCloser(bytes.NewReader(o.body[from:to])), Size: to - from, ContentType: o.contentType, ETag: o.etag, LastModified: o.modified}
+	if partial {
+		blob.ContentRange = fmt.Sprintf("bytes %d-%d/%d", from, to-1, len(o.body))
+	}
+	return blob, nil
+}
+
+func byteSpan(header string, size int64) (from, to int64, partial, ok bool) {
+	spec, found := strings.CutPrefix(strings.TrimSpace(header), "bytes=")
+	first, last, dash := strings.Cut(spec, "-")
+	if !found || !dash || strings.Contains(spec, ",") {
+		// S3 answers a header that is not one range with the whole object.
+		return 0, size, false, true
+	}
+	if first == "" {
+		n, err := strconv.ParseInt(last, 10, 64)
+		switch {
+		case err != nil || n < 0:
+			return 0, size, false, true
+		case n == 0 || size == 0:
+			return 0, 0, false, false
+		}
+		return max(size-n, 0), size, true, true
+	}
+	from, err := strconv.ParseInt(first, 10, 64)
+	if err != nil || from < 0 {
+		return 0, size, false, true
+	}
+	if from >= size {
+		return 0, 0, false, false
+	}
+	to = size
+	if end, err := strconv.ParseInt(last, 10, 64); err == nil && last != "" {
+		if end < from {
+			return 0, size, false, true
+		}
+		to = min(end+1, size)
+	}
+	return from, to, true, true
 }
 
 func (m *memory) delete(key, ifMatch string) error {

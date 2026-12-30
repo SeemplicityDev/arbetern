@@ -416,6 +416,8 @@ type Session struct {
 	Usage       Usage             `json:"usage"`
 	ToolCalls   int64             `json:"tool_calls,omitempty"`
 	Inferences  int               `json:"inferences,omitempty"`
+	// Attachments are the files the session handed over, in the order it did.
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // MayReadSensitive reports whether the session may call sensitive integrations: only one whose answer is not read back from the store may.
@@ -490,6 +492,8 @@ type Hooks struct {
 	Repos func(ctx context.Context, s *Session) []Repo
 	// Ask shows a pending confirmation to the person who must answer it.
 	Ask func(ctx context.Context, s *Session, q Confirmation)
+	// Attached takes a handed-over file to where the session answers and names that place.
+	Attached func(ctx context.Context, s *Session, a Attachment) (where string, err error)
 	// WrapUp is what a session is asked once it is out of tokens, with some held back for it; without it the session
 	// may spend them all on its work.
 	WrapUp string

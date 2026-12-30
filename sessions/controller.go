@@ -42,6 +42,10 @@ type Config struct {
 	MaxTokens int64
 	// MaxContext is how many tokens a conversation may hold before it is summarised; zero is as many as the model takes.
 	MaxContext int
+	// MaxAttachmentBytes is the largest file a session may hand over; zero turns attachments off.
+	MaxAttachmentBytes int64
+	// AttachmentRetention is how long a handed-over file is kept.
+	AttachmentRetention time.Duration
 }
 
 func (c Config) withDefaults() Config {
@@ -55,6 +59,7 @@ func (c Config) withDefaults() Config {
 	def(&c.StartDeadline, 2*time.Minute)
 	def(&c.StartGrace, 8*time.Minute)
 	def(&c.PollWait, 25*time.Second)
+	def(&c.AttachmentRetention, DefaultAttachmentRetention)
 	if c.MaxOpen <= 0 {
 		c.MaxOpen = 40
 	}

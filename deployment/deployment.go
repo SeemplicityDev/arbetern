@@ -47,8 +47,11 @@ type Facts struct {
 	BrowserHosts  []string
 	BrowserSignIn string
 	DownloadHosts []string
-	Sensitive     []string
-	Desktop       bool
+	// AttachmentMaxMB is the largest file a code session may hand over, zero when it hands none over; AttachmentDays is how long one is kept.
+	AttachmentMaxMB int
+	AttachmentDays  int
+	Sensitive       []string
+	Desktop         bool
 }
 
 // FromConfig reads the facts a configuration holds.
@@ -77,6 +80,7 @@ func FromConfig(c *config.Config) Facts {
 		Provider: r.ModelProvider,
 
 		BrowserSignIn: r.BrowserLoginOrigin, Sensitive: r.SensitiveIntegrations, Desktop: r.DesktopEnabled,
+		AttachmentMaxMB: r.SessionsAttachmentMaxMB, AttachmentDays: r.SessionsAttachmentDays,
 	}
 	if hosts, err := browser.ParseHosts(r.BrowserHosts); err == nil {
 		f.BrowserHosts = hosts.Names()
@@ -128,6 +132,11 @@ func (f Facts) Text() string {
 		add("Downloads of code sessions: from %s.", strings.Join(f.DownloadHosts, ", "))
 	} else {
 		add("Downloads of code sessions: none.")
+	}
+	if f.AttachmentMaxMB > 0 {
+		add("Files of code sessions: one hands over files of up to %d MB each; they are kept for %d days, on the session's page in the console, and posted in the Slack thread of a session that answers there.", f.AttachmentMaxMB, f.AttachmentDays)
+	} else {
+		add("Files of code sessions: none are handed over.")
 	}
 	if len(f.Sensitive) > 0 {
 		add("Sensitive integrations, whose results are never stored: %s.", strings.Join(f.Sensitive, ", "))

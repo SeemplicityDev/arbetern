@@ -32,6 +32,9 @@ export const desktop: DesktopBridge | null = (window.arbetern && window.arbetern
 
 export const inDesktop = () => !!desktop;
 
+/** The address a browser reaches a path of the console at; in the app a page has the app's own scheme, which no browser opens. */
+export const browserAddress = (path: string) => (desktop ? 'https://' + location.host : location.origin) + path;
+
 /** Whether this window shows one session without the menu, as the desktop app opens them. */
 export const sessionWindow = () => document.documentElement.dataset.window === 'session';
 

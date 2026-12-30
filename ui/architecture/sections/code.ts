@@ -10,7 +10,7 @@ const PARTS: [part: string, what: string, where: unknown][] = [
   ['Server', 'Takes requests from Slack and the console, opens sessions, and runs the gateway, the schedules and the reading from git. It holds no state; replicas share scheduled work through leases in the bucket.', names(PATHS.server)],
   ['Planner', 'The small model, served by llama.cpp.', names(PATHS.planner)],
   ['Session pods', 'opencode with its supervisor, one Job for each session, light or code.', names(PATHS.pods)],
-  ['Instructions and skills', 'The rule blocks every session follows, and the skills it can be offered.', names(PATHS.instructions)],
+  ['Instructions and skills', 'The rule blocks every session follows, the skills it can be offered, what it is told of its deployment, and arbetern’s own guides, which it reads when it is asked about arbetern.', names(PATHS.instructions)],
   ['Integrations', 'A client for each outside system, the tools sessions call, and connectors to MCP servers.', names(PATHS.integrations)],
   ['Unattended work', 'Workflows, dashboards and projects.', names(PATHS.unattended)],
   ['State', 'One S3 bucket, and an optional S3 Vectors index for search by meaning.', names(PATHS.state)],

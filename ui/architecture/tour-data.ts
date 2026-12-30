@@ -134,7 +134,7 @@ export const CHAPTERS: [Chapter, ...Chapter[]] = [
   },
   {
     title: 'What happened is written down', view: [580, 300, 1000], boxes: ['gateway', 'bucket'], edges: ['audit'],
-    says: 'Each call, each refusal by the policy and each approval is written to the audit log in the same bucket, with credentials taken out.',
+    says: 'Each call, each clone and push, each refusal by the policy and each approval is written to the audit log in the same bucket, with credentials taken out.',
   },
   {
     title: 'The answer comes back', view: WHOLE, boxes: ['gateway', 'slack'], edges: ['answer'],

@@ -1,6 +1,6 @@
 import { svg, html, nothing } from '../view.js';
 
-// One line weight, round ends, drawn on a 24 px grid. docs/DESIGN.md shows them all.
+// One line weight, round ends, drawn on a 24 px grid. The design guide at /ui/design/ shows them all.
 const PATHS = {
   overview: 'M4 11.2 12 4l8 7.2V20h-5.5v-5.5h-5V20H4z',
   sessions: 'M4 5h16v11.5H10L5.5 20v-3.5H4z',

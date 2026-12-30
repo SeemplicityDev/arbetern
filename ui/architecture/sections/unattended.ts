@@ -25,6 +25,7 @@ export function drawUnattended(host: HTMLElement) {
         'A signal names the problems: error groups or a metric in Datadog, Dependabot alerts, or a Jira query.',
         html`Each problem gets one code session, which fixes it and pushes a branch under ${code('arbetern/')}.`,
         'arbetern opens the pull request. A project can ask for follow-through: later rounds answer failing checks and review comments, and then mark the pull request ready.',
+        'A fix that needs changes in several repositories of a project that covers an organization stays one problem and one session, with a pull request in each repository, five at most.',
         'It keeps track of whether a merged fix stopped the problem.',
         'Projects are off until a deployment turns them on.',
       ])],
@@ -34,8 +35,8 @@ export function drawUnattended(host: HTMLElement) {
       ['Tick', 'The replica that holds the scheduling lease ticks each enabled project on its interval.'],
       ['Scan', 'It reads the signal and updates what it knows about each problem.'],
       ['Dispatch', 'Within the project’s limits it opens a session for one problem. Rounds on open pull requests go first.'],
-      ['Fix', html`The session calls ${code('get_task')}, fixes, pushes its branch and calls ${code('report_outcome')}.`],
-      ['Pull request', 'arbetern checks the branch and opens the pull request.'],
+      ['Fix', html`The session calls ${code('get_task')}, fixes, pushes its branch in each repository it changed and calls ${code('report_outcome')}.`],
+      ['Pull request', 'arbetern checks each branch and opens its pull request, one for each repository.'],
       ['Follow', 'Checks, reviews, the merge and whether the problem came back go into the project’s figures.'],
     ])}
     <h3 class="subhead">Definitions from git</h3>

@@ -33,6 +33,7 @@ the access policy and the IAM role allow.
 | `sessions/<id>/inference/<time>-<id>.json` | One call the [planner](PLANNER.md) made for the opening request of the session, its route or its plan: what it read, what it answered, how long it took and the text the session was given. The console's session page reads these |
 | `sessions/<id>/state/<name>` | Small values the tool calls of one session share, and the lease that makes its writes to repositories run one at a time |
 | `sessions/<id>/confirm/<id>.json` | One confirmation asked of a person: the tool, the summary shown, a hash of the arguments, the time it can be answered until and the answer |
+| `sessions/<id>/attachments/<name>` | A file the session [handed over](SESSIONS.md#attachments), such as a recording, a screenshot or a report, as it was sent. Carries the object tag `arbetern-retention=attachments`, by which the bucket [removes it](#what-the-bucket-removes). Only a session that handed something over has this folder |
 | `sessions/<id>/presence/<instance>.json` | Who follows a [shared session](SESSIONS.md#shared-sessions) through one replica right now. That replica rewrites it every 10 seconds while someone is connected and deletes it when nobody is; one left behind by a replica that died is ignored after 30 seconds and removed after 5 minutes |
 | `inbox/<person>.json` | The newest 50 notices of one person: a session shared with them, a write waiting for their approval, an answer to their request. The console and the desktop app read it as a stream |
 | `desktop/devices/<id>.json` | One [desktop device](ACCESS.md#desktop-devices): the person it signs in as, its name and app version, when it was linked and last used, when its sign-in ends, and the SHA-256 of its two tokens. The tokens themselves are stored nowhere |
@@ -64,9 +65,51 @@ the access policy and the IAM role allow.
 | `budgets/lookup-rows/<caller>/<hour>.json` | How many database rows one caller looked up in that hour, for the [lookup budget](DATABASES.md#lookup-budget). The caller is a hash, and the object holds a count only |
 | `locks/scheduler`, `locks/workflows/…`, `locks/dashboards/…`, `locks/projects/…` | Leases (see below) |
 
-arbetern never deletes session records, session events or audit objects. Add an
-S3 lifecycle rule on `sessions/`, `session-index/done/` and `audit/` if you
-want them to expire.
+## What the bucket removes
+
+arbetern deletes what it has no more use for: finished queue tasks, journal
+entries, markers of presence and of waiting confirmations, and the memory of a
+person who has been silent for 30 days. It never deletes a session's record,
+its events or the audit log. Everything else that leaves the bucket leaves
+through its lifecycle rules, which S3 applies about once a day:
+
+| Rule | What it removes | After | Chart value |
+|---|---|---|---|
+| `housekeeping` | In the whole bucket: the older versions of objects that were replaced or deleted, the delete markers nothing stands behind any more, and the parts of uploads that never finished | 14 days for a version, 7 for an upload | `crossplane.bucket.retention.noncurrentVersions`, `incompleteUploads` |
+| `attachments` | The files sessions handed over: the objects under `sessions/` that carry the tag `arbetern-retention=attachments` | 7 days, and what is left of them as an older version a day later | `sessions.attachments.retentionDays` |
+| `lookup-budgets` | `budgets/`: hourly counters, of no use once their hour is over | 7 days | `crossplane.bucket.retention.lookupBudgets` |
+| `audit` | `audit/` | Never, until you set the days | `crossplane.bucket.retention.audit` |
+| `sessions`, `session-index` | `sessions/` and `session-index/done/`: the records, the events and the lists of ended sessions | Never, until you set the days | `crossplane.bucket.retention.sessions` |
+
+A bucket that keeps versions needs the first rule more than it seems to:
+arbetern deletes objects all day (queue tasks, leases, markers), every such
+delete leaves a marker behind, and a listing has to pass every marker that was
+never cleared.
+
+With `crossplane.bucket.enabled` the server chart writes these rules itself,
+through Crossplane, together with the bucket's other settings: no public access,
+encryption at rest, versioning and, where you name a bucket for them, access
+logs. A bucket that already exists is taken over as it is, and nothing is ever
+deleted with the release: see [AWS.md](AWS.md#the-bucket-from-crossplane).
+
+A bucket you manage yourself needs the rules from you. arbetern counts on two
+of them. One removes the parts of uploads that never finished: a file of more
+than 8 MB goes up in parts, and a server that stops under way leaves them
+behind. The other is `attachments`, since a prefix alone cannot name the files
+of every session:
+
+```json
+{
+  "ID": "attachments",
+  "Status": "Enabled",
+  "Filter": {"And": {"Prefix": "prod/sessions/", "Tags": [{"Key": "arbetern-retention", "Value": "attachments"}]}},
+  "Expiration": {"Days": 7},
+  "NoncurrentVersionExpiration": {"NoncurrentDays": 1}
+}
+```
+
+The server stops serving a file once its days are over, whether or not the
+bucket has removed it yet, so without the rule the files only take up space.
 
 ## What is sensitive in the bucket
 
@@ -82,6 +125,10 @@ want them to expire.
   arbetern's own earlier messages, are kept without their text. The plan for a
   session's first request is usually made before any tool call, so it keeps
   its text.
+- `sessions/<id>/attachments/` holds the files sessions handed over. A
+  screenshot or a recording shows what the session saw, and a report or a log
+  holds what it read. A session that has read a sensitive integration hands
+  none over.
 - `audit/` holds every tool call's arguments, cut at 2,000 characters with
   credentials redacted. Arguments that carry content rather than control data
   (sheet rows and ranges, Drive file names, knowledge-base search terms) are

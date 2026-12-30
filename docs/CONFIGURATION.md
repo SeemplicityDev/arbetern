@@ -55,6 +55,8 @@ See [SESSIONS.md](SESSIONS.md).
 | `SESSIONS_MAX_STEPS` | Model steps in one request of a session. | `200` | `sessions.maxSteps` |
 | `SESSIONS_MAX_TOKENS` | Model tokens one session may spend, cached input included; the last tenth is [for wrapping up](SESSIONS.md#lifecycle). `0` removes the cap. | `60000000` | `sessions.maxTokens` |
 | `SESSIONS_MAX_CONTEXT` | Tokens a session's conversation may hold before the engine summarises it: `200000` or more, or `0` for as many as the model takes. | `400000` | `sessions.maxContext` |
+| `SESSIONS_ATTACHMENT_MAX_MB` | The largest file a code session may [hand over](SESSIONS.md#attachments), in megabytes. `0` turns attachments off. | `100` | `sessions.attachments.maxSizeMB` |
+| `SESSIONS_ATTACHMENT_DAYS` | How many days a handed-over file is kept and served: `1` or more. The bucket's lifecycle rule should name the same days. | `7` | `sessions.attachments.retentionDays` |
 | `SESSIONS_SHARE_DM` | A Slack direct message tells a person that a console session was shared with them. Needs `APP_URL` for the link. | `true` | `sessions.shareDM` |
 
 ## Desktop app

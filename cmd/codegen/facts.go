@@ -34,7 +34,7 @@ var guidePaths = []guidePart{
 	{"server", []string{"main.go", "orchestrator/", "api/", "entry/", "gateway/", "harness/", "access/", "sessions/", "helm/"}},
 	{"planner", []string{"planner/", "helm-planner/"}},
 	{"pods", []string{"cmd/arbetern-session/", "sessions/supervisor/", "sessions/kuberun/", "runner/", "helm-sessions/"}},
-	{"instructions", []string{"instructions/blocks/", "skills/"}},
+	{"instructions", []string{"instructions/blocks/", "skills/", "deployment/", "guides/"}},
 	{"integrations", []string{"integrations/", "commands/", "mcp/"}},
 	{"unattended", []string{"workflows/", "dashboards/", "projects/"}},
 	{"state", []string{"internal/store/", "backend/"}},
@@ -77,6 +77,9 @@ func guideFacts(root string) ([]byte, error) {
 			{"maxTokens", config.DefaultSessionsMaxTokens},
 			{"wrapUpTokens", config.DefaultSessionsMaxTokens / sessions.WrapUpShare},
 			{"maxContext", config.DefaultSessionsMaxContext},
+			{"attachmentMaxMB", config.DefaultSessionsAttachmentMaxMB},
+			{"attachmentDays", config.DefaultSessionsAttachmentDays},
+			{"maxAttachments", sessions.MaxAttachments},
 		}},
 		{"unattended", []guideDefault{
 			{"idleSeconds", seconds(orchestrator.UnattendedIdle)},

@@ -95,7 +95,7 @@ func New(o Options) *Entry {
 	}
 	e := &Entry{o: o, progress: map[string]progressState{}}
 	git := o.Sessions.ConversationGit(o.Access)
-	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Git: git, WrapUp: wrapUpAsk})
+	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Attached: e.shareFile, Git: git, WrapUp: wrapUpAsk})
 	o.Sessions.Register(sessions.KindConsole, sessions.Hooks{
 		Event: func(ctx context.Context, s *sessions.Session, ev sessions.Event) { e.settleTurn(ctx, s, ev) },
 		Git:   git,

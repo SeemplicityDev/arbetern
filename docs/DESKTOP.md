@@ -48,6 +48,8 @@ A deployment is reached over https. `http://` is accepted only for `localhost` a
 | **Session windows** | **Open in new window** on a session's page puts that session in a compact window of its own, so two sessions can sit side by side. |
 | **Links** | `arbetern://<host>/ui/session/<id>` opens that session in the app. A link to a deployment the app is not connected to is shown and must be confirmed before anything connects. In a browser, a session's page offers **Open in the desktop app** to people who have linked a device. |
 
+The app takes no downloads. A [file a session handed over](SESSIONS.md#attachments) therefore opens in your browser, like every link that leads out of the console.
+
 Settings, in the menu bar item under **Settings**:
 
 | Setting | Default | |

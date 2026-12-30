@@ -17,6 +17,8 @@ const (
 	agentID    = "arbetern"
 	mcpServer  = "arbetern"
 	tokenEnv   = "ARBETERN_SESSION_TOKEN"
+	gatewayEnv = "ARBETERN_GATEWAY_URL"
+	insideEnv  = "ARBETERN_IN_SESSION"
 	configFile = "opencode.jsonc"
 
 	messagesProvider = "anthropic"

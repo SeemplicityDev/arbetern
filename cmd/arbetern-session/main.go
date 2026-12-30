@@ -1,5 +1,6 @@
 // Command arbetern-session is the entrypoint of a session pod; "arbetern-session tool" calls one of the session's tools,
-// and "arbetern-session containers" is the container engine that runs beside a session.
+// "arbetern-session attach" hands files of the pod over to the session, and "arbetern-session containers" is the
+// container engine that runs beside a session.
 package main
 
 import (
@@ -14,11 +15,18 @@ import (
 	"syscall"
 
 	"github.com/justmike1/arbetern/internal/logs"
+	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/sessions/supervisor"
 )
 
 const (
-	toolUsage = "usage: arbetern-session tool <name> [<arguments as a JSON object> | -]"
+	toolForm    = "arbetern-session tool <name> [<arguments as a JSON object> | -]"
+	attachForm  = "arbetern-session attach <file> [<file> ...]"
+	toolUsage   = "usage: " + toolForm
+	attachUsage = "usage: " + attachForm
+	usage       = toolUsage + "\n       " + attachForm
+	keptUntil   = "2 Jan 2006 15:04 UTC"
 	// containersDirEnv names the directory a session and its container engine share; a pod without an engine leaves it unset.
 	containersDirEnv = "ARBETERN_CONTAINERS_DIR"
 )
@@ -89,6 +97,52 @@ func tool(args []string) int {
 	return 0
 }
 
+func attached(out sessions.AttachResponse) string {
+	lines := []string{fmt.Sprintf("Attached %s (%s), kept until %s.", out.Name, text.Bytes(out.Size), out.ExpiresAt.UTC().Format(keptUntil))}
+	if out.URL != "" {
+		lines = append(lines, "File: "+out.URL, "Session: "+out.Page)
+	}
+	switch {
+	case out.Posted != "":
+		lines = append(lines, "Posted in "+out.Posted+".")
+	case out.NotPosted != "":
+		lines = append(lines, out.NotPosted)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func attach(files []string) int {
+	switch {
+	case len(files) == 0:
+		fmt.Fprintln(os.Stderr, attachUsage)
+		return 2
+	case helpAsked(files[0]):
+		fmt.Println(attachUsage)
+		return 0
+	}
+	gateway := env("ARBETERN_GATEWAY_URL", "")
+	t, err := token()
+	if gateway == "" || err != nil {
+		fmt.Fprintln(os.Stderr, "arbetern-session attach: this runs inside a session, which sets ARBETERN_GATEWAY_URL and the session token")
+		return 2
+	}
+	code := 0
+	for _, file := range files {
+		out, refusal, err := supervisor.AttachFile(context.Background(), gateway, t, file)
+		switch {
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "arbetern-session attach: %s: %v\n", file, err)
+			code = 2
+		case refusal != "":
+			fmt.Fprintf(os.Stderr, "arbetern-session attach: %s: %s\n", file, refusal)
+			code = max(code, 1)
+		default:
+			fmt.Println(attached(out))
+		}
+	}
+	return code
+}
+
 func containers(settings logs.Options) int {
 	group, err := strconv.Atoi(env("ARBETERN_CONTAINERS_GROUP", strconv.Itoa(os.Getgid())))
 	if err != nil || group < 0 {
@@ -107,15 +161,34 @@ func containers(settings logs.Options) int {
 	return 1
 }
 
+func helpAsked(arg string) bool { return arg == "-h" || arg == "--help" || arg == "help" }
+
+func subcommand(args []string) (code int, ran bool) {
+	switch {
+	case len(args) > 0 && args[0] == "tool":
+		return tool(args[1:]), true
+	case len(args) > 0 && args[0] == "attach":
+		return attach(args[1:]), true
+	case len(args) > 0 && helpAsked(args[0]):
+		fmt.Println(usage)
+		return 0, true
+	// A session's shell holds all a supervisor starts with: a second one would check in as the session and end it.
+	case len(args) > 0 && args[0] != "containers", supervisor.InSession():
+		fmt.Fprintln(os.Stderr, usage)
+		return 2, true
+	}
+	return 0, false
+}
+
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "tool" {
-		os.Exit(tool(os.Args[2:]))
+	if code, ran := subcommand(os.Args[1:]); ran {
+		os.Exit(code)
 	}
 	settings, err := logs.Setup(os.Stderr, logs.FromEnv())
 	if err != nil {
 		logs.Fatal(logger, "the log settings cannot be used", logs.ErrAttr(err))
 	}
-	if len(os.Args) > 1 && os.Args[1] == "containers" {
+	if len(os.Args) > 1 {
 		os.Exit(containers(settings))
 	}
 	gateway := env("ARBETERN_GATEWAY_URL", "")
