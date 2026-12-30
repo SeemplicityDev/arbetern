@@ -58,6 +58,8 @@ type Attachment struct {
 	Turn      string    `json:"turn,omitempty"`
 	At        time.Time `json:"at"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// PostedIn names the place the session answers in, once the file was posted there.
+	PostedIn string `json:"posted_in,omitempty"`
 }
 
 // Kept reports whether the file is still held at now.
@@ -158,6 +160,19 @@ func (c *Controller) Attach(ctx context.Context, s *Session, rawName string, bod
 	}
 	c.wake(s.ID)
 	return cur, a, nil
+}
+
+// NotePosted records where a handed-over file was posted.
+func (c *Controller) NotePosted(ctx context.Context, id, name, where string) error {
+	_, err := c.update(ctx, id, func(s *Session) bool {
+		i := slices.IndexFunc(s.Attachments, func(a Attachment) bool { return a.Name == name })
+		if i < 0 || s.Attachments[i].PostedIn == where {
+			return false
+		}
+		s.Attachments[i].PostedIn = where
+		return true
+	})
+	return err
 }
 
 func (c *Controller) dropAttachment(ctx context.Context, id, name string) {

@@ -94,10 +94,11 @@ func (c *Client) S3PutObject(ctx context.Context, bucket, key string, body []byt
 
 // S3PutFile writes a file to s3://bucket/key as it is read, without holding it in memory.
 func (c *Client) S3PutFile(ctx context.Context, bucket, key string, f httpx.File, mark provenance.Mark) (*S3PutResult, error) {
-	return c.putObject(ctx, bucket, key, f.Body, f.Size, f.ContentType, mark)
+	// A stream cannot be sent a second time, and a retry would answer with that instead of what S3 said.
+	return c.putObject(ctx, bucket, key, f.Body, f.Size, f.ContentType, mark, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 }
 
-func (c *Client) putObject(ctx context.Context, bucket, key string, body io.Reader, size int64, contentType string, mark provenance.Mark) (*S3PutResult, error) {
+func (c *Client) putObject(ctx context.Context, bucket, key string, body io.Reader, size int64, contentType string, mark provenance.Mark, opts ...func(*s3.Options)) (*S3PutResult, error) {
 	bucket, key = normalizeS3Target(bucket, key)
 	if bucket == "" {
 		return nil, fmt.Errorf("bucket is required")
@@ -121,7 +122,7 @@ func (c *Client) putObject(ctx context.Context, bucket, key string, body io.Read
 	} else if ct := contentTypeForKey(key); ct != "" {
 		in.ContentType = awsv2.String(ct)
 	}
-	out, err := cl.PutObject(ctx, in)
+	out, err := cl.PutObject(ctx, in, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("PutObject s3://%s/%s: %w", bucket, key, err)
 	}

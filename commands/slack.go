@@ -47,35 +47,51 @@ func (h *GeneralHandler) uploadComment(channelID, threadTS, userID string) strin
 	return h.mark(userID).SlackText()
 }
 
-func (h *GeneralHandler) slackFiles(ctx context.Context, userID, callChannel, channel, thread string, files []SessionFile) string {
-	channel, thread = strings.TrimSpace(channel), strings.TrimSpace(thread)
-	switch {
-	case len(files) == 0:
+const (
+	retryFiles   = "Call again with the same text and files: the message is not posted twice, and only the missing files are uploaded."
+	noRetryFiles = "Do not post the message again."
+)
+
+func (h *GeneralHandler) slackFiles(ctx context.Context, userID, callChannel, channel, thread, retry string, files []SessionFile) string {
+	if len(files) == 0 {
 		return ""
-	// A session that answers in Slack had its files posted where it answers, when it handed them over.
-	case h.source() == origin.Slack && channel != "" && channel == h.currentChannelID && thread == h.currentThreadTS:
-		return " The files were posted here when they were handed over, so they were not posted again."
 	}
-	var sent []SessionFile
-	err := h.sendFiles(ctx, files, func(out []httpx.File) error {
+	channel, thread = strings.TrimSpace(channel), strings.TrimSpace(thread)
+	own := h.source() == origin.Slack && channel != "" && channel == h.currentChannelID && thread == h.currentThreadTS
+	sig := func(f SessionFile) string { return "file\x00" + channel + "\x00" + thread + "\x00" + f.Name }
+	var there, missing, sent []SessionFile
+	for _, f := range files {
+		_, uploaded := h.postedTS(sig(f))
+		if uploaded || own && f.Posted {
+			there = append(there, f)
+		} else {
+			missing = append(missing, f)
+		}
+	}
+	err := h.sendFiles(ctx, missing, func(out []httpx.File) error {
 		for i, f := range out {
-			if _, err := h.slackClient.UploadFile(ctx, channel, thread, f.Name, f.Size, f.Body, ""); err != nil {
+			id, err := h.slackClient.UploadFile(ctx, channel, thread, f.Name, f.Size, f.Body, "")
+			if err != nil {
 				return fmt.Errorf("%s: %w", f.Name, err)
 			}
-			sent = append(sent, files[i])
+			h.notePosted(sig(missing[i]), id)
+			sent = append(sent, missing[i])
 		}
 		return nil
 	})
+	var said string
+	if len(sent) > 0 {
+		callLogger(userID, callChannel).Info("uploaded files to Slack", postedToAttr(channel), logs.CountAttr(len(sent)), logs.BytesAttr(totalSize(sent)))
+		said = " Attached: " + fileSummary(sent) + "."
+	}
+	if len(there) > 0 {
+		said += " Already there, so not uploaded again: " + fileNames(there) + "."
+	}
 	if err != nil {
 		callLogger(userID, callChannel).Warn("a file could not be uploaded to Slack", postedToAttr(channel), logs.ErrAttr(err))
-		uploaded := "none of the files is"
-		if len(sent) > 0 {
-			uploaded = "only " + fileSummary(sent) + " is"
-		}
-		return fmt.Sprintf(" The message is posted, but %s uploaded: %v. Do not post the message again.", uploaded, err)
+		said += fmt.Sprintf(" The message is posted, but not uploaded: %s (%v). %s", fileNames(missing[len(sent):]), err, retry)
 	}
-	callLogger(userID, callChannel).Info("uploaded files to Slack", postedToAttr(channel), logs.CountAttr(len(files)), logs.BytesAttr(totalSize(files)))
-	return " Attached: " + fileSummary(files) + "."
+	return said
 }
 
 func (h *GeneralHandler) resolveUploadThread(channelID, argThreadTS string) string {
@@ -326,7 +342,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return fmt.Sprintf("Error posting thread reply: %v", err), true
 		}
 		callLogger(userID, channelID).Info("posted a thread reply", logs.ThreadAttr(args.ThreadTS))
-		return "Successfully posted reply in thread." + h.slackFiles(ctx, userID, channelID, channelID, args.ThreadTS, files), true
+		return "Successfully posted reply in thread." + h.slackFiles(ctx, userID, channelID, channelID, args.ThreadTS, noRetryFiles, files), true
 
 	case ToolPostSlackMessage:
 		args, errMsg := parseToolArgs[slackPostArgs](argsJSON)
@@ -349,7 +365,9 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		for _, b := range blocks {
 			sig += "\x00" + string(b)
 		}
+		retry := noRetryFiles
 		if h.guardsDuplicatePosts() {
+			retry = retryFiles
 			release, err := h.holdPost(ctx, sig)
 			if err != nil {
 				return "Error: post_slack_message was not started: the same message of this session was still being posted. Nothing was posted; call it again.", true
@@ -358,9 +376,9 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			if prevTS, ok := h.postedTS(sig); ok {
 				callLogger(userID, channelID).Info("an identical message was already posted, so the duplicate is skipped", postedToAttr(args.ChannelID), logs.MessageAttr(prevTS))
 				if strings.TrimSpace(args.ThreadTS) != "" {
-					return fmt.Sprintf("Already posted this exact threaded reply to channel %s under thread_ts=%s (ts=%s). Did not post a duplicate.", args.ChannelID, args.ThreadTS, prevTS), true
+					return fmt.Sprintf("Already posted this exact threaded reply to channel %s under thread_ts=%s (ts=%s). Did not post a duplicate.", args.ChannelID, args.ThreadTS, prevTS) + h.slackFiles(ctx, userID, channelID, args.ChannelID, args.ThreadTS, retry, files), true
 				}
-				return fmt.Sprintf("Already posted this exact message to channel %s (ts=%s). Did not post a duplicate — use ts=%s as the thread parent for any follow-up reply.", args.ChannelID, prevTS, prevTS), true
+				return fmt.Sprintf("Already posted this exact message to channel %s (ts=%s). Did not post a duplicate — use ts=%s as the thread parent for any follow-up reply.", args.ChannelID, prevTS, prevTS) + h.slackFiles(ctx, userID, channelID, args.ChannelID, prevTS, retry, files), true
 			}
 		}
 		footer := h.slackFooter(args.ChannelID, args.ThreadTS, userID)
@@ -393,17 +411,21 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if len(pieces) > 1 {
 			for i := 1; i < len(pieces); i++ {
 				if _, err := postPiece(i); err != nil {
-					return fmt.Sprintf("Error posting part %d/%d to channel %s (part 1 posted, ts=%s; do not re-post the message): %v", i+1, len(pieces), args.ChannelID, ts, err), true
+					said := fmt.Sprintf("Error posting part %d/%d to channel %s (part 1 posted, ts=%s; do not re-post the message): %v", i+1, len(pieces), args.ChannelID, ts, err)
+					if len(files) > 0 {
+						said += ". The files are not uploaded: " + fileNames(files) + "."
+					}
+					return said, true
 				}
 			}
 			callLogger(userID, channelID).Info("a long message was split into parts", runesAttr(utf8.RuneCountInString(args.Text)), partsAttr(len(pieces)))
 		}
 		if strings.TrimSpace(args.ThreadTS) != "" {
 			callLogger(userID, channelID).Info("posted a threaded reply", postedToAttr(args.ChannelID), logs.ThreadAttr(args.ThreadTS), logs.MessageAttr(ts))
-			return fmt.Sprintf("Successfully posted threaded reply to channel %s under thread_ts=%s (ts=%s).", args.ChannelID, args.ThreadTS, ts) + h.slackFiles(ctx, userID, channelID, args.ChannelID, args.ThreadTS, files), true
+			return fmt.Sprintf("Successfully posted threaded reply to channel %s under thread_ts=%s (ts=%s).", args.ChannelID, args.ThreadTS, ts) + h.slackFiles(ctx, userID, channelID, args.ChannelID, args.ThreadTS, retry, files), true
 		}
 		callLogger(userID, channelID).Info("posted a message", postedToAttr(args.ChannelID), logs.MessageAttr(ts))
-		return fmt.Sprintf("Successfully posted to channel %s (ts=%s).", args.ChannelID, ts) + h.slackFiles(ctx, userID, channelID, args.ChannelID, ts, files), true
+		return fmt.Sprintf("Successfully posted to channel %s (ts=%s).", args.ChannelID, ts) + h.slackFiles(ctx, userID, channelID, args.ChannelID, ts, retry, files), true
 
 	case ToolSlackConversationsHistory:
 		args, errMsg := parseToolArgs[struct {

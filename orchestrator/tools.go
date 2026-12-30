@@ -159,7 +159,7 @@ func (f sessionFiles) List(ctx context.Context) ([]commands.SessionFile, error) 
 		if !a.Kept(now) {
 			continue
 		}
-		file := commands.SessionFile{Name: a.Name, Size: a.Size, ContentType: a.ContentType, ExpiresAt: a.ExpiresAt}
+		file := commands.SessionFile{Name: a.Name, Size: a.Size, ContentType: a.ContentType, ExpiresAt: a.ExpiresAt, Posted: a.PostedIn != ""}
 		if f.console != "" {
 			file.URL = f.console + sessions.AttachmentPath(s.ID, a.Name)
 		}

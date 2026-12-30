@@ -1689,7 +1689,11 @@ func (h *GeneralHandler) executeGitHubTool(ctx context.Context, userID, channelI
 			return fmt.Sprintf("Error checking for an open pull request on %s: %v", head, err), true
 		}
 		if existing != nil {
-			return fmt.Sprintf("Branch %s already has an open pull request: %s. Later pushes to the branch update it.", head, existing.URL), true
+			said := fmt.Sprintf("Branch %s already has an open pull request: %s. Later pushes to the branch update it.", head, existing.URL)
+			if len(args.Attachments) > 0 {
+				said += " The files were not linked there: pass them in 'attachments' to comment_on_pull_request."
+			}
+			return said, true
 		}
 		labels, err := resolvePRLabels(ctx, h.ghClient, owner, args.Repo, args.Labels)
 		if err != nil {

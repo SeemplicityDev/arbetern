@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/httpx"
@@ -27,6 +28,8 @@ type SessionFile struct {
 	ExpiresAt   time.Time
 	// URL opens the file in the console; empty where the console's address is not known.
 	URL string
+	// Posted is set when the file reached the place the session answers in, as it was handed over.
+	Posted bool
 }
 
 // SessionFiles reads the files a session handed over, for the tools that take them to where they write.
@@ -126,30 +129,49 @@ func totalSize(files []SessionFile) (n int64) {
 
 // lazyFile opens a file when its first byte is asked for, so one queued behind a slow upload holds no connection open.
 type lazyFile struct {
-	open   func() (io.ReadCloser, error)
+	open func() (io.ReadCloser, error)
+
+	// A server may refuse an upload before it has read it, and the client then goes on reading while release runs.
+	mu     sync.Mutex
 	body   io.ReadCloser
 	closed bool
 }
 
 func (l *lazyFile) Read(p []byte) (int, error) {
-	if l.closed {
-		return 0, io.EOF
-	}
-	if l.body == nil {
-		body, err := l.open()
+	l.mu.Lock()
+	body, closed := l.body, l.closed
+	l.mu.Unlock()
+	if body == nil && !closed {
+		opened, err := l.open()
 		if err != nil {
 			return 0, err
 		}
-		l.body = body
+		body, closed = opened, !l.keep(opened)
 	}
-	n, err := l.body.Read(p)
+	if closed {
+		return 0, io.EOF
+	}
+	n, err := body.Read(p)
 	if err != nil {
 		l.release()
 	}
 	return n, err
 }
 
+func (l *lazyFile) keep(body io.ReadCloser) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		_ = body.Close()
+		return false
+	}
+	l.body = body
+	return true
+}
+
 func (l *lazyFile) release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.body != nil {
 		_ = l.body.Close()
 	}

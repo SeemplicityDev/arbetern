@@ -1697,6 +1697,7 @@ export interface SessionsAttachment {
   content_type: string;
   expires_at: string;
   name: string;
+  posted_in?: string;
   size: number;
   turn?: string;
 }

@@ -298,10 +298,11 @@ func (h *GeneralHandler) executeAWSTool(ctx context.Context, userID, channelID, 
 			res *aws.S3PutResult
 			err error
 		)
+		file := strings.TrimSpace(args.Attachment) != ""
 		switch {
-		case (strings.TrimSpace(args.Attachment) != "") == (args.Content != nil):
+		case !file && args.Content == nil, file && args.Content != nil && *args.Content != "":
 			return "Error: pass either 'content' or 'attachment'. Nothing was written.", true
-		case args.Content == nil:
+		case file:
 			files, errMsg := h.pickFiles(ctx, []string{args.Attachment})
 			if errMsg != "" {
 				return errMsg, true

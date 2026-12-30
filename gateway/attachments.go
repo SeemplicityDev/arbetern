@@ -105,6 +105,11 @@ func (g *gateway) handleAttach(w http.ResponseWriter, req *http.Request) {
 			logger.Warn("a handed-over file was stored but not taken on", logs.SessionAttr(s.ID), logs.NameAttr(a.Name), logs.ErrAttr(err))
 			out.Posted, out.NotPosted = "", "It could not be posted where this session answers."
 		}
+		if out.Posted != "" {
+			if err := g.c.NotePosted(ctx, s.ID, a.Name, out.Posted); err != nil {
+				logger.Warn("where a handed-over file was posted could not be noted", logs.SessionAttr(s.ID), logs.NameAttr(a.Name), logs.ErrAttr(err))
+			}
+		}
 	}
 	// The route's deadline counts from the first byte, and a long upload followed by a slow post can outlast it.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(requestTimeout))

@@ -127,9 +127,10 @@ A handed-over file can go on with what the session writes. The tool that writes 
 | `create_jira_ticket`, `add_jira_comment` | Uploaded to the issue as an attachment. A comment names its files. |
 | `create_confluence_page` | Uploaded to the new page. Needs the `write:confluence-file` scope ([ATLASSIAN.md](ATLASSIAN.md)). |
 | `freshdesk_add_note` | Attached to the note, which stays private. Freshdesk takes 20 MB of attachments a ticket. |
-| `post_slack_message`, `reply_in_thread` | Uploaded into the same channel, under the message. Not into the thread the session answers in, where the file already is. |
+| `post_slack_message`, `reply_in_thread` | Uploaded into the same channel, under the message. A file that is already there, such as one posted in the session's own thread when it was handed over, is not uploaded twice. After a failed upload the same `post_slack_message` call sends only what is missing. |
 | `open_pull_request`, `update_pull_request`, `comment_on_pull_request`, `reply_to_review_comment` | Listed under the text with links into the console, since GitHub takes no file from an app. Refused for a public repository. |
 | `aws_s3_put_object` | Stored as the object, through `attachment` in place of `content`. |
+| `report_outcome` of a project session | Takes no names. The session writes the file's link into `summary`, which becomes the pull request's description, or into a reply. |
 
 One call takes ten files at most, and only files the same session handed over and still keeps. A file that is not there stops the call before anything is written. When a ticket or a page was created and its files were then refused, the answer says so and what was created stays.
 
