@@ -25,6 +25,17 @@ func Truncate(s string, max int) string {
 	return trimToRune(s, max-len(Ellipsis)) + Ellipsis
 }
 
+// TruncateRunes is Truncate with max counted in characters.
+func TruncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	return string([]rune(s)[:max-1]) + Ellipsis
+}
+
 // TruncatePlain shortens s to at most max bytes on a rune boundary and adds
 // no marker. Use it where the caller supplies its own suffix.
 func TruncatePlain(s string, max int) string {

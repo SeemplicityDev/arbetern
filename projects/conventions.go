@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/integrations/atlassian"
+	"github.com/justmike1/arbetern/integrations/github"
 	"github.com/justmike1/arbetern/internal/store"
 )
 
@@ -29,6 +30,8 @@ const (
 	maxHeadlineChars   = 300
 	maxPRLabels        = 10
 	maxLabelChars      = 50
+	maxMarkers         = 10
+	maxMarkerChars     = 100
 )
 
 var (
@@ -37,6 +40,8 @@ var (
 	issueKeyRe     = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,19}-[0-9]{1,10}$`)
 	placeholderRe  = regexp.MustCompile(`\{[a-z_]+\}`)
 	conventionalRe = regexp.MustCompile(`^[a-z]+(\([^()]*\))?!?:\s*`)
+	// One whole comment on one line, without a character cleanPRText would change.
+	descriptionMarkerRe = regexp.MustCompile("^<!--[^<>@`\\pC]+-->$")
 	// Fields arbetern sets itself; configuration and sessions cannot override them.
 	coreTicketFields = []string{"project", "issuetype", "summary", "description", "assignee", "reporter", "labels"}
 )
@@ -49,6 +54,8 @@ type Conventions struct {
 	TitlePattern string   `json:"title_pattern,omitempty"` // RE2 the session's title must match
 	Description  string   `json:"description,omitempty"`   // "session" posts the session's summary as the whole description
 	Labels       []string `json:"labels,omitempty"`        // added to every pull request whose repository has them
+
+	DescriptionMarkers []string `json:"description_markers,omitempty"` // HTML comments a session-written description keeps, for the checks that look for them
 }
 
 // Ticket configures the Jira issue a project files with each pull request.
@@ -102,6 +109,9 @@ func (c *Conventions) normalize(ticket bool) error {
 	default:
 		return invalidf("conventions.description must be empty or %q", descriptionSession)
 	}
+	if err := c.normalizeMarkers(); err != nil {
+		return err
+	}
 	if len(c.Labels) > maxPRLabels {
 		return invalidf("conventions.labels holds at most %d labels", maxPRLabels)
 	}
@@ -116,6 +126,31 @@ func (c *Conventions) normalize(ticket bool) error {
 		}
 	}
 	c.Labels = labels
+	return nil
+}
+
+func (c *Conventions) normalizeMarkers() error {
+	switch {
+	case len(c.DescriptionMarkers) == 0:
+		return nil
+	case c.Description != descriptionSession:
+		return invalidf("conventions.description_markers needs conventions.description %q", descriptionSession)
+	case len(c.DescriptionMarkers) > maxMarkers:
+		return invalidf("conventions.description_markers holds at most %d markers", maxMarkers)
+	}
+	var markers []string
+	for _, m := range c.DescriptionMarkers {
+		m = strings.TrimSpace(m)
+		switch {
+		case !descriptionMarkerRe.MatchString(m) || utf8.RuneCountInString(m) > maxMarkerChars:
+			return invalidf("conventions.description_markers: %q is not one HTML comment on one line, of at most %d characters and without <, >, @ or a backtick inside", m, maxMarkerChars)
+		case github.IsAutomatedPRBody(m):
+			return invalidf("conventions.description_markers: only arbetern itself writes %q", m)
+		case !slices.Contains(markers, m):
+			markers = append(markers, m)
+		}
+	}
+	c.DescriptionMarkers = markers
 	return nil
 }
 

@@ -1055,6 +1055,7 @@ export type ProjectsCiStatus = 'pending' | 'passed' | 'failed' | 'none';
 export interface ProjectsConventions {
   branch?: string;
   description?: string;
+  description_markers?: string[];
   labels?: string[];
   ticket?: ProjectsTicket;
   title?: string;

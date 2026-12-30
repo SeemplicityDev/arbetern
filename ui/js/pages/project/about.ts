@@ -92,6 +92,7 @@ function conventionRows(c: Conventions | undefined): [string, unknown][] {
     ['Titles', codeText(c.title)],
     ['Titles must match', codeText(c.title_pattern)],
     ['Description', c.description === 'session' ? 'Written by the session' : ''],
+    ['Description keeps', codeText((c.description_markers || []).join(', '))],
     ['Labels', (c.labels || []).join(', ')],
   ];
 }

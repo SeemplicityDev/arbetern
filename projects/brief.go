@@ -296,7 +296,7 @@ func roundPullRequest(p *Project, t *Task, c *Change, said map[string]string) st
 }
 
 func quoteBlock(s string, max int) string {
-	s = strings.TrimSpace(text.Truncate(stripControl(s), max))
+	s = strings.TrimSpace(text.TruncateRunes(stripControl(s), max))
 	if s == "" {
 		return "> (empty)"
 	}
@@ -412,7 +412,7 @@ func roundRules(p *Project, t *Task, pulls []roundPart) string {
 		fmt.Sprintf("Use `record_learning` for durable facts future sessions on this project need (at most %d).", maxLearnings),
 	}
 	if p.Conventions.Description == descriptionSession {
-		rules = append(rules, "When a review comment asks to change the pull request description, or the description quoted above still holds placeholders from the repository's pull request template (sections it reserves for a person included), pass the whole corrected description in `description`. It replaces the one quoted above, so keep everything that still holds and `{ticket}` where the key belongs; report_outcome refuses a description that still holds a template placeholder.")
+		rules = append(rules, "When a review comment asks to change the pull request description, or the description quoted above still holds placeholders from the repository's pull request template (sections it reserves for a person included), pass the whole corrected description in `description`. It replaces the one quoted above, so keep everything that still holds and `{ticket}` where the key belongs; report_outcome refuses a description that still holds a template placeholder."+markerRule(p.Conventions))
 	}
 	rules = append(rules, waitRules(pulls)...)
 	if len(rd.Items) > 0 {
@@ -464,7 +464,7 @@ func severalRules(p *Project, pulls []roundPart) string {
 		fmt.Sprintf("Use `record_learning` for durable facts future sessions on this project need (at most %d).", maxLearnings),
 	}
 	if p.Conventions.Description == descriptionSession {
-		rules = append(rules, "When a review comment asks to change a pull request's description, or one quoted above still holds placeholders from its repository's pull request template (sections it reserves for a person included), pass the whole corrected description in `description` and that pull request's `repository`. It replaces the current one, so read all of it first (`get_pull_request` with `full_description: true` shows what a quote above cuts), keep everything that still holds and `{ticket}` where the key belongs; report_outcome refuses a description that still holds a template placeholder.")
+		rules = append(rules, "When a review comment asks to change a pull request's description, or one quoted above still holds placeholders from its repository's pull request template (sections it reserves for a person included), pass the whole corrected description in `description` and that pull request's `repository`. It replaces the current one, so read all of it first (`get_pull_request` with `full_description: true` shows what a quote above cuts), keep everything that still holds and `{ticket}` where the key belongs; report_outcome refuses a description that still holds a template placeholder."+markerRule(p.Conventions))
 	}
 	rules = append(rules, waitRules(pulls)...)
 	if answers {
@@ -706,9 +706,16 @@ func conventionRules(p *Project, kind signalKind) []string {
 		if c.Ticket != nil || p.Signal.jira() {
 			rule += " Write `{ticket}` where the issue key belongs; arbetern fills it in."
 		}
-		rules = append(rules, rule)
+		rules = append(rules, rule+markerRule(c))
 	}
 	return append(rules, "Pass `headline`: one line for the team's channel "+kind.headline+".")
+}
+
+func markerRule(c Conventions) string {
+	if len(c.DescriptionMarkers) == 0 {
+		return ""
+	}
+	return " arbetern removes HTML comments from the description, except `" + strings.Join(c.DescriptionMarkers, "`, `") + "`, which the repository's checks look for: write each exactly as shown, where your instructions ask for it."
 }
 
 func briefRepository(p *Project, t *Task, repos []github.OrgRepository) string {
@@ -936,7 +943,7 @@ func briefOutcomes(p *Project, tasks []Task) string {
 // summaryBlock is the session's text as the pull request description shows it.
 func summaryBlock(p *Project, t *Task, o Outcome) string {
 	if p.Conventions.Description == descriptionSession {
-		return withTicket(cleanPRText(o.Summary, maxSessionSummary), t)
+		return withTicket(cleanPRText(o.Summary, maxSessionSummary, p.Conventions.DescriptionMarkers...), t)
 	}
 	return withTicket(cleanPRText(o.Summary, 4000), t)
 }
@@ -1039,14 +1046,30 @@ func seriesLine(p *Project, g Group) string {
 	return line
 }
 
-// cleanPRText strips comment markers (a fake arbetern marker must never precede the real one), neutralises @mentions and caps the length.
-func cleanPRText(s string, max int) string {
+// cleanPRText strips comment markers (a fake arbetern marker must never precede the real one) except those in keep, neutralises @mentions and caps the length.
+func cleanPRText(s string, max int, keep ...string) string {
 	s = stripControl(s)
-	s = outsideFences(s, func(part string) string { return htmlCommentRe.ReplaceAllString(part, "") })
+	s = outsideFences(s, func(part string) string {
+		return htmlCommentRe.ReplaceAllStringFunc(part, func(comment string) string {
+			if slices.Contains(keep, comment) {
+				return comment
+			}
+			return ""
+		})
+	})
+	// Cut before anything is added, so a text within its limit stays whole.
+	s = text.TruncateRunes(strings.TrimSpace(s), max)
 	// Whatever opener is left is defused, so session text can neither forge arbetern's marker nor hide what follows it.
-	s = strings.ReplaceAll(s, "<!--", "<!"+zeroWidthSpace+"--")
-	s = mentionRe.ReplaceAllString(s, "@"+zeroWidthSpace+"$1")
-	return strings.TrimSpace(text.Truncate(strings.TrimSpace(s), max))
+	s = defuseComments(s, keep)
+	return mentionRe.ReplaceAllString(s, "@"+zeroWidthSpace+"$1")
+}
+
+func defuseComments(s string, keep []string) string {
+	pairs := make([]string, 0, 2*len(keep)+2)
+	for _, comment := range keep {
+		pairs = append(pairs, comment, comment)
+	}
+	return strings.NewReplacer(append(pairs, "<!--", "<!"+zeroWidthSpace+"--")...).Replace(s)
 }
 
 // outsideFences applies fn to the text outside fenced code blocks; an unclosed fence runs to the end.

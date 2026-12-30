@@ -291,7 +291,7 @@ Update the lock file with the package manager, never by hand. When the update br
     session: {},
     review: { follow_up: true, draft: true, max_rounds: 4, settle_minutes: 15, auto_merge: true, auto_merge_delay_minutes: 60, merge_method: 'squash', code_owner_stand_in: 'ci-reviewer[bot]' },
     notify: { slack_channel: 'C0EXAMPLE02' },
-    conventions: { title_pattern: '^[A-Z].{10,70}$', description: 'session', labels: ['maintenance'] },
+    conventions: { title_pattern: '^[A-Z].{10,70}$', description: 'session', description_markers: ['<!-- test-report -->'], labels: ['maintenance'] },
     limits: {
       max_open_prs: 5,
       max_active_sessions: 0,
