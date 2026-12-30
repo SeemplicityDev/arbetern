@@ -169,7 +169,8 @@ func turnRow(key string, t *TurnStat, histogram bool) TurnRow {
 		r.AvgToolCalls = round2(float64(t.ToolCalls) / float64(n))
 	}
 	if t.Latency.SumMS > 0 {
-		r.ModelPct = round2(float64(t.ModelMS) / float64(t.Latency.SumMS) * 100)
+		// Subagents call the model side by side, so its time can add up to more than the turns took.
+		r.ModelPct = min(round2(float64(t.ModelMS)/float64(t.Latency.SumMS)*100), 100)
 		r.ToolPct = round2(float64(t.ToolMS) / float64(t.Latency.SumMS) * 100)
 	}
 	if t.ModelMS > 0 {

@@ -111,6 +111,7 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	if slices.ContainsFunc(job.Steps, func(st workflows.Step) bool { return len(st.ResultSchema) > 0 }) {
 		sh.Tools = append(sh.Tools, sessions.SubmitResultTool)
 	}
+	rt.offerSubagents(&sh, job.Steps)
 	if job.Key != "" {
 		if err := rt.settleEarlier(ctx, job.Key); err != nil {
 			return nil, err
@@ -122,7 +123,9 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	}
 	stepPrompt := func(i int, st workflows.Step, carried string) sessions.Prompt {
 		if st.Script == "" {
-			return prompt(key(i), stepText(st, carried), st)
+			p := prompt(key(i), stepText(st, carried), st)
+			p.Subagents = rt.subagentsOf(st)
+			return p
 		}
 		p := prompt(key(i), "Runs the script of task "+cmp.Or(st.Name, key(i))+".", st)
 		p.Script = &sessions.Script{Body: st.Script, Inputs: st.Inputs, TimeoutSeconds: int(st.Timeout / time.Second), Previous: carried}
@@ -173,6 +176,28 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 		}
 	}
 	return answers, nil
+}
+
+func (rt *Runtime) subagentsOf(st workflows.Step) *sessions.Subagents {
+	n := min(st.Subagents, rt.Sessions.Config().MaxSubagents)
+	if n < 1 {
+		return nil
+	}
+	return &sessions.Subagents{AtOnce: n, TimeoutSeconds: int(st.Timeout / time.Second)}
+}
+
+func (rt *Runtime) offerSubagents(h *sessions.Harness, steps []workflows.Step) {
+	most := rt.Sessions.Config().MaxSubagents
+	for _, st := range steps {
+		h.Subagents = h.Subagents || rt.subagentsOf(st) != nil
+		switch {
+		case st.Subagents <= most:
+		case most == 0:
+			h.Notes = append(h.Notes, fmt.Sprintf("The task %s runs without subagents: they are off in this deployment.", st.Name))
+		default:
+			h.Notes = append(h.Notes, fmt.Sprintf("The task %s runs %d subagents at once in place of %d: this deployment allows no more.", st.Name, most, st.Subagents))
+		}
+	}
 }
 
 // runStep waits for one step's turn and, for a step that ends with a result, reminds the session until a result is accepted or the reminders run out.
@@ -370,7 +395,7 @@ func (rt *Runtime) lastNote(ctx context.Context, id, turn string) string {
 		return ""
 	}
 	for i := len(events) - 1; i >= 0; i-- {
-		if e := events[i]; e.Type == sessions.EventNote && e.Turn == turn {
+		if e := events[i]; e.Type == sessions.EventNote && e.Turn == turn && e.Agent == 0 {
 			return strings.TrimSpace(e.Text)
 		}
 	}

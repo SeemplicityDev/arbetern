@@ -108,7 +108,7 @@ What arbetern remembers across requests is on the console's **Context** page, on
 
 Workflows, prompt dashboards and projects run as sessions of a service principal, with a harness that comes from their definition instead of the planner.
 
-- **Workflows** are a prompt, or an ordered list of tasks, on a schedule, by hand, or after another workflow succeeds or fails. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
+- **Workflows** are a prompt, or an ordered list of tasks, on a schedule, by hand, or after another workflow succeeds or fails. A task can do independent parts of its work side by side, in subagents. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
 - **Dashboards** are either written by a session from a prompt, optionally from a template with inputs, or are a set of read-only queries that arbetern runs itself, without a session. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md#dashboards).
 - **Projects** give arbetern a standing goal on a repository or an organization's repositories. A signal (error groups or metrics from Datadog, Dependabot alerts from GitHub, the issues a Jira query finds) becomes one session per problem, which fixes it on a branch. arbetern opens the pull request and, with follow-through on, runs follow-up sessions for failing checks and review comments. See [docs/PROJECTS.md](docs/PROJECTS.md).
 

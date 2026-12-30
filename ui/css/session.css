@@ -68,6 +68,8 @@
 [data-page="session"] .step-facts dd { overflow-wrap: anywhere; }
 [data-page="session"] .step-facts dd.as-written { max-height: 320px; overflow-y: auto; tab-size: 4; }
 [data-page="session"] .step-facts dt:not(:first-child).apart, [data-page="session"] .step-facts dt:not(:first-child).apart + dd { margin-top: 10px; }
+[data-page="session"] .agent-work { margin: 0 0 14px 8px; padding-left: 16px; border-left: 1px solid var(--line); }
+[data-page="session"] .agent-asked { max-width: 72ch; max-height: 320px; padding: 4px 0 10px; overflow-y: auto; }
 [data-page="session"] .step-say { max-width: none; padding: 8px 0 10px; border-top: 1px solid var(--line); }
 [data-page="session"] .step-say > * { max-width: 72ch; }
 [data-page="session"] .step-note { display: flex; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }

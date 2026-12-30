@@ -1723,6 +1723,7 @@ export interface SessionsConfirmation {
 }
 
 export interface SessionsEvent {
+  agent?: number;
   args?: Record<string, string>;
   at: string;
   by?: string;
@@ -1757,6 +1758,7 @@ export interface SessionsHarness {
   size: SessionsSize;
   skills?: SessionsSkill[];
   source?: string;
+  subagents?: boolean;
   tools: string[] | null;
 }
 
@@ -1793,6 +1795,7 @@ export interface SessionsPrompt {
   result?: unknown;
   script?: SessionsScript;
   speaker: AccessPrincipal;
+  subagents?: SessionsSubagents;
   tally?: SessionsTally;
   text: string;
   wrap_up?: boolean;
@@ -1829,6 +1832,11 @@ export interface SessionsSkill {
 }
 
 export type SessionsState = 'starting' | 'live' | 'done' | 'failed';
+
+export interface SessionsSubagents {
+  at_once: number;
+  timeout_seconds?: number;
+}
 
 export interface SessionsSummary {
   created_at: string;
@@ -2009,6 +2017,7 @@ export interface WorkflowsTask {
   read_only?: boolean;
   result_schema?: unknown;
   run?: string;
+  subagents?: number;
   timeout?: string;
   when?: string;
 }

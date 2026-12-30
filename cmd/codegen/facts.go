@@ -77,6 +77,7 @@ func guideFacts(root string) ([]byte, error) {
 			{"maxTokens", config.DefaultSessionsMaxTokens},
 			{"wrapUpTokens", config.DefaultSessionsMaxTokens / sessions.WrapUpShare},
 			{"maxContext", config.DefaultSessionsMaxContext},
+			{"maxSubagents", config.DefaultSessionsMaxSubagents},
 			{"attachmentMaxMB", config.DefaultSessionsAttachmentMaxMB},
 			{"attachmentDays", config.DefaultSessionsAttachmentDays},
 			{"maxAttachments", sessions.MaxAttachments},

@@ -36,6 +36,7 @@ var (
 	eventTypes = map[string]bool{
 		sessions.EventTurnStarted: true, sessions.EventText: true, sessions.EventToolCalled: true,
 		sessions.EventToolDone: true, sessions.EventNote: true, sessions.EventTurnEnded: true,
+		sessions.EventSubagentStarted: true, sessions.EventSubagentEnded: true,
 	}
 	outcomes = map[string]bool{
 		sessions.OutcomeSucceeded: true, sessions.OutcomeFailed: true, sessions.OutcomeInterrupted: true, sessions.OutcomeMaxSteps: true,
@@ -283,7 +284,7 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 	e.Turn = clean(e.Turn, maxEventField)
 	e.Tool = clean(e.Tool, maxEventField)
 	e.CallID = clean(e.CallID, maxEventField)
-	e.Steps = max(e.Steps, 0)
+	e.Steps, e.Agent = max(e.Steps, 0), max(e.Agent, 0)
 	e.Withheld, e.WrapUp = false, false
 	e.Args = cleanArgs(e)
 	if e.Type != sessions.EventToolDone {
@@ -291,7 +292,7 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 	}
 	if !outcomes[e.Outcome] {
 		e.Outcome = ""
-		if e.Type == sessions.EventTurnEnded {
+		if e.Type == sessions.EventTurnEnded || e.Type == sessions.EventSubagentEnded {
 			e.Outcome = sessions.OutcomeFailed
 		}
 	}
@@ -299,7 +300,7 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 }
 
 func cleanArgs(e sessions.Event) map[string]string {
-	if e.Type != sessions.EventToolCalled || len(e.Args) == 0 {
+	if (e.Type != sessions.EventToolCalled && e.Type != sessions.EventSubagentStarted) || len(e.Args) == 0 {
 		return nil
 	}
 	names := slices.Sorted(maps.Keys(e.Args))

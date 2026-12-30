@@ -65,7 +65,23 @@ interface Note {
   text: string;
 }
 
-type Item = Said | Step | Note;
+/** A part of a request that ran beside the others, in a conversation of its own. */
+interface Agent {
+  kind: 'agent';
+  id: number;
+  n: number;
+  name: string;
+  prompt: string;
+  at: string;
+  endedAt: string;
+  items: Item[];
+  /** '' until it ends; lost: the request ended before the subagent reported. */
+  outcome: string;
+  /** Its answer as markup. */
+  answer: string;
+}
+
+type Item = Said | Step | Note | Agent;
 
 /** One request of a session: what was asked, what the work on it left and how it ended. */
 interface Turn {
@@ -76,6 +92,8 @@ interface Turn {
   prompt: Prompt | null;
   speaker: Speaker | null;
   items: Item[];
+  /** The subagents of the request, by number. */
+  agents: Map<number, Agent>;
   /** The calls the inference model made for the request. */
   cards: Inference[];
   running: boolean;
@@ -147,7 +165,7 @@ export class Transcript {
   turn(key: string, at: string, kind: Turn['kind'] = '') {
     let turn = this.byKey.get(key);
     if (turn) return turn;
-    turn = { key, at, kind, prompt: null, speaker: null, items: [], cards: [], running: false, started: false, ended: false, outcome: '', answer: '', withheld: false, unstored: false, watched: false, wrapUp: false };
+    turn = { key, at, kind, prompt: null, speaker: null, items: [], agents: new Map(), cards: [], running: false, started: false, ended: false, outcome: '', answer: '', withheld: false, unstored: false, watched: false, wrapUp: false };
     this.byKey.set(key, turn);
     this.turns.push(turn);
     if (key) turn.prompt = this.prompts.get(key) || null;
@@ -203,6 +221,8 @@ export class Transcript {
   one(e: SessionsEvent) {
     const key = e.turn || '';
     const turn = this.turn(key, e.at, key ? '' : 'notes');
+    const agent = turn.agents.get(e.agent || 0);
+    const items = agent ? agent.items : turn.items;
     switch (e.type) {
       case 'turn.started': {
         const by = e.by || e.by_id ? { id: e.by_id, name: e.by } : null;
@@ -217,14 +237,14 @@ export class Transcript {
       }
       case 'text':
         if (e.withheld) { turn.withheld = true; break }
-        turn.items.push({ kind: 'text', id: e.seq, text: (e.text || '').trim(), markup: renderMarkdownDoc(e.text || '') });
+        items.push({ kind: 'text', id: e.seq, text: (e.text || '').trim(), markup: renderMarkdownDoc(e.text || '') });
         break;
       case 'tool.called': {
         const step = newStep(e);
         step.args = e.args || null;
         step.withheld = !!e.withheld;
         if (e.withheld) turn.withheld = true;
-        turn.items.push(step);
+        items.push(step);
         if (e.call_id) this.calls.set(e.call_id, { step, turn });
         break;
       }
@@ -233,7 +253,7 @@ export class Transcript {
         let step = call && call.step;
         if (!step) {
           step = newStep(e);
-          turn.items.push(step);
+          items.push(step);
         }
         if (e.withheld) turn.withheld = true;
         if (typeof e.exit === 'number') step.exit = e.exit;
@@ -241,13 +261,29 @@ export class Transcript {
         step.endedAt = e.at;
         step.state = e.failed ? 'failed' : 'done';
         if (e.failed && e.text) step.error = e.text;
-        this.toolMs += step.took;
+        // The step that started the subagents lasts as long as they do, so theirs would count twice.
+        if (!agent) this.toolMs += step.took;
         if (e.call_id) this.calls.delete(e.call_id);
         break;
       }
       case 'note':
         if (e.withheld) { turn.withheld = true; break }
-        turn.items.push({ kind: 'note', id: e.seq, text: e.text || '' });
+        items.push({ kind: 'note', id: e.seq, text: e.text || '' });
+        break;
+      case 'subagent.started': {
+        if (e.withheld) turn.withheld = true;
+        const n = e.agent || 0;
+        const started: Agent = { kind: 'agent', id: e.seq, n, name: e.text || `Part ${n}`, prompt: e.args?.prompt || '', at: e.at, endedAt: '', items: [], outcome: '', answer: '' };
+        turn.agents.set(n, started);
+        turn.items.push(started);
+        break;
+      }
+      case 'subagent.ended':
+        if (e.withheld) turn.withheld = true;
+        if (!agent) break;
+        agent.endedAt = e.at;
+        agent.outcome = e.outcome || 'failed';
+        agent.answer = e.text ? renderMarkdownDoc(e.text) : '';
         break;
       case 'turn.ended': {
         if (e.withheld) turn.withheld = true;
@@ -269,6 +305,7 @@ export class Transcript {
           call.step.state = 'lost';
           this.calls.delete(id);
         }
+        for (const a of turn.agents.values()) a.outcome ||= 'lost';
         break;
       }
       default:
@@ -354,8 +391,40 @@ function stepView(model: Transcript, step: Step, o: Options) {
     </div>`;
 }
 
+const stepsOf = (items: Item[]): Step[] => items.flatMap(i => (i.kind === 'step' ? [i] : i.kind === 'agent' ? stepsOf(i.items) : []));
+
+function agentState(agent: Agent, over: boolean | undefined) {
+  switch (agent.outcome || (over ? 'lost' : '')) {
+    case '': return status('working', 'Working');
+    case 'failed': return status('failed', 'Failed');
+    case 'interrupted': return status('paused', 'Stopped');
+    case 'lost': return status('paused', 'No result reported');
+  }
+  return nothing;
+}
+
+function agentView(model: Transcript, agent: Agent, o: Options): unknown {
+  const key = `agent:${agent.id}`;
+  const open = model.isOpen(key, false);
+  const shown = agentState(agent, o.over);
+  const n = stepsOf(agent.items).length;
+  const took = agent.endedAt ? secs(Math.max(0, new Date(agent.endedAt).getTime() - new Date(agent.at).getTime())) : '';
+  return html`<button type="button" class="step" aria-expanded=${open ? 'true' : 'false'} aria-controls="agent-${agent.id}" @click=${() => o.toggle(key, !open)}>
+      <span class="step-what"><span class="step-name">${agent.name}</span>${shown === nothing ? nothing : html`<span class="step-state small">${shown}</span>`}${n ? html`<span class="small dim">${plural(n, 'step')}</span>` : nothing}</span>
+      <span class="dim small">Subagent ${agent.n}</span>
+      <span class="num dim small">${took}</span>
+      ${icon('opens', { size: 16 })}
+    </button>
+    <div class="agent-work" id="agent-${agent.id}" role="group" aria-label="What subagent ${agent.n} did" ?hidden=${!open}>
+      ${agent.prompt ? html`<p class="agent-asked small dim as-written" tabindex=${scrolls(agent.prompt) ? '0' : nothing}>${agent.prompt}</p>` : nothing}
+      ${repeat(agent.items, r => r.id, r => rowView(model, r, o))}
+      ${agent.answer ? html`<div class="step-say prose">${trusted(agent.answer)}</div>` : nothing}
+    </div>`;
+}
+
 function rowView(model: Transcript, item: Item, o: Options) {
   if (item.kind === 'step') return stepView(model, item, o);
+  if (item.kind === 'agent') return agentView(model, item, o);
   if (item.kind === 'text') return html`<div class="step-say prose">${trusted(item.markup)}</div>`;
   return html`<p class="step-note small dim">${icon('info', { size: 16 })}<span>${capital(item.text)}</span></p>`;
 }
@@ -374,7 +443,7 @@ function workState(turn: Turn, steps: Step[], wait: Waiting | null, o: Options):
     return turn.key === o.current && !o.over ? ['working', 'Starting'] : ['paused', 'Did not start'];
   }
   switch (turn.outcome) {
-    case 'succeeded': return ['done', n ? `${plural(n, 'step')} in ${secs(steps.reduce((sum, s) => sum + s.took, 0))}` : ''];
+    case 'succeeded': return ['done', n ? `${plural(n, 'step')} in ${secs(turn.items.reduce((sum, i) => sum + (i.kind === 'step' ? i.took : 0), 0))}` : ''];
     case 'failed': return ['failed', `Failed ${after}`];
     case 'interrupted': return ['paused', `Stopped ${after}`];
     case 'max_steps': return ['paused', `Stopped at the step limit, ${after}`];
@@ -385,7 +454,7 @@ function workState(turn: Turn, steps: Step[], wait: Waiting | null, o: Options):
 
 function workView(model: Transcript, turn: Turn, index: number, o: Options) {
   const rows = turn.items;
-  const steps = rows.filter(r => r.kind === 'step');
+  const steps = stepsOf(rows);
   const wait = turn.running && !o.over ? steps.map(s => (s.state === 'running' ? o.waiting(s.tool) : null)).find(Boolean) || null : null;
   const [kind, words] = workState(turn, steps, wait, o);
   const plain = turn.ended && turn.outcome === 'succeeded';

@@ -158,7 +158,7 @@ func (t toolset) find(args json.RawMessage) (string, bool) {
 // A model may send the arguments as the text of an object in place of the object.
 func innerArguments(raw json.RawMessage) json.RawMessage {
 	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || bytes.Equal(raw, nullID) {
+	if len(raw) == 0 || bytes.Equal(raw, jsonNull) {
 		return json.RawMessage("{}")
 	}
 	var text string

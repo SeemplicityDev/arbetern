@@ -87,6 +87,7 @@ const taskFlags = (t: Task) => [
   t.read_only ? 'Read-only' : '',
   t.result_schema ? 'Result checked' : '',
   t.continue_on_error ? 'Continues on error' : '',
+  t.subagents ? `Up to ${plural(t.subagents, 'subagent')} at once` : '',
 ].filter(Boolean);
 
 function taskView(t: Task, i: number) {

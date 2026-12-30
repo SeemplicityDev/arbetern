@@ -61,11 +61,12 @@ Unattended sessions use shorter limits: a workflow or dashboard session is idle 
 | Extra time for a pod that exists | `SESSIONS_START_GRACE` | 8m | Past the start deadline the session is kept only while its pod is pending or running and has not failed, for this much longer. A new node and a first image pull take minutes. After that, or when no pod exists, the session ends as `interrupted:not_started` and the thread is told. |
 | Idle time | `SESSIONS_IDLE_TIMEOUT` | 30m | The session ends as `idle`. |
 | Lifetime | `SESSIONS_MAX_LIFETIME` | 8h | The session ends as `lifetime` and the thread or direct message is told how to continue in a new session. |
-| Model steps in one request | `SESSIONS_MAX_STEPS` | 200 | The request stops with what it has and says it reached its step limit. Reply to continue. |
+| Model steps in one request | `SESSIONS_MAX_STEPS` | 200 | The request stops with what it has and says it reached its step limit. Reply to continue. The steps of a workflow task's subagents count too. |
 | Model tokens in one session | `SESSIONS_MAX_TOKENS` | 60,000,000 | Counted across input, output and cached input. The session wraps up with the last tenth and ends as `max_tokens`; see [Lifecycle](#lifecycle). `0` removes the limit. |
 | Tokens in one conversation | `SESSIONS_MAX_CONTEXT` | 400,000 | At about 85% of it the engine summarises the conversation so far and goes on from the summary, which the transcript notes. Every model call reads the whole conversation again, so this bounds what one call costs. A model with a smaller context window keeps its own limit. `0` leaves it to the model's window. |
+| Subagents one workflow task runs at once | `SESSIONS_MAX_SUBAGENTS` | 6 | A task that asks for more gets this many, and the session's notes say so. A task that asks for none has none, and `0` turns them off. See [WORKFLOWS.md](WORKFLOWS.md#subagents). |
 
-In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sessions.startDeadline`, `sessions.startGrace`, `sessions.idleTimeout`, `sessions.maxLifetime`, `sessions.maxSteps`, `sessions.maxTokens` and `sessions.maxContext`. Empty keeps the default.
+In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sessions.startDeadline`, `sessions.startGrace`, `sessions.idleTimeout`, `sessions.maxLifetime`, `sessions.maxSteps`, `sessions.maxTokens`, `sessions.maxContext` and `sessions.maxSubagents`. Empty keeps the default.
 
 Session pods have their own hard caps as a ResourceQuota (`quota` in `helm-sessions`): 20 pods, 16 CPU and 32Gi of memory requested by default, and 100Gi of ephemeral storage in a separate namespace. Keep `SESSIONS_MAX_OPEN` and the quota in step: a Job the quota refuses has no pod, and its session ends as `interrupted:not_started`.
 
@@ -187,7 +188,7 @@ What the gateway refuses:
 - **Another model.** A model request must name its model exactly once, it must be the harness's model, and it must come through the API that model is listed with.
 - **Another effort.** For a person's session the gateway sets the reasoning effort of every model call to the one the session started with, whatever the request says.
 - **Model features that reach beyond the conversation.** Server-side tools, remote MCP servers, fallbacks to another model, a faster price tier, stored files, and any request field the gateway does not know. The refusal names what was refused.
-- **Too much at once.** One session may have open at most 2 polls, 6 model requests, 4 git requests, 16 tool calls, 24 browser tunnels, 32 downloads and 2 files being handed over. More gets a 429.
+- **Too much at once.** One session, its subagents included, may have open at most 2 polls, 12 model requests, 8 git requests, 32 tool calls, 24 browser tunnels, 32 downloads and 2 files being handed over. More gets a 429.
 - **A browser tunnel outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a read-only task, or a person without `browser` write access. A tunnel ends with its request.
 - **A download outside its rules.** A host that is not listed, a session that is not a code session, no request in progress, a person without `downloads` read access, or any method but `GET` and `HEAD`.
 - **A partial confirmation.** A write that needs confirmation is shown to the person whole, with every argument, or it is not asked and does not run. A call that carries arguments its tool does not declare is not asked either.
@@ -203,6 +204,8 @@ A tool call runs for at most its tool's own timeout (60 seconds unless the tool 
 A workflow session whose run has a task with a `result_schema` also lists `submit_result`. It checks the result against the schema of the task in progress and records only whether it was accepted, as a mark on the session, never the result itself.
 
 Every workflow session also lists `session_usage`. It answers with what the session has spent so far: its model calls, tool calls and tokens, and their cost at the prices of the Usage page. Each model call is priced when it is made; a call to a model with no price makes the cost a lower bound, which the answer says.
+
+A workflow task that may use [subagents](WORKFLOWS.md#subagents) starts them with `subagents_run`, which the supervisor in the pod serves itself. Each is a second conversation in the same opencode process, with the instructions and tools of the first, so the model provider's prompt cache serves both. To the gateway their calls are calls of the session, and pass the same checks for the request in progress. No subagent outlives its request: the next one may run under other rules.
 
 ## What arbetern writes is marked
 
@@ -242,7 +245,7 @@ docker buildx build -f runner/Dockerfile --platform linux/arm64,linux/amd64 \
 
 It contains:
 
-- `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode, runs the scripts of workflow [run tasks](WORKFLOWS.md#run-tasks) and reports events. `arbetern-session tool <name> '<JSON>'` calls one of the session's tools from a script, and `arbetern-session attach <file>` hands a file over ([Attachments](#attachments)).
+- `arbetern-session`, the supervisor (`cmd/arbetern-session`), as the entrypoint. It speaks to the gateway, drives opencode, runs the scripts of workflow [run tasks](WORKFLOWS.md#run-tasks) and the [subagents](WORKFLOWS.md#subagents) of a task, and reports events. `arbetern-session tool <name> '<JSON>'` calls one of the session's tools from a script, and `arbetern-session attach <file>` hands a file over ([Attachments](#attachments)).
 - `opencode`, at the version and checksum pinned in the Dockerfile (`OPENCODE_VERSION` and the two integrity arguments). To move to another version, change all of them together.
 - `git`, `ripgrep` and CA certificates on Debian slim.
 - The tools [runner/tools.yaml](../runner/tools.yaml) lists, among them `prek`, the browser: Chromium's headless shell with Playwright ([BROWSER.md](BROWSER.md#the-session-image)), pytest with Playwright for Python in `/opt/checks` for the scripts of run tasks ([BROWSER.md](BROWSER.md#scripts)), `uv` for a repository's own Python tooling, and the container engine: Docker with its compose and buildx plugins ([CONTAINERS.md](CONTAINERS.md)). The engine and `uv` add about 330 MiB to the image.
@@ -383,7 +386,7 @@ A session's page shows:
 - **People**: the opener, who has the session open now and, on a shared session, everyone it is shared with and what they are doing.
 - **What it can reach**: each integration with **Read** or **Read and write** (the ceiling), and under it whether the session has read or written there.
 - **How it was set up**: whether the planner, the skills the request named, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets. The model is shown by name with how it was chosen: picked by the planner, chosen by the person, named by the run's descriptor, or the default.
-- **The transcript**: every request with its steps and answers, and any write waiting for an approval. Under the opening request of a thread or console session, the console calls the planner the inference model and shows its two calls, the one that picked the model and the pod size and the one that prepared the request: how each went, how long it took, what it read, what it answered and the text the session was given. Only the opener and a `state_viewer` see this part, since it carries the opener's earlier requests from other conversations.
+- **The transcript**: every request with its steps and answers, and any write waiting for an approval. A subagent of a workflow task is one line among the steps, with its state and time, and opens to what it was asked, its own steps and its answer. Under the opening request of a thread or console session, the console calls the planner the inference model and shows its two calls, the one that picked the model and the pod size and the one that prepared the request: how each went, how long it took, what it read, what it answered and the text the session was given. Only the opener and a `state_viewer` see this part, since it carries the opener's earlier requests from other conversations.
 
 A step of the transcript opens to what it ran: the arguments the tool was called with, and for a shell command its exit status, next to the tool's name and its times. The line of a tool that runs in the session's workspace says the command, search pattern, file or address without being opened. What is kept of a call:
 
@@ -400,7 +403,7 @@ The opener, or the person a request runs for, can stop a running request from he
 
 ## A session pod's log
 
-After its check-in, a session pod writes a line when a turn starts and ends, for each tool call and its result, and for each note the session records, such as a refused permission, a command stopped for memory, a model call that is tried again or a conversation that was summarised. The model's text is not written there; the transcript keeps it. Each line is one JSON object, as [LOGGING.md](LOGGING.md) describes, and carries the session's id, so the pod's lines and the server's lines about the same session are found by one search.
+After its check-in, a session pod writes a line when a turn starts and ends, when a subagent does, for each tool call and its result, and for each note the session records, such as a refused permission, a command stopped for memory, a model call that is tried again or a conversation that was summarised. The model's text is not written there; the transcript keeps it. Each line is one JSON object, as [LOGGING.md](LOGGING.md) describes, and carries the session's id, so the pod's lines and the server's lines about the same session are found by one search.
 
 ```json
 {"time":"2026-01-12T09:14:03.118Z","level":"INFO","msg":"session checked in","component":"supervisor","session":"arb_5f0c…"}
@@ -411,7 +414,7 @@ After its check-in, a session pod writes a line when a turn starts and ends, for
 {"time":"2026-01-12T09:15:02.740Z","level":"INFO","msg":"turn ended","component":"supervisor","session":"arb_5f0c…","turn":"task-1","outcome":"succeeded","steps":4}
 ```
 
-A failed tool call is a `tool failed` line at `WARN` with the error in `detail`. An `engine output` line is one of opencode's own warnings and errors, in `line`, for example `mcp connect failed` when it could not reach the gateway's tools. opencode logs nothing about turns at any level. In a code session with a container engine, the `containers` container logs the engine's own lines, also as JSON.
+A line about a subagent of the turn carries its number in `subagent`. A failed tool call is a `tool failed` line at `WARN` with the error in `detail`. An `engine output` line is one of opencode's own warnings and errors, in `line`, for example `mcp connect failed` when it could not reach the gateway's tools. opencode logs nothing about turns at any level. In a code session with a container engine, the `containers` container logs the engine's own lines, also as JSON.
 
 Read it with `kubectl --namespace arbetern logs job/arbetern-session-<id>` while the Job exists; a finished Job is removed after `ttlSecondsAfterFinished`. The chart's `logging` block sets the format and the level.
 

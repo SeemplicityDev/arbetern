@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/access"
+	"github.com/justmike1/arbetern/internal/mcpserver"
 	"github.com/justmike1/arbetern/internal/origin"
 )
 
@@ -100,6 +101,7 @@ type Harness struct {
 	MaxContext   int      `json:"max_context,omitempty"` // with MaxOutput, the model's token limits; zero leaves the session engine its own
 	MaxOutput    int      `json:"max_output,omitempty"`
 	Size         Size     `json:"size"`
+	Subagents    bool     `json:"subagents,omitempty"` // a turn of the session may run some; its Prompt says how many
 	Source       string   `json:"source,omitempty"`
 	Notes        []string `json:"notes,omitempty"`
 }
@@ -157,6 +159,8 @@ type Prompt struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	// Script, when set, is what the pod runs for this turn instead of giving Text to the model.
 	Script *Script `json:"script,omitempty"`
+	// Subagents, when set, lets this turn run parts of its work side by side.
+	Subagents *Subagents `json:"subagents,omitempty"`
 	// WrapUp marks the turn arbetern asks for itself once a session is out of tokens, so its work is saved and reported.
 	WrapUp bool `json:"wrap_up,omitempty"`
 	// Tally is kept only while the prompt is the turn in progress.
@@ -315,6 +319,9 @@ const (
 	EventToolDone    = "tool.done"
 	EventNote        = "note"
 	EventTurnEnded   = "turn.ended"
+	// A subagent's start carries its name as Text and its prompt in Args; its end carries its answer as Text.
+	EventSubagentStarted = "subagent.started"
+	EventSubagentEnded   = "subagent.ended"
 )
 
 // Outcomes of a turn.
@@ -339,6 +346,8 @@ type Event struct {
 	Failed  bool      `json:"failed,omitempty"`
 	Outcome string    `json:"outcome,omitempty"`
 	Steps   int       `json:"steps,omitempty"`
+	// Agent numbers the subagent of the turn an event belongs to, from 1; zero is the session's own conversation.
+	Agent int `json:"agent,omitempty"`
 	// By and ByID name who a turn runs for, on the event that starts it.
 	By   string `json:"by,omitempty"`
 	ByID string `json:"by_id,omitempty"`
@@ -456,11 +465,7 @@ func (s *Session) Serving(now time.Time) bool {
 }
 
 // Tool is one extra tool a kind of session serves besides the integration tools.
-type Tool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Schema      json.RawMessage `json:"inputSchema"`
-}
+type Tool = mcpserver.Tool
 
 // GitScope says which repositories a session may read and where it may push.
 type GitScope struct {

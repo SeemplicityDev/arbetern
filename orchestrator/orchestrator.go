@@ -197,7 +197,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 		IdleTimeout: cfg.SessionsIdleTimeout, MaxLifetime: cfg.SessionsMaxLifetime,
 		StartDeadline: cfg.SessionsStartDeadline, StartGrace: cfg.SessionsStartGrace,
 		MaxOpen: cfg.SessionsMaxOpen, MaxPerPerson: cfg.SessionsMaxPerPerson, MaxSteps: cfg.SessionsMaxSteps,
-		MaxTokens: cfg.SessionsMaxTokens, MaxContext: cfg.SessionsMaxContext,
+		MaxTokens: cfg.SessionsMaxTokens, MaxContext: cfg.SessionsMaxContext, MaxSubagents: cfg.SessionsMaxSubagents,
 		MaxAttachmentBytes: int64(cfg.SessionsAttachmentMaxMB) << 20, AttachmentRetention: time.Duration(cfg.SessionsAttachmentDays) * 24 * time.Hour,
 	})
 	web, err := sessionBrowser(d.Config, d.Sensitive)

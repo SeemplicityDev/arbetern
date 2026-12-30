@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"path"
 	"slices"
 	"sort"
@@ -30,6 +31,10 @@ const (
 	donePrefix     = "session-index/done/"
 	seenKept       = 64
 	maxInferences  = 100
+
+	// The usage, the events and the polls of a session are written side by side, so one write can lose many rounds.
+	updateAttempts = 20
+	updateBackoff  = 20 * time.Millisecond
 )
 
 func recordKey(id string) string { return Prefix + id + ".json" }
@@ -100,7 +105,14 @@ func (c *Controller) load(ctx context.Context, id string) (*Session, error) {
 }
 
 func (c *Controller) update(ctx context.Context, id string, fn func(*Session) bool) (*Session, error) {
-	for attempt := 0; attempt < 6; attempt++ {
+	for attempt := range updateAttempts {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(rand.N(time.Duration(attempt) * updateBackoff)):
+			}
+		}
 		s, tag, err := store.GetJSON[Session](ctx, c.b, recordKey(id))
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, ErrNotFound

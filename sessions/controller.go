@@ -42,6 +42,8 @@ type Config struct {
 	MaxTokens int64
 	// MaxContext is how many tokens a conversation may hold before it is summarised; zero is as many as the model takes.
 	MaxContext int
+	// MaxSubagents is how many subagents a turn may run at once, whatever it asks for; zero turns them off.
+	MaxSubagents int
 	// MaxAttachmentBytes is the largest file a session may hand over; zero turns attachments off.
 	MaxAttachmentBytes int64
 	// AttachmentRetention is how long a handed-over file is kept.

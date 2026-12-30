@@ -19,6 +19,8 @@ func validateRunTask(t Task) error {
 	switch {
 	case len(t.ResultSchema) > 0:
 		return fmt.Errorf("task %q: a run script ends with its exit status, so it takes no result_schema", t.Name)
+	case t.Subagents != 0:
+		return fmt.Errorf("task %q: a run script has no model to start subagents, so it takes none", t.Name)
 	case len(t.Run) > maxRunScript:
 		return fmt.Errorf("task %q: the run script is longer than %d bytes", t.Name, maxRunScript)
 	}

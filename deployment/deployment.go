@@ -35,6 +35,7 @@ type Facts struct {
 	MaxOpen      int
 	MaxPerPerson int
 	MaxSteps     int
+	MaxSubagents int
 	Idle         time.Duration
 	Lifetime     time.Duration
 
@@ -73,7 +74,7 @@ func FromConfig(c *config.Config) Facts {
 		Skills:     source("skills", c.SkillsGitOps),
 		ProjectsOn: c.ProjectsEnabled,
 
-		MaxOpen: r.SessionsMaxOpen, MaxPerPerson: r.SessionsMaxPerPerson, MaxSteps: r.SessionsMaxSteps,
+		MaxOpen: r.SessionsMaxOpen, MaxPerPerson: r.SessionsMaxPerPerson, MaxSteps: r.SessionsMaxSteps, MaxSubagents: r.SessionsMaxSubagents,
 		Idle: r.SessionsIdleTimeout, Lifetime: r.SessionsMaxLifetime,
 
 		Planner:  r.PlannerURL != "",
@@ -118,6 +119,11 @@ func (f Facts) Text() string {
 	}
 	if len(f.Models) > 0 {
 		add("Models: %s, served through %s.", strings.Join(f.Models, ", "), f.Provider)
+	}
+	if f.MaxSubagents > 0 {
+		add("Subagents of workflow tasks: a task that sets subagents runs at most %d at once.", f.MaxSubagents)
+	} else {
+		add("Subagents of workflow tasks: none.")
 	}
 	if len(f.BrowserHosts) > 0 {
 		signIn := "signed out"

@@ -203,6 +203,9 @@ sessions:
   maxSteps: ""        # 200   model steps in one request
   maxTokens: ""       # 60000000  model tokens one session may spend, cached input included
   maxContext: ""      # 400000  tokens a conversation may hold before it is summarised
+  # Subagents a workflow task may run at once, for a task that asks for them with its "subagents" field; none does
+  # otherwise (docs/WORKFLOWS.md#subagents). At most 6; 0 turns them off.
+  maxSubagents: 6
   # A Slack direct message tells a person that a console session was shared with them, with a link to it. It needs
   # env.APP_URL for the link; without one nothing is sent.
   shareDM: true

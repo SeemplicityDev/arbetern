@@ -34,7 +34,7 @@ A workflow is a prompt, or an ordered list of task prompts, with a trigger.
 | `name`, `short_name`, `description` | What the console shows. |
 | `cron` | For scheduled workflows: a 5-field cron expression in UTC (`0 5 * * *`, `*/15 * * * *`, `0 5 * * 0-4`), or `@daily`, `@hourly`, `@every 1h`. |
 | `prompt` | The work, in plain language. Say where the result goes, for example a Slack channel id. |
-| `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run, unless it continues on error. A task can also be read-only, end with a checked result and have a time limit: see [Read-only tasks and checked results](#read-only-tasks-and-checked-results). A task can run a script instead of a prompt: see [Run tasks](#run-tasks). |
+| `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run, unless it continues on error. A task can also be read-only, end with a checked result and have a time limit: see [Read-only tasks and checked results](#read-only-tasks-and-checked-results). A task can run a script instead of a prompt: see [Run tasks](#run-tasks). A task can do parts of its work side by side: see [Subagents](#subagents). |
 | `inputs` | Values a run takes, each `{ "name", "description", "default" }`. See [Inputs](#inputs). |
 | `items` | Where a run finds its own input when it is given none. See [Items](#items). |
 | `trigger` | `{ "type": "schedule" }` (the default), `{ "type": "manual" }`, or `{ "type": "on_success", "ref": "<label>/<id>" }` / `on_failure` to run after another workflow. |
@@ -165,6 +165,29 @@ These task fields shape a run that investigates first and writes afterwards:
 - `timeout`: a Go duration from `1m` to `80m`. A prompt task that runs past it, reminders to submit its result included, is stopped and fails with `task <n> ran past its timeout of <duration> and was stopped`. With `continue_on_error`, the next task is told so and can act on it, for example raise the alarm itself when an investigation did not finish in time. Without it, a prompt task has no limit of its own.
 
 A task that reports on its run can say what the run cost: the session tool `session_usage`, listed in every workflow session, answers with the model calls, tool calls and tokens so far, and their cost at the prices of the Usage page.
+
+### Subagents
+
+A prompt task can do parts of its work side by side. `subagents` says how many may run at once, from 1 to 6. A task that does not set it has none:
+
+```json
+{ "name": "check", "prompt": "Run the checks in plan.json. They do not depend on each other. Write results.json with the result and the proof of each.",
+  "subagents": 4, "timeout": "28m" }
+```
+
+A subagent is a conversation of its own in the same session. The task starts them with the tool `subagents_run`: it takes a list of parts, each with a name and a prompt, and answers once all of them have ended, with what each one answered. Parts beyond the number that may run at once wait for their turn, in order.
+
+Use them where the parts do not need each other's results and take several steps each: the checks of a plan, one question about many repositories, or the logs, the metrics and the data of one incident. They do not help where a step needs the one before it. The model decides what to hand out, so say in the prompt which parts are independent and what each of them has to report.
+
+- **The same rules.** A subagent runs as its task does, with the same service principal, model and tools, under the same `read_only` and on the same item. It reaches nothing the task does not.
+- **The same pod.** Subagents share the workspace, the browser and the pod's memory with the task. No two should change the same files or work in the same checkout, and pages in the browser belong to one of them.
+- **A context of its own.** A subagent sees the prompt it was given and nothing else of the task. What it reads stays with it: the task gets its answer, at most 8 KiB of it and less when a call has more than five parts.
+- **Limits.** The steps and tokens of subagents count as the task's. A task keeps a fifth of its time and its steps for itself: subagents still at work by then are stopped, and the task finishes with what they had found. In a task without a `timeout`, a call ends after 30 minutes.
+- **No life of their own.** A task that ends or is stopped ends its subagents first. A subagent starts no others, and a script starts none.
+
+`SESSIONS_MAX_SUBAGENTS` caps the number for a deployment, and `0` turns subagents off ([CONFIGURATION.md](CONFIGURATION.md#sessions)). A task that asks for more runs with what is allowed, and its session's notes say so. They also need a session image as new as the server: with an older one, the task does all of its work in its own conversation.
+
+The session's page lists each subagent among the steps of its task, and opens to what it was asked, its own steps and its answer.
 
 Routes:
 

@@ -13,6 +13,7 @@ export function drawUnattended(host: HTMLElement) {
         'Made by hand on the Workflows page or over the API, or kept in a git repository as a JSON definition with its prompts beside it. One that comes from git is changed in git; the console only pauses and resumes it.',
         'It starts on a schedule (cron, in UTC), by hand, or after another workflow succeeded or failed.',
         'Its tasks run in order in one session. A task can be read-only, have its result checked against a schema, have a time limit, or run only when an input says so. A task can also be a script with no model: its exit status decides.',
+        'A task that asks for subagents can hand out parts of its work that do not need each other. They run side by side in the same session, under the rules of the task.',
         'It can take one item a run from a Jira query, from Freshdesk or from a Slack channel. The gateway then refuses a write to any other item of that source.',
         `${plural(DEFAULTS.workflows.failuresBeforeOff, 'failed run')} in a row turn it off. Runs that the infrastructure interrupted are not counted.`,
       ])],

@@ -14,6 +14,7 @@ import (
 	"github.com/justmike1/arbetern/internal/resultschema"
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 const (
@@ -172,6 +173,9 @@ func validateTasks(tasks []Task) error {
 				return err
 			}
 			continue
+		}
+		if t.Subagents < 0 || t.Subagents > sessions.MaxSubagents {
+			return fmt.Errorf("task %q: subagents must be from 1 to %d, or 0 for none", t.Name, sessions.MaxSubagents)
 		}
 		if len(t.ResultSchema) == 0 {
 			continue

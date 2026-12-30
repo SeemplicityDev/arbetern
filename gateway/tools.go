@@ -15,6 +15,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/logs"
+	"github.com/justmike1/arbetern/internal/mcpserver"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/sessions"
@@ -40,28 +41,24 @@ const (
 	otherItemText     = "This run works on one %s item, %s, and changes no other, so this call was not made."
 )
 
+var (
+	jsonNull    = json.RawMessage("null")
+	emptySchema = json.RawMessage(`{"type":"object","properties":{}}`)
+)
+
 func (g *gateway) handleMCP(w http.ResponseWriter, req *http.Request) {
 	c := callerFrom(req)
 	body, ok := readBody(w, req, maxBodyBytes)
 	if !ok {
 		return
 	}
-	srv := rpcServer{
-		instructions: g.o.Instructions,
-		tools:        func() []sessions.Tool { return g.toolset(c.s).list() },
-		call: func(ctx context.Context, name string, args json.RawMessage) (string, bool) {
-			return g.callTool(ctx, c.s.ID, name, args)
+	mcpserver.Server{
+		Instructions: g.o.Instructions,
+		Tools:        func() []sessions.Tool { return g.toolset(c.s).list() },
+		Call: func(ctx context.Context, call mcpserver.Call) (string, bool) {
+			return g.callTool(ctx, c.s.ID, call.Name, call.Args)
 		},
-	}
-	code, resp := srv.serve(req.Context(), body)
-	if code == http.StatusAccepted {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	_, _ = w.Write(resp)
+	}.Respond(req.Context(), w, body)
 }
 
 type toolset struct {
@@ -219,7 +216,7 @@ func canonicalArgs(raw json.RawMessage) (json.RawMessage, map[string]json.RawMes
 func stringArg(fields map[string]json.RawMessage, names ...string) (value string, ok bool) {
 	for _, name := range names {
 		raw, present := fields[name]
-		if !present || bytes.Equal(bytes.TrimSpace(raw), nullID) {
+		if !present || bytes.Equal(bytes.TrimSpace(raw), jsonNull) {
 			continue
 		}
 		var v string

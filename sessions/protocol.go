@@ -130,9 +130,29 @@ type PollRequest struct {
 
 // WirePrompt is a prompt as the pod sees it.
 type WirePrompt struct {
-	Key    string  `json:"key"`
-	Text   string  `json:"text"`
-	Script *Script `json:"script,omitempty"`
+	Key       string     `json:"key"`
+	Text      string     `json:"text"`
+	Script    *Script    `json:"script,omitempty"`
+	Subagents *Subagents `json:"subagents,omitempty"`
+}
+
+// MaxSubagents is the most subagents one turn may run at once; how many requests a session may have open follows from it.
+const MaxSubagents = 6
+
+// Subagents is what a turn may hand out: parts of its work, each done in a conversation of its own beside the turn's.
+type Subagents struct {
+	// AtOnce is how many run at the same time; the others wait.
+	AtOnce int `json:"at_once"`
+	// TimeoutSeconds is the turn's own time limit, which its subagents must end before; zero is none. On the wire it is
+	// what is left of it.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+}
+
+func (a *Subagents) left(since time.Time) *Subagents {
+	if a == nil || a.TimeoutSeconds == 0 {
+		return a
+	}
+	return &Subagents{AtOnce: a.AtOnce, TimeoutSeconds: max(a.TimeoutSeconds-int(time.Since(since)/time.Second), 1)}
 }
 
 // Script is a turn the pod runs itself, with no model involved; its exit status decides the turn.
@@ -153,7 +173,7 @@ func (s *Session) Wire(p Prompt) WirePrompt {
 	if w := p.Speaker; !p.WrapUp && !w.IsZero() && w.ID != s.Opener.ID {
 		text = writtenBy(w) + "\n\n" + text
 	}
-	return WirePrompt{Key: p.Key, Text: text, Script: p.Script}
+	return WirePrompt{Key: p.Key, Text: text, Script: p.Script, Subagents: p.Subagents.left(p.At)}
 }
 
 func writtenBy(p access.Principal) string {

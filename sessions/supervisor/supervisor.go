@@ -59,6 +59,7 @@ type tuning struct {
 	engineLimit  time.Duration
 	memoryCheck  time.Duration
 	memorySettle time.Duration
+	subagentStop time.Duration
 }
 
 func (t tuning) withDefaults() tuning {
@@ -79,6 +80,7 @@ func (t tuning) withDefaults() tuning {
 	def(&t.engineLimit, 45*time.Second)
 	def(&t.memoryCheck, 25*time.Millisecond)
 	def(&t.memorySettle, time.Second)
+	def(&t.subagentStop, 10*time.Second)
 	return t
 }
 
@@ -142,6 +144,7 @@ type supervisor struct {
 	lastDone   string
 	browser    *browser
 	downloads  *downloadProxy
+	subagents  *subagents
 	env        []string
 	scriptEnds chan scriptEnd
 	memStops   chan string
@@ -252,6 +255,13 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 	if in.Attachments != nil {
 		sections = append(sections, in.Attachments.Note)
 	}
+	if in.Harness.Subagents {
+		a, err := setUpSubagents(s, in.Harness)
+		if err != nil {
+			notes = append(notes, "subagents were left out: "+err.Error())
+		}
+		s.subagents = a
+	}
 	engine := s.startContainers(ctx)
 	if err := os.MkdirAll(cfg.Workspace, 0o755); err != nil {
 		return fmt.Errorf("create the workspace: %w", err)
@@ -281,7 +291,7 @@ func (s *supervisor) start(ctx, bg context.Context, in *sessions.CheckInResponse
 		outside = append(outside, scratchDirs(cfg)...)
 	}
 	engineNotes, err := engineFiles{
-		dir: cfg.ConfigDir, gateway: cfg.Gateway, harness: in.Harness, shell: in.Shell, browser: s.browser,
+		dir: cfg.ConfigDir, gateway: cfg.Gateway, harness: in.Harness, shell: in.Shell, browser: s.browser, subagents: s.subagents,
 		sections: sections, outside: outside, maxContext: in.MaxContext,
 	}.write()
 	if err != nil {
@@ -463,6 +473,7 @@ func (s *supervisor) halt(grace time.Duration) {
 	if s.downloads != nil {
 		s.downloads.close()
 	}
+	s.subagents.shutDown()
 }
 
 func (s *supervisor) end(reason, detail string, cause error) error {

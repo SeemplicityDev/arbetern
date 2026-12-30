@@ -35,6 +35,9 @@ const (
 	engineUser      = "opencode"
 	streamConnected = "supervisor.stream.connected"
 	maxEventLine    = 32 << 20
+	maxOutputLine   = 64 << 10
+	// The engine logs an answer whole that comes after it gave up on the call, and what a tool answers stays out of the log.
+	lateAnswer = "Received a response for an unknown message ID"
 )
 
 type process interface {
@@ -137,6 +140,19 @@ type lineWriter struct {
 	fallback slog.Level
 	mu       sync.Mutex
 	buf      []byte
+	// cut is set once the line in progress was logged for its length, so that the rest of it is not taken for a line.
+	cut bool
+}
+
+func (w *lineWriter) line(raw []byte) {
+	line := strings.TrimSpace(string(raw))
+	if w.cut || line == "" {
+		return
+	}
+	if before, _, late := strings.Cut(line, lateAnswer); late {
+		line = before + lateAnswer
+	}
+	w.log.LogAttrs(context.Background(), engineLevel(line, w.fallback), "engine output", lineAttr(clip(line, 2000)))
 }
 
 func (w *lineWriter) Write(b []byte) (int, error) {
@@ -148,13 +164,12 @@ func (w *lineWriter) Write(b []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		if line := strings.TrimSpace(string(w.buf[:i])); line != "" {
-			w.log.LogAttrs(context.Background(), engineLevel(line, w.fallback), "engine output", lineAttr(clip(line, 2000)))
-		}
-		w.buf = w.buf[i+1:]
+		w.line(w.buf[:i])
+		w.buf, w.cut = w.buf[i+1:], false
 	}
-	if len(w.buf) > 64<<10 {
-		w.buf = w.buf[:0]
+	if len(w.buf) > maxOutputLine {
+		w.line(w.buf)
+		w.buf, w.cut = w.buf[:0], true
 	}
 	return len(b), nil
 }
@@ -391,6 +406,10 @@ func (a *engineAPI) prompt(ctx context.Context, session, id, text string) error 
 
 func (a *engineAPI) interrupt(ctx context.Context, session string) error {
 	return a.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(session)+"/interrupt", nil, nil)
+}
+
+func (a *engineAPI) remove(ctx context.Context, session string) error {
+	return a.call(ctx, http.MethodDelete, "/api/session/"+url.PathEscape(session), nil, nil)
 }
 
 func (a *engineAPI) active(ctx context.Context, session string) (bool, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/justmike1/arbetern/downloads"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/planner"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 // Runners a deployment can start sessions with.
@@ -35,6 +36,7 @@ const (
 	DefaultSessionsMaxSteps      = 200
 	DefaultSessionsMaxTokens     = 60_000_000
 	DefaultSessionsMaxContext    = 400_000
+	DefaultSessionsMaxSubagents  = sessions.MaxSubagents
 	// The tools and instructions alone take tens of thousands of tokens of every call, so a lower cap would leave a
 	// session summarising instead of working.
 	minSessionsMaxContext = 200_000
@@ -67,6 +69,7 @@ type Runtime struct {
 	SessionsMaxSteps      int
 	SessionsMaxTokens     int64
 	SessionsMaxContext    int
+	SessionsMaxSubagents  int
 	SessionsLocalRoot     string
 	SessionsOpencodeBin   string
 	// SessionsAttachmentMaxMB is in MiB; zero turns attachments off.
@@ -225,6 +228,7 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, DefaultSessionsMaxPerPerson},
 		{"SESSIONS_MAX_STEPS", &r.SessionsMaxSteps, DefaultSessionsMaxSteps},
 		{"SESSIONS_MAX_CONTEXT", &r.SessionsMaxContext, DefaultSessionsMaxContext},
+		{"SESSIONS_MAX_SUBAGENTS", &r.SessionsMaxSubagents, DefaultSessionsMaxSubagents},
 		{"SESSIONS_ATTACHMENT_MAX_MB", &r.SessionsAttachmentMaxMB, DefaultSessionsAttachmentMaxMB},
 		{"SESSIONS_ATTACHMENT_DAYS", &r.SessionsAttachmentDays, DefaultSessionsAttachmentDays},
 		{"PLANNER_SLOTS", &r.PlannerSlots, DefaultPlannerSlots},
@@ -237,6 +241,9 @@ func loadRuntime() (Runtime, error) {
 	}
 	if n := r.SessionsMaxContext; n != 0 && n < minSessionsMaxContext {
 		return r, fmt.Errorf("invalid SESSIONS_MAX_CONTEXT %d: must be 0 or at least %d", n, minSessionsMaxContext)
+	}
+	if n := r.SessionsMaxSubagents; n > sessions.MaxSubagents {
+		return r, fmt.Errorf("invalid SESSIONS_MAX_SUBAGENTS %d: must be from 0, which turns them off, to %d", n, sessions.MaxSubagents)
 	}
 	if r.SessionsAttachmentDays < 1 {
 		return r, fmt.Errorf("invalid SESSIONS_ATTACHMENT_DAYS %d: must be 1 or more; SESSIONS_ATTACHMENT_MAX_MB=0 turns attachments off", r.SessionsAttachmentDays)

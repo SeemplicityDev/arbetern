@@ -99,17 +99,28 @@ func engineProvider(gatewayURL string, h *sessions.Harness) (string, map[string]
 }
 
 type engineFiles struct {
-	dir     string
-	gateway string
-	harness *sessions.Harness
-	shell   bool
-	browser *browser
+	dir       string
+	gateway   string
+	harness   *sessions.Harness
+	shell     bool
+	browser   *browser
+	subagents *subagents
 	// sections are what the session is told about what this pod adds for it: a browser, downloads, a container engine.
 	sections []string
 	// outside are the directories besides the workspace the session may use.
 	outside []string
 	// maxContext caps the conversation below the model's own context window; zero does not.
 	maxContext int
+}
+
+func remoteServer(url string) map[string]any {
+	return map[string]any{
+		"type":     "remote",
+		"url":      url,
+		"oauth":    false,
+		"codemode": false,
+		"headers":  map[string]string{"Authorization": "Bearer {env:" + tokenEnv + "}"},
+	}
 }
 
 func (f engineFiles) config(skills []sessions.Skill) map[string]any {
@@ -120,13 +131,10 @@ func (f engineFiles) config(skills []sessions.Skill) map[string]any {
 			system += "\n\n" + section
 		}
 	}
-	servers := map[string]any{mcpServer: map[string]any{
-		"type":     "remote",
-		"url":      f.gateway + sessions.PathMCP,
-		"oauth":    false,
-		"codemode": false,
-		"headers":  map[string]string{"Authorization": "Bearer {env:" + tokenEnv + "}"},
-	}}
+	servers := map[string]any{mcpServer: remoteServer(f.gateway + sessions.PathMCP)}
+	if f.subagents != nil {
+		servers[subagentServer] = remoteServer(f.subagents.url)
+	}
 	if f.browser != nil {
 		servers[browserServer] = map[string]any{"type": "local", "command": f.browser.command, "codemode": false}
 	}

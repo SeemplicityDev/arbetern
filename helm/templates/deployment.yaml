@@ -532,6 +532,8 @@ spec:
               value: {{ include "arbetern.envValue" . | quote }}
             {{- end }}
             {{- end }}
+            - name: SESSIONS_MAX_SUBAGENTS
+              value: {{ include "arbetern.envValue" .Values.sessions.maxSubagents | quote }}
             - name: SESSIONS_ATTACHMENT_MAX_MB
               value: {{ include "arbetern.envValue" .Values.sessions.attachments.maxSizeMB | quote }}
             - name: SESSIONS_ATTACHMENT_DAYS

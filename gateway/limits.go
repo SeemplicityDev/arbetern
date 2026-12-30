@@ -21,8 +21,9 @@ const (
 	classes
 )
 
-// Requests of each kind one session may have open at once; a browser tunnel counts for as long as it is open.
-var classLimits = [classes]int{classPoll: 2, classModel: 6, classGit: 4, classTools: 16, classOther: 4, classBrowser: 24, classDownload: 32, classAttach: 2}
+// Requests of each kind one session may have open at once, those of its subagents included. A model request counts until
+// its usage is stored, by when its conversation can have sent the next one; a browser tunnel counts for as long as it is open.
+var classLimits = [classes]int{classPoll: 2, classModel: 2 * sessions.MaxSubagents, classGit: 8, classTools: 32, classOther: 4, classBrowser: 24, classDownload: 32, classAttach: 2}
 
 func classOf(path string) routeClass {
 	switch {
@@ -30,7 +31,7 @@ func classOf(path string) routeClass {
 		return classPoll
 	case path == sessions.PathMCP:
 		return classTools
-	case strings.HasPrefix(path, sessions.PathModel+"/"):
+	case strings.HasPrefix(path, sessions.PathModel+"/"), strings.HasPrefix(path, sessions.PathChat+"/"):
 		return classModel
 	case strings.HasPrefix(path, sessions.PathGit+"/"):
 		return classGit

@@ -14,6 +14,7 @@ export const DEFAULTS = {
     maxTokens: 60000000,
     wrapUpTokens: 6000000,
     maxContext: 400000,
+    maxSubagents: 6,
     attachmentMaxMB: 100,
     attachmentDays: 7,
     maxAttachments: 20,

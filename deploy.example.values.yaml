@@ -52,6 +52,7 @@ sessions:
   # maxSteps: "200"
   # maxTokens: "60000000"
   # maxContext: "400000"
+  # maxSubagents: 6
   # Files a code session hands over (docs/SESSIONS.md#attachments).
   # attachments:
   #   maxSizeMB: 100

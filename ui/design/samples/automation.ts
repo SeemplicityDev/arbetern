@@ -49,7 +49,7 @@ const WORKFLOWS: Made<WorkflowsWorkflow>[] = [
 git push -u origin HEAD`,
         timeout: '10m',
       },
-      { name: 'Open the pull request', prompt: 'Open the release pull request from the branch that was just cut. List every merged pull request since the last release.', read_only: false },
+      { name: 'Open the pull request', prompt: 'Open the release pull request from the branch that was just cut. List every merged pull request since the last release.', subagents: 4 },
       { name: 'Tell the channel', prompt: 'Post the link in #releases.', continue_on_error: true },
     ],
     recent: ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'],

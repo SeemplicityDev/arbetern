@@ -4,6 +4,9 @@ import { capital } from '../format.js';
 /** The prefix of the tools the gateway serves, as a session's events name them. */
 export const GATEWAY = 'arbetern_';
 
+/** The tool a session's pod serves itself, to run parts of a request side by side. */
+const SUBAGENTS = 'subagents_run';
+
 /** A tool in words, and where it runs. */
 export interface NamedTool {
   name: string;
@@ -14,7 +17,7 @@ export interface NamedTool {
 export function toolNamer(cards: readonly IntegrationView[] = []): (tool: string) => NamedTool {
   const byTool = new Map<string, IntegrationView>();
   const proper = new Map<string, string>();
-  const named = new Map<string, NamedTool>();
+  const named = new Map<string, NamedTool>([[SUBAGENTS, { name: 'Run subagents', place: 'Session' }]]);
   for (const card of cards) {
     proper.set(String(card.id).toLowerCase(), card.name || card.id);
     for (const t of card.tools || []) byTool.set(t.name, card);

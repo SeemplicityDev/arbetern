@@ -130,6 +130,8 @@ type Task struct {
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
 	// ContinueOnError runs the next task even when this one fails, and tells it why.
 	ContinueOnError bool `json:"continue_on_error,omitempty"`
+	// Subagents is how many subagents the task may run at once for parts of its work; zero gives it none.
+	Subagents int `json:"subagents,omitempty"`
 }
 
 // Input is a value a run takes; {{name}} in the prompt and in every task prompt stands for it.
@@ -183,6 +185,7 @@ type Step struct {
 	ReadOnly        bool
 	ResultSchema    json.RawMessage
 	ContinueOnError bool
+	Subagents       int
 }
 
 // Trigger describes how a workflow is fired.
@@ -1808,7 +1811,7 @@ func runSteps(w *Workflow, values map[string]string) []Step {
 			p = "Current task: " + t.Name + "\n" + p
 		}
 		timeout, _ := taskTimeout(t.Timeout)
-		out = append(out, Step{Name: t.Name, Prompt: withClock(p), Timeout: timeout, ReadOnly: t.ReadOnly, ResultSchema: t.ResultSchema, ContinueOnError: t.ContinueOnError})
+		out = append(out, Step{Name: t.Name, Prompt: withClock(p), Timeout: timeout, ReadOnly: t.ReadOnly, ResultSchema: t.ResultSchema, ContinueOnError: t.ContinueOnError, Subagents: t.Subagents})
 	}
 	return out
 }

@@ -16,6 +16,7 @@ const LIMITS: [limit: string, value: string, set: string][] = [
   ['Steps in one request', fmtInt(sessions.maxSteps), 'SESSIONS_MAX_STEPS'],
   ['Tokens in one session', `${fmtInt(sessions.maxTokens)}, the last ${fmtInt(sessions.wrapUpTokens)} for wrapping up`, 'SESSIONS_MAX_TOKENS'],
   ['Tokens in one conversation, before it is summarised', fmtInt(sessions.maxContext), 'SESSIONS_MAX_CONTEXT'],
+  ['Subagents of a workflow task, at once', `${fmtInt(sessions.maxSubagents)}, for a task that asks for them`, 'SESSIONS_MAX_SUBAGENTS'],
   ['A file it hands over', `${fmtInt(sessions.attachmentMaxMB)} MB at most, and ${fmtInt(sessions.maxAttachments)} files a session`, 'SESSIONS_ATTACHMENT_MAX_MB'],
   ['Time a handed-over file is kept', `${fmtInt(sessions.attachmentDays)} days`, 'SESSIONS_ATTACHMENT_DAYS'],
   ['Time without a request, for a workflow or a dashboard', secondsText(unattended.idleSeconds), ''],
