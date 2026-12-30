@@ -463,13 +463,15 @@ schedules start:
 
 ## Shutting down
 
-`SIGTERM` makes waiting session polls answer at once, ends the console's live
-streams, stops the HTTP servers, hands the scheduling lease over, waits up to
+A pod that is told to stop goes on serving for `preStopDelaySeconds` (5 in the
+chart), so that its Services send requests elsewhere first. Then `SIGTERM`
+makes waiting session polls answer at once, ends the console's live streams,
+stops the HTTP servers, hands the scheduling lease over, waits up to
 20 seconds for the queue tasks that were already running, and then flushes the
 audit log and the buffered usage and performance samples. A server that does
 not stop in time is logged, and the steps after it still run.
 
-The chart sets `terminationGracePeriodSeconds: 120` because that sequence needs
+The chart sets `terminationGracePeriodSeconds: 120` because all of that needs
 longer than Kubernetes' 30-second default.
 
 ## Semantic memory (S3 Vectors)

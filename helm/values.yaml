@@ -103,6 +103,11 @@ crossplane:
 podAnnotations: {}
 podLabels: {}
 
+# How long a pod that is told to stop goes on serving, so that its Services send
+# requests elsewhere before it closes its listeners. Part of the grace period
+# below. 0 turns it off, as a cluster older than Kubernetes 1.30 needs.
+preStopDelaySeconds: 5
+
 # Long enough for the whole shutdown sequence: close the listeners and release
 # the session pods' long polls (30s), hand the scheduling lease over (10s), let
 # the deferred tasks already running finish (20s), flush the access audit log
