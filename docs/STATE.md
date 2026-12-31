@@ -56,6 +56,7 @@ the access policy and the IAM role allow.
 | `context/organization-about.json` | What an access admin wrote about the organization, with who wrote it and when. Every new session is told it. The rebuild reads it and never writes it, so deleting it removes the text for good |
 | `context/channels/<channel>.json` | The same for one Slack channel: the turns asked in it, the counts taken from them and the summary the planner writes of the channel. Safe to delete, rebuilt on the hour |
 | `subscriptions/<person>.<provider>.json` | One person's [subscription](SUBSCRIPTIONS.md) at an AI provider: its pod, the SHA-256 of its token, how far the plan is used as the provider last reported it, until when it is left alone and why, and its usage by day for 30 days. The token itself is only in the pod's Secret. Deleting the object disconnects the plan: its pod is removed within minutes |
+| `gateway/<person>.json` | The [MCP clients](GATEWAY.md) one person connected: the name and version each gave, when it was first and last used, and how many calls it made by day and integration for 30 days. Never what was read, and never a sign-in. Removed once none of them was used for 30 days |
 | `preferences/<person>.json` | What one person picked for the console: the theme, and light, dark or system. Written when they change the pick, read when the console opens, in a browser or in the desktop app |
 | `billing/usage-YYYY-MM.json`, `billing/recent.json` | Usage ledger: tokens and cost by label, source, person, model and workflow, for the month and for each of its days |
 | `metrics/perf-YYYY-MM.json`, `metrics/recent.json` | Performance series: latency histograms and outcome counts, for the month and for each of its days. Carries no identity |
@@ -278,7 +279,7 @@ session, whoever or whatever starts it, within a minute of the change. The form
 starts from arbetern's summary, for the admin to correct. A change names the
 text it was made from, and is refused when another admin has changed the text
 since, so nobody overwrites what they have not seen. Writing and removing the
-text are recorded in the [audit log](ACCESS.md#audit) without the text.
+text are recorded in the [audit log](ACCESS.md#audit-log) without the text.
 
 Every session is also told how the deployment is set up: the console's address,
 where workflows, dashboards, projects and skills are defined, the session limits,

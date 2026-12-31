@@ -34,6 +34,7 @@ const SAMPLES: PageSample[] = [
   { name: 'Integrations', at: '/ui/integrations' },
   { name: 'Connectors', at: '/ui/mcp' },
   { name: 'Subscription', at: '/ui/subscriptions' },
+  { name: 'Gateway', at: '/ui/gateway' },
   { name: 'Context', at: '/ui/context' },
   { name: 'A channel', at: '/ui/channel/C0EXAMPLE10' },
   { name: 'A person’s profile', at: '/ui/profile/U0EXAMPLE02' },

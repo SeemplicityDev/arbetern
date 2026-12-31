@@ -11,6 +11,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/mcpserver"
 	"github.com/justmike1/arbetern/internal/origin"
+	"github.com/justmike1/arbetern/internal/toolcall"
 )
 
 // Kind says what a session serves.
@@ -185,8 +186,8 @@ const SubmitResultTool = "submit_result"
 
 // The tools a session with tools on request has for them: one describes them, the other calls one.
 const (
-	FindToolsTool = "find_tools"
-	CallToolTool  = "call_tool"
+	FindToolsTool = toolcall.FindTool
+	CallToolTool  = toolcall.CallTool
 )
 
 // ResultMark names the session mark that records how a turn's result submissions went.
@@ -466,7 +467,7 @@ func (s *Session) MayReadSensitive() bool {
 // Withholds reports whether the session has read sensitive data, so its events are stored without their text.
 func (s *Session) Withholds() bool { return len(s.Sensitive) > 0 }
 
-// MayUsePlans reports whether the session's model calls may go to a person's own plan at a provider: not once sensitive data may be in its conversation.
+// MayUsePlans reports whether what is in the session may go to a provider of a person's own, as a call or to their client: not once sensitive data may be in it.
 func (s *Session) MayUsePlans() bool { return !s.Withholds() && !s.OffPlans }
 
 // Interrupted reports whether the session ended for a reason outside the work itself.

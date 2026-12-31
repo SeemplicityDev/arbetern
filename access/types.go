@@ -39,6 +39,28 @@ type Principal struct {
 // IsZero reports whether the principal names nobody.
 func (p Principal) IsZero() bool { return p.ID == "" }
 
+// Subjects lists the policy subjects a person matches, as far as the principal says.
+func (p Principal) Subjects() []string {
+	if p.Kind != Person {
+		return nil
+	}
+	out := []string{userPrefix + p.ID}
+	if p.Email != "" {
+		email := strings.ToLower(p.Email)
+		out = append(out, emailPrefix+email)
+		if _, domain, ok := strings.Cut(email, "@"); ok {
+			out = append(out, domainPrefix+domain)
+		}
+	}
+	for _, g := range p.Groups {
+		out = append(out, groupPrefix+g)
+	}
+	if !p.External {
+		out = append(out, SubjectAll)
+	}
+	return out
+}
+
 // Action is the kind of access a call needs.
 type Action string
 

@@ -7,7 +7,7 @@ import { openSheet } from '../../lib/sheet.js';
 import { textField, textArea, checkField, listOf, changedFields, textOf, tickOf } from '../../parts/fields.js';
 import { subjectView } from '../../parts/people.js';
 import { skillApi } from './model.js';
-import type { NeedCatalog } from './model.js';
+import type { ReachCatalog } from '../../lib/integrations.js';
 
 type AudienceMode = 'all' | 'members' | 'listed';
 
@@ -42,7 +42,7 @@ const AUDIENCE_HINTS: Record<AudienceMode, string> = {
 
 const plainText = (text: string) => String(text || '').replace(/\r\n?/g, '\n').trim();
 
-function needOptions(catalog: NeedCatalog, current: readonly string[] | undefined): NeedOption[] {
+function needOptions(catalog: ReachCatalog, current: readonly string[] | undefined): NeedOption[] {
   const known = [...catalog].map(([id, c]) => ({ id, name: c.connector ? `${c.name} (connector)` : c.name, connector: !!c.connector }))
     .sort((a, b) => Number(a.connector) - Number(b.connector) || a.name.localeCompare(b.name));
   const missing = (current || []).filter(id => !catalog.has(id)).map(id => ({ id, name: `${id} (not in the catalogue)` }));
@@ -50,7 +50,7 @@ function needOptions(catalog: NeedCatalog, current: readonly string[] | undefine
 }
 
 /** Opens the form of a new skill (null) or of the one given; onSaved gets the server's answer, or null when it sent none. */
-export function openSkillForm(skill: Skill | null, { catalog, onSaved }: { catalog: NeedCatalog; onSaved: (saved: Skill | null, sent: SkillBody) => void }) {
+export function openSkillForm(skill: Skill | null, { catalog, onSaved }: { catalog: ReachCatalog; onSaved: (saved: Skill | null, sent: SkillBody) => void }) {
   const isNew = !skill;
   const e: Partial<Skill> = skill || { enabled: true };
   const audience = e.audience || [];

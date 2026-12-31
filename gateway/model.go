@@ -24,6 +24,7 @@ import (
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/logs"
+	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/sessions"
@@ -397,7 +398,7 @@ func requestModel(api modelAPI, body []byte) (model string, fields []bodyField, 
 			name = "model"
 		case !api.fields[name]:
 			if refused == "" {
-				refused = "the field " + strconv.Quote(clean(name, maxEventField))
+				refused = "the field " + strconv.Quote(text.OneLine(name, maxEventField))
 			}
 		case name == "tools" && refused == "":
 			refused = refusedTool(v, api.toolType)
@@ -472,7 +473,7 @@ func refusedTool(raw json.RawMessage, allowed string) string {
 		var kind string
 		for key, v := range tool {
 			if strings.EqualFold(key, "type") && (json.Unmarshal(v, &kind) != nil || kind != allowed) {
-				return "tools of type " + strconv.Quote(clean(kind, maxEventField))
+				return "tools of type " + strconv.Quote(text.OneLine(kind, maxEventField))
 			}
 		}
 	}

@@ -89,6 +89,10 @@ sessions:
 #       repository: registry.example.com/arbetern/subscription-claude
 #       digest: sha256:REPLACE
 
+# People's own MCP clients, such as Claude Code, reading through arbetern (docs/GATEWAY.md).
+# gateway:
+#   enabled: true
+
 # The planner (helm-planner). Leave url empty to run without one.
 planner:
   url: "http://arbetern-planner.arbetern.svc:9931"

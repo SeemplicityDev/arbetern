@@ -1,0 +1,12 @@
+[data-page="gateway"] .page > * { max-width: 1120px; }
+[data-page="gateway"] .page > section { margin-top: 40px; }
+[data-page="gateway"] section .filters { margin-top: 14px; }
+[data-page="gateway"] section > p { max-width: 72ch; margin-top: 12px; }
+[data-page="gateway"] .connect .output { margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-page="gateway"] .connect .check { margin-top: 14px; }
+[data-page="gateway"] .connect .actions { margin-top: 16px; }
+[data-page="gateway"] .connect .message { margin-top: 20px; }
+[data-page="gateway"] .offer { margin-top: 6px; list-style: none; }
+[data-page="gateway"] .offer li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+[data-page="gateway"] .offer .with-logo { display: inline-flex; align-items: center; gap: 10px; }
+[data-page="gateway"] .plot { margin-top: 14px; }

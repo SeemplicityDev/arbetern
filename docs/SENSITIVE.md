@@ -47,6 +47,8 @@ the answer.
   memory. Without a pull request, a channel or an issue, only the status is left.
 - A person's console chat reads its answers back from the bucket, and a dashboard
   stores its output by design. Neither is ever offered a sensitive tool.
+- A person's own [MCP client](GATEWAY.md) is never offered one either: what it reads goes to
+  a model provider of that person's own, and not to the deployment's.
 - A dashboard source that reads a sensitive integration fails with an error on
   its next sync and keeps no data.
 
@@ -85,7 +87,8 @@ fingerprint instead.
 **Per-person memory keeps the question only.** The turn is remembered with
 "(Not kept: this answer used data from a sensitive integration.)" in place of
 the answer, and that is what the vector index embeds. A later plan therefore
-does not see the withheld answer either.
+does not see the withheld answer either. The same goes for a later session of
+the same Slack thread, which was shown the earlier answer and may repeat it.
 
 **Cached results stay in the replica's memory.** Anything a sensitive tool
 keeps for later calls of the same session, such as a Datadog aggregate, stays

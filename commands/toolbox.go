@@ -248,6 +248,11 @@ func (t *Toolbox) content(cc CallContext) StateStore {
 	return cc.State
 }
 
+// NeedsThread reports whether a tool works only in a session that was started in Slack.
+func NeedsThread(name string) bool {
+	return name == ToolFetchChannelContext || name == ToolReplyInThread
+}
+
 func bindSlackTurn(cc CallContext, name, args string) (string, string) {
 	switch name {
 	case ToolFetchChannelContext:

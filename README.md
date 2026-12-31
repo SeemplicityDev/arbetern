@@ -122,6 +122,7 @@ Workflows, dashboards, projects and skills can be defined in a git repository, w
 | **Planner** | Optional. A small open model (Qwen3.5 4B) served by llama.cpp, on CPU. It picks the model and pod size for each new conversation, plans the request and writes profiles. Chart [`helm-planner/`](helm-planner), see [docs/PLANNER.md](docs/PLANNER.md). |
 | **Session pods** | opencode with a supervisor, one Kubernetes Job per session, light or with a workspace for code. Chart [`helm-sessions/`](helm-sessions) holds the Job templates and the fence, see [docs/SESSIONS.md](docs/SESSIONS.md). |
 | **Subscription pods** | Optional and off by default. An always-on pod with a person's own AI plan, which that person's sessions run on until its limit is reached. Read [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md) first: a provider's terms may not allow it. |
+| **Gateway** | Optional and off by default. arbetern as an MCP server for a person's own AI client, such as Claude Code, which then reads the integrations, the skills and what arbetern remembers with that person's access. See [docs/GATEWAY.md](docs/GATEWAY.md). |
 | **State** | One S3 bucket for everything, plus an optional S3 Vectors index for recalling a person's earlier requests. See [docs/STATE.md](docs/STATE.md). |
 | **Console** | A web UI behind your auth proxy: sessions with their harness and transcript, followed live and shared with other people, profiles, what is remembered of the organization and its channels, integrations, skills, connectors, workflows, dashboards, projects, pull requests, tickets, usage and the access policy. |
 | **Desktop app** | Optional. A macOS app that shows the console of a deployment in a window of its own and tells a person when a session waits for them. Installed with Homebrew from this repository, see [docs/DESKTOP.md](docs/DESKTOP.md). Sources in [`desktop/`](desktop). |
@@ -143,6 +144,7 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | The console's design: layout, themes, parts, a picture of every page, and the guide served at `/ui/design/` | [docs/DESIGN.md](docs/DESIGN.md) |
 | How arbetern is built, as a guide to walk through at `/ui/architecture/`, and how that guide is kept true | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Running a person's sessions on their own AI plan, and what the providers' terms say about it | [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md) |
+| Reading through arbetern with your own AI client, such as Claude Code | [docs/GATEWAY.md](docs/GATEWAY.md) |
 | The planner model | [docs/PLANNER.md](docs/PLANNER.md) |
 | Workflows and dashboards | [docs/WORKFLOWS.md](docs/WORKFLOWS.md) |
 | Workflows, dashboards, projects and skills from a git repository | [docs/GITOPS.md](docs/GITOPS.md) |

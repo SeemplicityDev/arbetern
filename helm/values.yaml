@@ -288,6 +288,13 @@ subscriptions:
       - 153.61.224.0/22
       - 2607:6bc0::/48
 
+# The gateway (docs/GATEWAY.md): people may connect their own MCP client, such as Claude Code, which then reads the
+# integrations, the skills and what arbetern remembers, each with the access of its person. It changes nothing, and gets
+# no integration of state.sensitiveIntegrations: what a client reads goes to a model provider of the person's own. The
+# clients sign in with the header of a signed-in browser, which the console then lets a person copy.
+gateway:
+  enabled: false
+
 # The planner: a small self-hosted model (the helm-planner release) that reads
 # a request before its session starts: first what kind of work it is and how
 # hard, which picks the session's model and pod size, then which skills fit.

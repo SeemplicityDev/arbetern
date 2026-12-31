@@ -56,6 +56,7 @@ export const MENU: { name: string; items: MenuItem[] }[] = [
     { key: 'connections', name: 'Connections', href: '/ui/integrations', icon: 'connections' },
     { key: 'context', name: 'Context', href: '/ui/context', icon: 'context' },
     { key: 'subscriptions', name: 'Subscription', href: '/ui/subscriptions', icon: 'subscriptions', shown: () => state.settings.subscriptions === true },
+    { key: 'gateway', name: 'Gateway', href: '/ui/gateway', icon: 'gateway', shown: () => state.settings.gateway === true },
   ] },
   { name: 'Admin', items: [
     { key: 'usage', name: 'Usage', href: '/ui/billing', icon: 'usage' },

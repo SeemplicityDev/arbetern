@@ -1,4 +1,5 @@
 import { html, nothing } from '../view.js';
+import { own } from '../data.js';
 import { hasRole, state } from '../state.js';
 import { plural } from '../format.js';
 import { toast } from '../lib/toast.js';
@@ -8,6 +9,7 @@ import { devicesPanel } from '../parts/devices.js';
 import { policyTab, unsavedChanges } from './access/policy.js';
 import { keysTab } from './access/keys.js';
 import { subscriptionsTab } from './access/subscriptions.js';
+import { gatewaysTab } from './access/gateways.js';
 import { auditTab } from './access/audit.js';
 import type { PageContext } from '../router.js';
 
@@ -40,12 +42,19 @@ const TABS = {
   keys: { name: 'API keys', href: `${PATH}?tab=keys`, title: 'API keys', make: keysTab },
   devices: { name: 'Devices', href: `${PATH}?tab=devices`, title: 'Devices', make: devicesTab },
   subscriptions: { name: 'Subscriptions', href: `${PATH}?tab=subscriptions`, title: 'Subscriptions', make: subscriptionsTab },
+  gateways: { name: 'Gateways', href: `${PATH}?tab=gateways`, title: 'Gateways', make: gatewaysTab },
   audit: { name: 'Audit', href: `${PATH}?tab=audit`, title: 'Audit log', make: auditTab },
 };
 
 type TabKey = keyof typeof TABS;
 
-const isOffered = (key: string) => key !== 'subscriptions' || state.settings.subscriptions === true;
+// The views of features a deployment turns on.
+const OPTIONAL: Readonly<Record<string, 'subscriptions' | 'gateway'>> = { subscriptions: 'subscriptions', gateways: 'gateway' };
+
+const isOffered = (key: string) => {
+  const feature = own(OPTIONAL, key);
+  return !feature || state.settings[feature];
+};
 const isTabKey = (key: string | null): key is TabKey => key !== null && Object.hasOwn(TABS, key) && isOffered(key);
 
 const unsavedText = (n: number) => `${plural(n, 'change')} to the access policy ${n === 1 ? 'is' : 'are'} not saved`;

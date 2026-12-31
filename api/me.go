@@ -57,5 +57,5 @@ func (a *API) handleSettings(w http.ResponseWriter, _ *http.Request) {
 	if headerTitle == "" {
 		headerTitle = "arbetern"
 	}
-	httpx.WriteJSON(w, http.StatusOK, settingsAnswer{Header: headerTitle, Projects: a.o.Config.ProjectsEnabled, Subscriptions: a.o.Subscriptions != nil, Version: buildVersion(), Desktop: a.desktopSettings()})
+	httpx.WriteJSON(w, http.StatusOK, settingsAnswer{Header: headerTitle, Projects: a.o.Config.ProjectsEnabled, Subscriptions: a.o.Subscriptions != nil, Gateway: a.o.Gateway != nil, Version: buildVersion(), Desktop: a.desktopSettings()})
 }

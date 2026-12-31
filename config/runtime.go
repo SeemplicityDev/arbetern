@@ -131,6 +131,9 @@ type Runtime struct {
 	SubscriptionsNamespace string
 	SubscriptionsTemplates string // the folder with each provider's pod template
 	SubscriptionsMax       int
+
+	// GatewayEnabled lets people connect their own MCP client, which then reads what arbetern reads for them.
+	GatewayEnabled bool
 }
 
 func envBool(name string, fallback bool) (bool, error) {
@@ -272,6 +275,9 @@ func loadRuntime() (Runtime, error) {
 		return r, err
 	}
 	if r.SubscriptionsEnabled, err = envBool("SUBSCRIPTIONS_ENABLED", false); err != nil {
+		return r, err
+	}
+	if r.GatewayEnabled, err = envBool("GATEWAY_ENABLED", false); err != nil {
 		return r, err
 	}
 	r.DesktopMinVersion = strings.TrimSpace(os.Getenv("DESKTOP_MIN_VERSION"))

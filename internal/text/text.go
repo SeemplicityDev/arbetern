@@ -3,6 +3,7 @@ package text
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -95,4 +96,19 @@ func FirstNonBlank(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// OneLine puts s on one line without control characters and cuts it to max characters.
+func OneLine(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || r == unicode.ReplacementChar {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		return string(r[:max])
+	}
+	return s
 }

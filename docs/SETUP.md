@@ -83,7 +83,7 @@ Until a policy is saved, everyone is denied. Set `ACCESS_ADMINS` (chart value `a
 
 ## The console and its auth proxy
 
-The console is served on `PORT`. Its menu holds Overview, Sessions, Pull requests, Tickets, Workflows, Projects, Dashboards, Skills, Connections, Context, Usage, Access and Stored state, with Subscription where it is [turned on](SUBSCRIPTIONS.md#turn-it-on), and its profile menu opens Profile, What's new, the API reference, the [architecture guide](ARCHITECTURE.md) and, under the themes, the [design guide](DESIGN.md). It is served with a strict Content-Security-Policy and makes no third-party request.
+The console is served on `PORT`. Its menu holds Overview, Sessions, Pull requests, Tickets, Workflows, Projects, Dashboards, Skills, Connections, Context, Usage, Access and Stored state, with Subscription and Gateway where they are turned on ([SUBSCRIPTIONS.md](SUBSCRIPTIONS.md#turn-it-on), [GATEWAY.md](GATEWAY.md#turn-it-on)), and its profile menu opens Profile, What's new, the API reference, the [architecture guide](ARCHITECTURE.md) and, under the themes, the [design guide](DESIGN.md). It is served with a strict Content-Security-Policy and makes no third-party request.
 
 arbetern has no login of its own. An auth proxy in front signs people in and sets `X-Auth-Request-Email`; arbetern believes that header only from the address ranges in `TRUSTED_PROXY_CIDRS`, and only from requests that also carry the proxy secret `TRUSTED_PROXY_SECRET` in `X-Arbetern-Proxy-Secret`. Without the ranges every console request is anonymous and the console API answers 401. Without the secret any pod in those ranges can claim any identity, so startup warns.
 
@@ -97,11 +97,14 @@ The server chart can run oauth2-proxy for you (`oauth2-proxy.enabled`, with `con
 curl -H "Authorization: Bearer $ARBETERN_API_KEY" https://ai.example.local/api/me
 ```
 
-The bundled oauth2-proxy lets `/api/` skip its sign-in for this, and arbetern answers 401 to an API request with neither a sign-in nor a valid key; [ACCESS.md](ACCESS.md#keys-and-the-auth-proxy) has the details. For a one-off, a script can also send the session cookie the proxy set (`_oauth2_proxy` with the bundled oauth2-proxy), copied from the browser's developer tools; it acts as you, with your roles, until your sign-in expires:
+The bundled oauth2-proxy lets `/api/` skip its sign-in for this, and arbetern answers 401 to an API request with neither a sign-in nor a valid key; [ACCESS.md](ACCESS.md#keys-and-the-auth-proxy) has the details. For a one-off, a script can also send the header your browser is signed in with. It acts as you, with your roles, until your sign-in expires. Where the [gateway](GATEWAY.md) is on, **Copy the OAuth header** at the top of the reference copies it:
 
 ```sh
-curl -b "_oauth2_proxy=$ARBETERN_COOKIE" https://ai.example.local/api/me
+ARBETERN_HEADER="$(pbpaste)"    # on Linux: wl-paste, or xclip -o -selection clipboard
+curl -H "$ARBETERN_HEADER" https://ai.example.local/api/me
 ```
+
+Without the gateway, copy the value of the cookie the proxy set (`_oauth2_proxy` with the bundled oauth2-proxy) from the browser's developer tools, and send it with `curl -b "_oauth2_proxy=$ARBETERN_COOKIE"`.
 
 Startup logs a warning for any route the reference does not describe, and for any route outside access management that no API key could be granted.
 

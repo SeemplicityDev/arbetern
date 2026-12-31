@@ -299,10 +299,13 @@ func toolNames(tools []Tool) []string {
 	return out
 }
 
-func eligibleSkills(r Request) []Skill {
+func eligibleSkills(r Request) []Skill { return Eligible(r.Skills, r.Grant, r.Subjects) }
+
+// Eligible returns the skills somebody with the grant is offered who matches the access subjects.
+func Eligible(all []Skill, grant access.Grant, subjects []string) []Skill {
 	var out []Skill
-	for _, s := range r.Skills {
-		if s.ID == "" || hasSkill(out, s.ID) || !readable(r.Grant, s.Integrations) || !inAudience(s.Audience, r.Subjects) {
+	for _, s := range all {
+		if s.ID == "" || hasSkill(out, s.ID) || !readable(grant, s.Integrations) || !inAudience(s.Audience, subjects) {
 			continue
 		}
 		out = append(out, s)

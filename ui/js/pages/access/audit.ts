@@ -23,7 +23,7 @@ const SHORT = 80;
 const KEY_PREFIX = 'key:';
 const KINDS: Record<string, string> = {
   tool: 'Tool call', confirm: 'Asked to confirm', deny: 'Refused', policy: 'Policy saved', key: 'API key changed',
-  api: 'API call', device: 'Desktop device', share: 'Session shared', join: 'Session joined', context: 'Context written', subscription: 'Subscription changed',
+  api: 'API call', device: 'Desktop device', share: 'Session shared', join: 'Session joined', context: 'Context written', subscription: 'Subscription changed', gateway: 'MCP client',
 };
 // The server writes these details itself and names people in them by id.
 const NAMED_KINDS = ['device', 'share', 'join', 'key', 'policy', 'subscription'];
@@ -44,7 +44,7 @@ const detailOf = (e: AccessEntry) => (namesPeople(e) ? withNames(e.detail) : e.d
 function verdictOf(e: AccessEntry): [MarkKind, string] | null {
   if (e.kind === 'confirm') return e.allowed ? ['done', 'Approved'] : ['failed', 'Not approved'];
   if (e.allowed) return ['done', 'Allowed'];
-  return e.kind === 'deny' || e.kind === 'tool' ? ['failed', 'Denied'] : null;
+  return ['deny', 'tool', 'gateway'].includes(e.kind ?? '') ? ['failed', 'Denied'] : null;
 }
 
 function whoText(e: AccessEntry) {
@@ -101,7 +101,7 @@ interface Handlers {
   today: () => void;
 }
 
-/** The audit log of one UTC day: every tool call, clone, push and refusal, and every change to the policy, a key, a device or a subscription. */
+/** The audit log of one UTC day: every tool call, clone, push and refusal, what people read with their own MCP clients, and every change to the policy, a key, a device or a subscription. */
 export function auditTab(ctx: PageContext, draw: () => void) {
   const s: State = { day: '', entries: null, error: null, query: '', sort: { key: 'time', down: false } };
 
@@ -166,7 +166,7 @@ export function auditTab(ctx: PageContext, draw: () => void) {
     const today = utcDay();
     const shown = s.entries && s.entries.length ? rowsOf().length : 0;
     const count = !s.entries ? '' : s.query.trim() ? `${fmtInt(shown)} of ${plural(s.entries.length, 'entry', 'entries')}` : plural(s.entries.length, 'entry', 'entries');
-    return html`<p class="tab-text">Every tool call, clone and push with every refusal, every change an API key made through the API, and every change to the policy, to a key, to a device or to a subscription, by UTC day.</p>
+    return html`<p class="tab-text">Every tool call, clone and push with every refusal, everything people read with their own MCP clients, every change an API key made through the API, and every change to the policy, to a key, to a device or to a subscription, by UTC day.</p>
       <form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
         ${searchBox({ label: 'Filter the entries of this day', placeholder: 'Filter entries', value: s.query, onInput: on.filter })}
         <button type="button" class="button" @click=${() => on.step(-1)}>Previous day</button>

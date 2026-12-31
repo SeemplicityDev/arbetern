@@ -5,6 +5,9 @@ servers. A registered server is a **connector**: it is tested once to discover
 its tools, and from then on sessions are offered those tools next to the
 built-in integrations, each only to a person the access policy allows.
 
+The other direction, arbetern as an MCP server for a person's own client, is the
+[gateway](GATEWAY.md). A connector's tools that only read are offered there too.
+
 Session pods never talk to a connector's server. The call is made by arbetern,
 through the session gateway, like every other tool call. The gateway refuses a
 model request that names a remote MCP server of its own.

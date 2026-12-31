@@ -35,6 +35,7 @@ import (
 	"github.com/justmike1/arbetern/live"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
+	"github.com/justmike1/arbetern/mcpgateway"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/preferences"
 	"github.com/justmike1/arbetern/projects"
@@ -77,9 +78,11 @@ type Options struct {
 	UserName func(id string) string
 	// Subscriptions are the plans people connected; nil where the deployment offers none.
 	Subscriptions *subscriptions.Registry
-	Billing       *billing.Store
-	Metrics       *metrics.Store
-	Pulls         *pullstats.Store
+	// Gateway answers people's own MCP clients; nil where the deployment has none.
+	Gateway *mcpgateway.Gateway
+	Billing *billing.Store
+	Metrics *metrics.Store
+	Pulls   *pullstats.Store
 	// Console serves the console's files, which a signed-in device reads through the API.
 	Console http.Handler
 }
@@ -250,7 +253,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
 func (a *API) caller(w http.ResponseWriter, r *http.Request) (access.Principal, bool) {
 	p, ok := a.principalOf(r)
 	if !ok {
-		apiError(w, http.StatusUnauthorized, "sign in to use this")
+		apiError(w, http.StatusUnauthorized, signInFirst)
 	}
 	return p, ok
 }

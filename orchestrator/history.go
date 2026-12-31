@@ -45,6 +45,7 @@ var (
 	errNoSession = errors.New("there is no such session, or the person asking may not open it in the console")
 	errPrivate   = errors.New("that session is open to fewer people than this one, so it is not read here; whoever may open it can ask about it in a direct message or in a console session that is not shared")
 	errWaits     = errors.New("somebody who may not read what that session has used waits here for their turn, so it is not read in this one; it can be asked about again once they have their answer")
+	errSensitive = errors.New("that session read data that is marked sensitive, or was shown an answer made from it, so a client of a person's own does not get it; it can be opened in the console")
 	errNotNow    = errors.New("it could not be read just now; try again in a minute")
 
 	projectPageRe  = regexp.MustCompile(`/ui/project/([a-z0-9][a-z0-9-]{0,62})`)
@@ -133,6 +134,13 @@ func (h *history) of(s *sessions.Session, speaker access.Principal) sessionHisto
 	return sessionHistory{history: h, s: s, speaker: speaker}
 }
 
+// A client a person connected shows what it reads to them alone, like a private session of theirs, and has no record to keep that in.
+func (h *history) ofPerson(p access.Principal) commands.SessionHistory {
+	return sessionHistory{history: h, s: &sessions.Session{Kind: sessions.KindConsole, Opener: p}, speaker: p}
+}
+
+func (h sessionHistory) recorded() bool { return h.s.ID != "" }
+
 // A session never reaches further than its opener, so whoever else writes in it reads only what both may.
 func (h sessionHistory) both(allowed func(p access.Principal) bool) bool {
 	return allowed(h.speaker) && (h.speaker.ID == h.s.Opener.ID || allowed(h.s.Opener))
@@ -195,6 +203,12 @@ func (h sessionHistory) events(ctx context.Context, id string, read func() ([]se
 	other, err := h.session(ctx, id)
 	if err != nil {
 		return nil, nil, err
+	}
+	if !h.recorded() {
+		if !other.MayUsePlans() {
+			return nil, nil, errSensitive
+		}
+		return other, events, nil
 	}
 	err = h.ctrl.DrawOn(ctx, h.s, other, func(p access.Principal, used access.Grant) bool { return h.viewers.Grant(ctx, p).Covers(used) })
 	switch {
@@ -358,7 +372,7 @@ func (h sessionHistory) lines(ctx context.Context, ids []string) []string {
 		}
 		line := digest.Line(other)
 		// A console session can still be shared after a listing, so that does not say whose private session it lists or what for.
-		if h.s.Kind == sessions.KindConsole && h.s.Binds(other) {
+		if h.recorded() && h.s.Kind == sessions.KindConsole && h.s.Binds(other) {
 			line = digest.Unnamed(other) + "; a session that reads it can no longer be shared"
 		}
 		out = append(out, "- "+line)

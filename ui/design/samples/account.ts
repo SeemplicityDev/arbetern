@@ -20,6 +20,7 @@ const SETTINGS: Made<Answer<'GET', '/api/settings'>> = {
   header: 'arbetern',
   projects: true,
   subscriptions: true,
+  gateway: true,
   version: 'v1.42.0',
   desktop: { bridge: 1, min_version: '0.1.0', refresh_idle_hours: 336, refresh_max_hours: 720, signin: true },
 };

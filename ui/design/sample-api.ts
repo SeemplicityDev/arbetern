@@ -34,6 +34,7 @@ const AREAS: [start: string, load: () => Promise<Area>][] = [
   ['/api/models', account],
   ['/api/desktop', account],
   ['/api/subscriptions', () => import('./samples/subscriptions.js')],
+  ['/api/gateway', () => import('./samples/gateway.js')],
   ['/api/directory', account],
   ['/api/sessions', () => import('./samples/sessions.js')],
   ['/api/pulls/summary', usage],

@@ -54,6 +54,7 @@ type Facts struct {
 	Sensitive       []string
 	Desktop         bool
 	Subscriptions   bool
+	Gateway         bool
 }
 
 // FromConfig reads the facts a configuration holds.
@@ -81,7 +82,7 @@ func FromConfig(c *config.Config) Facts {
 		Planner:  r.PlannerURL != "",
 		Provider: r.ModelProvider,
 
-		BrowserSignIn: r.BrowserLoginOrigin, Sensitive: r.SensitiveIntegrations, Desktop: r.DesktopEnabled, Subscriptions: r.SubscriptionsEnabled,
+		BrowserSignIn: r.BrowserLoginOrigin, Sensitive: r.SensitiveIntegrations, Desktop: r.DesktopEnabled, Subscriptions: r.SubscriptionsEnabled, Gateway: r.GatewayEnabled,
 		AttachmentMaxMB: r.SessionsAttachmentMaxMB, AttachmentDays: r.SessionsAttachmentDays,
 	}
 	if hosts, err := browser.ParseHosts(r.BrowserHosts); err == nil {
@@ -156,6 +157,9 @@ func (f Facts) Text() string {
 	}
 	if f.Subscriptions {
 		add("Subscriptions: a person may connect their own plan at an AI provider in the console, and the sessions of that person run on it until its limit is reached.")
+	}
+	if f.Gateway {
+		add("Gateway: a person may connect their own MCP client, such as Claude Code, which then reads the integrations, the skills and what is remembered with that person's access. The console's Gateway page says how.")
 	}
 	return strings.Join(lines, "\n")
 }

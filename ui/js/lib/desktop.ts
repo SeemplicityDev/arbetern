@@ -51,9 +51,13 @@ function copyByCommand(text: string) {
   if (!done) throw new Error('The text could not be copied.');
 }
 
-/** Copies text through the app when it is there, else through the browser. */
-export async function copyText(text: string) {
-  if (desktop) { await desktop.copy(text); return }
+/** Copies text through the app when it is there, else through the browser. Text that has yet to arrive is handed over as a promise: a browser lets a page copy only as the answer to a press. */
+export async function copyText(text: string | Promise<string>) {
+  if (desktop) { await desktop.copy(await text); return }
+  if (typeof text !== 'string') {
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(t => new Blob([t], { type: 'text/plain' })) })]);
+    return;
+  }
   try {
     await navigator.clipboard.writeText(text);
   } catch {

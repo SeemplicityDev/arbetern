@@ -290,7 +290,7 @@ func (s *statusWriter) WriteHeader(code int) {
 func (a *API) serveKey(w http.ResponseWriter, r *http.Request, p access.Principal, next http.Handler) {
 	if reason := a.keyRefusal(p, r); reason != "" {
 		accessLogger.Warn("request denied", logs.PrincipalAttr(p.ID), logs.MethodAttr(r.Method), logs.PathAttr(r.URL.EscapedPath()), logs.ReasonAttr(reason))
-		apiError(w, http.StatusForbidden, reason)
+		a.refuse(w, r, http.StatusForbidden, reason)
 		return
 	}
 	if readOnly(r.Method) {
@@ -308,6 +308,20 @@ func (a *API) serveKey(w http.ResponseWriter, r *http.Request, p access.Principa
 	}
 }
 
+const signInFirst = "sign in to use this"
+
+// refuse turns a request away. An MCP client takes 401 and 403 for a call to sign in at an OAuth server, finds none and
+// tells the person only that; any other error it shows as it is.
+func (a *API) refuse(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	if r.URL.Path == mcpPath {
+		status = http.StatusBadRequest
+		if msg == signInFirst {
+			msg = a.clientSignIn(r)
+		}
+	}
+	apiError(w, status, msg)
+}
+
 // Who the caller is and what the console is called stay readable, so the shell can say why it is empty.
 func (a *API) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -318,7 +332,7 @@ func (a *API) gate(next http.Handler) http.Handler {
 			return
 		}
 		if c.refused != "" {
-			apiError(w, http.StatusUnauthorized, c.refused)
+			a.refuse(w, r, http.StatusUnauthorized, c.refused)
 			return
 		}
 		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, c))
@@ -328,12 +342,12 @@ func (a *API) gate(next http.Handler) http.Handler {
 		}
 		if !slices.Contains(openPaths, r.URL.Path) {
 			if !c.ok {
-				apiError(w, http.StatusUnauthorized, "sign in to use this")
+				a.refuse(w, r, http.StatusUnauthorized, signInFirst)
 				return
 			}
 			// An access admin gets in regardless, or nobody could install the first policy.
 			if use := a.access.MayUse(r.Context(), c.principal); !use.Allow && !a.access.HasRole(r.Context(), c.principal, access.RoleAccessAdmin) {
-				apiError(w, http.StatusForbidden, use.Reason)
+				a.refuse(w, r, http.StatusForbidden, use.Reason)
 				return
 			}
 		}

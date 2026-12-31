@@ -9,7 +9,6 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/commands"
-	"github.com/justmike1/arbetern/integrations/slack"
 	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/ttlcache"
@@ -74,42 +73,6 @@ type contextRequestsAnswer struct {
 	Whole bool `json:"whole"`
 }
 
-// contextReader is how far into what is remembered a caller may read: state viewers read all of it, everyone else what
-// was asked in public channels and what is their own.
-type contextReader struct {
-	whole bool
-	own   map[string]bool
-}
-
-func (rd contextReader) is(p commands.ContextPerson) bool {
-	for _, id := range p.Identities {
-		if rd.own[id] {
-			return true
-		}
-	}
-	return rd.own[p.ID]
-}
-
-// shown is the id a person is told of someone by: a Slack id names them, while a key made from an email address is kept
-// to its owner and to state viewers.
-func (rd contextReader) shown(id string) string {
-	if rd.whole || rd.own[id] || slack.IsUserID(id) {
-		return id
-	}
-	return ""
-}
-
-func (rd contextReader) turns(in []commands.UserContextTurn, may func(commands.UserContextTurn) bool) []commands.UserContextTurn {
-	out := make([]commands.UserContextTurn, 0, len(in))
-	for _, t := range in {
-		if may(t) {
-			t.Identity = rd.shown(t.Identity)
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
 func (a *API) registerContext(mux httpx.Router) {
 	a.organization = ttlcache.New(organizationContextTTL, func(ctx context.Context) (*commands.OrganizationContext, error) {
 		org, _, err := a.o.UserContext.Organization(ctx)
@@ -127,19 +90,13 @@ func (a *API) registerContext(mux httpx.Router) {
 	mux.HandleFunc("GET /api/context/people/{id}", a.handlePersonContext)
 }
 
-func (a *API) readerOf(w http.ResponseWriter, r *http.Request) (contextReader, bool) {
+func (a *API) readerOf(w http.ResponseWriter, r *http.Request) (commands.ContextReader, bool) {
 	p, ok := a.caller(w, r)
 	if !ok {
-		return contextReader{}, false
+		return commands.ContextReader{}, false
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	rd := contextReader{whole: a.access.HasRole(r.Context(), p, access.RoleStateViewer), own: map[string]bool{}}
-	for _, raw := range []string{p.ID, p.Email} {
-		if id := commands.UserContextID(raw); id != "" {
-			rd.own[id] = true
-		}
-	}
-	return rd, true
+	return commands.NewContextReader(a.access.HasRole(r.Context(), p, access.RoleStateViewer), p.ID, p.Email), true
 }
 
 // organizationContext answers the request itself when the organization's context cannot be read; nil means no pass has built it yet.
@@ -161,13 +118,13 @@ func (a *API) contextCatchUp(context.Context) error {
 }
 
 // aboutFor is what an admin wrote about the organization as rd may read it: the text is for everyone, the id of who wrote it as far as shown tells it.
-func (a *API) aboutFor(ctx context.Context, rd contextReader) (*commands.OrganizationAbout, error) {
+func (a *API) aboutFor(ctx context.Context, rd commands.ContextReader) (*commands.OrganizationAbout, error) {
 	about, err := a.about.Get(ctx)
 	if err != nil || about == nil {
 		return nil, err
 	}
 	out := *about
-	out.EditedBy = rd.shown(out.EditedBy)
+	out.EditedBy = rd.Shown(out.EditedBy)
 	return &out, nil
 }
 
@@ -210,21 +167,21 @@ func (a *API) handleContextOverview(w http.ResponseWriter, r *http.Request) {
 		out.Organization.Repositories = []commands.ContextRepository{}
 	}
 	for _, c := range org.Channels {
-		if rd.whole || c.Public {
+		if rd.MayOpen(c.ChannelFacts) {
 			out.Channels = append(out.Channels, c)
 		} else {
 			out.HiddenChannels++
 		}
 	}
 	for _, p := range org.People {
-		you := rd.is(p)
+		you := rd.Is(p)
 		id := p.ID
 		if !you {
-			id = rd.shown(id)
+			id = rd.Shown(id)
 		}
 		out.People = append(out.People, contextPerson{
 			ID: id, Name: p.Name, Title: p.Title, Turns: p.Turns, LastSeen: p.LastSeen, Written: p.Written,
-			Open: rd.whole || you, You: you,
+			Open: rd.Whole || you, You: you,
 		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
@@ -239,10 +196,10 @@ func (a *API) handleContextRequests(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := contextRequestsAnswer{Requests: []commands.UserContextTurn{}, Whole: rd.whole}
+	out := contextRequestsAnswer{Requests: []commands.UserContextTurn{}, Whole: rd.Whole}
 	if org != nil {
 		public := org.PublicChannels()
-		out.Requests = rd.turns(org.Turns, func(t commands.UserContextTurn) bool { return rd.whole || rd.own[t.Identity] || public[t.Channel] })
+		out.Requests = rd.Turns(org.Turns, func(t commands.UserContextTurn) bool { return rd.Whole || rd.Owns(t.Identity) || public[t.Channel] })
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
@@ -259,10 +216,10 @@ func (a *API) handleChannelContext(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadGateway, "could not read what is remembered of the channel")
 	case !found:
 		apiError(w, http.StatusNotFound, "nothing is remembered of this channel")
-	case !rd.whole && !c.Public:
+	case !rd.MayOpen(c.ChannelFacts):
 		apiError(w, http.StatusForbidden, "only state viewers read what was asked in a channel that is not public")
 	default:
-		c.Turns = rd.turns(c.Turns, func(commands.UserContextTurn) bool { return true })
+		c.Turns = rd.Turns(c.Turns, func(commands.UserContextTurn) bool { return true })
 		httpx.WriteJSON(w, http.StatusOK, c)
 	}
 }
@@ -273,7 +230,7 @@ func (a *API) handlePersonContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := commands.UserContextID(r.PathValue("id"))
-	if id == "" || !rd.whole && !rd.own[id] {
+	if id == "" || !rd.Whole && !rd.Owns(id) {
 		apiError(w, http.StatusForbidden, "only state viewers read another person's profile")
 		return
 	}

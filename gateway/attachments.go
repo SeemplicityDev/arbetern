@@ -34,7 +34,7 @@ func tooLargeText(limit int64) string {
 
 func (g *gateway) handleAttach(w http.ResponseWriter, req *http.Request) {
 	s := callerFrom(req).s
-	entry := access.Entry{Session: s.ID, Principal: s.Speaker().ID, Tool: attachTool, Args: clean(req.PathValue("name"), maxEventField)}
+	entry := access.Entry{Session: s.ID, Principal: s.Speaker().ID, Tool: attachTool, Args: text.OneLine(req.PathValue("name"), maxEventField)}
 	if s.Withholds() {
 		// A name given after a sensitive read can carry what was read, like any other argument.
 		entry.Args = fmt.Sprintf("<%d bytes withheld>", len(req.PathValue("name")))

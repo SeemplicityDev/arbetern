@@ -206,3 +206,6 @@ export function sentence(text: unknown) {
 
 /** What an error says, as a sentence to put next to others. */
 export const errorSentence = (err: unknown) => sentence(errorText(err));
+
+/** Text as one word of a shell command. */
+export const shellQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;

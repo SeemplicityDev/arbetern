@@ -18,6 +18,7 @@ import (
 	"github.com/justmike1/arbetern/internal/mcpserver"
 	"github.com/justmike1/arbetern/internal/redact"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/internal/toolcall"
 	"github.com/justmike1/arbetern/sessions"
 )
 
@@ -39,11 +40,6 @@ const (
 	notMarkedText     = "This integration's data is marked sensitive, and that this session reads it could not be recorded, so the call was not made. Call it again."
 	readOnlyText      = "This task is read-only, so tools that change anything are refused. Finish it with what you can read; a later task does the writing."
 	otherItemText     = "This run works on one %s item, %s, and changes no other, so this call was not made."
-)
-
-var (
-	jsonNull    = json.RawMessage("null")
-	emptySchema = json.RawMessage(`{"type":"object","properties":{}}`)
 )
 
 func (g *gateway) handleMCP(w http.ResponseWriter, req *http.Request) {
@@ -110,23 +106,16 @@ func (g *gateway) toolset(s *sessions.Session) toolset {
 	return set
 }
 
-func schemaOrEmpty(schema json.RawMessage) json.RawMessage {
-	if len(bytes.TrimSpace(schema)) == 0 || !json.Valid(schema) {
-		return emptySchema
-	}
-	return schema
-}
-
 func (t toolset) list() []sessions.Tool {
 	out := make([]sessions.Tool, 0, len(t.hook)+len(t.specs))
 	for _, h := range t.hook {
-		out = append(out, sessions.Tool{Name: h.Name, Description: h.Description, Schema: schemaOrEmpty(h.Schema)})
+		out = append(out, sessions.Tool{Name: h.Name, Description: h.Description, Schema: toolcall.SchemaOrEmpty(h.Schema)})
 	}
 	if len(t.onRequest) > 0 {
 		out = append(out, lookupTools...)
 	}
 	for _, s := range t.specs {
-		out = append(out, sessions.Tool{Name: s.Name, Description: s.Description, Schema: schemaOrEmpty(s.Schema)})
+		out = append(out, sessions.Tool{Name: s.Name, Description: s.Description, Schema: toolcall.SchemaOrEmpty(s.Schema)})
 	}
 	return out
 }
@@ -163,7 +152,7 @@ func (g *gateway) callTool(ctx context.Context, id, name string, raw json.RawMes
 	if s.Turn == nil {
 		return noTurnText, true
 	}
-	args, fields, ok := canonicalArgs(raw)
+	args, fields, ok := toolcall.Canonical(raw)
 	if !ok {
 		return "The arguments must be one JSON object that names each argument once.", true
 	}
@@ -176,103 +165,9 @@ func (g *gateway) callTool(ctx context.Context, id, name string, raw json.RawMes
 	}
 	spec, ok := set.spec(name)
 	if !ok {
-		return clean(name, maxToolName) + " is not available in this session.", true
+		return text.OneLine(name, maxToolName) + " is not available in this session.", true
 	}
 	return g.callIntegration(ctx, s, spec, args, fields)
-}
-
-func foldKey(k string) string {
-	return strings.ToLower(strings.Map(func(r rune) rune {
-		low := r
-		for c := unicode.SimpleFold(r); c != r; c = unicode.SimpleFold(c) {
-			low = min(low, c)
-		}
-		return low
-	}, k))
-}
-
-// canonicalArgs rewrites the arguments so the call that is authorised, confirmed and run is byte for byte the same,
-// and refuses names that differ only in case, which a tool's decoder would read as one argument.
-func canonicalArgs(raw json.RawMessage) (json.RawMessage, map[string]json.RawMessage, bool) {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil || m == nil {
-		return nil, nil, false
-	}
-	fields := make(map[string]json.RawMessage, len(m))
-	for k, v := range m {
-		f := foldKey(k)
-		if _, twice := fields[f]; twice {
-			return nil, nil, false
-		}
-		fields[f] = v
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return nil, nil, false
-	}
-	return out, fields, true
-}
-
-func stringArg(fields map[string]json.RawMessage, names ...string) (value string, ok bool) {
-	for _, name := range names {
-		raw, present := fields[name]
-		if !present || bytes.Equal(bytes.TrimSpace(raw), jsonNull) {
-			continue
-		}
-		var v string
-		if json.Unmarshal(raw, &v) != nil {
-			return "", false
-		}
-		v = strings.TrimSpace(v)
-		switch {
-		case v == "":
-		case value != "" && v != value:
-			return "", false
-		default:
-			value = v
-		}
-	}
-	return value, true
-}
-
-// A call that names its channel or repository in two different ways is refused.
-func resources(spec sessions.ToolSpec, s *sessions.Session, fields map[string]json.RawMessage, declared map[string]string) (map[string]string, bool) {
-	res := map[string]string{}
-	channel, ok := stringArg(fields, "channel", "channel_id")
-	if !ok {
-		return nil, false
-	}
-	switch linked := declared[access.ResourceChannel]; {
-	case linked == "":
-	case channel != "" && channel != linked:
-		return nil, false
-	default:
-		channel = linked
-	}
-	if channel == "" && spec.Integration == slackIntegration {
-		channel = s.Channel
-	}
-	if channel != "" {
-		res[access.ResourceChannel] = channel
-	}
-	repo, ok := stringArg(fields, "repo", "repository")
-	if !ok {
-		return nil, false
-	}
-	owner, ok := stringArg(fields, "owner")
-	if !ok {
-		return nil, false
-	}
-	switch named, _, full := strings.Cut(repo, "/"); {
-	case repo == "":
-	case full && owner != "" && !strings.EqualFold(named, owner):
-		return nil, false
-	case !full && owner != "":
-		res[access.ResourceRepo] = owner + "/" + repo
-	default:
-		res[access.ResourceRepo] = repo
-	}
-	return res, true
 }
 
 func namesOtherItem(s *sessions.Session, spec sessions.ToolSpec, declared map[string]string) bool {
@@ -338,7 +233,11 @@ func (g *gateway) callIntegration(ctx context.Context, s *sessions.Session, spec
 			return "This call names what it reaches in a way that cannot be read, so it was not made.", true
 		}
 	}
-	res, ok := resources(spec, s, fields, declared)
+	own := ""
+	if spec.Integration == slackIntegration {
+		own = s.Channel
+	}
+	res, ok := toolcall.Resources(fields, declared[access.ResourceChannel], own)
 	if !ok {
 		return "Name the channel and the repository once each, as text.", true
 	}
@@ -353,14 +252,14 @@ func (g *gateway) callIntegration(ctx context.Context, s *sessions.Session, spec
 		e := entry
 		e.Kind, e.Reason = access.AuditDeny, "not the run's item"
 		g.audit(e)
-		return fmt.Sprintf(otherItemText, clean(s.Ref[sessions.RefItemSource], maxToolName), clean(s.Ref[sessions.RefItem], maxToolName)), true
+		return fmt.Sprintf(otherItemText, text.OneLine(s.Ref[sessions.RefItemSource], maxToolName), text.OneLine(s.Ref[sessions.RefItem], maxToolName)), true
 	}
 	r := access.Request{Integration: spec.Integration, Action: action(spec), Tool: spec.Name, Resource: res}
 	d, denied := g.authorize(ctx, s, speaker, r)
 	if req, ok := g.o.Toolbox.(sessions.Requirer); ok && d.Allow {
 		for _, extra := range req.Requires(spec.Name, args) {
 			if !s.Ceiling.Allows(extra.Integration, extra.Action) {
-				d, denied = access.Decision{Reason: "This call also needs " + clean(extra.Integration, maxToolName) + ", which this session may not use."}, speaker
+				d, denied = access.Decision{Reason: "This call also needs " + text.OneLine(extra.Integration, maxToolName) + ", which this session may not use."}, speaker
 				break
 			}
 			ed, who := g.authorize(ctx, s, speaker, extra)
@@ -490,7 +389,7 @@ func summarize(tool string, fields map[string]json.RawMessage) (string, bool) {
 	}
 	sort.Strings(keys)
 	var b strings.Builder
-	b.WriteString(clean(tool, maxToolName))
+	b.WriteString(text.OneLine(tool, maxToolName))
 	for _, k := range keys {
 		b.WriteString("\n" + visible(k) + " = " + summaryValue(fields[k]))
 		if b.Len() > maxSummary {
@@ -534,12 +433,12 @@ func undeclared(schema json.RawMessage, fields map[string]json.RawMessage) []str
 	}
 	known := make(map[string]bool, len(doc.Properties))
 	for name := range doc.Properties {
-		known[foldKey(name)] = true
+		known[toolcall.FoldKey(name)] = true
 	}
 	var extra []string
 	for name := range fields {
 		if !known[name] {
-			extra = append(extra, visible(clean(name, maxToolName)))
+			extra = append(extra, visible(text.OneLine(name, maxToolName)))
 		}
 	}
 	sort.Strings(extra)

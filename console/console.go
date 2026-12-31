@@ -31,9 +31,9 @@ var pages = map[string]bool{
 	"git":           true,
 	"context":       true,
 	"profile":       true,
-	"subscriptions": true,
-	"access":        true,
-	"api":           true,
+	"subscriptions": true, "gateway": true,
+	"access": true,
+	"api":    true,
 }
 
 // The ids a channel's page and a person's profile are opened by: a Slack channel id, and a key a person's memory is stored under.

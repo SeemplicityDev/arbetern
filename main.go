@@ -555,8 +555,8 @@ func main() {
 	perfDone := perfStore.StartFlusher(perfStop)
 	perfStore.SetQueueStats(func() any { return tasks.Stats() })
 	perfStore.SetDependencies(func() any { return llm.Dependencies() })
-	plansStop := make(chan struct{})
-	var plansDone <-chan struct{}
+	recordsStop := make(chan struct{})
+	var plansDone, clientsDone <-chan struct{}
 
 	var pullLister pullstats.Lister
 	if clients.GitHub != nil {
@@ -654,7 +654,10 @@ func main() {
 
 	rt.UseRecords(wfRegistry, projRegistry)
 	if rt.Subscriptions != nil {
-		plansDone = rt.Subscriptions.StartFlusher(plansStop)
+		plansDone = rt.Subscriptions.StartFlusher(recordsStop)
+	}
+	if rt.MCPGateway != nil {
+		clientsDone = rt.MCPGateway.StartFlusher(recordsStop)
 	}
 
 	gitOps := api.GitOps{
@@ -686,7 +689,7 @@ func main() {
 		Access: rt.Access, Audit: rt.Audit, Directory: rt.Directory, Sessions: rt.Sessions, Entry: rt.Entry, Models: rt.Models,
 		Toolbox: tools.Toolbox(), Browser: rt.Browser, Downloads: rt.Downloads, Integrations: integrations,
 		Workflows: wfRegistry, Dashboards: dashRegistry, Projects: projRegistry, Skills: skillRegistry, Connectors: mcpRegistry,
-		Catalog: catalogIndex, GitOps: gitOps, UserContext: userContextStore, UserName: enricher.DisplayName, Subscriptions: rt.Subscriptions,
+		Catalog: catalogIndex, GitOps: gitOps, UserContext: userContextStore, UserName: enricher.DisplayName, Subscriptions: rt.Subscriptions, Gateway: rt.MCPGateway,
 		Billing: billingStore, Metrics: perfStore, Pulls: pullLedger, Console: pages,
 	})
 	tools.SetViewerCheck(consoleAPI.PersonMayView)
@@ -761,6 +764,9 @@ func main() {
 	if rt.Subscriptions != nil {
 		refreshers = append(refreshers, rt.Subscriptions.StartRefresh)
 	}
+	if rt.MCPGateway != nil {
+		refreshers = append(refreshers, rt.MCPGateway.StartRefresh)
+	}
 	for _, start := range refreshers {
 		start(context.Background(), stateRefreshInterval)
 	}
@@ -788,6 +794,9 @@ func main() {
 			rt.Sessions.StartReaper(held, sessionReapInterval)
 			if rt.Subscriptions != nil {
 				rt.Subscriptions.StartKeeper(held, subscriptionKeepInterval)
+			}
+			if rt.MCPGateway != nil {
+				rt.MCPGateway.StartSweep(held, time.Hour)
 			}
 			catalogIndex.StartSync(held, catalogSyncInterval)
 			pullLedger.StartSync(held)
@@ -889,13 +898,12 @@ func main() {
 	// The final flushes start as soon as their stop channels close, so they share one deadline.
 	close(billingStop)
 	close(perfStop)
-	close(plansStop)
-	final := []<-chan struct{}{billingDone, perfDone}
-	if plansDone != nil {
-		final = append(final, plansDone)
-	}
+	close(recordsStop)
 	flushed := time.After(30 * time.Second)
-	for _, done := range final {
+	for _, done := range []<-chan struct{}{billingDone, perfDone, plansDone, clientsDone} {
+		if done == nil {
+			continue
+		}
 		select {
 		case <-done:
 		case <-flushed:

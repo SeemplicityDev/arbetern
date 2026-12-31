@@ -194,7 +194,7 @@ func pushedBranches(updates []refUpdate, declined map[string]string) string {
 			names[i] += " (" + strings.Join(notes, ", ") + ")"
 		}
 	}
-	return text.Truncate(redact.Text(clean(strings.Join(names, ", "), maxAuditArgs)), maxAuditArgs)
+	return text.Truncate(redact.Text(text.OneLine(strings.Join(names, ", "), maxAuditArgs)), maxAuditArgs)
 }
 
 type countedResponse struct {
@@ -251,7 +251,7 @@ func declinedByHost(answer []byte, caps []string) (map[string]string, error) {
 	err := eachPkt(report, func(payload []byte) {
 		if update, ok := strings.CutPrefix(strings.TrimSuffix(string(payload), "\n"), "ng "); ok {
 			ref, why, _ := strings.Cut(update, " ")
-			declined[ref] = clean(why, maxPushRefusal)
+			declined[ref] = text.OneLine(why, maxPushRefusal)
 		}
 	})
 	return declined, err
@@ -359,7 +359,7 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 		raw := http.MaxBytesReader(w, req.Body, maxPushRequest)
 		head, body, err := readPush(raw, gzipped)
 		if err != nil {
-			g.refuseGit(w, call, clean(err.Error(), maxEndDetail))
+			g.refuseGit(w, call, text.OneLine(err.Error(), maxEndDetail))
 			return
 		}
 		reason := g.judgePush(req.Context(), scope, target, head.updates)
@@ -532,7 +532,7 @@ func (g *gateway) judgePush(ctx context.Context, scope sessions.GitScope, t gitT
 		if reason == "" {
 			continue
 		}
-		u.refused = clean(reason, maxPushRefusal)
+		u.refused = text.OneLine(reason, maxPushRefusal)
 		for j := i + 1; j < len(updates); j++ {
 			updates[j].refused = "not pushed: another ref in this push was refused"
 		}

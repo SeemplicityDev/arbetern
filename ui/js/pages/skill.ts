@@ -16,8 +16,9 @@ import { confirmer } from '../parts/confirm.js';
 import type { Confirmer } from '../parts/confirm.js';
 import { managedNote, sourceFile } from '../parts/gitops.js';
 import { person, subjectView } from '../parts/people.js';
-import { isBuiltin, isManaged, skillApi, needCatalog, loadNeedCatalog } from './skill/model.js';
-import type { NeedCatalog } from './skill/model.js';
+import { isBuiltin, isManaged, skillApi } from './skill/model.js';
+import { loadReachCatalog, reachCatalog } from '../lib/integrations.js';
+import type { ReachCatalog } from '../lib/integrations.js';
 import { openSkillForm } from './skill/form.js';
 
 const POLL_MS = 30000;
@@ -27,7 +28,7 @@ interface State {
   item: Skill | null;
   error: ApiError | null;
   gitops: GitOpsAnswer | null;
-  catalog: NeedCatalog;
+  catalog: ReachCatalog;
   showSource: boolean;
 }
 
@@ -53,7 +54,7 @@ function audienceView(k: Skill) {
     <p class="small dim">${list.includes(EVERYONE) ? 'Guests are offered it only when they are listed here. ' : 'Nobody else is offered it. '}API keys, workflows and dashboards are not offered it; a project gets it only when it names it.</p>`;
 }
 
-function needsView(k: Skill, catalog: NeedCatalog) {
+function needsView(k: Skill, catalog: ReachCatalog) {
   const ids = k.integrations || [];
   if (!ids.length) return html`<p class="small dim">No integration. It is offered whatever a session can reach.</p>`;
   return html`<ul class="needs">${ids.map(id => {
@@ -162,7 +163,7 @@ export default {
       toggleSource: () => { s.showSource = !s.showSource; draw() },
       async edit() {
         const k = s.item;
-        const catalog = await loadNeedCatalog();
+        const catalog = await loadReachCatalog();
         if (!ctx.alive() || !k) return;
         openSkillForm(k, { catalog, onSaved: (saved, sent) => { toast(`${sent.name} was saved`); adopt(saved) } });
       },
@@ -189,7 +190,7 @@ export default {
 
     api.swr(['/api/integrations', '/api/mcp'], ([cards, connectors]) => {
       if (!ctx.alive()) return;
-      s.catalog = needCatalog(cards.data, connectors.data);
+      s.catalog = reachCatalog(cards.data, connectors.data);
       draw();
     });
     ctx.every(POLL_MS, () => load(true));

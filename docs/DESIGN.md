@@ -72,6 +72,7 @@ Every page of the console, each in one of the themes. The Overview is at the top
 | ![Skills, in House dark](../assets/design-skills.png)<br>**Skills**, in House dark. The skills stored here or kept in git and the built-in ones, and who is offered each. | ![A skill, in Petrol light](../assets/design-skill.png)<br>**A skill**, in Petrol light. Its instructions, who is offered it and what it needs. |
 | ![Connections, integrations, in Workwear light](../assets/design-integrations.png)<br>**Connections, integrations**, in Workwear light. What arbetern is connected to. The pane shows the permissions of the picked one. | ![Connections, connectors, in Canary dark](../assets/design-connectors.png)<br>**Connections, connectors**, in Canary dark. The MCP servers whose tools sessions can be offered. |
 | ![Subscription, in Chalk light](../assets/design-subscriptions.png)<br>**Subscription**, in Chalk light. A person’s own plan, how far its limits are used and what their sessions took from it. | ![Context, in Petrol dark](../assets/design-context.png)<br>**Context**, in Petrol dark. What arbetern remembers of the organization. |
+| ![Gateway, in Petrol light](../assets/design-gateway.png)<br>**Gateway**, in Petrol light. How a person connects their own AI client, what it can read and what it read. | ![Access, gateways, in Canary dark](../assets/design-access-gateways.png)<br>**Access, gateways**, in Canary dark. Who connected a client, when it was last used and what it reads. |
 | ![A channel, in Copper light](../assets/design-channel.png)<br>**A channel**, in Copper light. What is asked in it, by whom and about which repositories. | ![A person’s profile, in House light](../assets/design-person.png)<br>**A person’s profile**, in House light. What arbetern remembers of one person. |
 | ![Usage, cost, in Workwear dark](../assets/design-usage-cost.png)<br>**Usage, cost**, in Workwear dark. What the models cost, by team, entry path, person and workflow. | ![Usage, performance, in Copper dark](../assets/design-usage-performance.png)<br>**Usage, performance**, in Copper dark. How long requests take and how turns end. |
 | ![Usage, Git, in Chalk light](../assets/design-usage-git.png)<br>**Usage, Git**, in Chalk light. How many of its pull requests were merged, and how fast. | ![Access, policy, in Petrol light](../assets/design-access.png)<br>**Access, policy**, in Petrol light. Who may do what, as boxes to tick. |
@@ -291,6 +292,7 @@ The guide's Pages section shows every page of the console, drawn by the page's o
 | `setup.ts` | Skills, the instructions, integrations and connectors |
 | `context.ts` | What is remembered of the organization, its channels, its people and their requests |
 | `subscriptions.ts` | A connected plan with its limits and its usage, and everyone's for the Access page |
+| `gateway.ts` | What a person's own MCP client can read and what it read, and everyone's for the Access page |
 | `usage.ts` | The figures for cost, performance and pull requests |
 | `access.ts` | The access policy, its catalogue, API keys and the audit log |
 | `state.ts` | The stored state |

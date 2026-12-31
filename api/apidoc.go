@@ -25,6 +25,7 @@ import (
 	"github.com/justmike1/arbetern/internal/queue"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/mcp"
+	"github.com/justmike1/arbetern/mcpgateway"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/preferences"
 	"github.com/justmike1/arbetern/projects"
@@ -65,6 +66,7 @@ type settingsAnswer struct {
 	Header        string `json:"header"`
 	Projects      bool   `json:"projects"`
 	Subscriptions bool   `json:"subscriptions"`
+	Gateway       bool   `json:"gateway"`
 	// Version is the build the server runs; Desktop says whether the desktop app may connect and which one.
 	Version string          `json:"version"`
 	Desktop desktopSettings `json:"desktop"`
@@ -198,7 +200,7 @@ func automationOps(kind, tag, role string) []apidoc.Op {
 
 // Ops describes every operation of the API.
 func Ops() []apidoc.Op {
-	const consoleTag, sessionsTag, accessTag, activityTag, desktopTag, contextTag, subscriptionsTag = "Console", "Sessions", "Access", "Activity", "Desktop app", "Context", "Subscriptions"
+	const consoleTag, sessionsTag, accessTag, activityTag, desktopTag, contextTag, subscriptionsTag, gatewayTag = "Console", "Sessions", "Access", "Activity", "Desktop app", "Context", "Subscriptions", "Gateway"
 	session, key := "/api/sessions/{id}", "/api/access/keys/{id}"
 	afterParam := apidoc.Param{Name: "after", Type: "integer", Doc: "The last sequence number already received; a reconnect sends it as Last-Event-ID instead."}
 	ops := []apidoc.Op{
@@ -292,6 +294,16 @@ func Ops() []apidoc.Op {
 		{Method: http.MethodDelete, Path: "/api/subscriptions/people/{person}/{provider}", Tag: subscriptionsTag, Summary: "Remove somebody's subscription", Role: access.RoleAccessAdmin,
 			Notes: "Removes its pod, its token and its usage. The person's sessions go on with the deployment's own model provider.", Status: http.StatusNoContent},
 
+		{Method: http.MethodGet, Path: "/api/gateway", Tag: gatewayTag, Summary: "What an MCP client you connect can read, and the clients you connected with what they called",
+			Notes: "withheld lists the integrations you may read that no client gets, because their data is marked sensitive. days and sources count the calls of the last 30 days.", Answer: gatewayAnswer{}},
+		{Method: http.MethodPost, Path: mcpPath, Tag: gatewayTag, Summary: "The address MCP clients connect to",
+			Notes: "Speaks the Model Context Protocol over Streamable HTTP and offers only what reads. It takes the OAuth header of a signed-in browser and refuses API keys and desktop devices, with 400 and the reason, since that is what clients show. " +
+				"With tools=" + mcpgateway.OnRequest + " the tools of the integrations are left out of the tool list, and two tools describe and call them.",
+			Query: []apidoc.Param{{Name: "tools", Doc: mcpgateway.OnRequest + " for a client or a model without room for every tool", Type: "string"}}},
+		{Method: http.MethodPost, Path: "/api/gateway/header", Tag: gatewayTag, Summary: "The OAuth header your browser is signed in with",
+			Notes: "Whoever holds it acts as you in the whole console until your sign-in expires. Handing it out is recorded in the audit log.", Answer: signInHeader{}},
+		{Method: http.MethodGet, Path: "/api/gateway/people", Tag: gatewayTag, Summary: "Everyone who connected an MCP client, and what their clients called", Role: access.RoleAccessAdmin, Answer: everyGatewayAnswer{}},
+
 		{Method: http.MethodPost, Path: "/api/desktop/authorizations", Tag: desktopTag, Summary: "Let the desktop app sign in as you",
 			Notes: "Called by the console's own page from a signed-in browser. The answer redirects to the app on 127.0.0.1 with a one-time code.",
 			Body:  authorizationRequest{}, Answer: authorizationAnswer{}},
@@ -372,6 +384,7 @@ func apiInfo(projectsOn bool) apidoc.Info {
 			{Name: "Usage", Doc: "Estimated model spend and response times."},
 			{Name: "Access", Doc: "The access policy, the API keys and the audit log."},
 			{Name: "Subscriptions", Doc: "People's own plans at AI providers, which their sessions run on. Closed to API keys. Where the deployment does not offer them, every call answers 503."},
+			{Name: "Gateway", Doc: "arbetern as an MCP server for people's own clients, such as Claude Code. Closed to API keys. Where the deployment does not have it, every call answers 503."},
 			{Name: "Desktop app", Doc: "How the desktop app signs in as a person, and the devices linked that way. Closed to API keys."},
 			{Name: "State", Doc: "A read-only view of the state bucket and the vector index."},
 		},
@@ -402,9 +415,9 @@ func checkCatalog(mux *apidoc.Mux) {
 }
 
 // closedToKeys reports the paths no key is meant to reach: access management, what belongs to a person (memory, notices,
-// devices, subscriptions), what is remembered of everyone and the directory people share sessions from.
+// devices, subscriptions, MCP clients), what is remembered of everyone and the directory people share sessions from.
 func closedToKeys(path string) bool {
-	for _, prefix := range []string{"/api/access/", "/api/me/", "/api/desktop/", "/api/directory", "/api/context", "/api/subscriptions"} {
+	for _, prefix := range []string{"/api/access/", "/api/me/", "/api/desktop/", "/api/directory", "/api/context", "/api/subscriptions", "/api/gateway"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}

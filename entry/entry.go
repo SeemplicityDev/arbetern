@@ -184,7 +184,7 @@ func (e *Entry) route(ctx context.Context, a Ask, grant access.Grant) (Outcome, 
 
 func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.Request {
 	r := harness.Request{
-		Dest: a.Source, Grant: grant, Subjects: subjects(a.Speaker), Text: a.Text, Model: a.Model, Now: time.Now(),
+		Dest: a.Source, Grant: grant, Subjects: a.Speaker.Subjects(), Text: a.Text, Model: a.Model, Now: time.Now(),
 		Person:       harness.Person{ID: a.Speaker.ID, Name: a.Speaker.Name, Email: a.Speaker.Email},
 		Instructions: e.o.Catalog.Instructions(a.Source), Tools: e.o.Catalog.Tools(), Skills: e.o.Catalog.Skills(),
 		Pin: &harness.Pin{Skills: a.Skills}, Deployment: e.o.Deployment,
@@ -208,33 +208,12 @@ func (e *Entry) checkSkills(a Ask, grant access.Grant) error {
 		return fmt.Errorf("%w: a session takes %d at most", ErrSkills, harness.MaxSkills)
 	}
 	left := harness.UnusableSkills(harness.Request{
-		Grant: grant, Subjects: subjects(a.Speaker), Skills: e.o.Catalog.Skills(), Pin: &harness.Pin{Skills: a.Skills},
+		Grant: grant, Subjects: a.Speaker.Subjects(), Skills: e.o.Catalog.Skills(), Pin: &harness.Pin{Skills: a.Skills},
 	})
 	if len(left) > 0 {
 		return fmt.Errorf("%w: %q do not exist or are not offered to you", ErrSkills, left)
 	}
 	return nil
-}
-
-func subjects(p access.Principal) []string {
-	if p.Kind != access.Person {
-		return nil
-	}
-	out := []string{"user:" + p.ID}
-	if p.Email != "" {
-		email := strings.ToLower(p.Email)
-		out = append(out, "email:"+email)
-		if _, domain, ok := strings.Cut(email, "@"); ok {
-			out = append(out, "domain:"+domain)
-		}
-	}
-	for _, g := range p.Groups {
-		out = append(out, "group:"+g)
-	}
-	if !p.External {
-		out = append(out, "*")
-	}
-	return out
 }
 
 // SessionHarness turns a compiled harness into the form a session carries.
@@ -280,15 +259,13 @@ func (e *Entry) start(ctx context.Context, s *sessions.Session, a Ask, grant acc
 	quotesUs := false
 	if a.Channel != "" && a.ThreadTS != "" && a.ThreadTS != a.MessageTS {
 		req.Thread, quotesUs = e.threadSoFar(a.Channel, a.ThreadTS, a.MessageTS)
-		if e.o.Covered != nil {
-			offPlans, err := e.o.Sessions.InheritThread(ctx, s)
-			if err != nil {
-				logger.Error("session not started", logs.SessionAttr(s.ID), logs.ErrAttr(err))
-				return
-			}
-			if offPlans {
-				req.Covered = nil
-			}
+		offPlans, err := e.o.Sessions.InheritThread(ctx, s)
+		if err != nil {
+			logger.Error("session not started", logs.SessionAttr(s.ID), logs.ErrAttr(err))
+			return
+		}
+		if offPlans {
+			req.Covered = nil
 		}
 	}
 	started, routed := e.o.Compiler.Start(ctx, req)
@@ -422,7 +399,7 @@ func (e *Entry) rememberTurn(ctx context.Context, s *sessions.Session, ev sessio
 	}
 	if sp := s.Turn.Speaker; sp.Kind == access.Person && strings.TrimSpace(ev.Text) != "" {
 		answer := ev.Text
-		if s.Withholds() {
+		if !s.MayUsePlans() {
 			answer = sessions.WithheldResult
 		}
 		e.o.Memory.Remember(ctx, sp.ID, s.Channel, s.Turn.Original, answer)

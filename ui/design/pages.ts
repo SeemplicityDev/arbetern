@@ -11,7 +11,7 @@ startSampleApi();
 // What the console's own start does before its first page: who is signed in, what the deployment has, what waits for them.
 const [settings, me] = await Promise.all([api.get('/api/settings'), api.get('/api/me')]);
 state.me = me;
-state.settings = { header: settings.header || state.settings.header, projects: settings.projects === true, subscriptions: settings.subscriptions === true, desktop: settings.desktop || null, version: settings.version || '' };
+state.settings = { header: settings.header || state.settings.header, projects: settings.projects === true, subscriptions: settings.subscriptions === true, gateway: settings.gateway === true, desktop: settings.desktop || null, version: settings.version || '' };
 await questions.refresh().catch(() => {});
 
 const section = byId('pages', HTMLElement);

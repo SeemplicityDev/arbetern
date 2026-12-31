@@ -30,6 +30,7 @@ const (
 	AuditJoin         = "join"
 	AuditContext      = "context"
 	AuditSubscription = "subscription"
+	AuditGateway      = "gateway"
 )
 
 const (

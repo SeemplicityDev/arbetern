@@ -94,7 +94,7 @@ const FRESH_FOR: [RegExp, number | ((url: URL) => number)][] = [
   [/^\/api\/(projects|skills)\/[^/]+$/, 5 * S],
   [/^\/api\/backend\/totals$/, S],
   [/^\/api\/(workflows|dashboards)\/[^/]+\/[^/]+$/, 2 * S],
-  [/^\/api\/subscriptions(\/people)?$/, 2 * S],
+  [/^\/api\/(subscriptions|gateway)(\/people)?$/, 2 * S],
   // A list of a UTC day that has ended no longer changes.
   [/^\/api\/sessions$/, byDay(5 * S, 10 * M)],
   [/^\/api\/access\/audit$/, byDay(15 * S, 10 * M)],

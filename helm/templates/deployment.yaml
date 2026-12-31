@@ -544,6 +544,10 @@ spec:
               value: {{ include "arbetern.envValue" . | quote }}
             {{- end }}
             {{- end }}
+            {{- if .Values.gateway.enabled }}
+            - name: GATEWAY_ENABLED
+              value: "true"
+            {{- end }}
             - name: SESSIONS_MAX_SUBAGENTS
               value: {{ include "arbetern.envValue" .Values.sessions.maxSubagents | quote }}
             - name: SESSIONS_ATTACHMENT_MAX_MB

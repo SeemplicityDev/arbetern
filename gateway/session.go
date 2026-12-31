@@ -92,9 +92,9 @@ func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			logger.Warn("the commit identity is unknown, so the session commits as its pod is set up", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		}
-		out.GitName, out.GitEmail = clean(name, maxEventField), clean(email, maxEventField)
+		out.GitName, out.GitEmail = text.OneLine(name, maxEventField), text.OneLine(email, maxEventField)
 	}
-	logger.Info("session checked in", logs.SessionAttr(s.ID), logs.SessionKindAttr(string(s.Kind)), supervisorAttr(clean(in.Supervisor, 64)), engineAttr(clean(in.Engine, 64)))
+	logger.Info("session checked in", logs.SessionAttr(s.ID), logs.SessionKindAttr(string(s.Kind)), supervisorAttr(text.OneLine(in.Supervisor, 64)), engineAttr(text.OneLine(in.Engine, 64)))
 	writeJSON(w, out)
 }
 
@@ -281,9 +281,9 @@ func sanitizeEvent(e sessions.Event, now time.Time) sessions.Event {
 	e.At = e.At.UTC()
 	e = reachedTool(e)
 	e.Text = text.Truncate(strings.ToValidUTF8(e.Text, ""), maxEventText)
-	e.Turn = clean(e.Turn, maxEventField)
-	e.Tool = clean(e.Tool, maxEventField)
-	e.CallID = clean(e.CallID, maxEventField)
+	e.Turn = text.OneLine(e.Turn, maxEventField)
+	e.Tool = text.OneLine(e.Tool, maxEventField)
+	e.CallID = text.OneLine(e.CallID, maxEventField)
 	e.Steps, e.Agent = max(e.Steps, 0), max(e.Agent, 0)
 	e.Withheld, e.WrapUp = false, false
 	e.Args = cleanArgs(e)
@@ -306,7 +306,7 @@ func cleanArgs(e sessions.Event) map[string]string {
 	names := slices.Sorted(maps.Keys(e.Args))
 	args := make(map[string]string, min(len(names), sessions.MaxArgs))
 	for _, name := range names[:min(len(names), sessions.MaxArgs)] {
-		if key := clean(name, sessions.MaxArgName); key != "" {
+		if key := text.OneLine(name, sessions.MaxArgName); key != "" {
 			args[key] = text.Truncate(strings.ToValidUTF8(e.Args[name], ""), sessions.MaxArgValue)
 		}
 	}
@@ -370,11 +370,11 @@ func shortened(value string) bool {
 func endReason(in sessions.EndedRequest) (reason, detail string) {
 	reason = strings.TrimSpace(in.Reason)
 	if endReasons[reason] {
-		return reason, clean(redact.Text(in.Detail), maxEndDetail)
+		return reason, text.OneLine(redact.Text(in.Detail), maxEndDetail)
 	}
-	detail = clean(redact.Text(in.Reason), maxEndDetail)
+	detail = text.OneLine(redact.Text(in.Reason), maxEndDetail)
 	if detail == "" {
-		detail = clean(redact.Text(in.Detail), maxEndDetail)
+		detail = text.OneLine(redact.Text(in.Detail), maxEndDetail)
 	}
 	return sessions.ReasonError, detail
 }

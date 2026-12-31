@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/justmike1/arbetern/billing"
 	"github.com/justmike1/arbetern/internal/httpx"
@@ -350,18 +349,4 @@ func decode(w http.ResponseWriter, req *http.Request, v any) bool {
 		return false
 	}
 	return true
-}
-
-func clean(s string, max int) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.IsSpace(r) || r == unicode.ReplacementChar {
-			return ' '
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > max {
-		return string(r[:max])
-	}
-	return s
 }

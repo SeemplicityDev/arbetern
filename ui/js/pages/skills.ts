@@ -19,8 +19,9 @@ import type { Sort } from '../parts/table.js';
 import { search as searchBox, select } from '../parts/fields.js';
 import { gitopsProblems } from '../parts/gitops.js';
 import { person, ago } from '../parts/people.js';
-import { isBuiltin, isManaged, skillPath, audienceWords, needCatalog, needNames, loadNeedCatalog } from './skill/model.js';
-import type { NeedCatalog } from './skill/model.js';
+import { isBuiltin, isManaged, skillPath, audienceWords, needNames } from './skill/model.js';
+import { loadReachCatalog, reachCatalog } from '../lib/integrations.js';
+import type { ReachCatalog } from '../lib/integrations.js';
 import { openSkillForm } from './skill/form.js';
 
 const POLL_MS = 30000;
@@ -36,7 +37,7 @@ interface State {
   error: ApiError | null;
   gitops: GitOpsAnswer | null;
   syncing: boolean;
-  catalog: NeedCatalog;
+  catalog: ReachCatalog;
   query: string;
   kind: string;
   sort: Sort | null;
@@ -66,7 +67,7 @@ function firstLine(text: string, max: number) {
   return line.length > max ? line.slice(0, max - 1) + '…' : line;
 }
 
-const finderWith = (catalog: NeedCatalog) => finder<Skill>([
+const finderWith = (catalog: ReachCatalog) => finder<Skill>([
   { text: nameOf },
   { text: k => k.id, weight: 0.8 },
   { text: k => [k.description, ...needNames(k, catalog)], weight: 0.6 },
@@ -76,7 +77,7 @@ const finderWith = (catalog: NeedCatalog) => finder<Skill>([
 const nameCell = (k: Skill) => html`${skillPath(k.id) ? html`<span class="title"><a href=${skillPath(k.id)}>${nameOf(k)}</a></span>` : nameOf(k)}
   <div class="dim">${k.description || firstLine(k.instructions, 120)}</div>`;
 
-const needsCell = (catalog: NeedCatalog) => (k: Skill) => {
+const needsCell = (catalog: ReachCatalog) => (k: Skill) => {
   const names = needNames(k, catalog);
   return names.length ? names.join(', ') : html`<span class="dim">Nothing</span>`;
 };
@@ -217,7 +218,7 @@ export default {
 
     const loadCatalog = () => api.swr(['/api/integrations', '/api/mcp'], ([cards, connectors]) => {
       if (!ctx.alive()) return;
-      s.catalog = needCatalog(cards.data, connectors.data);
+      s.catalog = reachCatalog(cards.data, connectors.data);
       draw();
     });
 
@@ -255,7 +256,7 @@ export default {
         }
       },
       async create() {
-        const catalog = await loadNeedCatalog();
+        const catalog = await loadReachCatalog();
         if (!ctx.alive()) return;
         openSkillForm(null, {
           catalog,

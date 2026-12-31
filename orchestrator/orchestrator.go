@@ -31,6 +31,7 @@ import (
 	"github.com/justmike1/arbetern/internal/store"
 	"github.com/justmike1/arbetern/internal/ttlcache"
 	"github.com/justmike1/arbetern/llm"
+	"github.com/justmike1/arbetern/mcpgateway"
 	"github.com/justmike1/arbetern/metrics"
 	"github.com/justmike1/arbetern/planner"
 	"github.com/justmike1/arbetern/sessions"
@@ -73,6 +74,8 @@ type Runtime struct {
 	Gateway http.Handler
 	// Subscriptions are the plans people connected; nil where the deployment offers none.
 	Subscriptions *subscriptions.Registry
+	// MCPGateway answers people's own MCP clients; nil where the deployment has none.
+	MCPGateway *mcpgateway.Gateway
 	// Browser and Downloads report whether code sessions have a browser and downloads, which the access policy then governs.
 	Browser   bool
 	Downloads bool
@@ -239,6 +242,9 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 		opts.Subscriptions, covered = rt.Subscriptions, rt.covered
 	}
 	rt.Gateway = gateway.New(opts)
+	if rt.MCPGateway, err = rt.openMCPGateway(ctx, d); err != nil {
+		return nil, fmt.Errorf("MCP gateway: %w", err)
+	}
 
 	rt.Entry = entry.New(entry.Options{
 		BotUserID: botID, Slack: d.Slack, Sessions: rt.Sessions, Access: rt.Access, Compiler: rt.compiler, Catalog: rt.catalog,

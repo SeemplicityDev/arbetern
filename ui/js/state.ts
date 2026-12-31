@@ -4,7 +4,7 @@ import { own } from './data.js';
 interface ConsoleState {
   /** Who is signed in; null until the server has said. */
   me: MeAnswer | null;
-  settings: { header: string; projects: boolean; subscriptions: boolean; desktop: DesktopSettings | null; version: string };
+  settings: { header: string; projects: boolean; subscriptions: boolean; gateway: boolean; desktop: DesktopSettings | null; version: string };
   /** The days the usage pages look back; 0 is all time. */
   days: number;
 }
@@ -12,7 +12,7 @@ interface ConsoleState {
 /** What the whole console knows about the caller and the deployment. */
 export const state: ConsoleState = {
   me: null,
-  settings: { header: 'arbetern', projects: false, subscriptions: false, desktop: null, version: '' },
+  settings: { header: 'arbetern', projects: false, subscriptions: false, gateway: false, desktop: null, version: '' },
   days: 30,
 };
 
@@ -54,7 +54,7 @@ export const SENSITIVE_HINT = 'Sensitive: its results are kept in memory only an
 
 /** The roles of the access policy: the name shown, and what the role allows. */
 export const ROLE_LABELS: Readonly<Record<string, readonly [name: string, allows: string]>> = {
-  access_admin: ['Access admin', 'Edits the access policy, reads the audit log, and sees and removes anybody’s subscription.'],
+  access_admin: ['Access admin', 'Edits the access policy, reads the audit log, sees and removes anybody’s subscription, and sees who connected an MCP client.'],
   project_admin: ['Project admin', 'Creates, edits and runs projects, and starts their GitOps sync.'],
   connector_admin: ['Connector admin', 'Adds, edits and tests connectors.'],
   state_viewer: ['State viewer', 'Sees every session and every dashboard, browses the stored state, and reads what arbetern remembers of every person and channel.'],

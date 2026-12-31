@@ -567,10 +567,23 @@ export interface EventsFrame {
   events: SessionsEvent[] | null;
 }
 
+export interface EveryGatewayAnswer {
+  people: McpgatewayPerson[] | null;
+}
+
 export interface EverySubscriptionAnswer {
   max: number;
   providers: SubscriptionsInfo[] | null;
   subscriptions: SubscriptionsHeld[] | null;
+}
+
+export interface GatewayAnswer {
+  clients: McpgatewayConnection[] | null;
+  days: McpgatewayDay[] | null;
+  integrations: McpgatewayIntegration[] | null;
+  skills: number;
+  sources: McpgatewaySource[] | null;
+  withheld: string[] | null;
 }
 
 export interface GitOpsAnswer {
@@ -817,6 +830,42 @@ export interface McpToolInfo {
   input_schema?: unknown;
   name: string;
   read_only?: boolean;
+}
+
+export interface McpgatewayConnection {
+  calls: number;
+  failed?: number;
+  first_seen: string;
+  last_seen: string;
+  name: string;
+  refused?: number;
+  version?: string;
+}
+
+export interface McpgatewayDay {
+  calls: number;
+  day: string;
+  failed?: number;
+  refused?: number;
+}
+
+export interface McpgatewayIntegration {
+  id: string;
+  tools: number;
+}
+
+export interface McpgatewayPerson {
+  clients: McpgatewayConnection[] | null;
+  days: McpgatewayDay[] | null;
+  person: string;
+  sources: McpgatewaySource[] | null;
+}
+
+export interface McpgatewaySource {
+  calls: number;
+  failed?: number;
+  id: string;
+  refused?: number;
 }
 
 export interface MeAnswer {
@@ -1901,6 +1950,7 @@ export interface SessionsUsage {
 
 export interface SettingsAnswer {
   desktop: DesktopSettings;
+  gateway: boolean;
   header: string;
   projects: boolean;
   subscriptions: boolean;
@@ -1928,6 +1978,11 @@ export interface ShareView {
   missing?: AccessGrant;
   role: string;
   subject: string;
+}
+
+export interface SignInHeader {
+  name: string;
+  value: string;
 }
 
 export interface SkillsCreateRequest {
@@ -2216,6 +2271,8 @@ export interface Operations {
   "GET /api/desktop/ui/{path...}": { path: { path: string }; answer: string };
   "GET /api/directory": { query: { q: string }; answer: DirectoryAnswer };
   "GET /api/directory/names": { query: { ids: string }; answer: NamesAnswer };
+  "GET /api/gateway": { answer: GatewayAnswer };
+  "GET /api/gateway/people": { answer: EveryGatewayAnswer };
   "GET /api/instructions": { answer: InstructionsAnswer };
   "GET /api/integrations": { answer: IntegrationView[] | null };
   "GET /api/mcp": { answer: McpConnector[] | null };
@@ -2267,6 +2324,8 @@ export interface Operations {
   "POST /api/desktop/authorizations": { body: AuthorizationRequest; answer: AuthorizationAnswer };
   "POST /api/desktop/revoke": { body: DeviceRevokeRequest; answer: null };
   "POST /api/desktop/token": { body: DeviceTokenRequest; answer: DeviceTokenAnswer };
+  "POST /api/gateway/header": { answer: SignInHeader };
+  "POST /api/gateway/mcp": { query: { tools?: string }; answer: unknown };
   "POST /api/mcp": { body: McpCreateRequest; answer: McpConnector };
   "POST /api/mcp/{id}/test": { path: { id: string }; answer: McpConnector };
   "POST /api/projects": { body: ProjectsCreateRequest; answer: ProjectsProject };

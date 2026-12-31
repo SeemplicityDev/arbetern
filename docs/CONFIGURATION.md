@@ -101,6 +101,14 @@ People's own plans at AI providers; see [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md), ab
 | `SUBSCRIPTIONS_NAMESPACE` | Namespace of their pods. | none | the release's namespace |
 | `SUBSCRIPTIONS_TEMPLATES` | Folder with the pod template of each provider. | none | set by the chart |
 
+## Gateway
+
+arbetern as an MCP server for people's own AI clients; see [GATEWAY.md](GATEWAY.md).
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `GATEWAY_ENABLED` | Lets people connect their own MCP client, which reads with their access, and lets the console copy their OAuth header for it. | `false` | `gateway.enabled` |
+
 ## Planner and models
 
 See [PLANNER.md](PLANNER.md).
