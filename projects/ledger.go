@@ -213,6 +213,8 @@ type Task struct {
 	SessionID   string `json:"session_id,omitempty"`
 	// Posts are the Slack threads the task's notices started.
 	Posts []sessions.Post `json:"posts,omitempty"`
+	// Asked identifies what the project's channel was told the task needs from a person, until that is settled.
+	Asked []string `json:"asked,omitempty"`
 	// The first repository is stored on the task itself, as it was before a fix could span several.
 	Change
 	More         []Change `json:"more,omitempty"`   // the further repositories of a fix that spans several
@@ -438,14 +440,25 @@ func (l *Ledger) task(id string) *Task {
 	return nil
 }
 
-func (l *Ledger) posted(taskID string, post sessions.Post) bool {
+func (l *Ledger) posted(taskID string, post sessions.Post, need string) bool {
 	t := l.task(taskID)
 	if t == nil || slices.ContainsFunc(t.Posts, func(p sessions.Post) bool { return p.Channel == post.Channel && p.ThreadTS == post.ThreadTS }) {
 		return false
 	}
 	t.Posts = append(t.Posts, post)
 	t.Posts = t.Posts[max(0, len(t.Posts)-maxTaskPosts):]
+	if need != "" && !slices.Contains(t.Asked, need) {
+		t.Asked = append(t.Asked, need)
+		t.Asked = t.Asked[max(0, len(t.Asked)-maxTaskPosts):]
+	}
 	return true
+}
+
+func (t *Task) settleAsked(parts []roundPart, o Outcome) {
+	answered := o.QuestionResolved || slices.ContainsFunc(parts, func(part roundPart) bool { return personSpoke(part.rd) })
+	if answered && o.need() == "" {
+		t.Asked = nil
+	}
 }
 
 func (l *Ledger) openTask(fp string) *Task {

@@ -454,7 +454,7 @@ func waitRules(pulls []roundPart) []string {
 		rules = append(rules, "arbetern drops the blocker above once its checks pass, or when this round pushes a fix, so the checks on anything you push decide it again. When you push nothing, say in `summary` what still blocks it; never pass it as a `question`.")
 	}
 	if asked {
-		rules = append(rules, "The open question above stays open until a person answers it or you settle it. When a person's comment above answers it, apply the answer. When the evidence and the project's instructions let you decide it yourself, apply your decision, pass `question_resolved: true` and say in `summary` how you settled it. Otherwise pass it again in `question`.")
+		rules = append(rules, "The open question above stays open until a person answers it or you settle it. Keep its words for as long as it stays the same, since the project's channel is told of each question once. When a person's comment above answers it, apply the answer. When the evidence and the project's instructions let you decide it yourself, apply your decision, pass `question_resolved: true` and say in `summary` how you settled it. Otherwise pass it again in `question`.")
 	}
 	return rules
 }

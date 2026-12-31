@@ -550,6 +550,7 @@ func (l *Ledger) finishRound(id string, n int, report roundReport, now time.Time
 		return false
 	}
 	dispatched := parseTime(parts[0].rd.DispatchedAt)
+	t.settleAsked(parts, report.outcome)
 	settled := settledWaits(parts, report.outcome)
 	for _, part := range parts {
 		rd := part.rd
@@ -767,6 +768,7 @@ func (l *Ledger) recordRoundReplies(id string, n int, report roundReport, now ti
 	if len(parts) == 0 || parts[0].rd.Outcome != nil {
 		return false
 	}
+	t.settleAsked(parts, report.outcome)
 	settled := settledWaits(parts, report.outcome)
 	for _, part := range parts {
 		recordRoundResult(t, part, report, settled, now)

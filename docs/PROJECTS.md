@@ -864,6 +864,11 @@ channel when the project:
 - sees a pull request merged or closed without merging;
 - pauses itself after failed dispatches.
 
+What a task needs from a person is posted once. A follow-up round that leaves
+the same question or the same blocker open adds no line. It is posted again when
+its words change, or when it comes back after a person answered it or a session
+settled it.
+
 Each line starts with a status (green for a pull request in review, blue for
 auto-merge, yellow for a decision, red for something that needs a person), then
 the session's `headline` (what failed, where and how much; the series or error

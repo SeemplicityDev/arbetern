@@ -1483,6 +1483,7 @@ export interface ProjectsTaskSession {
 }
 
 export interface ProjectsTaskView {
+  asked?: string[];
   attempt: number;
   base_branch?: string;
   bound?: boolean;

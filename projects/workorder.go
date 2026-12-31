@@ -550,7 +550,7 @@ func (r *Registry) openPullRequests(ctx context.Context, s *workOrder, plans []c
 	}
 	taskLogger(p.ID, taskID).Info("pull requests opened", logs.URLAttr(pulledURLs(pulls)))
 	r.refreshStats(p.ID, s.ledger)
-	r.notify(p, s.task, noteOpened(s.task.withOutcome(o), o))
+	r.notifyNeed(p, s.task, o, noteOpened(s.task.withOutcome(o), o))
 	key, labels := s.task.Ticket, slices.Clone(p.Conventions.Labels)
 	safego.Go("projects: after opening "+taskID, func() { r.afterOpening(p, taskID, key, pulls, labels) })
 	reply, _ := reported(s.task)
