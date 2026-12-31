@@ -132,6 +132,79 @@ Renders a number without the exponent Helm gives large integers from a values fi
 /etc/arbetern/sessions
 {{- end }}
 
+{{- define "arbetern.subscriptions.prefix" -}}
+arbetern-subscription-
+{{- end }}
+
+{{- define "arbetern.subscriptions.serviceAccount" -}}
+arbetern-subscription
+{{- end }}
+
+{{- define "arbetern.subscriptions.templatesName" -}}
+{{- printf "%s-subscription-templates" (include "arbetern.fullname" .) }}
+{{- end }}
+
+{{- define "arbetern.subscriptions.templatesDir" -}}
+/etc/arbetern/subscriptions
+{{- end }}
+
+{{- define "arbetern.subscriptions.fenceLabels" -}}
+app.kubernetes.io/name: arbetern-subscription
+app.kubernetes.io/component: subscription
+{{- end }}
+
+{{- /* The providers a subscription can be connected to, by the names of their values. */}}
+{{- define "arbetern.subscriptions.providers" -}}
+["claude"]
+{{- end }}
+
+{{- /* Takes the image values of a provider. */}}
+{{- define "arbetern.subscriptions.image" -}}
+{{- if .digest }}
+{{- printf "%s@%s" .repository .digest }}
+{{- else }}
+{{- printf "%s:%s" .repository .tag }}
+{{- end }}
+{{- end }}
+
+{{- define "arbetern.subscriptions.images" -}}
+{{- $images := list }}
+{{- range include "arbetern.subscriptions.providers" . | fromJsonArray }}
+{{- $images = append $images (include "arbetern.subscriptions.image" (index $.Values.subscriptions .).image) }}
+{{- end }}
+{{- $images | toJson }}
+{{- end }}
+
+{{- /* Empty where it is neither set nor found: the pods then resolve names only through pods labelled k8s-app: kube-dns. */}}
+{{- define "arbetern.subscriptions.clusterDNS" -}}
+{{- if .Values.subscriptions.clusterDNS }}
+{{- .Values.subscriptions.clusterDNS }}
+{{- else }}
+{{- $kubeDNS := (lookup "v1" "Service" "kube-system" "kube-dns").spec | default dict }}
+{{- $api := (lookup "v1" "Service" "default" "kubernetes").spec | default dict }}
+{{- if $kubeDNS.clusterIP }}
+{{- $kubeDNS.clusterIP }}
+{{- else if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.1$" ($api.clusterIP | default "") }}
+{{- regexReplaceAll "1$" $api.clusterIP "10" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "arbetern.subscriptions.validate" -}}
+{{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- fail "subscriptions.enabled needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy, which this cluster does not report: without it nothing would keep others out of the pods that hold people's tokens (helm template: pass --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy)" }}
+{{- end }}
+{{- range include "arbetern.subscriptions.providers" . | fromJsonArray }}
+{{- $of := index $.Values.subscriptions . }}
+{{- if not (and $of.image.repository (or $of.image.digest $of.image.tag)) }}
+{{- fail (printf "subscriptions.enabled needs subscriptions.%s.image: a repository, and a digest or a tag" .) }}
+{{- end }}
+{{- if not $of.egressCIDRs }}
+{{- fail (printf "subscriptions.%s.egressCIDRs is empty, and a rule without destinations would let its pods reach port 443 anywhere: list the addresses of the provider's API" .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{- define "arbetern.oauth2Proxy.enabled" -}}
 {{- if (index .Values "oauth2-proxy" | default dict).enabled }}true{{ end }}
 {{- end }}
@@ -236,6 +309,9 @@ The GitOps sync settings of one kind of descriptor, given its kind and its gitop
 Fails the render on values arbetern would reject at startup and on a console exposed without a trustworthy identity.
 */}}
 {{- define "arbetern.validate" -}}
+{{- if .Values.subscriptions.enabled }}
+{{- include "arbetern.subscriptions.validate" . }}
+{{- end }}
 {{- $env := .Values.env | default dict }}
 {{- $owned := dict "TRUSTED_PROXY_CIDRS" "console.trustedProxyCIDRs" "TRUSTED_PROXY_SECRET" "console.proxySecret" "ACCESS_ADMINS" "access.admins" "PROJECTS_ENABLED" "projects.enabled" "S3_BACKEND_ARN" "state.s3.arn" "S3_VECTORS_INDEX_ARN" "state.vectors.indexArn" "EMBEDDING_MODEL" "state.vectors.embeddingModel" "EMBEDDING_DIMENSIONS" "state.vectors.dimensions" "GOMEMLIMIT" "goRuntime.goMemLimit" "GOGC" "goRuntime.goGC" "MODEL_PROVIDER" "models.provider" "MODELS" "models.lineup" "LOG_FORMAT" "logging.format" "LOG_LEVEL" "logging.level" }}
 {{- range $name, $value := $env }}

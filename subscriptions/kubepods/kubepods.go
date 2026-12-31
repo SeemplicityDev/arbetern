@@ -75,7 +75,7 @@ func New(c Config) (*Cluster, error) {
 		id := p.Info().ID
 		k.setup[id] = p.Setup()
 		if _, err := k.templates.Get(context.Background(), id); err != nil {
-			return nil, fmt.Errorf("kubepods: no pod template for %s, which the helm-sessions release provides with its subscriptions.enabled: %w", id, err)
+			return nil, fmt.Errorf("kubepods: no pod template for %s, which the arbetern chart provides with subscriptions.enabled: %w", id, err)
 		}
 		if _, _, err := k.render(context.Background(), subscriptions.PodPrefix+"probe", id); err != nil {
 			return nil, fmt.Errorf("kubepods: the pod template of %s: %w", id, err)

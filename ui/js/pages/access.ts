@@ -1,5 +1,5 @@
 import { html, nothing } from '../view.js';
-import { hasRole } from '../state.js';
+import { hasRole, state } from '../state.js';
 import { plural } from '../format.js';
 import { toast } from '../lib/toast.js';
 import { pageHead, tabs } from '../parts/layout.js';
@@ -7,6 +7,7 @@ import { message, notice } from '../parts/states.js';
 import { devicesPanel } from '../parts/devices.js';
 import { policyTab, unsavedChanges } from './access/policy.js';
 import { keysTab } from './access/keys.js';
+import { subscriptionsTab } from './access/subscriptions.js';
 import { auditTab } from './access/audit.js';
 import type { PageContext } from '../router.js';
 
@@ -38,12 +39,14 @@ const TABS = {
   policy: { name: 'Policy', href: PATH, title: 'Access policy', make: policyTab },
   keys: { name: 'API keys', href: `${PATH}?tab=keys`, title: 'API keys', make: keysTab },
   devices: { name: 'Devices', href: `${PATH}?tab=devices`, title: 'Devices', make: devicesTab },
+  subscriptions: { name: 'Subscriptions', href: `${PATH}?tab=subscriptions`, title: 'Subscriptions', make: subscriptionsTab },
   audit: { name: 'Audit', href: `${PATH}?tab=audit`, title: 'Audit log', make: auditTab },
 };
 
 type TabKey = keyof typeof TABS;
 
-const isTabKey = (key: string | null): key is TabKey => key !== null && Object.hasOwn(TABS, key);
+const isOffered = (key: string) => key !== 'subscriptions' || state.settings.subscriptions === true;
+const isTabKey = (key: string | null): key is TabKey => key !== null && Object.hasOwn(TABS, key) && isOffered(key);
 
 const unsavedText = (n: number) => `${plural(n, 'change')} to the access policy ${n === 1 ? 'is' : 'are'} not saved`;
 
@@ -76,7 +79,7 @@ export default {
       ctx.show(tab.showing ? tab.showing() : 'list');
       ctx.render(html`<main class="page ${pane ? 'has-picks' : ''}">
           ${pageHead({ title: 'Access', note: 'Who may do what through the assistant, and what was decided.', actions: tab.actions ? tab.actions() : nothing })}
-          ${tabs('Views of access', Object.values(TABS).map(t => ({ href: t.href, name: t.name })), TABS[key].href)}
+          ${tabs('Views of access', Object.entries(TABS).filter(([k]) => isOffered(k)).map(([, t]) => ({ href: t.href, name: t.name })), TABS[key].href)}
           ${unsaved ? notice({ text: `${unsavedText(unsaved)}. ${unsaved === 1 ? 'It is kept until you save or discard it' : 'They are kept until you save or discard them'}.`, action: html`<a class="button" href=${PATH}>Open the policy</a>` }) : nothing}
           ${tab.view()}
         </main>

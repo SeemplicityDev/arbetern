@@ -42,7 +42,7 @@ export const PATHS = {
   server: ['main.go', 'orchestrator/', 'api/', 'entry/', 'gateway/', 'harness/', 'access/', 'sessions/', 'helm/'],
   planner: ['planner/', 'helm-planner/'],
   pods: ['cmd/arbetern-session/', 'sessions/supervisor/', 'sessions/kuberun/', 'runner/', 'helm-sessions/'],
-  subscriptions: ['subscriptions/', 'helm-sessions/'],
+  subscriptions: ['subscriptions/'],
   instructions: ['instructions/blocks/', 'skills/', 'deployment/', 'guides/'],
   integrations: ['integrations/', 'commands/', 'mcp/'],
   unattended: ['workflows/', 'dashboards/', 'projects/'],

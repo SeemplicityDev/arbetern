@@ -288,7 +288,7 @@ func Ops() []apidoc.Op {
 				"A token that someone else connected answers 409, and a deployment without room for another subscription 429.",
 			Body: subscriptionRequest{}, Answer: subscriptions.View{}},
 		{Method: http.MethodDelete, Path: "/api/subscriptions/{provider}", Tag: subscriptionsTag, Summary: "Disconnect your subscription at a provider", Notes: "Removes its pod, its token and its usage.", Status: http.StatusNoContent},
-		{Method: http.MethodGet, Path: "/api/subscriptions/people", Tag: subscriptionsTag, Summary: "Everyone's subscriptions, how far each plan is used, and how many there may be", Role: access.RoleStateViewer, Answer: everySubscriptionAnswer{}},
+		{Method: http.MethodGet, Path: "/api/subscriptions/people", Tag: subscriptionsTag, Summary: "Everyone's subscriptions, how far each plan is used, and how many there may be", Role: access.RoleAccessAdmin, Answer: everySubscriptionAnswer{}},
 		{Method: http.MethodDelete, Path: "/api/subscriptions/people/{person}/{provider}", Tag: subscriptionsTag, Summary: "Remove somebody's subscription", Role: access.RoleAccessAdmin,
 			Notes: "Removes its pod, its token and its usage. The person's sessions go on with the deployment's own model provider.", Status: http.StatusNoContent},
 

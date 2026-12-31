@@ -538,7 +538,7 @@ spec:
             - name: SUBSCRIPTIONS_NAMESPACE
               value: {{ .Release.Namespace | quote }}
             - name: SUBSCRIPTIONS_TEMPLATES
-              value: {{ include "arbetern.sessions.templatesDir" . }}
+              value: {{ include "arbetern.subscriptions.templatesDir" . }}
             {{- with .Values.subscriptions.max }}
             - name: SUBSCRIPTIONS_MAX
               value: {{ include "arbetern.envValue" . | quote }}
@@ -631,6 +631,11 @@ spec:
             - name: session-job-templates
               mountPath: {{ include "arbetern.sessions.templatesDir" . }}
               readOnly: true
+            {{- if .Values.subscriptions.enabled }}
+            - name: subscription-templates
+              mountPath: {{ include "arbetern.subscriptions.templatesDir" . }}
+              readOnly: true
+            {{- end }}
             {{- with .Values.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -638,6 +643,11 @@ spec:
         - name: session-job-templates
           configMap:
             name: {{ .Values.sessions.jobTemplates.configMap }}
+        {{- if .Values.subscriptions.enabled }}
+        - name: subscription-templates
+          configMap:
+            name: {{ include "arbetern.subscriptions.templatesName" . }}
+        {{- end }}
         {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

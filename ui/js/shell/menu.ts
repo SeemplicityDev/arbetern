@@ -55,12 +55,11 @@ export const MENU: { name: string; items: MenuItem[] }[] = [
     { key: 'skills', name: 'Skills', href: '/ui/skills', icon: 'skills' },
     { key: 'connections', name: 'Connections', href: '/ui/integrations', icon: 'connections' },
     { key: 'context', name: 'Context', href: '/ui/context', icon: 'context' },
-    { key: 'subscriptions', name: 'Subscriptions', href: '/ui/subscriptions', icon: 'subscriptions', shown: () => state.settings.subscriptions === true },
+    { key: 'subscriptions', name: 'Subscription', href: '/ui/subscriptions', icon: 'subscriptions', shown: () => state.settings.subscriptions === true },
   ] },
   { name: 'Admin', items: [
     { key: 'usage', name: 'Usage', href: '/ui/billing', icon: 'usage' },
     { key: 'access', name: 'Access', href: '/ui/access', icon: 'access', shown: () => hasRole('access_admin') },
-    { key: 'all-subscriptions', name: 'All subscriptions', href: '/ui/subscriptions/all', icon: 'all-subscriptions', shown: () => state.settings.subscriptions === true && hasRole('state_viewer') },
     { key: 'state', name: 'Stored state', href: '/ui/backend', icon: 'state', shown: () => hasRole('state_viewer') },
   ] },
 ];

@@ -130,8 +130,8 @@ function subscriptionView(s: Subscription, provider: Provider, on: Handlers, con
 function body(s: State, on: Handlers, confirm: Confirmer) {
   if (!s.data) {
     return s.error
-      ? couldNotLoad({ title: 'Your subscriptions could not be read', error: s.error, note: 'Your sessions go on as before.', retry: on.retry })
-      : loading('your subscriptions', 3);
+      ? couldNotLoad({ title: 'Your subscription could not be read', error: s.error, note: 'Your sessions go on as before.', retry: on.retry })
+      : loading('your subscription', 3);
   }
   const providers = s.data.providers || [];
   const connected = s.data.subscriptions || [];
@@ -154,8 +154,8 @@ function pageView(s: State, on: Handlers, confirm: Confirmer) {
   const rest = (s.data?.providers || []).length > (s.data?.subscriptions || []).length && (s.data?.subscriptions || []).length > 0;
   return html`<main class="page">
     ${pageHead({
-      title: 'Subscriptions',
-      note: 'Your own plans at AI providers, which your sessions can run on. Only your sessions use what you connect. Administrators see that you connected it and how far it is used, never the token.',
+      title: 'Subscription',
+      note: 'Your own plan at an AI provider, which your sessions can run on. Only your sessions use what you connect. Administrators see that you connected it and how far it is used, never the token.',
       actions: rest ? html`<button type="button" class="button" @click=${on.connect}>Connect another</button>` : null,
     })}
     ${body(s, on, confirm)}

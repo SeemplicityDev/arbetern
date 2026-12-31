@@ -100,12 +100,7 @@ func (a *API) handleDisconnectSubscription(w http.ResponseWriter, r *http.Reques
 }
 
 func (a *API) handleEverySubscription(w http.ResponseWriter, r *http.Request) {
-	p, ok := a.caller(w, r)
-	if !ok || !a.offersSubscriptions(w) {
-		return
-	}
-	if !a.access.HasRole(r.Context(), p, access.RoleStateViewer) {
-		apiError(w, http.StatusForbidden, "state viewers only")
+	if _, ok := a.admin(w, r); !ok || !a.offersSubscriptions(w) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

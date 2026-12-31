@@ -61,7 +61,6 @@ func New(files fs.FS, withProjects bool) (http.Handler, error) {
 				first == "session" && sessions.ValidID(second),
 				first == "channel" && channelIDRe.MatchString(second),
 				first == "profile" && personIDRe.MatchString(second),
-				first == "subscriptions" && second == "all",
 				first == "desktop" && second == "link":
 				serveShell(w)
 			default:

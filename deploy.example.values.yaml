@@ -80,11 +80,14 @@ sessions:
   #     - releases.astral.sh
   #     - packages.example.com
 
-# People's own AI plans (docs/SUBSCRIPTIONS.md). The providers' terms may not allow it: read that part first. helm-sessions
-# needs its own subscriptions.enabled before this one.
+# People's own AI plans (docs/SUBSCRIPTIONS.md). The providers' terms may not allow it: read that part first.
 # subscriptions:
 #   enabled: true
 #   max: 25
+#   claude:
+#     image:
+#       repository: registry.example.com/arbetern/subscription-claude
+#       digest: sha256:REPLACE
 
 # The planner (helm-planner). Leave url empty to run without one.
 planner:

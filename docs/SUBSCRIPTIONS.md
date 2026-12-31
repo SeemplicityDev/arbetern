@@ -19,7 +19,7 @@ There is a second side to it. What a session reads, the organization's data incl
 ## Connect a plan
 
 1. Run `claude setup-token` in a terminal on your own computer. It opens a browser, where you sign in to your plan, and prints a token that starts with `sk-ant-oat` and works for a year.
-2. In the console, open **Subscriptions**, press **Connect a subscription**, pick the provider and paste the token.
+2. In the console, open **Subscription**, press **Connect a subscription**, pick the provider and paste the token.
 3. The page says **Being set up** while the pod starts and makes one small call to check the token. After about a minute it says **Connected**, and from then on your sessions use it.
 
 **Replace token** puts a new token in place of the old one and keeps the usage shown on the page. **Disconnect** deletes the pod, the token and the usage. Neither makes the token useless elsewhere: revoke it in your account at the provider for that.
@@ -54,14 +54,14 @@ An answer that breaks off halfway cannot be taken over, because the session has 
 
 ## The usage monitor
 
-**Subscriptions** shows the figures of your own plans:
+**Subscription** shows the figures of your own plan:
 
 - **Plan limits** are what the provider reported with its last answer: how much of the 5-hour and the weekly limit is used, and when each one resets. They count everything done with the plan, also outside arbetern.
 - **Usage** is what your sessions took, for each of the last 30 UTC days: model calls, tokens read, tokens read from the provider's cache and tokens written. **Fell back** counts the calls the standard API key took over.
 
-Administrators see everyone's on **All subscriptions**, in the Admin part of the menu: who connected a plan, its state, its limits and its usage. The page takes the `state_viewer` role, like **Stored state**, and never shows a token.
+Access admins see everyone's under **Access**, on the tab **Subscriptions**: who connected a plan, its state, its limits and its usage, never the token.
 
-![All subscriptions, with the state, the limits and the usage of each](../assets/design-all-subscriptions.png)
+![Everyone's subscriptions, with the state, the limits and the usage of each](../assets/design-access-subscriptions.png)
 
 These figures are on these two pages only. Calls on a plan cost the deployment nothing, so **Usage** in the menu, which adds up what the deployment pays for, leaves them out. Their tokens do count toward the limit a single session has (`SESSIONS_MAX_TOKENS`).
 
@@ -90,13 +90,13 @@ Each subscription is an always-on pod that runs [Claude Code](https://code.claud
 | The conversation | In the pod's memory while a call runs, and deleted with it. The arguments of a command, which a cluster may write to its audit log, name only the model, the effort and the longest answer |
 | The state of the subscription | `subscriptions/<person>.<provider>.json` in the [state bucket](STATE.md): whose it is, its pod, a SHA-256 of the token that tells whether somebody else has connected it, its limits and its usage by day |
 
-**The fence.** A subscription's pod accepts no connections and reaches only the cluster's DNS and the provider's published addresses on port 443. `helm-sessions` also installs admission rules, because the permission to run commands in pods is a wide one: arbetern may run commands only in these pods, and nobody else may run any in them. It may create only pods of this one shape, from the image you name.
+**The fence.** A subscription's pod accepts no connections and reaches only the cluster's DNS and the provider's published addresses on port 443. The chart also installs admission rules, because the permission to run commands in pods is a wide one: arbetern may run commands only in these pods, and nobody else may run any in them. It may create only pods of this one shape, from the image you name.
 
 **The leader looks after the pods** every 15 seconds. It checks new tokens, brings pods to a changed template or image within a few minutes, and removes a pod that no subscription uses. An answer in progress is finished before its pod is replaced.
 
 ## Turn it on
 
-You need the `helm-sessions` chart in a cluster with ValidatingAdmissionPolicy (Kubernetes 1.30 or later) and a network plugin that enforces NetworkPolicy ([SESSIONS.md](SESSIONS.md#network-policy-enforcement)).
+You need a cluster with ValidatingAdmissionPolicy (Kubernetes 1.30 or later) and a network plugin that enforces NetworkPolicy ([SESSIONS.md](SESSIONS.md#network-policy-enforcement)).
 
 1. Build the image and push it to your registry. It holds Claude Code and nothing of arbetern:
 
@@ -105,7 +105,7 @@ You need the `helm-sessions` chart in a cluster with ValidatingAdmissionPolicy (
      --tag registry.example.com/arbetern/subscription-claude:1 --push .
    ```
 
-2. Turn it on in the values of `helm-sessions`, and upgrade that release first:
+2. Turn it on in the values of the server's chart, and upgrade it:
 
    ```yaml
    subscriptions:
@@ -116,14 +116,9 @@ You need the `helm-sessions` chart in a cluster with ValidatingAdmissionPolicy (
          digest: sha256:<64 hex characters>
    ```
 
-3. Turn it on in the values of the server, and upgrade it. The server stops at startup, with the reason in its log, when `helm-sessions` does not have the pod template yet.
+   Where the chart is rendered without the cluster, as Argo CD does, also set `subscriptions.clusterDNS` to the address pods send DNS queries to. The chart cannot look it up there, and without it the pods may not be able to resolve names.
 
-   ```yaml
-   subscriptions:
-     enabled: true
-   ```
-
-**Subscriptions** then appears in the menu of everybody who may use arbetern, and **All subscriptions** in that of administrators.
+**Subscription** then appears in the menu of everybody who may use arbetern, and the tab **Subscriptions** under **Access**.
 
 | Variable | What it does | Default | Chart value |
 |---|---|---|---|
@@ -134,7 +129,7 @@ You need the `helm-sessions` chart in a cluster with ValidatingAdmissionPolicy (
 
 A pod requests a tenth of a CPU and 256 MiB of memory all the time, and may use up to 2 GiB while calls run (`subscriptions.claude.resources`). Each call is a process that holds about 35 MiB, and up to 120 MiB with a very long conversation, next to 115 MiB of program that all calls share.
 
-Turning it off again hides the page and sends every call to the standard API key. The pods that exist stay, because nothing looks after them any more. Remove them with their tokens:
+Turning it off again hides the page, sends every call to the standard API key and takes the fence away. The pods that exist stay, with their tokens, so remove them first:
 
 ```sh
 kubectl --namespace arbetern delete deployments --selector app.kubernetes.io/name=arbetern-subscription
@@ -144,11 +139,11 @@ kubectl --namespace arbetern delete deployments --selector app.kubernetes.io/nam
 
 - **A newer Claude Code.** Change the version and the two checksums in [`subscriptions/claude/Dockerfile`](../subscriptions/claude/Dockerfile), build, and set the new digest: every pod is replaced by itself. `ask.sh` hands the conversation over as a Claude Code transcript, whose form Anthropic does not document and may change between versions, so try a new version with a real conversation before you ship it. If a version cannot read it, calls go to the standard API key and the page shows the problem.
 - **An image by tag.** A pod keeps the image it started with. Set `subscriptions.claude.image.pullPolicy: Always`, and after pushing to the same tag restart the pods: `kubectl --namespace arbetern rollout restart deployments --selector app.kubernetes.io/name=arbetern-subscription`.
-- **Remove somebody's subscription**, for example when they leave: press **Remove** on **All subscriptions**, which takes the `access_admin` role. The pod, the token and the usage are deleted, and the audit log says who did it. The person can connect a token again, unless they may no longer use arbetern.
+- **Remove somebody's subscription**, for example when they leave: press **Remove** under **Access**, **Subscriptions**. The pod, the token and the usage are deleted, and the audit log says who did it. The person can connect a token again, unless they may no longer use arbetern.
 - **A pod that was deleted with `kubectl`** takes its token with it. The person's page then says **Removed**, and the subscription no longer counts toward `SUBSCRIPTIONS_MAX`.
 - **The log.** The server logs each connection, each reached limit and each call that fell back, with the reason, under `component` `subscriptions`. It never logs a token or a word of a conversation. The [audit log](ACCESS.md#audit-log) has an entry when a subscription is connected or disconnected.
 - **Exit codes of `ask.sh`**, which the log names when a call fails before Claude Code starts: 65, the call did not arrive whole; 70, the pod has no room for it; 77, the token cannot be read.
 
 ## Add a provider
 
-A provider is a Go type that implements [`subscriptions.Provider`](../subscriptions/provider.go): what people are told about it, what a token looks like, the command its pod starts with, how a model call is put to its command line and how the output is read. [`subscriptions/claude`](../subscriptions/claude) is the one to copy from. It also needs an image, a block under `subscriptions` in the values of `helm-sessions` with its name in `subscriptions.providers` of `_helpers.tpl`, and a place in `openSubscriptions` ([`orchestrator/subscriptions.go`](../orchestrator/subscriptions.go)). The registry, the fallback, the monitor and the console page need no change.
+A provider is a Go type that implements [`subscriptions.Provider`](../subscriptions/provider.go): what people are told about it, what a token looks like, the command its pod starts with, how a model call is put to its command line and how the output is read. [`subscriptions/claude`](../subscriptions/claude) is the one to copy from. It also needs an image, a block under `subscriptions` in the values of the server's chart with its name in `arbetern.subscriptions.providers` of `_helpers.tpl`, and a place in `openSubscriptions` ([`orchestrator/subscriptions.go`](../orchestrator/subscriptions.go)). The registry, the fallback, the monitor and the console page need no change.

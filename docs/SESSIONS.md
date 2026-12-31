@@ -329,8 +329,6 @@ Session pods use no pull Secret, so the nodes themselves must be able to pull th
 - **The server's namespace** (`namespace` equal to `orchestrator.namespace`). Everything runs in one namespace; session pods are fenced by their labels. This is the simpler one to run.
 - **A namespace of their own** (any other `namespace`), which the chart creates with the `restricted` Pod Security Standard, or without one when `containers.enabled`. The release must then not be installed into that namespace.
 
-With `subscriptions.enabled` the chart also describes and fences the pods of [subscriptions](SUBSCRIPTIONS.md), which always run in the server's namespace.
-
 ```sh
 helm upgrade --install arbetern-sessions ./helm-sessions --namespace arbetern -f sessions.values.yaml
 ```

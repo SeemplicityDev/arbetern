@@ -92,7 +92,7 @@ Downloads for the commands of code sessions; see [DOWNLOADS.md](DOWNLOADS.md).
 
 ## Subscriptions
 
-People's own plans at AI providers; see [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md), above all for [what the providers' terms say](SUBSCRIPTIONS.md#read-this-before-you-turn-it-on). Needs `subscriptions.enabled` in the `helm-sessions` release too.
+People's own plans at AI providers; see [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md), above all for [what the providers' terms say](SUBSCRIPTIONS.md#read-this-before-you-turn-it-on).
 
 | Variable | What it does | Default | Chart value |
 |---|---|---|---|

@@ -1,11 +1,11 @@
 {{- /* Takes (dict "root" $ "of" <the values of a provider>). The server fills in the name, the labels that tell the pods apart, the command and the token Secret's name. */}}
-{{- define "subscriptions.deployment" -}}
+{{- define "arbetern.subscriptions.deployment" -}}
 {{- $ := .root -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   labels:
-    {{- include "subscriptions.fenceLabels" $ | nindent 4 }}
+    {{- include "arbetern.subscriptions.fenceLabels" $ | nindent 4 }}
     app.kubernetes.io/instance: {{ $.Release.Name }}
 spec:
   replicas: 1
@@ -18,10 +18,10 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "subscriptions.fenceLabels" $ | nindent 8 }}
+        {{- include "arbetern.subscriptions.fenceLabels" $ | nindent 8 }}
         app.kubernetes.io/instance: {{ $.Release.Name }}
     spec:
-      serviceAccountName: {{ include "subscriptions.serviceAccount" $ }}
+      serviceAccountName: {{ include "arbetern.subscriptions.serviceAccount" $ }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       {{- /* A pod that is replaced finishes the answers it is giving. */}}
@@ -43,7 +43,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: cli
-          image: {{ include "subscriptions.image" .of.image | quote }}
+          image: {{ include "arbetern.subscriptions.image" .of.image | quote }}
           imagePullPolicy: {{ .of.image.pullPolicy }}
           env:
             - name: HOME
@@ -86,15 +86,28 @@ spec:
             sizeLimit: {{ .of.scratchSize }}
 {{- end }}
 {{- if .Values.subscriptions.enabled }}
-{{- $ns := .Values.orchestrator.namespace }}
-{{- $creator := include "sessions.orchestratorUser" . }}
-{{- $prefix := include "subscriptions.prefix" . }}
-{{- $labels := include "sessions.labels" . }}
-{{- $fence := include "subscriptions.fenceLabels" . | fromYaml }}
+{{- $ns := .Release.Namespace }}
+{{- $creator := printf "system:serviceaccount:%s:%s" $ns (include "arbetern.serviceAccountName" .) }}
+{{- $prefix := include "arbetern.subscriptions.prefix" . }}
+{{- $labels := include "arbetern.labels" . }}
+{{- $fence := include "arbetern.subscriptions.fenceLabels" . | fromYaml }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "arbetern.subscriptions.templatesName" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+data:
+  {{- range include "arbetern.subscriptions.providers" . | fromJsonArray }}
+  subscription-{{ . }}.json: |-
+    {{- include "arbetern.subscriptions.deployment" (dict "root" $ "of" (index $.Values.subscriptions .)) | fromYaml | toJson | nindent 4 }}
+  {{- end }}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "subscriptions.serviceAccount" . }}
+  name: {{ include "arbetern.subscriptions.serviceAccount" . }}
   namespace: {{ $ns }}
   labels:
     {{- $labels | nindent 4 }}
@@ -135,7 +148,7 @@ roleRef:
   name: arbetern-subscriptions
 subjects:
   - kind: ServiceAccount
-    name: {{ .Values.orchestrator.serviceAccount }}
+    name: {{ include "arbetern.serviceAccountName" . }}
     namespace: {{ $ns }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -148,19 +161,28 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      {{- include "subscriptions.fenceLabels" . | nindent 6 }}
+      {{- include "arbetern.subscriptions.fenceLabels" . | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
   egress:
     - to:
-        {{- include "sessions.dnsPeers" . | trim | nindent 8 }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        {{- with include "arbetern.subscriptions.clusterDNS" . }}
+        - ipBlock:
+            cidr: {{ . }}/{{ contains ":" . | ternary "128" "32" }}
+        {{- end }}
       ports:
         - protocol: UDP
           port: 53
         - protocol: TCP
           port: 53
-{{- range include "subscriptions.providers" . | fromJsonArray }}
+{{- range include "arbetern.subscriptions.providers" . | fromJsonArray }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -172,7 +194,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      {{- include "subscriptions.fenceLabels" $ | nindent 6 }}
+      {{- include "arbetern.subscriptions.fenceLabels" $ | nindent 6 }}
       arbetern.io/provider: {{ . }}
   policyTypes:
     - Egress
@@ -250,27 +272,55 @@ spec:
   variables:
     - name: pod
       expression: object.spec.template.spec
+    - name: cli
+      expression: object.spec.template.spec.containers[0]
     - name: annotations
       expression: object.spec.template.?metadata.?annotations.orValue({})
   validations:
     - expression: >-
-        size(variables.pod.containers) == 1 && variables.pod.containers[0].name == 'cli' &&
-        variables.pod.containers[0].?image.orValue('') in {{ include "subscriptions.images" . }}
-      message: {{ printf "subscription pods must run exactly one container, named cli, with an image of this list: %s" (include "subscriptions.images" . | fromJsonArray | join ", ") | quote }}
+        size(variables.pod.containers) == 1 && variables.cli.name == 'cli' &&
+        variables.cli.?image.orValue('') in {{ include "arbetern.subscriptions.images" . }} &&
+        variables.pod.?initContainers.orValue([]).size() == 0 && variables.pod.?ephemeralContainers.orValue([]).size() == 0
+      message: {{ printf "subscription pods must run exactly one container, named cli, with an image of this list: %s" (include "arbetern.subscriptions.images" . | fromJsonArray | join ", ") | quote }}
     - expression: >-
-        variables.pod.?serviceAccountName.orValue('') == {{ include "subscriptions.serviceAccount" . | quote }} &&
+        variables.pod.?serviceAccountName.orValue('') == {{ include "arbetern.subscriptions.serviceAccount" . | quote }} &&
         variables.pod.?automountServiceAccountToken.orValue(true) == false
       message: "subscription pods must use the subscription ServiceAccount, without its token"
     - expression: >-
-        variables.pod.?volumes.orValue([]).all(v, !has(v.secret) || v.secret.?secretName.orValue('') == object.metadata.name)
-      message: "subscription pods may mount only the Secret named after their Deployment"
+        variables.pod.?volumes.orValue([]).all(v, has(v.emptyDir) || (has(v.secret) && v.secret.?secretName.orValue('') == object.metadata.name))
+      message: "subscription pods may have only emptyDir volumes and the Secret named after their Deployment"
     - expression: >-
-        {{ include "sessions.cel.everyContainer" "c.?envFrom.orValue([]).size() == 0 && c.?env.orValue([]).all(e, !e.?valueFrom.?secretKeyRef.hasValue())" }}
+        variables.cli.?envFrom.orValue([]).size() == 0 && variables.cli.?env.orValue([]).all(e, !e.?valueFrom.?secretKeyRef.hasValue())
       message: "subscription containers must not use envFrom or read Secrets through env"
     - expression: >-
         {{ range $i, $k := keys $fence | sortAlpha }}{{ if $i }} && {{ end }}object.spec.template.?metadata.?labels[?'{{ $k }}'].orValue('') == '{{ get $fence $k }}'{{ end }}
       message: "subscription pods must carry the labels their network policies select"
-    {{- include "subscriptions.podValidations" . | nindent 4 }}
+    - expression: >-
+        !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false) &&
+        variables.cli.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0) && variables.pod.?runtimeClassName.orValue('') == ''
+      message: "subscription pods must not use host namespaces, host ports or a RuntimeClass"
+    - expression: >-
+        variables.pod.?securityContext.?runAsNonRoot.orValue(false) && variables.pod.?securityContext.?runAsUser.orValue(1) != 0 &&
+        variables.cli.?securityContext.?runAsNonRoot.orValue(true) && variables.cli.?securityContext.?runAsUser.orValue(1) != 0
+      message: "subscription pods must run as non-root"
+    - expression: >-
+        variables.cli.?securityContext.?allowPrivilegeEscalation.orValue(true) == false && !variables.cli.?securityContext.?privileged.orValue(false) &&
+        variables.cli.?securityContext.?capabilities.?drop.orValue([]).exists(x, x == 'ALL') &&
+        variables.cli.?securityContext.?capabilities.?add.orValue([]).size() == 0
+      message: "subscription containers must set allowPrivilegeEscalation: false, must not be privileged, and must drop all capabilities and add none"
+    - expression: >-
+        variables.pod.?securityContext.?seccompProfile.?type.orValue('') in ['RuntimeDefault', 'Localhost'] &&
+        variables.cli.?securityContext.?seccompProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost']
+      message: "subscription pods must run under the RuntimeDefault or a Localhost seccomp profile"
+    - expression: >-
+        variables.pod.?securityContext.?sysctls.orValue([]).size() == 0 && variables.cli.?securityContext.?procMount.orValue('Default') == 'Default' &&
+        !variables.pod.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
+        !variables.cli.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
+        variables.pod.?securityContext.?appArmorProfile.?type.orValue('') != 'Unconfined' &&
+        variables.cli.?securityContext.?appArmorProfile.?type.orValue('') != 'Unconfined' &&
+        !variables.pod.?securityContext.?seLinuxOptions.hasValue() && !variables.cli.?securityContext.?seLinuxOptions.hasValue() &&
+        !variables.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/') && variables.annotations[k] == 'unconfined')
+      message: "subscription pods must not set sysctls, host processes, an unmasked /proc, an Unconfined AppArmor profile or SELinux options"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -320,7 +370,6 @@ spec:
     - name: subscription-secret
       expression: >-
         object.metadata.?name.orValue('').startsWith('{{ $prefix }}')
-        {{- if not (include "sessions.shared" .) }} || request.userInfo.username == {{ $creator | quote }}{{ end }}
   validations:
     - expression: >-
         request.userInfo.username == {{ $creator | quote }}

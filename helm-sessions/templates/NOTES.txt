@@ -27,11 +27,6 @@ Code sessions run a container engine beside them: a privileged container of the 
 pods of RuntimeClass {{ .Values.sizes.code.runtimeClassName }}. Each code session pod now requests the code size plus containers.resources,
 so check the quota against both.
 {{- end }}
-{{- if .Values.subscriptions.enabled }}
-
-Subscriptions run in namespace {{ .Values.orchestrator.namespace }}, one always-on pod for each plan a person connects. Set subscriptions.enabled
-in the arbetern release too. Only {{ include "sessions.orchestratorUser" . }} may run commands in these pods.
-{{- end }}
 {{- if $shared }}
 
 Admission holds every pod that carries one of those labels (or arbetern.io/session-hash) to the session rules, and no pod

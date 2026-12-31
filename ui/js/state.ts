@@ -54,10 +54,10 @@ export const SENSITIVE_HINT = 'Sensitive: its results are kept in memory only an
 
 /** The roles of the access policy: the name shown, and what the role allows. */
 export const ROLE_LABELS: Readonly<Record<string, readonly [name: string, allows: string]>> = {
-  access_admin: ['Access admin', 'Edits the access policy, reads the audit log and can remove anybody’s subscription.'],
+  access_admin: ['Access admin', 'Edits the access policy, reads the audit log, and sees and removes anybody’s subscription.'],
   project_admin: ['Project admin', 'Creates, edits and runs projects, and starts their GitOps sync.'],
   connector_admin: ['Connector admin', 'Adds, edits and tests connectors.'],
-  state_viewer: ['State viewer', 'Sees every session and every dashboard, browses the stored state, reads what arbetern remembers of every person and channel, and sees whose AI plan is connected and how it is used.'],
+  state_viewer: ['State viewer', 'Sees every session and every dashboard, browses the stored state, and reads what arbetern remembers of every person and channel.'],
   workflow_admin: ['Workflow admin', 'Creates, edits, pauses, runs and deletes workflows, and starts their GitOps sync.'],
   dashboard_admin: ['Dashboard admin', 'Edits, renders, refreshes and deletes dashboards, and starts their GitOps sync.'],
   skill_admin: ['Skill admin', 'Creates, edits and deletes stored skills, and starts their GitOps sync.'],

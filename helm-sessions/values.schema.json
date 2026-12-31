@@ -122,35 +122,6 @@
         "extraCIDRs": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"}}
       }
     },
-    "subscriptions": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["enabled", "claude"],
-      "properties": {
-        "enabled": {"type": "boolean"},
-        "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
-        "tolerations": {"type": "array", "items": {"type": "object"}},
-        "claude": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["image", "resources", "scratchSize", "egressCIDRs"],
-          "properties": {
-            "image": {
-              "type": "object",
-              "properties": {
-                "repository": {"type": "string", "pattern": "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+)?$"},
-                "digest": {"type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$"},
-                "tag": {"type": "string", "pattern": "^([A-Za-z0-9_][A-Za-z0-9._-]{0,127})?$"},
-                "pullPolicy": {"enum": ["IfNotPresent", "Always", "Never"]}
-              }
-            },
-            "resources": {"$ref": "#/definitions/resources"},
-            "scratchSize": {"$ref": "#/definitions/quantity"},
-            "egressCIDRs": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"}}
-          }
-        }
-      }
-    },
     "jobControllerUser": {"type": "string", "pattern": "^system:[A-Za-z0-9:._-]+$"}
   }
 }

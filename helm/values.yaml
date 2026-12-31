@@ -251,11 +251,42 @@ sessions:
 
 # Subscriptions (docs/SUBSCRIPTIONS.md): people may connect their own plan at an AI provider, such as a Claude plan, and
 # their sessions then run on it until its limit is reached. Read what the provider's terms say about that before you turn
-# this on: for Claude, they do not allow it. Each plan runs in an always-on pod in this release's namespace, which the
-# helm-sessions release describes and fences: turn its own subscriptions.enabled on first. Off, nobody is shown the page.
+# this on: for Claude, they do not allow it. Each plan runs in an always-on pod next to arbetern. Nothing gets into it but
+# the commands arbetern's service account runs, and nothing gets out but DNS queries and calls to the provider, which takes
+# a cluster with ValidatingAdmissionPolicy (Kubernetes 1.30) and a network plugin that enforces NetworkPolicy.
 subscriptions:
   enabled: false
   max: ""             # 25   subscriptions connected at once, across everyone
+  # The address pods send DNS queries to (kubelet's clusterDNS). Empty: found at install. Set it where the chart is
+  # rendered without the cluster, as Argo CD does.
+  clusterDNS: ""
+  nodeSelector: {}
+  tolerations: []
+  claude:
+    # The image of subscriptions/claude/Dockerfile. Admission accepts exactly it, as it does the session image. A pod
+    # that runs keeps the image it started with, so prefer a digest: a new one replaces the pods by itself. A tag that is
+    # pushed again needs pullPolicy Always and a restart of the pods.
+    image:
+      repository: ""           # e.g. registry.example.com/arbetern/subscription-claude
+      digest: ""               # sha256:<64 hex characters>; wins over tag
+      tag: ""
+      pullPolicy: IfNotPresent
+    # Each model call is a process of its own, and a person's sessions call at the same time. One holds about 35 MiB, and
+    # up to 120 MiB with a very long conversation, next to 115 MiB of program that all of them share.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+        ephemeral-storage: 64Mi
+      limits:
+        memory: 2Gi
+        ephemeral-storage: 64Mi
+    scratchSize: 256Mi         # what the calls in progress may hold; kept in memory, never on the node's disk
+    # Where the Claude API answers: https://platform.claude.com/docs/en/api/ip-addresses, "Inbound IP addresses".
+    egressCIDRs:
+      - 160.79.104.0/23
+      - 153.61.224.0/22
+      - 2607:6bc0::/48
 
 # The planner: a small self-hosted model (the helm-planner release) that reads
 # a request before its session starts: first what kind of work it is and how

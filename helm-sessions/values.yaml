@@ -126,41 +126,6 @@ egress:
   # TCP 443 destinations beyond the gateway, such as a package mirror.
   extraCIDRs: []
 
-# Subscriptions (docs/SUBSCRIPTIONS.md): the always-on pods of the plans people connect at AI providers, one for each
-# plan. They run next to arbetern, in orchestrator.namespace, whatever namespace is. Nothing gets in but the commands
-# arbetern's service account runs, and nothing gets out but DNS queries and calls to the provider. The arbetern release
-# has a switch of its own, subscriptions.enabled: turn this one on first.
-subscriptions:
-  enabled: false
-  # Scheduling of these pods, apart from the session pods' own.
-  nodeSelector: {}
-  tolerations: []
-  claude:
-    # The image of subscriptions/claude/Dockerfile. Admission accepts exactly it, as it does the session image. A pod
-    # that runs keeps the image it started with, so prefer a digest: a new one replaces the pods by itself. A tag needs
-    # pullPolicy Always and a restart of the pods after each push.
-    image:
-      repository: ""           # e.g. registry.example.com/arbetern/subscription-claude
-      digest: ""               # sha256:<64 hex characters>; wins over tag
-      tag: ""
-      pullPolicy: IfNotPresent
-    # Each model call is a process of its own, and a person's sessions call at the same time. One holds about 35 MiB, and
-    # up to 120 MiB with a very long conversation, next to 115 MiB of program that all of them share.
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-        ephemeral-storage: 64Mi
-      limits:
-        memory: 2Gi
-        ephemeral-storage: 64Mi
-    scratchSize: 256Mi         # what the calls in progress may hold; kept in memory, never on the node's disk
-    # Where the Claude API answers: https://platform.claude.com/docs/en/api/ip-addresses, "Inbound IP addresses".
-    egressCIDRs:
-      - 160.79.104.0/23
-      - 153.61.224.0/22
-      - 2607:6bc0::/48
-
 # The identity the cluster's Job controller creates pods as. Clusters whose controller
 # manager does not use per-controller service accounts need system:kube-controller-manager.
 jobControllerUser: system:serviceaccount:kube-system:job-controller

@@ -34,7 +34,7 @@ var guidePaths = []guidePart{
 	{"server", []string{"main.go", "orchestrator/", "api/", "entry/", "gateway/", "harness/", "access/", "sessions/", "helm/"}},
 	{"planner", []string{"planner/", "helm-planner/"}},
 	{"pods", []string{"cmd/arbetern-session/", "sessions/supervisor/", "sessions/kuberun/", "runner/", "helm-sessions/"}},
-	{"subscriptions", []string{"subscriptions/", "helm-sessions/"}},
+	{"subscriptions", []string{"subscriptions/"}},
 	{"instructions", []string{"instructions/blocks/", "skills/", "deployment/", "guides/"}},
 	{"integrations", []string{"integrations/", "commands/", "mcp/"}},
 	{"unattended", []string{"workflows/", "dashboards/", "projects/"}},
