@@ -59,6 +59,7 @@ type GeneralHandler struct {
 	catalog           *catalog.Index
 	guides            *guides.Library
 	mayView           ViewerCheck
+	readsSessions     bool
 	appURL            string
 	currentChannelID  string
 	currentThreadTS   string
@@ -71,6 +72,8 @@ type GeneralHandler struct {
 	taskID       string
 	sessionID    string
 	files        SessionFiles
+	posts        PostRecorder
+	history      SessionHistory
 	perf         PerfRecorder
 	// unattended is set when no person is behind the call: a workflow, dashboard or project run.
 	unattended bool
@@ -128,6 +131,7 @@ func (h *GeneralHandler) families() []toolFamily {
 		{h.dashboardTools, h.executeDashboardTool},
 		{h.workflowTools, h.executeWorkflowTool},
 		{h.guideTools, h.executeGuideTool},
+		{h.sessionTools, h.executeSessionTool},
 		{h.httpTools, h.executeHTTPTool},
 	}
 }

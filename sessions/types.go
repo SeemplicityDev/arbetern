@@ -27,6 +27,17 @@ const (
 // WithheldResult stands in for an answer kept out of the store because its session read a sensitive integration.
 const WithheldResult = "(Not kept: this answer used data from a sensitive integration.)"
 
+// Ref keys naming what a session runs for; a dashboard goes by the workflow keys.
+const (
+	RefLabel        = "label"
+	RefWorkflow     = "workflow"
+	RefWorkflowName = "workflow_name"
+	RefProject      = "project"
+	RefProjectName  = "project_name"
+	RefTask         = "task"
+	RefRound        = "round"
+)
+
 // Ref keys naming the one item of a source a workflow run works on; the gateway refuses its writes to any other item of that source.
 const (
 	RefItemSource = "item_source"
@@ -427,6 +438,12 @@ type Session struct {
 	Inferences  int               `json:"inferences,omitempty"`
 	// Attachments are the files the session handed over, in the order it did.
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// Posts are the Slack threads the session wrote in besides the one it answers in.
+	Posts []Post `json:"posts,omitempty"`
+	// DrawsOn are the sessions whose work this one was shown.
+	DrawsOn []string `json:"draws_on,omitempty"`
+	// NoShare is set once the session was shown a private one that is not its opener's own, so it cannot be shared any more.
+	NoShare bool `json:"no_share,omitempty"`
 }
 
 // MayReadSensitive reports whether the session may call sensitive integrations: only one whose answer is not read back from the store may.

@@ -26,6 +26,7 @@ type sessionTools struct {
 	sensitive sensitive.Classifier
 	// console is the console's address, for the links to the files a session handed over.
 	console string
+	history *history
 }
 
 func (t sessionTools) Tools() []sessions.ToolSpec {
@@ -45,11 +46,11 @@ func callContext(call sessions.ToolCall) commands.CallContext {
 	s := call.Session
 	cc := commands.CallContext{
 		SessionID: s.ID, Channel: s.Channel, ThreadTS: s.ThreadTS, Source: s.Source, Label: "session:" + s.ID, State: call.State,
-		WorkflowID: firstOf(s.Ref, "workflow", "project"), WorkflowName: firstOf(s.Ref, "workflow_name", "project_name"),
-		TaskID: s.Ref["task"], Sensitive: call.Sensitive,
+		WorkflowID: firstOf(s.Ref, sessions.RefWorkflow, sessions.RefProject), WorkflowName: firstOf(s.Ref, sessions.RefWorkflowName, sessions.RefProjectName),
+		TaskID: s.Ref[sessions.RefTask], Sensitive: call.Sensitive,
 	}
 	if s.Kind == sessions.KindWorkflow || s.Kind == sessions.KindDashboard {
-		cc.ItemLabel = s.Ref["label"]
+		cc.ItemLabel = s.Ref[sessions.RefLabel]
 	}
 	if call.Speaker.Kind == access.Person {
 		cc.UserID, cc.Name = call.Speaker.ID, call.Speaker.Name
@@ -63,6 +64,9 @@ func (t sessionTools) Call(ctx context.Context, call sessions.ToolCall) (string,
 	if t.ctrl != nil {
 		cc.Branches = t.branches(ctx, s)
 		cc.Files = sessionFiles{ctrl: t.ctrl, id: s.ID, console: t.console}
+	}
+	if t.history != nil {
+		cc.Posts, cc.History = sessionPosts{h: t.history, s: s}, t.history.of(s, call.Speaker)
 	}
 	text, failed := t.box.Call(ctx, cc, call.Name, string(call.Args))
 	if !failed && s.Turn != nil && answersOwnThread(s, call) {

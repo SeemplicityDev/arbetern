@@ -1,6 +1,7 @@
 import type { DashboardsDashboard, GitOpsAnswer, ProjectsProject, ProjectsProjectView, WorkflowsRunLog, WorkflowsWorkflow } from '../../js/api.gen.js';
 import type { Ask, Made, Reads } from '../sample-api.js';
 import { at, day } from './clock.js';
+import { slackPost } from './slack.js';
 
 const QUARTER = 15 * 60_000;
 const fourHoursAgo = () => Date.now() - 16 * QUARTER;
@@ -489,6 +490,7 @@ KeyError: 'currency'`,
         },
         status: 'pr_open',
         session_id: 'arb_b9ae1ea0c59dc9df4e07eabf7d8e3cbb',
+        posts: [slackPost('C0EXAMPLE01', at(-308))],
         exit_reason: 'completed',
         branch: 'fix/CHK-2291-cart-totals-without-currency',
         ticket: 'CHK-2291',
@@ -569,6 +571,7 @@ CardDeclined: card declined for good, attempt 3 of 3`,
         },
         status: 'pr_open',
         session_id: 'arb_4d8f2a6c1e3b5079a8c6e4d2f0b1a395',
+        posts: [slackPost('C0EXAMPLE01', at(-1452)), slackPost('C0EXAMPLE01', at(-203))],
         exit_reason: 'completed',
         branch: 'fix/CHK-2284-no-retry-after-a-hard-decline',
         ticket: 'CHK-2284',

@@ -15,6 +15,7 @@ import { none, message } from '../../parts/states.js';
 import { table } from '../../parts/table.js';
 import { plot } from '../../parts/figures.js';
 import { ago } from '../../parts/people.js';
+import { slackThreads } from '../../parts/slack.js';
 import { SIGNALS, signalOf, groupKind, limitOf, isFinished, checksWord, outcomeWord, taskStanding, pullStanding, pullOf, pullsOf, taskPulls, pullLabel, ownRounds, capacity } from './model.js';
 import type { Pulled, TaskPull } from './model.js';
 
@@ -234,6 +235,7 @@ function taskDetail(p: Project, t: Task) {
       ['Base branch', !several && t.repo ? t.base_branch : ''],
       ['Branch', several ? '' : code(t.branch || (o && o.branch))],
       ['Ticket', t.ticket ? outLink(safeExternalUrl(t.ticket_url), t.ticket) : ''],
+      ['Notices in Slack', slackThreads(t.posts)],
       ['Attempt', `${fmtInt(t.attempt || 1)} of ${fmtInt(limitOf(p.limits, 'max_attempts'))}`],
       ['First session ended with', t.exit_reason],
       ['Turns', t.turns ? fmtInt(t.turns) : ''],

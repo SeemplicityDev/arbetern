@@ -711,6 +711,7 @@ export interface LiveSession {
   closing_at?: string;
   created_at: string;
   detail?: string;
+  draws_on?: string[];
   ended_at?: string;
   events: number;
   expires_at: string;
@@ -728,8 +729,10 @@ export interface LiveSession {
   may_ask: boolean;
   may_share: boolean;
   missing?: AccessGrant;
+  no_share?: boolean;
   opener: AccessPrincipal;
   pending?: SessionsPrompt[];
+  posts?: SessionsPost[];
   reason?: string;
   ref?: Record<string, string>;
   relayed: number;
@@ -1497,6 +1500,7 @@ export interface ProjectsTaskView {
   open_attempts?: number;
   opening?: string;
   outcome?: ProjectsOutcome;
+  posts?: SessionsPost[];
   pr?: ProjectsPR;
   recurrence?: string;
   repo?: string;
@@ -1645,6 +1649,7 @@ export interface SessionView {
   closing_at?: string;
   created_at: string;
   detail?: string;
+  draws_on?: string[];
   ended_at?: string;
   events: number;
   expires_at: string;
@@ -1661,8 +1666,10 @@ export interface SessionView {
   may_ask: boolean;
   may_share: boolean;
   missing?: AccessGrant;
+  no_share?: boolean;
   opener: AccessPrincipal;
   pending?: SessionsPrompt[];
+  posts?: SessionsPost[];
   reason?: string;
   ref?: Record<string, string>;
   relayed: number;
@@ -1785,6 +1792,13 @@ export interface SessionsInference {
 }
 
 export type SessionsKind = 'thread' | 'console' | 'workflow' | 'dashboard' | 'project';
+
+export interface SessionsPost {
+  at: string;
+  channel: string;
+  thread_ts: string;
+  url?: string;
+}
 
 export interface SessionsPrompt {
   at: string;

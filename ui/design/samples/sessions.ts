@@ -3,6 +3,7 @@ import type {
 } from '../../js/api.gen.js';
 import type { Made, Reads, Streams } from '../sample-api.js';
 import { at, day, second } from './clock.js';
+import { slackPost } from './slack.js';
 
 const INSTRUCTIONS = `# Role
 You are arbetern, an assistant that works for the people of one company. You act only through the tools you are given, and every call runs with the access of the person whose request you are working on.
@@ -1142,8 +1143,8 @@ const OPEN: Made<SessionsAnswer> = {
   ],
 };
 
-/** A session that comes back all day; without a reason it ends because it completed. */
-interface Routine { kind: SessionsKind; opener: AccessPrincipal; title: string; minutes: number; reason?: string }
+/** A session that comes back all day; without a reason it ends because it completed. One that follows was asked under what the routine listed before it had posted. */
+interface Routine { kind: SessionsKind; opener: AccessPrincipal; title: string; minutes: number; reason?: string; follows?: boolean }
 
 const ROUTINE: Routine[] = [
   { kind: 'workflow', opener: DATA, title: 'Warehouse freshness', minutes: 2 },
@@ -1160,7 +1161,7 @@ const ROUTINE: Routine[] = [
   { kind: 'project', opener: PROJECTS, title: 'Answer the review of acme/checkout-api #431', minutes: 17 },
   { kind: 'thread', opener: TOMAS, title: 'Who can approve a change to the staging database?', minutes: 31, reason: 'idle' },
   { kind: 'workflow', opener: PLATFORM, title: 'On-call alert triage', minutes: 4 },
-  { kind: 'thread', opener: LIN, title: 'Is the canary healthy enough to go on?', minutes: 45, reason: 'stopped' },
+  { kind: 'thread', opener: LIN, title: 'Is the canary healthy enough to go on?', minutes: 45, reason: 'stopped', follows: true },
   { kind: 'project', opener: APPLICATION, title: 'Upgrade the HTTP client in acme/billing-service', minutes: 9, reason: 'error' },
   { kind: 'workflow', opener: DATA, title: 'Warehouse freshness', minutes: 2 },
   { kind: 'thread', opener: PRIYA, title: 'Summarise the support tickets about refunds', minutes: 36, reason: 'idle' },
@@ -1169,7 +1170,7 @@ const ROUTINE: Routine[] = [
 
 const SOURCES: Record<SessionsKind, OriginSource> = { thread: 'slack', console: 'chat', workflow: 'workflow', dashboard: 'dashboard', project: 'project' };
 
-function past(id: string, { kind, opener, title, minutes, reason = 'completed' }: Routine, ended: number): [string, Sample] {
+function past(id: string, { kind, opener, title, minutes, reason = 'completed', follows }: Routine, ended: number, earlier: string): [string, Sample] {
   const failed = reason === 'error';
   const turn = `${kind}:${id.slice(4, 20)}`;
   const time = (ms: number) => new Date(ms).toISOString();
@@ -1181,6 +1182,8 @@ function past(id: string, { kind, opener, title, minutes, reason = 'completed' }
       source: SOURCES[kind],
       ceiling: CEILING,
       used: { read: ['github'], write: [] },
+      ...(follows ? { draws_on: [earlier] } : {}),
+      ...(kind === 'workflow' || kind === 'project' ? { posts: [slackPost('C0EXAMPLE42', time(ended))] } : {}),
       state: failed ? 'failed' : 'done',
       runner: `arbetern-run-${id.slice(4, 12)}`,
       created_at: time(opened), checked_in_at: time(opened), active_at: time(ended), ended_at: time(ended),
@@ -1207,8 +1210,9 @@ const DAY_MS = 86_400_000;
 function routineOf(days: number, count: number) {
   const start = Date.parse(`${day(days)}T00:00:00Z`);
   const passed = Math.min(Date.now() - start, DAY_MS);
+  const id = (i: number) => `arb_${(0xe0d00000 - days * 0x1000 + i).toString(16)}39b7d5f3a1c0e2096a8b0d2f`;
   return Array.from({ length: count }, (_, i) => ROUTINE[i % ROUTINE.length]).flatMap((routine, i) =>
-    routine ? [past(`arb_${(0xe0d00000 - days * 0x1000 + i).toString(16)}39b7d5f3a1c0e2096a8b0d2f`, routine, start + passed * (1 - (i + 0.5) / count))] : []);
+    routine ? [past(id(i), routine, start + passed * (1 - (i + 0.5) / count), id(i + ROUTINE.length - 1))] : []);
 }
 
 Object.assign(SESSIONS, Object.fromEntries([...routineOf(0, 240), ...routineOf(-1, 9)]));

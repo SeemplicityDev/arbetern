@@ -15,6 +15,7 @@ import { table } from '../../parts/table.js';
 import type { Confirmer } from '../../parts/confirm.js';
 import { gitopsFacts, sourceFile } from '../../parts/gitops.js';
 import { person, ago } from '../../parts/people.js';
+import { slackChannel } from '../../parts/slack.js';
 import { LIMITS, limitOf, signalOf, signalKey, sitesOf, repoLabel, repoUrl, spanText, runsEvery } from './model.js';
 import { leftFacts } from './work.js';
 
@@ -133,7 +134,7 @@ export function setupView(p: ProjectView, names: { skills: Skill[] | null; conne
         ['Description check', follow ? codeText(rv.description_check) : ''],
         ['Auto-merge', rv.auto_merge ? `Turned on once a ready pull request stays unchanged for ${fmtInt(rv.auto_merge_delay_minutes || 30)} min; merges by ${rv.merge_method || 'squash'}` : 'Off'],
         ['Stands in for code owners', rv.auto_merge ? codeText(rv.code_owner_stand_in) : ''],
-        ['Slack channel', p.notify?.slack_channel ? codeText(p.notify.slack_channel) : 'None'],
+        ['Slack channel', p.notify?.slack_channel ? outLink(slackChannel(p.notify.slack_channel), codeText(p.notify.slack_channel)) : 'None'],
         ...conventionRows(p.conventions),
       ])}
     </section>

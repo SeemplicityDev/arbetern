@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"path"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -14,6 +16,9 @@ import (
 // DefaultMergeAttempts is how many times Merge re-reads and re-applies before
 // giving up to a competing writer.
 const DefaultMergeAttempts = 4
+
+// Writers that all retry at once keep losing to each other, so from the second retry on each waits a random while.
+const mergeBackoff = 20 * time.Millisecond
 
 // Merge folds a change into the object at key with a conditional write, and is
 // the read-modify-write counterpart to Documents.Update for objects that are
@@ -30,20 +35,41 @@ const DefaultMergeAttempts = 4
 // fn must be idempotent in the sense that it may run several times on different
 // starting documents; it must apply the same change each time, not accumulate.
 func Merge[T any](ctx context.Context, b *Backend, key string, attempts int, fn func(*T)) (*T, error) {
+	return merge(ctx, b, key, attempts, true, func(doc *T) bool {
+		fn(doc)
+		return true
+	})
+}
+
+// Amend is Merge for an object that must exist: it returns ErrNotFound rather than create one, and writes nothing when fn reports no change.
+func Amend[T any](ctx context.Context, b *Backend, key string, attempts int, fn func(*T) bool) (*T, error) {
+	return merge(ctx, b, key, attempts, false, fn)
+}
+
+func merge[T any](ctx context.Context, b *Backend, key string, attempts int, create bool, fn func(*T) bool) (*T, error) {
 	if attempts <= 0 {
 		attempts = DefaultMergeAttempts
 	}
-	for attempt := 0; attempt < attempts; attempt++ {
+	for attempt := range attempts {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(rand.N(time.Duration(attempt) * mergeBackoff)):
+			}
+		}
 		doc, tag, err := GetJSON[T](ctx, b, key)
 		cond := Condition{IfMatch: tag}
 		switch {
-		case errors.Is(err, ErrNotFound):
+		case create && errors.Is(err, ErrNotFound):
 			doc = new(T)
 			cond = Condition{IfNoneMatch: true}
 		case err != nil:
 			return nil, err
 		}
-		fn(doc)
+		if !fn(doc) {
+			return doc, nil
+		}
 		// Not PutJSON: indentation doubles the size of a nested document, and these are the ones rewritten most often.
 		body, err := json.Marshal(doc)
 		if err != nil {

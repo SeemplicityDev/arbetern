@@ -38,7 +38,7 @@ const STATE: [prefix: string, holds: string][] = [
   ['audit/<day>/', `The audit log, written by each replica every ${secondsText(DEFAULTS.audit.flushSeconds)}`],
   ['api-keys/, desktop/', 'API keys, each with the hash of its token and never the token, and linked desktop devices'],
   ['sessions/<id>.json, sessions/<id>/', 'A session’s record with its harness and usage; under it the transcript, the planner’s calls and the confirmations'],
-  ['session-keys/, session-branches/, session-index/, session-asked/', 'Which conversation has which open session, the branches a conversation may push, the lists of open and ended sessions, and the confirmations that wait for a person'],
+  ['session-keys/, session-branches/, session-threads/, session-index/, session-asked/', 'Which conversation has which open session, the branches a conversation may push, the sessions that wrote in a Slack thread, the lists of open and ended sessions, and the confirmations that wait for a person'],
   ['workflows/, dashboards/, projects/, project-state/', 'Definitions, run history, the latest data of a dashboard, and a project’s ledger and notes'],
   ['skills/, mcp/', 'Stored skills and connectors'],
   ['user-context/, user-profiles/, preferences/, inbox/', 'What is kept of a person’s requests, the profile the planner wrote, their theme and their notices'],

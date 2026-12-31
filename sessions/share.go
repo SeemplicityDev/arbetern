@@ -25,6 +25,8 @@ const maxShareLabel = 80
 var (
 	ErrNotConsole = errors.New("only console sessions can be shared")
 	ErrShare      = errors.New("invalid share list")
+	// ErrNoShare refuses to share a session that was shown a private one of somebody else.
+	ErrNoShare = errors.New("the session has read somebody else's private one")
 )
 
 var shareSubjectRe = regexp.MustCompile(`^(?:user|group):[A-Z0-9]{2,24}$`)
@@ -114,6 +116,8 @@ func (c *Controller) SetShare(ctx context.Context, id string, share []ShareEntry
 			refused = ErrNotConsole
 		case !s.accepting():
 			refused = ErrClosed
+		case s.NoShare && len(next) > 0:
+			refused = ErrNoShare
 		}
 		if refused != nil {
 			return false

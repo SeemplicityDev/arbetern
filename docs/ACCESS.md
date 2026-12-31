@@ -93,7 +93,7 @@ Group and user ids are Slack ids: a group id starts with `S`, a user id with `U`
 Some databases split their reads into ids of their own, such as `postgres-lookup` and `databricks-data` ([DATABASES.md](DATABASES.md#capabilities)). Otherwise the ids are the ones the tools are filed under: `slack`, `github`, `atlassian`, `datadog`, `aws`, `azure`, `databricks`, `clickhouse`, `grafana`, `salesforce`, `chorus`, `freshworks`, `google`, `document360`, `figma`, `postgres`, `nvd`, `pypi`, and five that are not external products:
 
 - `web` is fetching a public URL. It reaches no system of yours, but a fetch can carry what a session has read in its address, so it is granted like any other integration.
-- `arbetern` is the tools that act on arbetern itself: listing and finding workflows and dashboards (read), creating and deleting a dashboard (write).
+- `arbetern` is the tools that act on arbetern itself: listing and finding workflows and dashboards, reading its guides, and [finding and reading sessions](SESSIONS.md#sessions-that-know-each-other) (read), creating and deleting a dashboard (write). Which sessions a person's session may read follows from what that person may open in the console.
 - `browser` is the browser of code sessions ([BROWSER.md](BROWSER.md)). It takes write access, since a browser can change data through the app it opens; a read-only task cannot use it, and the `confirm` list does not apply to it.
 - `downloads` is what the commands of code sessions may download through the gateway, such as packages and container images ([DOWNLOADS.md](DOWNLOADS.md)). It takes read access, since a download changes nothing, so a read-only task may use it; the `confirm` list does not apply to it.
 - `mcp:<connector id>` is one MCP connector. A tool its server marks read-only is a read; every other tool is a write that the person confirms.
@@ -329,6 +329,7 @@ In practice:
 - Every tool call is checked again, at the time of the call, against the live policy for the person the current request runs for. Access removed while a session is open is gone on the next call.
 - When someone other than the opener writes in the thread, each call must be allowed for that person **and** for the opener. If the opener may not, the call is refused with "the person who opened it is not allowed to, and a session never reaches further than its opener."
 - A person whose own access does not cover what the session has already used does not join it. Their message opens a session of their own in the same thread.
+- A session that [reads another one](SESSIONS.md#sessions-that-know-each-other) takes over what that one had used, as reads, and it reads none that is open to fewer people than itself. So nobody sees through it what they could not see there.
 - A console session that its opener [shared](SESSIONS.md#shared-sessions) follows the same rule for collaborators, except that nobody gets a session of their own: a collaborator whose access does not cover what the session has used can only watch it, and is told what is missing.
 - Access the opener gains later does not widen a session that is already open. A new session picks it up.
 - Tool calls and pushes are refused outside a request in progress, so a pod cannot act on its own between requests.

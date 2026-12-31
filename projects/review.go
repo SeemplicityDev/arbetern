@@ -328,7 +328,7 @@ func (r *Registry) finishReview(ctx context.Context, p *Project, led *Ledger, w 
 	}
 	taskLogger(k, w.taskID).Info("pull request done", logs.PullRequestAttr(w.number), headAttr(shortSHA(w.pr.HeadSHA)))
 	if t, c := next.pull(w.ref()); c != nil && !repeat {
-		r.notify(p, noteReady(t, c))
+		r.notify(p, t, noteReady(t, c))
 	}
 	return next
 }
@@ -348,7 +348,7 @@ func (r *Registry) stopFollowing(ctx context.Context, p *Project, led *Ledger, w
 	}
 	taskLogger(k, w.taskID).Info("the pull request used its follow-up rounds", logs.PullRequestAttr(w.number), roundsAttr(rv.used()))
 	if t, c := next.pull(w.ref()); c != nil {
-		r.notify(p, noteExhausted(t, c, rv.used()))
+		r.notify(p, t, noteExhausted(t, c, rv.used()))
 	}
 	return next
 }

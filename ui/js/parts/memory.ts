@@ -6,11 +6,9 @@ import { fold, outLink } from './layout.js';
 import { search } from './fields.js';
 import { noMatch, none } from './states.js';
 import { ago } from './people.js';
+import { slackChannel } from './slack.js';
 
 export const UNNAMED_CHANNEL = 'A channel arbetern cannot name';
-
-/** Where a Slack channel opens in Slack. */
-export const slackChannel = (id: string) => `https://slack.com/app_redirect?channel=${encodeURIComponent(id)}`;
 
 /** Whether the prose was written from other turns than those remembered now. */
 export const staleProse = (d: { summary?: string; summary_for?: string; fingerprint?: string }) =>

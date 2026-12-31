@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/slack-go/slack"
@@ -28,15 +29,23 @@ type Client struct {
 	token  string
 	apiURL string
 	people *ttlcache.Cache[map[string][]*slack.User] // by lowercased name
+	// workspace is the address links to messages start with.
+	workspace *ttlcache.Cache[string]
+	// conversations are the ids Slack gave for messages addressed to a person or to a channel's name.
+	conversations sync.Map
 }
 
 const (
 	peopleMaxAge       = time.Hour
 	peopleRefreshAfter = 15 * time.Minute
 	peopleFetchBudget  = 2 * time.Minute
+	workspaceMaxAge    = 24 * time.Hour
 )
 
-var userIDRe = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
+var (
+	userIDRe         = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
+	conversationIDRe = regexp.MustCompile(`^[CDG][A-Z0-9]{2,}$`)
+)
 
 // IsUserID reports whether id has the shape of a Slack member id.
 func IsUserID(id string) bool { return userIDRe.MatchString(id) }
@@ -59,6 +68,7 @@ func NewClient(botToken, apiURL string) *Client {
 	apiURL = APIURL(apiURL)
 	c := &Client{api: slack.New(botToken, slack.OptionHTTPClient(outboundClient), slack.OptionAPIURL(apiURL)), token: botToken, apiURL: apiURL}
 	c.people = ttlcache.New(peopleMaxAge, c.fetchPeople, ttlcache.RefreshAfter(peopleRefreshAfter))
+	c.workspace = ttlcache.New(workspaceMaxAge, c.fetchWorkspace)
 	return c
 }
 
@@ -176,11 +186,27 @@ func (c *Client) reply(channelID, threadTS, text string, extra ...slack.MsgOptio
 	if strings.TrimSpace(threadTS) != "" {
 		opts = append(opts, slack.MsgOptionTS(threadTS))
 	}
-	_, ts, err := c.api.PostMessage(channelID, opts...)
+	ts, err := c.post(channelID, opts)
 	if err != nil {
 		return "", fmt.Errorf("failed to post message: %w", err)
 	}
 	return ts, nil
+}
+
+func (c *Client) post(channel string, opts []slack.MsgOption) (string, error) {
+	id, ts, err := c.api.PostMessage(channel, opts...)
+	if err == nil && id != "" && id != channel {
+		c.conversations.Store(channel, id)
+	}
+	return ts, err
+}
+
+// ConversationOf is the id of the conversation messages to channel go to; a person or a channel's name leads to one only once something was posted there.
+func (c *Client) ConversationOf(channel string) (id string, known bool) {
+	if v, ok := c.conversations.Load(channel); ok {
+		return v.(string), true
+	}
+	return channel, conversationIDRe.MatchString(channel)
 }
 
 // UpdateMessage replaces the text of an existing message.
@@ -292,7 +318,7 @@ func (c *Client) PostMessageBlocks(channelID, threadTS, text string, blocks []js
 	if strings.TrimSpace(threadTS) != "" {
 		opts = append(opts, slack.MsgOptionTS(threadTS))
 	}
-	_, ts, err := c.api.PostMessage(channelID, opts...)
+	ts, err := c.post(channelID, opts)
 	var apiErr slack.SlackErrorResponse
 	switch {
 	case err == nil:
@@ -501,9 +527,11 @@ func (c *Client) fetchPeople(ctx context.Context) (map[string][]*slack.User, err
 	return people, nil
 }
 
-// GetTeamURL returns the Slack workspace URL (e.g. "https://myorg.slack.com/").
-func (c *Client) GetTeamURL() (string, error) {
-	resp, err := c.api.AuthTest()
+// WorkspaceURL returns the Slack workspace URL (e.g. "https://myorg.slack.com/"), which MessageURL builds on.
+func (c *Client) WorkspaceURL(ctx context.Context) (string, error) { return c.workspace.Get(ctx) }
+
+func (c *Client) fetchWorkspace(ctx context.Context) (string, error) {
+	resp, err := c.api.AuthTestContext(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to call auth.test: %w", err)
 	}

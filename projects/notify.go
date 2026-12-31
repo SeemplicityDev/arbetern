@@ -1,11 +1,14 @@
 package projects
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/safego"
+	"github.com/justmike1/arbetern/internal/store"
 )
 
 // Poster posts a message to a Slack channel with a line of secondary text under it.
@@ -17,17 +20,41 @@ var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 func slackText(s string, max int) string { return slackEscaper.Replace(oneLine(s, max)) }
 
-func (r *Registry) notify(p *Project, text string) {
+func (r *Registry) notify(p *Project, about *Task, text string) {
 	channel := p.Notify.SlackChannel
 	if channel == "" || r.deps.Slack == nil || text == "" {
 		return
 	}
 	footer := r.mark(p, "").Slack()
+	var taskID, session string
+	if about != nil {
+		taskID, session = about.ID, about.lastSession()
+	}
 	safego.Go("projects: notify "+p.ID, func() {
-		if _, err := r.deps.Slack.PostMessageFooter(channel, "", text, footer); err != nil {
+		ts, err := r.deps.Slack.PostMessageFooter(channel, "", text, footer)
+		if err != nil {
 			logger.Warn("a notice was not posted to Slack", logs.ProjectAttr(p.ID), logs.ErrAttr(err))
+			return
+		}
+		if session != "" && r.deps.Posted != nil {
+			r.linkNotice(p.ID, taskID, session, channel, ts)
 		}
 	})
+}
+
+func (r *Registry) linkNotice(projectID, taskID, session, channel, ts string) {
+	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
+	defer cancel()
+	post := r.deps.Posted(ctx, session, channel, ts)
+	_, err := store.Amend(ctx, r.b, ledgerKey(projectID), ledgerAttempts, func(l *Ledger) bool { return l.posted(taskID, post) })
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return
+	case err != nil:
+		taskLogger(projectID, taskID).Warn("the Slack thread of a notice was not recorded on its task", logs.ErrAttr(err))
+		return
+	}
+	r.states.Invalidate(projectID)
 }
 
 func subjectLabel(g Group) string {

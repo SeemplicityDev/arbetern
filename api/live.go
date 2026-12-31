@@ -87,19 +87,19 @@ func othersHarness(h *sessions.Harness) *sessions.Harness {
 	return &out
 }
 
-func (a *API) viewOf(s *sessions.Session, st standing) sessionView {
+func (a *API) viewOf(s *sessions.Session, st sessions.Standing) sessionView {
 	open := s.State.Open() && s.ClosingAt.IsZero()
-	if !st.whole {
+	if !st.Whole {
 		shown := *s
 		shown.Harness = othersHarness(s.Harness)
 		s = &shown
 	}
 	v := sessionView{
-		Session: s, Role: st.role, MayAsk: st.mayAsk && open && !a.ctrl.Spent(s),
-		MayShare: open && st.role == sessions.RoleOpener && s.Kind == sessions.KindConsole && s.Opener.Kind == access.Person,
+		Session: s, Role: st.Role, MayAsk: st.MayAsk && open && !a.ctrl.Spent(s),
+		MayShare: open && st.Role == sessions.RoleOpener && s.Kind == sessions.KindConsole && s.Opener.Kind == access.Person && !s.NoShare,
 	}
-	if st.see && !grantEmpty(st.missing) {
-		v.Missing = &st.missing
+	if st.See && !st.Missing.Empty() {
+		v.Missing = &st.Missing
 	}
 	return v
 }
@@ -111,7 +111,7 @@ func (a *API) roster(ctx context.Context, s *sessions.Session, people []live.Pre
 		if who.ID == s.Opener.ID {
 			row.Role = sessions.RoleOpener
 		} else if p, err := a.access.Principal(ctx, who.ID); err == nil {
-			if role := a.standingOf(ctx, p, s).role; role != "" {
+			if role := a.standingOf(ctx, p, s).Role; role != "" {
 				row.Role = role
 			}
 		}
@@ -142,13 +142,13 @@ func (a *API) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, "this connection cannot stream")
 		return
 	}
-	if s.Kind == sessions.KindConsole && st.role != sessions.RoleOpener && a.joins.first(s.ID+"\x00"+p.ID) {
-		a.audit.Record(access.Entry{Kind: access.AuditJoin, Session: s.ID, Principal: p.ID, Device: a.deviceOf(r), Allowed: true, Detail: "joined as " + roleName(st.role)})
+	if s.Kind == sessions.KindConsole && st.Role != sessions.RoleOpener && a.joins.first(s.ID+"\x00"+p.ID) {
+		a.audit.Record(access.Entry{Kind: access.AuditJoin, Session: s.ID, Principal: p.ID, Device: a.deviceOf(r), Allowed: true, Detail: "joined as " + roleName(st.Role)})
 	}
 	ctx := r.Context()
 	err = a.rooms.Serve(ctx, stream, s.ID, live.Viewer{
 		Person: p, Client: client, After: max(live.Cursor(r, 0), 0),
-		Allowed: func(ctx context.Context, cur *sessions.Session) bool { return a.standingOf(ctx, p, cur).see },
+		Allowed: func(ctx context.Context, cur *sessions.Session) bool { return a.standingOf(ctx, p, cur).See },
 		View: func(cur *sessions.Session) any {
 			return liveSession{sessionView: a.viewOf(cur, a.standingOf(ctx, p, cur)), HasHarness: cur.Harness != nil}
 		},

@@ -273,7 +273,7 @@ func (r *Registry) reportRound(ctx context.Context, s *workOrder, a reportArgs) 
 	}
 	taskLogger(s.project.ID, taskID).Info("round reported", roundAttr(n), logs.OutcomeAttr(string(o.Status)), repliesAttr(posted), logs.CountAttr(len(replies)))
 	r.refreshStats(s.project.ID, s.ledger)
-	r.notify(s.project, noteRound(s.task, o))
+	r.notify(s.project, s.task, noteRound(s.task, o))
 	if description != "" && (target == nil || target.result.described == nil) {
 		return "Recorded, but the pull request description could not be updated; the round summary says why. You can stop now.", false, nil
 	}

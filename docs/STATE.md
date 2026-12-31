@@ -40,6 +40,7 @@ the access policy and the IAM role allow.
 | `desktop/codes/<hash>.json` | A one-time sign-in code waiting for the desktop app to redeem it, stored under its hash with the person and the PKCE challenge. Removed when redeemed; one that was never redeemed is swept after 10 minutes |
 | `session-keys/<hash>.json` | Maps a conversation key (a Slack thread, a console conversation) to its open session, so a follow-up reaches the same session from any replica. Written with a conditional write once the session's record exists, so replicas that open the same conversation at the same moment end up with one session |
 | `session-branches/<hash>.json` | The branches a conversation created, at most 200: the only ones its sessions may push to or commit onto. Without it a later session of the conversation opens pull requests into them instead |
+| `session-threads/<hash>.json` | The sessions of one Slack thread, at most 50: those that answered in it and those that posted there from elsewhere, which are kept longest. A new session in the thread is [told about them](SESSIONS.md#sessions-that-know-each-other). Holds ids and times, no text |
 | `session-index/open.json`, `session-index/done/<YYYY-MM-DD>.json` | Summaries of the open sessions, and of the sessions that ended on each UTC day. The Sessions page lists from these |
 | `session-asked/<person>/<session>/<id>.json` | One marker for each confirmation that waits for a person, holding the time it can be answered until. The console reads a person's folder to list everything they are asked, across their sessions. Removed when the confirmation is answered or its time runs out; one left behind by a replica that stopped is removed the next time the folder is read |
 | `workflows/<label>/<id>.json` | Workflow descriptors including run history, and the items a workflow with `items.once` has started on |
@@ -79,7 +80,7 @@ through its lifecycle rules, which S3 applies about once a day:
 | `attachments` | The files sessions handed over: the objects under `sessions/` that carry the tag `arbetern-retention=attachments` | 7 days, and what is left of them as an older version a day later | `sessions.attachments.retentionDays` |
 | `lookup-budgets` | `budgets/`: hourly counters, of no use once their hour is over | 7 days | `crossplane.bucket.retention.lookupBudgets` |
 | `audit` | `audit/` | Never, until you set the days | `crossplane.bucket.retention.audit` |
-| `sessions`, `session-index` | `sessions/` and `session-index/done/`: the records, the events and the lists of ended sessions | Never, until you set the days | `crossplane.bucket.retention.sessions` |
+| `sessions`, `session-index`, `session-threads` | `sessions/`, `session-index/done/` and `session-threads/`: the records and the events of sessions, the lists of ended ones, and which sessions belong to a Slack thread | Never, until you set the days | `crossplane.bucket.retention.sessions` |
 
 A bucket that keeps versions needs the first rule more than it seems to:
 arbetern deletes objects all day (queue tasks, leases, markers), every such

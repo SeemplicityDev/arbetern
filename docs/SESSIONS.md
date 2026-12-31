@@ -25,7 +25,7 @@ A session id looks like `arb_` followed by 32 hex characters. Its Job is named `
 3. **Plan.** While the pod starts, the planner shapes the rest of the harness. The pod is held at check-in until the harness is attached or the wait runs out; the wait is the plan timeout plus 15 seconds, and never longer than the start deadline. See [PLANNER.md](PLANNER.md).
 4. **Check-in.** The supervisor in the pod calls the gateway with its token and receives the harness. The session becomes `live`. It writes the opencode configuration, clones the repositories the session starts with, and starts opencode.
 5. **Turns.** The supervisor long-polls for the next prompt, runs it, and uploads events as they happen: turn started, text, tool called, tool done, turn ended. arbetern relays them to the thread or the console. A follow-up in the same thread, which must mention the bot once [someone else writes there](SLACK_BOT.md#threads), becomes the next prompt of the same session as it was written, with the replies posted since the previous request as context; if a request is still running it waits its turn. A prompt from anyone but the opener reaches the pod with a first line naming its writer, with their name, Slack id and email.
-6. **Idle.** A live session with no request running and none waiting ends after `SESSIONS_IDLE_TIMEOUT` (30 minutes), and says so in its thread or direct message, with how to continue. When several sessions share a thread, only the last one to go idle says so. The next mention in the thread (or the next direct message) opens a new session, which is given the thread so far as context; a direct message outside a thread starts without the earlier messages.
+6. **Idle.** A live session with no request running and none waiting ends after `SESSIONS_IDLE_TIMEOUT` (30 minutes), and says so in its thread or direct message, with how to continue. When several sessions share a thread, only the last one to go idle says so. The next mention in the thread (or the next direct message) opens a new session, which is given the thread so far as context, and [what is behind it](#sessions-that-know-each-other); a direct message outside a thread starts without the earlier messages.
 7. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
 8. **Token limit.** The last tenth of `SESSIONS_MAX_TOKENS` is held back in a session of a thread, the console or a project. When the rest is used, the request in progress stops and arbetern asks the session to wrap up: push its work, then say what is done and what is left; a project's session reports the outcome of its task. The wrap-up runs for the person the stopped request ran for, ahead of every waiting request, and may spend what was held back. A thread's or the console's session then closes and says how to continue in a new one. Requests that were waiting in a thread move to that new session; in the console they are shown as not started. Workflow and dashboard sessions have no wrap-up and may use every token.
 9. **Stop.** The stop word (with a mention where a follow-up needs one) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
@@ -90,6 +90,7 @@ The rules are the ones a Slack thread already follows, with the share list in pl
 - **Taking someone off takes back their requests.** When the opener removes a collaborator or makes them a viewer, their waiting requests are withdrawn and their request in progress is stopped, and they can no longer answer a confirmation. A request whose sender lost the right to ask while it waited, through the policy, a Slack group or what the session came to use, is stopped as its turn begins.
 - **What others see of the opener.** The transcript, the usage and what the session may reach and has used. They do not see what the planner wrote about the opener (the context and the brief), the text of the skills the session was offered, or how the planner prepared each request.
 - **Sensitive integrations** stay closed to a person's console sessions, shared or not.
+- **A session that has read somebody else's private one** cannot be shared: see [Sessions that know each other](#sessions-that-know-each-other).
 
 A person a session is newly shared with gets a notice in the console and the desktop app and, unless `SESSIONS_SHARE_DM` is `false` or `APP_URL` is empty, a Slack direct message with a link. Slack user groups get no notice: their members find the session under **Shared with you**. Sharing and joining are in the [audit log](ACCESS.md#audit-log) as `share` and `join`.
 
@@ -138,6 +139,41 @@ One call takes ten files at most, and only files the same session handed over an
 A file is answered so that it can never act as a page of the console: a picture or a video opens in place, under a policy that lets no script run, and every other kind is a sandboxed download. Each hand-over, each refusal and each failure is in the [audit log](ACCESS.md#audit-log) as the tool `attach`, with the file's name and size. A session sends two files at a time; a third is asked to come back in a moment, and that alone is not recorded.
 
 The bucket removes the files through a lifecycle rule ([STATE.md](STATE.md#what-the-bucket-removes)), and the server stops serving a file once its days are over whether or not the bucket has removed it yet. What was posted in Slack stays there as long as Slack keeps files. The server's role needs `s3:PutObjectTagging` and `s3:AbortMultipartUpload` beside its other rights on the bucket ([AWS.md](AWS.md)), and the Slack app `files:write`.
+
+## Sessions that know each other
+
+A session remembers nothing of another one, but it can look up what another did. arbetern links a Slack thread and the sessions that wrote in it, both ways:
+
+- **From the session.** Its record lists the threads it wrote in besides its own, and its page links them under **Wrote in Slack**. A [project's notice](PROJECTS.md#notifications) counts as written by the newest session of the task it is about, and the task links it too.
+- **From the thread.** A new session in the thread is told about those sessions as it starts.
+
+So a person can reply under something arbetern posted and ask about it, also once the run behind it has ended:
+
+> @Arbetern why did you leave redis out?
+
+Besides the thread so far, the new session is given this, as context and not as instructions:
+
+| Behind the thread | What the session is given |
+|---|---|
+| A notice about a project's task | What the project recorded of the task: what it works on, its ticket and pull requests, what its first session and each round reported, and what it waits for |
+| A post of a workflow's run or of a session in another place | What that session ran for and when, what it has used, and its last requests with their answers |
+| An earlier session that answered in the same thread | Its id, to read it by |
+| A channel that gets a project's notices | The project, by name and link, so its sessions can be listed |
+
+That covers up to three of the newest sessions that posted there, in at most 20 KB. For the rest every session has two tools, under the integration id [`arbetern`](ACCESS.md#integration-ids):
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `find_sessions` | `of`: a project or a workflow, by its id or the link to its page, or a link to a Slack message. Left out, the thread the session answers in | Lists the sessions of a project's tasks with their tickets and pull requests, the runs of a workflow in the last seven days, or the sessions of a Slack thread |
+| `read_session` | `session`: an id or the link to its page. `transcript`: the steps in place of requests and answers. `after`: the number of the last step already read | Reads what a session was asked and what it answered or, with `transcript`, its steps: what it wrote, the tools it called with their arguments, and what failed. What a tool returned [is not kept](#reading-a-session-in-the-console) |
+
+**Who may read what.** A session reads another only when the person its request runs for could open that one in the console, and its own opener could too. A session they may not open is answered like one that does not exist. A service principal reads the unattended sessions its rule covers, except those of a dashboard that names its `viewers`. A session an [API key](ACCESS.md#sessions-a-key-opens) opened also needs the key to hold `sessions: read`, and `projects: read` for what a project recorded.
+
+**Private sessions stay private.** The runs of workflows, dashboards and projects are open to everyone whose access covers what they used. A console session, a direct message, a thread and a dashboard that names its `viewers` are open to fewer people, so a session reads one of those only where nobody else reads along: in a direct message with the bot, or in a console session that is not shared. A thread is also read from another thread of the same channel. Anywhere else the session says where to ask instead. A console session that has read a thread, or a private session of somebody else, can no longer be shared, and its page says so; your own earlier console sessions and direct messages do not stand in the way.
+
+**What it reads counts as used.** From then on the session is shown to, and joined by, only people who may read every integration the other one had used. Its page names the sessions under **Draws on**. What a project recorded of a task is open to everyone who may use the console, so that alone adds nothing.
+
+Reading changes nothing in the session that is read, also while that one is still open. A session that read a [sensitive integration](SENSITIVE.md) has no text to read from then on. A post from before a deployment kept these links has none; `find_sessions` with the project or the workflow still finds the run behind it.
 
 ## Following a session live
 
@@ -381,7 +417,7 @@ Also:
 A session's page shows:
 
 - **Under the title**: the state in words, such as starting, working on a request, waiting for an approval or ready for the next request, and for an ended session when and why it ended. The detail the cluster gave when something went wrong is shown below it.
-- **This session**: who opened it and when, where it comes from (a thread, a workflow, a project), who sent the request in progress or the last one, when it closes, the requests and steps so far and the step limit, **Model use** (calls, tokens in, out and cached) and their cost, and the **Pod**, which is the Job name. No pod means no Job was created.
+- **This session**: who opened it and when, where it comes from (a thread, a workflow, a project), the sessions it [draws on](#sessions-that-know-each-other) and the Slack threads it wrote in, who sent the request in progress or the last one, when it closes, the requests and steps so far and the step limit, **Model use** (calls, tokens in, out and cached) and their cost, and the **Pod**, which is the Job name. No pod means no Job was created.
 - **Files**: what the session [handed over](#attachments), each with its size and the time it is kept until. A file whose time is over stays listed, without its link.
 - **People**: the opener, who has the session open now and, on a shared session, everyone it is shared with and what they are doing.
 - **What it can reach**: each integration with **Read** or **Read and write** (the ceiling), and under it whether the session has read or written there.

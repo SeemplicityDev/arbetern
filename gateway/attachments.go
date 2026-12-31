@@ -95,7 +95,7 @@ func (g *gateway) handleAttach(w http.ResponseWriter, req *http.Request) {
 
 	out := sessions.AttachResponse{Attachment: a}
 	if base := g.o.ConsoleURL; base != "" {
-		out.URL, out.Page = base+sessions.AttachmentPath(s.ID, a.Name), base+"/ui/session/"+s.ID
+		out.URL, out.Page = base+sessions.AttachmentPath(s.ID, a.Name), base+sessions.PagePath(s.ID)
 	}
 	if deliver := g.c.Hooks(s.Kind).Attached; deliver != nil {
 		// The file is stored by now, so taking it on does not stop with a pod that hung up.

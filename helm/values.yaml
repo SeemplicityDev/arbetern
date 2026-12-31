@@ -87,7 +87,7 @@ crossplane:
       incompleteUploads: 7    # the parts of an upload that was started and never finished
       lookupBudgets: 7        # budgets/: the hourly counters of the database lookup budget
       audit: ""               # audit/: the audit log
-      sessions: ""            # sessions/ and session-index/done/: the record, the transcript and the list entry of a session
+      sessions: ""            # sessions/, session-index/done/ and session-threads/: what is kept of a session
     # Server access logs of the bucket, written to another bucket of the same region. Empty leaves logging as it is.
     logging:
       targetBucket: ""

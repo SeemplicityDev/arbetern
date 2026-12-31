@@ -51,8 +51,8 @@ func (s *workOrder) owner() (id string, status Status, ok bool) {
 }
 
 func (r *Registry) workOrderOf(ctx context.Context, s *sessions.Session, adopt bool) (*workOrder, error) {
-	projectID, taskID := s.Ref[refProject], s.Ref[refTask]
-	round, err := strconv.Atoi(s.Ref[refRound])
+	projectID, taskID := s.Ref[sessions.RefProject], s.Ref[sessions.RefTask]
+	round, err := strconv.Atoi(s.Ref[sessions.RefRound])
 	if s.Kind != sessions.KindProject || err != nil || round < 0 || !store.IDRe.MatchString(projectID) || !store.IDRe.MatchString(taskID) {
 		return nil, fmt.Errorf("%w: it names no project task", errNoWorkOrder)
 	}

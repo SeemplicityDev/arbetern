@@ -878,6 +878,15 @@ project admins, the console's Overview. Invite the bot to the channel. A failed
 post is logged and does not stop the project.
 Text from sessions is escaped, so it cannot mention people or the channel.
 
+People can ask about a notice in its thread, by mentioning the bot. The session
+that answers knows the task: its ticket and pull requests, what each of its
+sessions reported and what it waits for, and it can read how they worked
+([SESSIONS.md](SESSIONS.md#sessions-that-know-each-other)). It runs for the
+person who asks and does not go on with the project's work, so an answer the
+project waits for still belongs on the pull request. A follow-up round is told
+the threads of its task's notices and reads them where its service principal
+may read Slack. The details of a task on the project page link its notices.
+
 ## Sessions and work orders
 
 Each task and each follow-up round runs as one session (see
@@ -951,7 +960,8 @@ dropped first.
 
 A follow-up round gets its own work order: the round's header (pull request,
 branch, head commit, round N of M and why), the goal and instructions, what the
-pull request did so far, the failing checks, the review comments to answer with
+pull request did so far, the earlier sessions of the task and the Slack threads
+of its notices, the failing checks, the review comments to answer with
 their ids, the conflict, the round's rules, the bot comments for context, the
 original problem and its evidence, the notes and the skills. For a task with
 several open pull requests it lists each one with its directory, branch, head

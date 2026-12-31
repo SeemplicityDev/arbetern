@@ -474,7 +474,7 @@ func (r *Registry) reportOutcome(ctx context.Context, s *workOrder, raw json.Raw
 	}
 	taskLogger(s.project.ID, taskID).Info("task reported", logs.OutcomeAttr(string(o.Status)))
 	r.refreshStats(s.project.ID, s.ledger)
-	r.notify(s.project, noteNoFix(s.task.withOutcome(o), o))
+	r.notify(s.project, s.task, noteNoFix(s.task.withOutcome(o), o))
 	if key := s.task.Ticket; key != "" && r.deps.Tickets != nil {
 		note := r.mark(s.project, taskID).SignMarkdown(defuseMentions("No pull request was opened for this issue. The session reported " + strings.ReplaceAll(string(o.Status), "_", " ") + ": " + oneLine(o.Summary, 2000)))
 		projectID := s.project.ID
@@ -550,7 +550,7 @@ func (r *Registry) openPullRequests(ctx context.Context, s *workOrder, plans []c
 	}
 	taskLogger(p.ID, taskID).Info("pull requests opened", logs.URLAttr(pulledURLs(pulls)))
 	r.refreshStats(p.ID, s.ledger)
-	r.notify(p, noteOpened(s.task.withOutcome(o), o))
+	r.notify(p, s.task, noteOpened(s.task.withOutcome(o), o))
 	key, labels := s.task.Ticket, slices.Clone(p.Conventions.Labels)
 	safego.Go("projects: after opening "+taskID, func() { r.afterOpening(p, taskID, key, pulls, labels) })
 	reply, _ := reported(s.task)

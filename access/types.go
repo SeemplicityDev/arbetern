@@ -88,6 +88,9 @@ func normalize(in []string) []string {
 	return slices.Compact(out)
 }
 
+// Empty reports whether the grant allows nothing.
+func (g Grant) Empty() bool { return len(g.Read) == 0 && len(g.Write) == 0 }
+
 // Allows reports whether the grant covers the action on the integration.
 func (g Grant) Allows(integration string, a Action) bool {
 	if a == Write {

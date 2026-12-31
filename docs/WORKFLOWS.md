@@ -48,6 +48,7 @@ Behaviour:
 - **Scheduling** happens on the replica that holds the scheduling lease. When that replica starts and a workflow's most recent expected run is later than its last run, it runs once to catch up.
 - **Failures.** After 3 failed runs in a row a workflow disables itself and records why; re-enabling it clears that. A run that ended because its pod was lost or never started is not counted as a failure.
 - **History.** Each workflow keeps its last 20 runs (`WORKFLOW_RUN_HISTORY`), with the result and duration of each task.
+- **Questions about a run.** Under a message a run posted in Slack, people can ask about that run by mentioning the bot, also once it has ended. The session that answers is told what the run did and can read its steps: see [SESSIONS.md](SESSIONS.md#sessions-that-know-each-other).
 - **Run now.** The button on the workflow's page, or `POST /api/workflows/<label>/<id>/run`, which answers 202 and runs in the background, also while the workflow is paused. A workflow with inputs asks for their values first.
 
 ### Inputs

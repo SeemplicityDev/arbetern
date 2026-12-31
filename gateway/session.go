@@ -236,7 +236,7 @@ func finishedTurn(s *sessions.Session, e sessions.Event) metrics.Turn {
 	}
 	st := s.TurnStats(time.Now())
 	t := metrics.Turn{
-		Label: firstRef(s.Ref, "label"), Source: s.Source, Outcome: outcome, Failed: outcome != metrics.OutcomeCompleted,
+		Label: firstRef(s.Ref, sessions.RefLabel), Source: s.Source, Outcome: outcome, Failed: outcome != metrics.OutcomeCompleted,
 		DurationMS: st.DurationMS, FirstResponseMS: st.FirstResponseMS, ModelMS: st.ModelMS, ToolMS: st.ToolMS,
 		ToolCalls: st.ToolCalls, OutputTokens: int(st.OutputTokens),
 	}

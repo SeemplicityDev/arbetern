@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	slacklib "github.com/slack-go/slack"
@@ -91,32 +90,14 @@ func (s itemSource) Items(ctx context.Context, source, query string, since time.
 	return nil, fmt.Errorf("unknown item source %q", source)
 }
 
-type slackItems struct {
-	client *slack.Client
-
-	mu      sync.Mutex
-	teamURL string
-}
-
-func (s *slackItems) workspace() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.teamURL == "" {
-		u, err := s.client.GetTeamURL()
-		if err != nil {
-			return "", err
-		}
-		s.teamURL = u
-	}
-	return s.teamURL, nil
-}
+type slackItems struct{ client *slack.Client }
 
 func (s *slackItems) items(ctx context.Context, query string, since time.Time) ([]workflows.Item, error) {
 	q, err := workflows.ParseSlackQuery(query)
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := s.workspace()
+	workspace, err := s.client.WorkspaceURL(ctx)
 	if err != nil {
 		return nil, err
 	}

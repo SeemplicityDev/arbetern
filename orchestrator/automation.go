@@ -450,17 +450,19 @@ func (rt *Runtime) Workflows() workflows.Executor { return workflowRuns{rt} }
 
 type workflowRuns struct{ rt *Runtime }
 
+const workflowKeyPrefix = "workflow:"
+
 func (e workflowRuns) Run(ctx context.Context, w *workflows.Workflow, item string, steps []workflows.Step) ([]workflows.Outcome, error) {
 	name := w.ShortName
 	if name == "" {
 		name = w.Name
 	}
-	ref := map[string]string{"workflow": w.ID, "workflow_name": name, "label": w.Label}
+	ref := map[string]string{sessions.RefWorkflow: w.ID, sessions.RefWorkflowName: name, sessions.RefLabel: w.Label}
 	if w.Items != nil && item != "" {
 		ref[sessions.RefItemSource], ref[sessions.RefItem] = w.Items.Source, item
 	}
 	answers, err := e.rt.runUnattended(ctx, unattended{
-		Kind: sessions.KindWorkflow, Key: "workflow:" + w.Label + "/" + w.ID, Source: origin.Workflow, Service: w.ServiceName(), Title: name,
+		Kind: sessions.KindWorkflow, Key: workflowKeyPrefix + w.Label + "/" + w.ID, Source: origin.Workflow, Service: w.ServiceName(), Title: name,
 		Model: w.Model, Size: harness.Size(w.Size), Skills: w.Skills, Steps: steps, Ref: ref,
 	})
 	out := make([]workflows.Outcome, len(answers))
@@ -483,7 +485,7 @@ var _ dashboards.PromptRenderer = dashboardRuns{}
 func (e dashboardRuns) RenderPrompt(ctx context.Context, d *dashboards.Dashboard, prompt string) (string, error) {
 	answers, err := e.rt.runUnattended(ctx, unattended{
 		Kind: sessions.KindDashboard, Source: origin.Dashboard, Service: d.ServiceName(), Title: d.Name, Skills: d.Skills, Steps: []workflows.Step{{Prompt: prompt}},
-		Ref: map[string]string{"workflow": d.ID, "workflow_name": d.Name, "label": d.Label}, Viewers: d.Viewers,
+		Ref: map[string]string{sessions.RefWorkflow: d.ID, sessions.RefWorkflowName: d.Name, sessions.RefLabel: d.Label}, Viewers: d.Viewers,
 	})
 	if err != nil {
 		return "", err

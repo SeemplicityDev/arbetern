@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -38,6 +39,12 @@ func (h *GeneralHandler) slackFooter(channelID, threadTS, userID string) string 
 		return ""
 	}
 	return h.mark(userID).Slack()
+}
+
+func (h *GeneralHandler) recordPost(ctx context.Context, channelID, threadTS string) {
+	if threadTS = strings.TrimSpace(threadTS); h.posts != nil && threadTS != "" {
+		h.posts.RecordPost(ctx, strings.TrimSpace(channelID), threadTS)
+	}
 }
 
 func (h *GeneralHandler) uploadComment(channelID, threadTS, userID string) string {
@@ -342,6 +349,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return fmt.Sprintf("Error posting thread reply: %v", err), true
 		}
 		callLogger(userID, channelID).Info("posted a thread reply", logs.ThreadAttr(args.ThreadTS))
+		h.recordPost(ctx, channelID, args.ThreadTS)
 		return "Successfully posted reply in thread." + h.slackFiles(ctx, userID, channelID, channelID, args.ThreadTS, noRetryFiles, files), true
 
 	case ToolPostSlackMessage:
@@ -375,6 +383,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			defer release()
 			if prevTS, ok := h.postedTS(sig); ok {
 				callLogger(userID, channelID).Info("an identical message was already posted, so the duplicate is skipped", postedToAttr(args.ChannelID), logs.MessageAttr(prevTS))
+				h.recordPost(ctx, args.ChannelID, cmp.Or(strings.TrimSpace(args.ThreadTS), prevTS))
 				if strings.TrimSpace(args.ThreadTS) != "" {
 					return fmt.Sprintf("Already posted this exact threaded reply to channel %s under thread_ts=%s (ts=%s). Did not post a duplicate.", args.ChannelID, args.ThreadTS, prevTS) + h.slackFiles(ctx, userID, channelID, args.ChannelID, args.ThreadTS, retry, files), true
 				}
@@ -408,6 +417,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 		if h.guardsDuplicatePosts() {
 			h.notePosted(sig, ts)
 		}
+		h.recordPost(ctx, args.ChannelID, cmp.Or(strings.TrimSpace(args.ThreadTS), ts))
 		if len(pieces) > 1 {
 			for i := 1; i < len(pieces); i++ {
 				if _, err := postPiece(i); err != nil {
@@ -519,6 +529,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return fmt.Sprintf("Error uploading snippet: %v", err), true
 		}
 		callLogger(userID, channelID).Info("uploaded a snippet", fileAttr(fileID), logs.NameAttr(args.Filename), postedToAttr(targetChannel))
+		h.recordPost(ctx, targetChannel, threadTS)
 		return fmt.Sprintf("Successfully uploaded snippet '%s' as %s to channel %s.", args.Title, args.Filename, targetChannel), true
 
 	case ToolUploadAggregateCSV:
@@ -558,6 +569,7 @@ func (h *GeneralHandler) executeSlackTool(ctx context.Context, userID, channelID
 			return fmt.Sprintf("Error uploading aggregate CSV: %v", err), true
 		}
 		callLogger(userID, channelID).Info("uploaded an aggregate CSV", fileAttr(fileID), logs.NameAttr(args.Filename), aggregatesAttr(args.AggregateIDs), logs.BytesAttr(int64(len(content))), postedToAttr(targetChannel))
+		h.recordPost(ctx, targetChannel, threadTS)
 		result := fmt.Sprintf("Successfully uploaded '%s' as %s (%d bytes) to channel %s.", title, args.Filename, len(content), targetChannel)
 		// Optional: archive the identical CSV bytes to S3 for durable storage
 		// outside Slack's retention. The Slack upload above is the primary

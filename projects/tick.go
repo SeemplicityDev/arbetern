@@ -335,11 +335,11 @@ func (r *Registry) syncPRs(ctx context.Context, p *Project, led *Ledger, limits 
 		case !changed:
 		case st.Merged:
 			taskLogger(p.ID, t.ID).Info("pull request merged", logs.PullRequestAttr(number))
-			r.notify(p, noteClosed(&t, &pull.change, true))
+			r.notify(p, &t, noteClosed(&t, &pull.change, true))
 		default:
 			taskLogger(p.ID, t.ID).Info("pull request closed without merging", logs.PullRequestAttr(number))
 			r.noteReviewFeedback(ctx, p, pull, owner, repo, number)
-			r.notify(p, noteClosed(&t, &pull.change, false))
+			r.notify(p, &t, noteClosed(&t, &pull.change, false))
 		}
 	}
 	return led, errors.Join(errs...)
@@ -719,7 +719,7 @@ func (r *Registry) recordTick(p *Project, out *tickOutcome) {
 	case autoDisabled:
 		logger.Warn("project paused after consecutive failed dispatches", logs.ProjectAttr(p.ID), logs.FailuresAttr(MaxConsecutiveFailures), logs.DetailAttr(lastErr))
 		r.stopRunner(p.ID)
-		r.notify(p, notePaused(p, reason))
+		r.notify(p, nil, notePaused(p, reason))
 	}
 	r.states.Invalidate(p.ID)
 }

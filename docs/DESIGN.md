@@ -246,6 +246,7 @@ The desktop app's three scripts stay JavaScript, because the app compiles them i
 | A person's desktop devices | `devicesPanel` in `parts/devices.ts` |
 | An icon, the logo | `icon`, `logo` in `parts/icons.ts` |
 | What arbetern remembers: the summary it wrote, and the list of remembered requests | `writtenProse`, `turnsList` in `parts/memory.ts` |
+| The Slack threads arbetern wrote in, a link to a Slack channel | `slackThreads`, `slackChannel` in `parts/slack.ts` |
 | Loading, empty, failed and no-match states | `parts/states.ts` |
 | What an action did | `toast`, `act` in `lib/toast.ts` |
 | A chart or a small figure | `plot`, `splitBar`, `rankBars`, `spark` in `parts/figures.ts` |

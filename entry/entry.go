@@ -76,6 +76,8 @@ type Options struct {
 	Organization func(ctx context.Context) string
 	// Deployment is how this deployment of arbetern is set up, for every session to be told.
 	Deployment string
+	// Behind tells a new session of a Slack thread about the work the thread is about; nil tells it nothing.
+	Behind func(ctx context.Context, s *sessions.Session) string
 	// CompileWait is how long a started pod is held back for its plan.
 	CompileWait time.Duration
 }
@@ -244,7 +246,7 @@ func SessionHarness(h harness.Harness) sessions.Harness {
 	return out
 }
 
-// recallWait bounds what is fetched about the person, so that it never eats into the time the plan has.
+// recallWait bounds what is fetched about the person and the thread, so that it never eats into the time the plan has.
 const recallWait = 5 * time.Second
 
 // open stores the request before anything slow is done for it; the pod starts once the route has sized it.
@@ -299,21 +301,38 @@ func seatText(h sessions.Harness) string {
 func (e *Entry) compile(ctx context.Context, s *sessions.Session, a Ask, req harness.Request, started harness.Harness, quotesUs bool) {
 	ctx, cancel := context.WithTimeout(ctx, e.o.CompileWait)
 	defer cancel()
-	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
-		recall, done := context.WithTimeout(ctx, recallWait)
-		req.Profile, req.Recent = e.o.Memory.Recall(recall, a.Speaker.ID, a.Text)
-		done()
-	}
+	behind := e.prepare(ctx, s, a, &req)
 	h, p, inf := e.o.Compiler.Compile(ctx, req, started)
 	text := p.Text
 	if req.Thread != "" {
 		text += "\n\n" + threadHeading + "\n" + req.Thread
+	}
+	if behind != "" {
+		text += "\n\n" + behindHeading + "\n" + behind
 	}
 	applied, err := e.o.Sessions.SetHarness(context.WithoutCancel(ctx), s.ID, SessionHarness(h), a.PromptKey, text)
 	if err != nil {
 		logger.Error("the plan of a session was not attached", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}
 	e.keepInference(context.WithoutCancel(ctx), s.ID, a.PromptKey, inf, text, applied, quotesUs)
+}
+
+func (e *Entry) prepare(ctx context.Context, s *sessions.Session, a Ask, req *harness.Request) (behind string) {
+	ctx, cancel := context.WithTimeout(ctx, recallWait)
+	defer cancel()
+	steps := []func(){func() {
+		if err := e.o.Sessions.JoinThread(ctx, s); err != nil {
+			logger.Warn("a session was not listed with its thread", logs.SessionAttr(s.ID), logs.ErrAttr(err))
+		}
+	}}
+	if e.o.Memory != nil && a.Speaker.Kind == access.Person {
+		steps = append(steps, func() { req.Profile, req.Recent = e.o.Memory.Recall(ctx, a.Speaker.ID, a.Text) })
+	}
+	if e.o.Behind != nil && a.Channel != "" {
+		steps = append(steps, func() { behind = e.o.Behind(ctx, s) })
+	}
+	safego.Each("entry: prepare a session", len(steps), len(steps), func(i int) { steps[i]() })
+	return behind
 }
 
 func (e *Entry) keepInference(ctx context.Context, id, key string, inf *harness.Inference, delivered string, applied, withhold bool) {

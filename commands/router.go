@@ -63,6 +63,7 @@ type Router struct {
 	volatile   *volatileStore
 	data       *DataAccess
 	mayView    ViewerCheck
+	sessions   bool
 }
 
 // ViewerCheck reports whether the person with the Slack id, empty when nobody is behind a call, is one of an item's viewers.
@@ -92,6 +93,9 @@ func (r *Router) SetCatalog(c *catalog.Index) { r.catalog = c }
 
 // SetGuides gives sessions arbetern's own guides to read.
 func (r *Router) SetGuides(l *guides.Library) { r.guides = l }
+
+// OfferSessions adds the tools that find and read arbetern's own sessions; each call brings the SessionHistory they read through.
+func (r *Router) OfferSessions() { r.sessions = true }
 
 // SetViewerCheck lets the dashboard tools show a dashboard that names viewers to those viewers; without it they show it to nobody.
 func (r *Router) SetViewerCheck(c ViewerCheck) { r.mayView = c }
@@ -126,5 +130,6 @@ func (r *Router) newGeneralHandler() *GeneralHandler {
 		perf:              r.perf,
 		data:              r.data,
 		mayView:           r.mayView,
+		readsSessions:     r.sessions,
 	}
 }

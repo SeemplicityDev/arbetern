@@ -80,6 +80,7 @@ type Runtime struct {
 	deployment string
 	compiler   *harness.Compiler
 	catalog    sessionCatalog
+	history    *history
 	local      *supervisor.LocalRunner
 }
 
@@ -200,6 +201,8 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 		MaxTokens: cfg.SessionsMaxTokens, MaxContext: cfg.SessionsMaxContext, MaxSubagents: cfg.SessionsMaxSubagents,
 		MaxAttachmentBytes: int64(cfg.SessionsAttachmentMaxMB) << 20, AttachmentRetention: time.Duration(cfg.SessionsAttachmentDays) * 24 * time.Hour,
 	})
+	console := strings.TrimRight(strings.TrimSpace(d.Config.AppURL), "/")
+	rt.history = &history{ctrl: rt.Sessions, viewers: rt.Access, slack: d.Slack, console: console}
 	web, err := sessionBrowser(d.Config, d.Sensitive)
 	if err != nil {
 		return nil, fmt.Errorf("browser: %w", err)
@@ -215,7 +218,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 		logger.Info("code sessions download through the gateway", logs.CountAttr(len(fetch.Hosts.Names())), withCredentialAttr(len(fetch.Credentials)))
 	}
 	opts := gateway.Options{
-		Controller: rt.Sessions, Toolbox: sessionTools{box: box, ctrl: rt.Sessions, sensitive: d.Sensitive, console: strings.TrimRight(strings.TrimSpace(d.Config.AppURL), "/")}, Access: rt.Access, Audit: rt.Audit, Usage: d.Usage, Turns: d.Turns, Calls: d.Calls,
+		Controller: rt.Sessions, Toolbox: sessionTools{box: box, ctrl: rt.Sessions, sensitive: d.Sensitive, console: console, history: rt.history}, Access: rt.Access, Audit: rt.Audit, Usage: d.Usage, Turns: d.Turns, Calls: d.Calls,
 		Provider: provider, Instructions: gatewayInstructions, Browser: web,
 		Downloads: fetch, ContainersNote: instructions.Containers(), ConsoleURL: d.Config.AppURL,
 	}
@@ -229,7 +232,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 
 	rt.Entry = entry.New(entry.Options{
 		BotUserID: botID, Slack: d.Slack, Sessions: rt.Sessions, Access: rt.Access, Compiler: rt.compiler, Catalog: rt.catalog,
-		Memory: personMemory{store: d.Memory}, Person: rt.person, Organization: rt.organization, Deployment: rt.deployment,
+		Memory: personMemory{store: d.Memory}, Person: rt.person, Organization: rt.organization, Deployment: rt.deployment, Behind: rt.history.Behind,
 		CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
 	})
 	rt.Listener = slack.NewListener(d.Config.SlackAppToken, d.Config.SlackBotToken, cfg.SlackAPIURL, slack.Handlers{

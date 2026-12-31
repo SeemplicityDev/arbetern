@@ -229,7 +229,9 @@ func Ops() []apidoc.Op {
 			Notes: fmt.Sprintf("Name up to %d skills and the session gets exactly those; one you may not use answers 400. Answers 429 when no capacity is left.", harness.MaxSkills),
 			Body:  composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
 		{Method: http.MethodGet, Path: "/api/models", Tag: sessionsTag, Summary: "The models a new session can be asked to run on", Answer: modelsAnswer{}},
-		{Method: http.MethodGet, Path: session, Tag: sessionsTag, Summary: "Read a session: its state, harness and usage", Answer: sessionView{}},
+		{Method: http.MethodGet, Path: session, Tag: sessionsTag, Summary: "Read a session: its state, harness and usage",
+			Notes:  "posts are the Slack threads it wrote in besides the one it answers in, and draws_on the ids of the sessions whose work it was shown.",
+			Answer: sessionView{}},
 		{Method: http.MethodGet, Path: session + "/events", Tag: sessionsTag, Summary: "The session's events after a sequence number",
 			Query: []apidoc.Param{{Name: "after", Type: "integer", Doc: "The last sequence number already read; 0 reads from the start."}}, Answer: eventsAnswer{}},
 		{Method: http.MethodGet, Path: session + "/inference", Tag: sessionsTag, Summary: "How the inference model prepared each request: what it read, what it answered and what the session got",
@@ -247,7 +249,8 @@ func Ops() []apidoc.Op {
 			Notes: "For the person who opened the session.", Answer: shareAnswer{}},
 		{Method: http.MethodPut, Path: session + "/share", Tag: sessionsTag, Summary: "Replace who a console session is shared with",
 			Notes: "For the person who opened the session. Name a person as user:<Slack id> or email:<address>, a Slack user group as group:<id>. " +
-				"A viewer must be able to read everything the session has used; a collaborator must cover all of it.",
+				"A viewer must be able to read everything the session has used; a collaborator must cover all of it. " +
+				"One that has read a private session of somebody else, or a Slack thread, answers 409.",
 			Body: shareRequest{}, Answer: shareAnswer{}},
 		{Method: http.MethodGet, Path: session + "/stream", Tag: sessionsTag, Summary: "Follow a session as Server-Sent Events",
 			Notes: "Frames: session, events, confirmations, presence, bye; the answer says what each one carries. The stream ends after a few minutes; reconnect with Last-Event-ID.",

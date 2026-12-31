@@ -607,7 +607,7 @@ func (r *Registry) autoMerge(ctx context.Context, p *Project, led *Ledger, w prW
 		next = led
 	}
 	if t, c := next.pull(w.ref()); c != nil {
-		r.notify(p, noteAutoMerge(t, c, review.MergeMethod))
+		r.notify(p, t, noteAutoMerge(t, c, review.MergeMethod))
 	}
 	return next
 }
@@ -686,7 +686,7 @@ func (r *Registry) warnMerge(p *Project, before, after *Ledger, w prWatch, note 
 		return
 	}
 	t, c := after.pull(w.ref())
-	r.notify(p, noteMergeWaits(t, c, note))
+	r.notify(p, t, noteMergeWaits(t, c, note))
 }
 
 func (r *Registry) keepUpToDate(ctx context.Context, p *Project, led *Ledger, w prWatch, review Review, now time.Time) *Ledger {

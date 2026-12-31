@@ -217,6 +217,10 @@ const (
 
 	// arbetern's own guides.
 	ToolReadPlatformGuide = "read_platform_guide"
+
+	// arbetern's own sessions.
+	ToolFindSessions = "find_sessions"
+	ToolReadSession  = "read_session"
 )
 
 // toolIntegration maps a tool to the integration card that lists it in the console.

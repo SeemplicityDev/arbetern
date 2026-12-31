@@ -43,6 +43,8 @@ type Deps struct {
 	Sessions   *sessions.Controller // nil → nothing is dispatched
 	Launcher   Launcher             // nil → nothing is dispatched
 	ConsoleURL string               // empty → what projects write carries no link to the console
+	// Posted links a session with the Slack thread a notice about its work started; nil → notices are linked to nothing.
+	Posted func(ctx context.Context, session, channel, ts string) sessions.Post
 }
 
 // ConnectorLookup tells whether an MCP connector a project names exists.
@@ -971,7 +973,7 @@ func (r *Registry) mergeLedger(ctx context.Context, id string, cur *Ledger, fn f
 		return cur, false, nil
 	}
 	var changed bool
-	doc, err := store.Merge(ctx, r.b, ledgerKey(id), 0, func(l *Ledger) {
+	doc, err := store.Merge(ctx, r.b, ledgerKey(id), ledgerAttempts, func(l *Ledger) {
 		changed = fn(l)
 		if l.Tasks == nil {
 			l.Tasks = []Task{}

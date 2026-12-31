@@ -585,6 +585,7 @@ func main() {
 	}
 	tools := commands.NewRouter(clients, cfg.AppURL)
 	tools.SetGuides(library)
+	tools.OfferSessions()
 	tools.SetRegistries(dashRegistry, wfRegistry)
 	tools.SetMCP(mcpRegistry)
 	tools.SetCatalog(catalogIndex)
@@ -636,6 +637,7 @@ func main() {
 			Sessions:   rt.Sessions,
 			Launcher:   rt.Projects(),
 			ConsoleURL: cfg.AppURL,
+			Posted:     rt.Posted,
 		})
 		rt.Sessions.Register(sessions.KindProject, projRegistry.SessionHooks())
 		projRegistry.UseQueue(tasks)
@@ -645,6 +647,8 @@ func main() {
 		defer projRegistry.StopAll()
 		logger.Info("projects ready", logs.ObjectAttr(backend.String()+projects.Prefix), logs.CountAttr(projRegistry.Count()), logs.RunAsAttr(projects.DefaultRunAs))
 	}
+
+	rt.UseRecords(wfRegistry, projRegistry)
 
 	gitOps := api.GitOps{
 		Workflows: gitopssync.Open(backend, clients.GitHub, "workflows", gitopssync.Config(cfg.WorkflowsGitOps), func(c gitopssync.Config) (*gitopssync.Syncer, error) {

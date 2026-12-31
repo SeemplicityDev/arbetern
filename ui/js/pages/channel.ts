@@ -8,8 +8,9 @@ import { pageHead, sectionHead, facts, outLink } from '../parts/layout.js';
 import { loading, couldNotLoad, none, message } from '../parts/states.js';
 import { ago } from '../parts/people.js';
 import { rankBars } from '../parts/figures.js';
-import { slackChannel, staleProse, turnsHandlers, turnsList, writtenProse } from '../parts/memory.js';
+import { staleProse, turnsHandlers, turnsList, writtenProse } from '../parts/memory.js';
 import type { TurnsHandlers, TurnsState } from '../parts/memory.js';
+import { slackChannel } from '../parts/slack.js';
 import { CHANNELS, asker, channelName, countFacts } from './context/model.js';
 
 const MOST_PEOPLE = 8;

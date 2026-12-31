@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/justmike1/arbetern/internal/stats"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 const (
@@ -26,6 +27,8 @@ const (
 	noteAdmin   = "admin"
 	noteSession = "session"
 	noteReview  = "review"
+
+	maxTaskPosts = 10
 )
 
 // Sample is one redacted log event of an error group or of a metric series' evidence.
@@ -208,6 +211,8 @@ type Task struct {
 	Status      Status `json:"status"`
 	Attempt     int    `json:"attempt"`
 	SessionID   string `json:"session_id,omitempty"`
+	// Posts are the Slack threads the task's notices started.
+	Posts []sessions.Post `json:"posts,omitempty"`
 	// The first repository is stored on the task itself, as it was before a fix could span several.
 	Change
 	More         []Change `json:"more,omitempty"`   // the further repositories of a fix that spans several
@@ -431,6 +436,16 @@ func (l *Ledger) task(id string) *Task {
 		}
 	}
 	return nil
+}
+
+func (l *Ledger) posted(taskID string, post sessions.Post) bool {
+	t := l.task(taskID)
+	if t == nil || slices.ContainsFunc(t.Posts, func(p sessions.Post) bool { return p.Channel == post.Channel && p.ThreadTS == post.ThreadTS }) {
+		return false
+	}
+	t.Posts = append(t.Posts, post)
+	t.Posts = t.Posts[max(0, len(t.Posts)-maxTaskPosts):]
+	return true
 }
 
 func (l *Ledger) openTask(fp string) *Task {

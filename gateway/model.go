@@ -637,10 +637,10 @@ func (g *gateway) recordUsage(c *caller, u apiUsage, took time.Duration) {
 	}
 	e := billing.Event{
 		At:                 time.Now().UTC(),
-		Label:              firstRef(s.Ref, "label"),
+		Label:              firstRef(s.Ref, sessions.RefLabel),
 		Source:             s.Source,
-		WorkflowID:         firstRef(s.Ref, "workflow", "project"),
-		WorkflowName:       firstRef(s.Ref, "workflow_name", "project_name"),
+		WorkflowID:         firstRef(s.Ref, sessions.RefWorkflow, sessions.RefProject),
+		WorkflowName:       firstRef(s.Ref, sessions.RefWorkflowName, sessions.RefProjectName),
 		Model:              model,
 		Requests:           1,
 		PromptTokens:       u.InputTokens,

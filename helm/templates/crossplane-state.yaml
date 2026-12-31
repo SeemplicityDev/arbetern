@@ -20,7 +20,7 @@
       "filter" (list (dict "and" (list (dict "prefix" (printf "%ssessions/" $under) "tags" (dict "arbetern-retention" "attachments")))))
       "expiration" (list (dict "days" (int .Values.sessions.attachments.retentionDays)))
       "noncurrentVersionExpiration" (list (dict "noncurrentDays" 1))) }}
-{{- range $rule := list (list "lookup-budgets" "lookupBudgets" "budgets/") (list "audit" "audit" "audit/") (list "sessions" "sessions" "sessions/") (list "session-index" "sessions" "session-index/done/") }}
+{{- range $rule := list (list "lookup-budgets" "lookupBudgets" "budgets/") (list "audit" "audit" "audit/") (list "sessions" "sessions" "sessions/") (list "session-index" "sessions" "session-index/done/") (list "session-threads" "sessions" "session-threads/") }}
 {{- with get $days (index $rule 1) | toString }}
 {{- $rules = append $rules (dict "id" (index $rule 0) "status" "Enabled" "filter" (list (dict "prefix" (printf "%s%s" $under (index $rule 2)))) "expiration" (list (dict "days" (int .)))) }}
 {{- end }}

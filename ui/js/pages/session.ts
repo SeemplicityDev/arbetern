@@ -30,6 +30,7 @@ import { confirmer } from '../parts/confirm.js';
 import type { Confirmer } from '../parts/confirm.js';
 import { table } from '../parts/table.js';
 import { status } from '../parts/marks.js';
+import { slackThreads } from '../parts/slack.js';
 import { icon } from '../parts/icons.js';
 import { person, face, ago } from '../parts/people.js';
 import { questionBand } from '../parts/question.js';
@@ -144,6 +145,7 @@ const isOpener = (s: Held) => s.role === 'opener' || isMe(s.opener);
 const mayInspect = (s: Held) => !!state.me && (isMe(s.opener) || hasRole('state_viewer'));
 const clock = (ms: number) => `${fmtTime(new Date(ms).toISOString())} UTC`;
 const deadlineOf = (c: Confirmation) => millisOf(c.answer_by);
+const shortId = (id: string) => (id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id);
 const backLink = () => (sessionWindow() ? undefined : { href: '/ui/sessions', label: 'All sessions' });
 const openAsks = (d: State) => d.confirmations.filter(c => !d.answered.has(c.id));
 
@@ -347,6 +349,13 @@ function originView(s: Held) {
   return s.kind === 'console' ? 'This console' : s.kind ? kindName(s.kind) : '';
 }
 
+function sourcesView(s: Held) {
+  const ids = (s.draws_on || []).filter(sessionPath);
+  if (!ids.length) return '';
+  return html`${ids.map(id => html`<div><a class="mono" href=${sessionPath(id)}>${shortId(id)}</a></div>`)}
+    ${s.no_share && s.kind === 'console' ? html`<div class="dim">Includes a private session, so this one cannot be shared.</div>` : nothing}`;
+}
+
 function factsView(d: State, on: Handlers) {
   const s = d.record;
   if (!s) return nothing;
@@ -360,6 +369,8 @@ function factsView(d: State, on: Handlers) {
   return facts([
     ['Opened', html`${fmtDateTime(s.created_at)}, by ${isMe(s.opener) ? 'you' : principal(s.opener)}`],
     ['Comes from', originView(s)],
+    ['Draws on', sourcesView(s)],
+    ['Wrote in Slack', slackThreads(s.posts)],
     [speaking ? 'Request in progress by' : 'Last request by', other ? principal(other) : ''],
     hasTime(s.ended_at) ? ['Ended', fmtDateTime(s.ended_at)] : ['Last activity', hasTime(s.active_at) ? ago(s.active_at) : ''],
     ['Closes', s.state === 'live' && !s.turn && s.idle_seconds ? `After ${fmtInt(Math.round(s.idle_seconds / 60))} min without a request` : ''],
@@ -372,7 +383,7 @@ function factsView(d: State, on: Handlers) {
     ['Model', h ? h.model_name || h.model || '' : ''],
     ['Workspace', !h ? '' : h.size === 'code' ? 'With a shell and checkouts' : h.size === 'light' ? 'No checkouts' : h.size || ''],
     ['Pod', s.runner ? html`<span class="code wrap">${s.runner}</span>` : s.state === 'starting' ? 'Not started yet' : ''],
-    ['ID', html`<span class="with-action"><span class="mono">${id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id}</span>
+    ['ID', html`<span class="with-action"><span class="mono">${shortId(id)}</span>
       <button type="button" class="link" aria-label="Copy the session ID" @click=${act(on.copyId, 'The ID was not copied.')}>Copy</button></span>`],
   ]);
 }

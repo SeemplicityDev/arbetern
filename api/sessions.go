@@ -41,31 +41,31 @@ func (a *API) session(w http.ResponseWriter, r *http.Request) (access.Principal,
 }
 
 // seat reads the session a request names and what its caller may do there; it answers the request itself when they may not see it.
-func (a *API) seat(w http.ResponseWriter, r *http.Request) (access.Principal, *sessions.Session, standing, bool) {
+func (a *API) seat(w http.ResponseWriter, r *http.Request) (access.Principal, *sessions.Session, sessions.Standing, bool) {
 	p, ok := a.caller(w, r)
 	if !ok {
-		return p, nil, standing{}, false
+		return p, nil, sessions.Standing{}, false
 	}
 	s, err := a.ctrl.Get(r.Context(), r.PathValue("id"))
 	if errors.Is(err, sessions.ErrNotFound) {
 		apiError(w, http.StatusNotFound, "no such session")
-		return p, nil, standing{}, false
+		return p, nil, sessions.Standing{}, false
 	}
 	if err != nil {
 		logger.Error("session not read", logs.SessionAttr(r.PathValue("id")), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not read the session")
-		return p, nil, standing{}, false
+		return p, nil, sessions.Standing{}, false
 	}
 	st := a.standingOf(r.Context(), p, s)
 	switch {
-	case st.see:
+	case st.See:
 		return p, s, st, true
-	case !grantEmpty(st.missing):
-		refuseMissing(w, "You cannot open this session", st.missing)
+	case !st.Missing.Empty():
+		refuseMissing(w, "You cannot open this session", st.Missing)
 	default:
 		apiError(w, http.StatusNotFound, "no such session")
 	}
-	return p, nil, standing{}, false
+	return p, nil, sessions.Standing{}, false
 }
 
 func (a *API) registerRoutes(mux httpx.Router) {
@@ -118,7 +118,7 @@ func (a *API) handleSessions(w http.ResponseWriter, r *http.Request) {
 	for _, s := range list {
 		mine := s.Opener == p.ID
 		switch {
-		case !mine && s.Kind == sessions.KindConsole && a.shareRole(ctx, p, s.Share) != "":
+		case !mine && s.Kind == sessions.KindConsole && sessions.SharedAs(ctx, a.access, p, s.Share) != "":
 			shared = append(shared, s)
 		case all || mine:
 			out = append(out, s)
@@ -234,13 +234,13 @@ func (a *API) handleCompose(w http.ResponseWriter, r *http.Request) {
 		}
 		st := a.standingOf(r.Context(), p, s)
 		switch {
-		case !st.see && grantEmpty(st.missing):
+		case !st.See && st.Missing.Empty():
 			apiError(w, http.StatusNotFound, "no such session")
 			return
-		case !st.mayAsk && !grantEmpty(st.missing):
-			refuseMissing(w, "You cannot send this session a request", st.missing)
+		case !st.MayAsk && !st.Missing.Empty():
+			refuseMissing(w, "You cannot send this session a request", st.Missing)
 			return
-		case !st.mayAsk:
+		case !st.MayAsk:
 			apiError(w, http.StatusForbidden, "you can watch this session, but only its opener and collaborators send it requests")
 			return
 		}
@@ -343,11 +343,11 @@ func (a *API) handleAskedOfMe(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		st := a.standingOf(ctx, p, s)
-		if s.Kind == sessions.KindConsole && !st.mayAsk {
+		if s.Kind == sessions.KindConsole && !st.MayAsk {
 			continue
 		}
 		asked := askedOfMe{Confirmation: q}
-		if st.see {
+		if st.See {
 			asked.SessionTitle, asked.SessionKind = s.Title, s.Kind
 		}
 		out.Confirmations = append(out.Confirmations, asked)
@@ -368,8 +368,8 @@ func (a *API) handleConfirmation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s, err := a.ctrl.Get(r.Context(), r.PathValue("id")); err == nil && s.Kind == sessions.KindConsole {
-		if st := a.standingOf(r.Context(), p, s); !st.mayAsk {
-			if st.see {
+		if st := a.standingOf(r.Context(), p, s); !st.MayAsk {
+			if st.See {
 				apiError(w, http.StatusForbidden, "you can watch this session, but only its opener and collaborators answer for their requests")
 			} else {
 				apiError(w, http.StatusNotFound, "no such confirmation")

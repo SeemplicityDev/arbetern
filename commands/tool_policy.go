@@ -97,7 +97,7 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolPostSlackMessage:          writes(integrationSlack).within(uploadToolTimeout),
 	ToolSlackConversationsHistory: reads(integrationSlack),
 	ToolSlackConversationsReplies: reads(integrationSlack),
-	ToolUploadSnippet:             writes(integrationSlack),
+	ToolUploadSnippet:             writes(integrationSlack).within(chainedToolTimeout),
 	ToolUploadAggregateCSV:        writes(integrationSlack).within(chainedToolTimeout),
 	ToolFetchThreadContext:        reads(integrationSlack),
 	ToolGetSlackUserInfo:          reads(integrationSlack),
@@ -241,6 +241,9 @@ var toolPolicies = map[string]ToolPolicy{
 	ToolDeleteDashboard: writes(IntegrationPlatform).confirmed(),
 
 	ToolReadPlatformGuide: reads(IntegrationPlatform),
+
+	ToolFindSessions: reads(IntegrationPlatform).within(chainedToolTimeout),
+	ToolReadSession:  reads(IntegrationPlatform).within(chainedToolTimeout),
 }
 
 // PolicyFor returns the policy of a built-in tool a session may be offered.

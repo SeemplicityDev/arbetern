@@ -80,6 +80,7 @@ const (
 	queueTimeout       = 10 * time.Minute
 	leaseTTL           = 90 * time.Second
 	persistTimeout     = 30 * time.Second
+	ledgerAttempts     = 12 // a burst of notices, each linked with its task, writes a ledger beside the tick
 	viewTimeout        = 10 * time.Second
 	viewCacheTTL       = 5 * time.Second
 	orgReposTTL        = 10 * time.Minute

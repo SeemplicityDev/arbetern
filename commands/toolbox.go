@@ -40,6 +40,10 @@ type CallContext struct {
 	Branches BranchOwnership
 	// Files reads the files the session handed over; without it no tool takes attachments.
 	Files SessionFiles
+	// Posts keeps which Slack threads the session wrote in; without it none are kept.
+	Posts PostRecorder
+	// History reads other sessions for this one; without it the call can read none.
+	History SessionHistory
 	// Sensitive keeps the results the call caches for later calls in this process, out of State.
 	Sensitive bool
 }
@@ -106,7 +110,7 @@ func (t *Toolbox) handler(cc CallContext) *GeneralHandler {
 	h.workflowID, h.workflowName = cc.WorkflowID, cc.WorkflowName
 	h.sessionID = cc.SessionID
 	h.itemLabel, h.taskID = cc.ItemLabel, cc.TaskID
-	h.files = cc.Files
+	h.files, h.posts, h.history = cc.Files, cc.Posts, cc.History
 	return h
 }
 

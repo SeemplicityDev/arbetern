@@ -38,15 +38,6 @@ var (
 	slackGroupRe = regexp.MustCompile(`^S[A-Z0-9]{2,23}$`)
 )
 
-type standing struct {
-	see    bool
-	role   string
-	mayAsk bool
-	// whole is set for the opener and for state viewers, who see what the session was told about its opener.
-	whole   bool
-	missing access.Grant
-}
-
 type shareInput struct {
 	Subject string `json:"subject"`
 	Role    string `json:"role"`
@@ -97,28 +88,6 @@ type shareRefusal string
 
 func (e shareRefusal) Error() string { return string(e) }
 
-func grantEmpty(g access.Grant) bool { return len(g.Read) == 0 && len(g.Write) == 0 }
-
-// lacking lists what have does not cover of what a session used: watching takes read on all of it, asking takes all of it.
-func lacking(have, used access.Grant, watching bool) access.Grant {
-	var out access.Grant
-	if !watching {
-		for _, i := range used.Write {
-			if !have.Allows(i, access.Write) {
-				out.Write = append(out.Write, i)
-			}
-		}
-	}
-	for _, i := range append(slices.Clone(used.Read), used.Write...) {
-		if !have.Allows(i, access.Read) && !slices.Contains(out.Read, i) && !slices.Contains(out.Write, i) {
-			out.Read = append(out.Read, i)
-		}
-	}
-	slices.Sort(out.Read)
-	slices.Sort(out.Write)
-	return out
-}
-
 func missingText(m access.Grant) string {
 	var parts []string
 	for _, i := range m.Read {
@@ -130,50 +99,8 @@ func missingText(m access.Grant) string {
 	return strings.Join(parts, ", ")
 }
 
-func (a *API) shareRole(ctx context.Context, p access.Principal, share []sessions.ShareEntry) string {
-	if len(share) == 0 || p.Kind != access.Person {
-		return ""
-	}
-	return sessions.ShareRole(share, func(subject string) bool { return a.access.InAudience(ctx, p, []string{subject}) })
-}
-
-func (a *API) standingOf(ctx context.Context, p access.Principal, s *sessions.Session) standing {
-	if s.Opener.ID == p.ID {
-		return standing{see: true, whole: true, role: sessions.RoleOpener, mayAsk: s.Kind == sessions.KindConsole}
-	}
-	observer := a.access.HasRole(ctx, p, access.RoleStateViewer)
-	if s.Kind == sessions.KindConsole {
-		st := standing{see: observer, whole: observer}
-		role := a.shareRole(ctx, p, s.Share)
-		if role == "" {
-			return st
-		}
-		have := a.access.Grant(ctx, p)
-		if m := lacking(have, s.Used, true); !grantEmpty(m) {
-			st.missing = m
-			return st
-		}
-		st.see, st.role = true, sessions.RoleViewer
-		if role == sessions.RoleCollaborator {
-			if st.missing = lacking(have, s.Used, false); grantEmpty(st.missing) {
-				st.role, st.mayAsk = sessions.RoleCollaborator, true
-			}
-		}
-		return st
-	}
-	if observer {
-		return standing{see: true, whole: true}
-	}
-	if !a.mayView(ctx, p, s.Viewers) || !a.access.Grant(ctx, p).Covers(s.Used) {
-		return standing{}
-	}
-	switch s.Kind {
-	case sessions.KindThread:
-		return standing{see: !strings.HasPrefix(s.Channel, "D") && a.access.InChannel(ctx, p, s.Channel)}
-	case sessions.KindWorkflow, sessions.KindDashboard, sessions.KindProject:
-		return standing{see: true}
-	}
-	return standing{}
+func (a *API) standingOf(ctx context.Context, p access.Principal, s *sessions.Session) sessions.Standing {
+	return sessions.StandingOf(ctx, a.access, p, s)
 }
 
 func refuseMissing(w http.ResponseWriter, what string, m access.Grant) {
@@ -191,11 +118,11 @@ func (a *API) shareViews(ctx context.Context, s *sessions.Session) []shareView {
 			v.Can = canNothing
 			if who, err := a.access.Principal(ctx, id); err == nil && !who.External {
 				have := a.access.Grant(ctx, who)
-				watch, ask := lacking(have, s.Used, true), lacking(have, s.Used, false)
+				watch, ask := sessions.Lacking(have, s.Used, true), sessions.Lacking(have, s.Used, false)
 				switch {
-				case !grantEmpty(watch):
+				case !watch.Empty():
 					v.Missing = &watch
-				case e.Role == sessions.RoleCollaborator && grantEmpty(ask):
+				case e.Role == sessions.RoleCollaborator && ask.Empty():
 					v.Can = sessions.RoleCollaborator
 				case e.Role == sessions.RoleCollaborator:
 					v.Can, v.Missing = sessions.RoleViewer, &ask
@@ -268,7 +195,7 @@ func (a *API) shareEntryFor(ctx context.Context, s *sessions.Session, in shareIn
 	case !a.access.MayUse(ctx, who).Allow:
 		return entry, shareRefusal(name + " cannot be added: the access policy does not let them use the assistant")
 	}
-	if m := lacking(a.access.Grant(ctx, who), s.Used, true); !grantEmpty(m) {
+	if m := sessions.Lacking(a.access.Grant(ctx, who), s.Used, true); !m.Empty() {
 		return entry, shareRefusal(fmt.Sprintf("%s cannot be added: the session has used %s, which their access does not include", name, missingText(m)))
 	}
 	entry.Subject, entry.Label = userSubject+who.ID, name
@@ -280,7 +207,7 @@ func (a *API) handleShare(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if st.role != sessions.RoleOpener {
+	if st.Role != sessions.RoleOpener {
 		apiError(w, http.StatusForbidden, "only the person who opened a session manages who it is shared with")
 		return
 	}
@@ -297,7 +224,7 @@ func (a *API) handleSetShare(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if st.role != sessions.RoleOpener || p.Kind != access.Person {
+	if st.Role != sessions.RoleOpener || p.Kind != access.Person {
 		apiError(w, http.StatusForbidden, "only the person who opened a session manages who it is shared with")
 		return
 	}
@@ -330,6 +257,9 @@ func (a *API) handleSetShare(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, sessions.ErrClosed):
 		apiError(w, http.StatusConflict, "this session has ended")
 		return
+	case errors.Is(err, sessions.ErrNoShare):
+		apiError(w, http.StatusConflict, "this session has read a private one that is not yours alone, so it cannot be shared")
+		return
 	case err != nil:
 		logger.Error("session not shared", logs.SessionAttr(s.ID), logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not save who the session is shared with")
@@ -347,7 +277,7 @@ func (a *API) dropUnseated(ctx context.Context, s *sessions.Session) {
 		ok, known := seated[id]
 		if !known {
 			p, err := a.access.Principal(ctx, id)
-			ok = err == nil && a.standingOf(ctx, p, s).mayAsk
+			ok = err == nil && a.standingOf(ctx, p, s).MayAsk
 			seated[id] = ok
 		}
 		return ok
@@ -404,7 +334,7 @@ func (a *API) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "only requests sent from the console are withdrawn here; a Slack thread's requests stay with the thread")
 		return
 	}
-	removed, err := a.ctrl.Withdraw(r.Context(), s.ID, r.PathValue("key"), p.ID, st.role == sessions.RoleOpener)
+	removed, err := a.ctrl.Withdraw(r.Context(), s.ID, r.PathValue("key"), p.ID, st.Role == sessions.RoleOpener)
 	if err != nil {
 		logger.Error("withdrawing from a shared session failed", logs.SessionAttr(s.ID), logs.PrincipalAttr(p.ID), logs.ErrAttr(err))
 		apiError(w, http.StatusBadGateway, "could not withdraw the request")

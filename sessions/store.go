@@ -20,17 +20,19 @@ import (
 )
 
 // State layout: one record per session, its events in batches and its inference records beside it, an index of thread
-// keys, one index of open sessions and one of ended sessions per day, the branches each conversation created, and a
-// marker under each person for every confirmation that waits for them.
+// keys, one index of open sessions and one of ended sessions per day, the branches each conversation created, the sessions
+// of each Slack thread, and a marker under each person for every confirmation that waits for them.
 const (
 	Prefix         = "sessions/"
 	KeyPrefix      = "session-keys/"
 	branchesPrefix = "session-branches/"
+	threadsPrefix  = "session-threads/"
 	askedPrefix    = "session-asked/"
 	openIndex      = "session-index/open.json"
 	donePrefix     = "session-index/done/"
 	seenKept       = 64
 	maxInferences  = 100
+	batchesAtOnce  = 32
 
 	// The usage, the events and the polls of a session are written side by side, so one write can lose many rounds.
 	updateAttempts = 20
@@ -191,6 +193,32 @@ func (c *Controller) ListEnded(ctx context.Context, day string) ([]Summary, erro
 	return sorted(ix.Sessions), nil
 }
 
+// Newest lists the sessions that match, the newest first and at most most: open ones and those that ended in the last days.
+func (c *Controller) Newest(ctx context.Context, days, most int, match func(Summary) bool) ([]Summary, error) {
+	var out []Summary
+	take := func(list []Summary) {
+		for _, s := range slices.Backward(list) {
+			if len(out) < most && match(s) {
+				out = append(out, s)
+			}
+		}
+	}
+	open, err := c.ListOpen(ctx)
+	if err != nil {
+		return nil, err
+	}
+	take(open)
+	today := c.now().UTC()
+	for ago := 0; ago < days && len(out) < most; ago++ {
+		ended, err := c.ListEnded(ctx, today.AddDate(0, 0, -ago).Format(time.DateOnly))
+		if err != nil {
+			return nil, err
+		}
+		take(ended)
+	}
+	return out, nil
+}
+
 func sorted(m map[string]Summary) []Summary {
 	out := make([]Summary, 0, len(m))
 	for _, s := range m {
@@ -207,6 +235,11 @@ func sorted(m map[string]Summary) []Summary {
 
 // Events returns the stored events of a session after a sequence number, in order.
 func (c *Controller) Events(ctx context.Context, id string, after int64) ([]Event, error) {
+	return c.EventsUpTo(ctx, id, after, 0)
+}
+
+// EventsUpTo is Events that stops reading once it has at least most of them; zero reads them all.
+func (c *Controller) EventsUpTo(ctx context.Context, id string, after int64, most int) ([]Event, error) {
 	if !ValidID(id) {
 		return nil, ErrNotFound
 	}
@@ -220,19 +253,28 @@ func (c *Controller) Events(ctx context.Context, id string, after int64) ([]Even
 			keys = append(keys, o.Key)
 		}
 	}
-	batches, err := store.GetEach(ctx, c.b, keys, decodeJSON[[]Event])
-	if err != nil {
-		return nil, err
+	atOnce := max(len(keys), 1)
+	if most > 0 {
+		atOnce = batchesAtOnce
 	}
 	var out []Event
-	for _, batch := range batches {
-		if batch == nil {
-			continue
+	for some := range slices.Chunk(keys, atOnce) {
+		batches, err := store.GetEach(ctx, c.b, some, decodeJSON[[]Event])
+		if err != nil {
+			return nil, err
 		}
-		for _, e := range *batch {
-			if e.Seq > after {
-				out = append(out, e)
+		for _, batch := range batches {
+			if batch == nil {
+				continue
 			}
+			for _, e := range *batch {
+				if e.Seq > after {
+					out = append(out, e)
+				}
+			}
+		}
+		if most > 0 && len(out) >= most {
+			break
 		}
 	}
 	return out, nil
