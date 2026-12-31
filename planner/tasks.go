@@ -37,8 +37,7 @@ const (
 	warmMaxTokens    = 60
 
 	// Each catalogue kept warm holds a piece of the server's prompt cache.
-	maxWarmPlans  = 4
-	planStaysWarm = 24 * time.Hour
+	maxWarmPlans = 4
 
 	routeAlternatives = 5
 	// routeLean is the probability at which the more demanding reading wins over the one the model wrote.
@@ -192,8 +191,8 @@ func readRoute(answer []string, tokens []writtenToken, lean float64, rules []Rul
 	return route, nil
 }
 
-// Warm has the server read the instructions of the route and of the plans lately made, so that the next ones find them cached.
-func (c *Client) Warm(ctx context.Context) error {
+// Warm has the server read the instructions of the route and of plans over the first few of these catalogues that differ, so that the next ones find them cached.
+func (c *Client) Warm(ctx context.Context, catalogs []Catalog) error {
 	if !c.Enabled() {
 		return ErrDisabled
 	}
@@ -201,9 +200,16 @@ func (c *Client) Warm(ctx context.Context) error {
 	if err := c.warm(ctx, c.routeSystem, c.routeGrammar, &route); err != nil {
 		return err
 	}
-	for _, p := range c.warmPlans() {
+	read := map[string]bool{}
+	for _, catalog := range catalogs {
+		catalog = catalog.normalized()
+		system := planSystem(catalog)
+		if read[system] || len(read) == maxWarmPlans {
+			continue
+		}
+		read[system] = true
 		var plan planAnswer
-		if err := c.warm(ctx, p.system, p.grammar, &plan); err != nil {
+		if err := c.warm(ctx, system, planGrammar(catalog, 0), &plan); err != nil {
 			return err
 		}
 	}
@@ -220,27 +226,6 @@ func (c *Client) warm(ctx context.Context, system, grammar string, answer any) e
 		return nil
 	}
 	return err
-}
-
-// planCatalog is the part of a plan's prompt that people with the same access share.
-type planCatalog struct {
-	system, grammar string
-	at              time.Time
-}
-
-func (c *Client) keepWarm(system, grammar string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.plans = slices.DeleteFunc(c.plans, func(p planCatalog) bool { return p.system == system })
-	c.plans = slices.Insert(c.plans, 0, planCatalog{system: system, grammar: grammar, at: time.Now()})
-	c.plans = c.plans[:min(len(c.plans), maxWarmPlans)]
-}
-
-func (c *Client) warmPlans() []planCatalog {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.plans = slices.DeleteFunc(c.plans, func(p planCatalog) bool { return time.Since(p.at) > planStaysWarm })
-	return slices.Clone(c.plans)
 }
 
 func chance(tokens []writtenToken, chosen, other string) float64 {
@@ -283,8 +268,6 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 		label = "request, cut"
 	}
 	catalog := in.Catalog.normalized()
-	system := planSystem(catalog)
-	c.keepWarm(system, planGrammar(catalog, 0))
 	// Only a short request leans on what was said before it, and only where something was.
 	rewrite := 0
 	if (in.Thread != "" || len(in.Recent) > 0) && utf8.RuneCountInString(request) <= maxRewritten {
@@ -295,7 +278,7 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 	tr, err := c.run(ctx, call{
 		kind:    TaskPlan,
 		timeout: c.cfg.PlanTimeout,
-		system:  system,
+		system:  planSystem(catalog),
 		input: data(
 			Block{"earlier requests", bullets(newest(in.Recent))},
 			Block{"thread", tailLines(clean(in.Thread), threadViewMax)},

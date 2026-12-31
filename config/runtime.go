@@ -50,7 +50,7 @@ const (
 	DefaultShutdownGrace = 2 * time.Minute
 
 	DefaultPlannerRouteTimeout    = 15 * time.Second
-	DefaultPlannerPlanTimeout     = 30 * time.Second
+	DefaultPlannerPlanTimeout     = time.Minute
 	DefaultPlannerSlots           = 2
 	DefaultPlannerProfilesPerHour = 6
 )

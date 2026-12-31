@@ -68,7 +68,7 @@ What the planner reads for a plan, and why so little: on a CPU every token it re
 
 The answer is held to a grammar of one JSON object on one line, so the planner writes nothing but the fields.
 
-The route's instructions are the same bytes for every request and every person, about 1,100 tokens. arbetern has the planner read them at start and again every five minutes, so a route finds them in the prompt cache and reads only the request. It does the same with the catalogues of the plans of the last 24 hours, up to four of them.
+The route's instructions are the same bytes for every request and every person, about 1,100 tokens. arbetern has the planner read them at start and again every five minutes, so a route finds them in the prompt cache and reads only the request. It does the same with the current catalogues of the people who asked something last, up to four that differ, so plans are fast again within minutes of a restart or an edited skill. A catalogue it has not read yet takes 20 to 40 seconds on 8 CPUs, which is why a plan may take a minute.
 
 The planner picks from a catalogue arbetern gives it, and the catalogue holds only what the person's access covers. An id the planner invents is dropped. It cannot grant anything: the gateway checks every call against the access policy whatever the plan says.
 
@@ -116,7 +116,7 @@ A request is stored as soon as it arrives, and its pod starts once the route has
 |---|---|
 | `PLANNER_URL` is empty | Every request runs on the default model, on a `code` pod, with the default harness and the person's own words. The log says so once at start. |
 | The route does not answer within `PLANNER_ROUTE_TIMEOUT` (15s) | The session starts on the default model and a `code` pod, which fits any kind of work. The plan is still asked for. |
-| The plan does not answer within `PLANNER_PLAN_TIMEOUT` (30s) | The session keeps its model and pod and gets the default harness. The pod is released at the latest 15 seconds after that timeout, and never later than the start deadline. What the planner read before the timeout stays in its cache, so the next plan is faster. |
+| The plan does not answer within `PLANNER_PLAN_TIMEOUT` (1m) | The session keeps its model and pod and gets the default harness. The pod is released at the latest 15 seconds after that timeout, and never later than the start deadline. What the planner read before the timeout stays in its cache, so the next plan is faster. |
 | The planner is unreachable or answers 5xx | The same, at once. After three such failures in a row arbetern skips the planner for 15 seconds, then tries again. |
 | All slots are busy | The call waits for a slot until its timeout. |
 | The answer is not usable | The default model and a `code` pod for a route, the default harness for a plan. |
@@ -134,7 +134,7 @@ A session that fell back says why in the notes of its harness, for example "The 
 | `PLANNER_MODEL` | `planner.model` | `planner` | The model name sent with each call: `model.alias` of `helm-planner`. |
 | `PLANNER_SLOTS` | `planner.slots` | `2` | Routes and plans in flight at once, per arbetern replica. Match `parallel` of `helm-planner`. |
 | `PLANNER_ROUTE_TIMEOUT` | `planner.routeTimeout` | `15s` | Longest wait for a route. A new session's pod is not started before the route answered or this ran out. |
-| `PLANNER_PLAN_TIMEOUT` | `planner.planTimeout` | `30s` | Longest wait for a plan. |
+| `PLANNER_PLAN_TIMEOUT` | `planner.planTimeout` | `1m` | Longest wait for a plan. |
 | `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | List only the tools a session is known to need; the rest stay [on request](SESSIONS.md#tools-on-request). |
 | `PLANNER_PROFILES_PER_HOUR` | `planner.profilesPerHour` | `6` | Profiles the hourly pass asks for; `0` turns profile writing off. |
 | `PLANNER_RULES` | `planner.rules` | none | Your own cases of how a request is routed, as a JSON list. See [Rules of your own](#rules-of-your-own). |
@@ -176,7 +176,7 @@ How it behaves:
 - **Updates recreate the pod**, so two copies of the model never have to fit on the node at once. The planner is away for the length of a start; requests in that window use the default harness.
 - **Network.** A NetworkPolicy admits only the pods matching `clients`, and lets the planner reach only DNS and TCP 443. The planner holds no credentials and has no service account token.
 - **No GPU.** The defaults run on CPU.
-- **The prompt cache.** Qwen3.5 is a hybrid model: llama.cpp can reuse a cached prefix only from a checkpoint, and it keeps one where a message starts. That is why everything that repeats sits in the system message. A slot taken over by another call keeps its state in `promptCacheMiB`; a call cut short keeps what it had read in its slot. After a restart the next warm-up reads the route's instructions and the catalogues of the last day again; a plan that comes before it reads the whole of its catalogue.
+- **The prompt cache.** Qwen3.5 is a hybrid model: llama.cpp can reuse a cached prefix only from a checkpoint, and it keeps one where a message starts. That is why everything that repeats sits in the system message. A slot taken over by another call keeps its state in `promptCacheMiB`; a call cut short keeps what it had read in its slot. After a restart the next warm-up reads the route's instructions and the catalogues again; a plan that comes before it reads the whole of its catalogue.
 
 If the server chart is not installed in the namespace `arbetern`, or its pods carry another name label, set `clients` to match, or every call is dropped by the NetworkPolicy and looks like an unreachable planner.
 

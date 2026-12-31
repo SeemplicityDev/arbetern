@@ -190,6 +190,15 @@ func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Har
 		p, &Inference{Trace: trace, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
 }
 
+// Warm has the planner read what it is given for the next plans of the people behind these requests.
+func (c *Compiler) Warm(ctx context.Context, rs []Request) error {
+	catalogs := make([]planner.Catalog, 0, len(rs))
+	for _, r := range rs {
+		catalogs = append(catalogs, c.catalog(eligibleSkills(r), allowedTools(r.Grant, r.Tools)))
+	}
+	return c.planner.Warm(ctx, catalogs)
+}
+
 // unplannedChoice goes by the skills only where somebody chose them: every skill there is names every integration.
 func (c *Compiler) unplannedChoice(skills []Skill, source string) choice {
 	if source != SourcePinned {

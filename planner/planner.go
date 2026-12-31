@@ -32,7 +32,7 @@ var (
 const (
 	defaultSlots          = 2
 	defaultRouteTimeout   = 15 * time.Second
-	defaultPlanTimeout    = 30 * time.Second
+	defaultPlanTimeout    = time.Minute
 	defaultProfileTimeout = 120 * time.Second
 	warmTimeout           = 60 * time.Second
 	dialTimeout           = 3 * time.Second
@@ -98,7 +98,6 @@ type Client struct {
 	routeGrammar string
 
 	mu        sync.Mutex
-	plans     []planCatalog // the ones lately planned with, the newest first
 	failures  int
 	openUntil time.Time
 	active    int

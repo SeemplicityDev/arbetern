@@ -143,9 +143,10 @@ func putBack(id string, a sessions.Attachment) string {
 		args["base64"], decode = true, " | base64 -d"
 	}
 	call, _ := json.Marshal(args)
+	quoted := strings.ReplaceAll(string(call), "'", `'\''`)
 	const patch = "/tmp/unpushed.patch"
 	// A refusal is printed where the patch would be, so it is shown when nothing could be applied.
-	return fmt.Sprintf("arbetern-session tool read_session '%s'%s > %s && git apply --3way %s || head -c 500 %s", call, decode, patch, patch, patch)
+	return fmt.Sprintf("arbetern-session tool read_session '%s'%s > %s && git apply --3way %s || head -c 500 %s", quoted, decode, patch, patch, patch)
 }
 
 // Line is a session in one line: its id, what it ran for and when.

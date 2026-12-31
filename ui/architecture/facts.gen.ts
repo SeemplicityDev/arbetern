@@ -26,7 +26,7 @@ export const DEFAULTS = {
   },
   planner: {
     routeTimeoutSeconds: 15,
-    planTimeoutSeconds: 30,
+    planTimeoutSeconds: 60,
     slots: 2,
     profilesPerHour: 6,
   },

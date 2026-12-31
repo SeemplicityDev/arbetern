@@ -190,9 +190,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 	rt.compiler = harness.NewCompiler(rt.Planner, rt.Models, modelCost(provider))
 	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
 	rt.compiler.LimitTools(cfg.SessionsMaxToolTokens)
-	if rt.Planner.Enabled() {
-		safego.Go("planner: warm", func() { rt.warmPlanner(ctx) })
-	} else {
+	if !rt.Planner.Enabled() {
 		logger.Info("PLANNER_URL is not set, so every request runs on the default model, on a pod for any kind of work, with the default harness")
 	}
 
@@ -267,16 +265,44 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 }
 
 const (
-	// A planner that restarted has lost the route's instructions from its cache.
-	plannerWarmEvery   = 5 * time.Minute
+	// A planner that restarted has lost its cache, and an edited skill changes what a plan reads.
+	plannerWarmEvery  = 5 * time.Minute
+	plannerWarmPeople = 12
+	// Past a long weekend, for the first requests after it.
+	plannerWarmDays    = 7
 	modelsOpenTimeout  = 45 * time.Second
 	modelsRefreshEvery = time.Hour
 )
 
 func (rt *Runtime) warmPlanner(ctx context.Context) {
-	if err := rt.Planner.Warm(ctx); err != nil && !errors.Is(err, context.Canceled) {
+	if err := rt.compiler.Warm(ctx, rt.nextAsks(ctx)); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Warn("planner warm-up failed", logs.ErrAttr(err))
 	}
+}
+
+func (rt *Runtime) nextAsks(ctx context.Context) []harness.Request {
+	seen := map[string]bool{}
+	newest, err := rt.Sessions.Newest(ctx, plannerWarmDays, plannerWarmPeople, func(s sessions.Summary) bool {
+		if s.Kind != sessions.KindThread && s.Kind != sessions.KindConsole || seen[s.Opener] {
+			return false
+		}
+		seen[s.Opener] = true
+		return true
+	})
+	if err != nil && ctx.Err() == nil {
+		logger.Warn("who asked last could not be listed, so the planner reads only the route's instructions ahead", logs.ErrAttr(err))
+	}
+	var out []harness.Request
+	for _, found := range newest {
+		s, err := rt.Sessions.Get(ctx, found.ID)
+		if err != nil {
+			continue
+		}
+		out = append(out, harness.Request{
+			Grant: rt.Access.Grant(ctx, s.Opener), Subjects: s.Opener.Subjects(), Tools: rt.catalog.Tools(), Skills: rt.catalog.Skills(),
+		})
+	}
+	return out
 }
 
 // modelCost prices a session's usual mix of tokens: five read for each one written.
@@ -349,6 +375,7 @@ func (rt *Runtime) Start(ctx context.Context) {
 	rt.Access.StartRefresh(ctx, policyRefresh)
 	rt.auditDone = rt.Audit.Start(ctx, AuditFlush)
 	if rt.Planner.Enabled() {
+		safego.Go("planner: warm", func() { rt.warmPlanner(ctx) })
 		safego.Tick(ctx, "planner: warm", plannerWarmEvery, func() { rt.warmPlanner(ctx) })
 	}
 	safego.Tick(ctx, "models: refresh", modelsRefreshEvery, func() {
