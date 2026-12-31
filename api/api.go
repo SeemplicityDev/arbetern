@@ -41,6 +41,7 @@ import (
 	"github.com/justmike1/arbetern/pullstats"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
+	"github.com/justmike1/arbetern/subscriptions"
 	"github.com/justmike1/arbetern/workflows"
 )
 
@@ -74,9 +75,11 @@ type Options struct {
 	UserContext  *commands.UserContextStore
 	// UserName is the name to show for a Slack user, "" while it is not known.
 	UserName func(id string) string
-	Billing  *billing.Store
-	Metrics  *metrics.Store
-	Pulls    *pullstats.Store
+	// Subscriptions are the plans people connected; nil where the deployment offers none.
+	Subscriptions *subscriptions.Registry
+	Billing       *billing.Store
+	Metrics       *metrics.Store
+	Pulls         *pullstats.Store
 	// Console serves the console's files, which a signed-in device reads through the API.
 	Console http.Handler
 }
@@ -210,6 +213,9 @@ func (a *API) Handler() http.Handler {
 	}
 	if a.o.Projects != nil {
 		shared["projects"] = a.o.Projects.CatchUp
+	}
+	if a.o.Subscriptions != nil {
+		shared["subscriptions"] = a.o.Subscriptions.CatchUp
 	}
 	return httpx.Compress(a.gate(httpx.Conditional(catchUp(mux, shared))))
 }

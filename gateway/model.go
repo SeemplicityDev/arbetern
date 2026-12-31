@@ -157,8 +157,12 @@ func allowedBetas(values []string) string {
 	return strings.Join(keep, ",")
 }
 
+func modelErrorBody(kind, msg string) map[string]any {
+	return map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": msg}}
+}
+
 func modelError(w http.ResponseWriter, status int, kind, msg string) {
-	httpx.WriteJSON(w, status, map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": msg}})
+	httpx.WriteJSON(w, status, modelErrorBody(kind, msg))
 }
 
 func (g *gateway) newModelProxy(p llm.Provider, api modelAPI) *httputil.ReverseProxy {
@@ -295,6 +299,10 @@ func (g *gateway) handleModel(api modelAPI) http.HandlerFunc {
 				return
 			}
 			defer release()
+			if g.fromSubscription(w, req, c, api) {
+				return
+			}
+			c.asked = nil
 		}
 		proxy.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), sentKey{}, time.Now())))
 	}
@@ -348,12 +356,8 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller, api
 		modelError(w, http.StatusForbidden, "permission_error", "this session may not use that model")
 		return nil, false
 	}
-	c.model = model
-	effort := ""
-	if c.s.Harness != nil {
-		effort = c.s.Harness.Effort
-	}
-	body = adapt(g.o.Provider, body, fields, api.edits(model, effort, streams(body, fields)))
+	c.model, c.asked = model, body
+	body = adapt(g.o.Provider, body, fields, api.edits(model, c.effort(), streams(body, fields)))
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
 	req.TransferEncoding = nil

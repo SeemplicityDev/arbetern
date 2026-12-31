@@ -53,6 +53,7 @@ type Facts struct {
 	AttachmentDays  int
 	Sensitive       []string
 	Desktop         bool
+	Subscriptions   bool
 }
 
 // FromConfig reads the facts a configuration holds.
@@ -80,7 +81,7 @@ func FromConfig(c *config.Config) Facts {
 		Planner:  r.PlannerURL != "",
 		Provider: r.ModelProvider,
 
-		BrowserSignIn: r.BrowserLoginOrigin, Sensitive: r.SensitiveIntegrations, Desktop: r.DesktopEnabled,
+		BrowserSignIn: r.BrowserLoginOrigin, Sensitive: r.SensitiveIntegrations, Desktop: r.DesktopEnabled, Subscriptions: r.SubscriptionsEnabled,
 		AttachmentMaxMB: r.SessionsAttachmentMaxMB, AttachmentDays: r.SessionsAttachmentDays,
 	}
 	if hosts, err := browser.ParseHosts(r.BrowserHosts); err == nil {
@@ -152,6 +153,9 @@ func (f Facts) Text() string {
 	}
 	if f.Desktop {
 		add("Desktop app: people may link it to their sign-in.")
+	}
+	if f.Subscriptions {
+		add("Subscriptions: a person may connect their own plan at an AI provider in the console, and the sessions of that person run on it until its limit is reached.")
 	}
 	return strings.Join(lines, "\n")
 }

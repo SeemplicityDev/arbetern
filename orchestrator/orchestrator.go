@@ -37,6 +37,7 @@ import (
 	"github.com/justmike1/arbetern/sessions/kuberun"
 	"github.com/justmike1/arbetern/sessions/supervisor"
 	"github.com/justmike1/arbetern/skills"
+	"github.com/justmike1/arbetern/subscriptions"
 )
 
 const (
@@ -70,6 +71,8 @@ type Runtime struct {
 	Listener  *slack.Listener
 	// Gateway is the API session pods call.
 	Gateway http.Handler
+	// Subscriptions are the plans people connected; nil where the deployment offers none.
+	Subscriptions *subscriptions.Registry
 	// Browser and Downloads report whether code sessions have a browser and downloads, which the access policy then governs.
 	Browser   bool
 	Downloads bool
@@ -228,12 +231,19 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 	if d.GitHub != nil {
 		opts.GitToken, opts.GitAuthor = d.GitHub.Token, d.GitHub.CommitAuthor
 	}
+	if rt.Subscriptions, err = openSubscriptions(ctx, cfg, d.State); err != nil {
+		return nil, fmt.Errorf("subscriptions: %w", err)
+	}
+	var covered func(person, model string) bool
+	if rt.Subscriptions != nil {
+		opts.Subscriptions, covered = rt.Subscriptions, rt.covered
+	}
 	rt.Gateway = gateway.New(opts)
 
 	rt.Entry = entry.New(entry.Options{
 		BotUserID: botID, Slack: d.Slack, Sessions: rt.Sessions, Access: rt.Access, Compiler: rt.compiler, Catalog: rt.catalog,
 		Memory: personMemory{store: d.Memory}, Person: rt.person, Organization: rt.organization, Deployment: rt.deployment, Behind: rt.history.Behind,
-		CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline),
+		CompileWait: min(cfg.PlannerPlanTimeout+15*time.Second, cfg.SessionsStartDeadline), Covered: covered,
 	})
 	rt.Listener = slack.NewListener(d.Config.SlackAppToken, d.Config.SlackBotToken, cfg.SlackAPIURL, slack.Handlers{
 		OnMessage: func(ctx context.Context, m slack.Inbound) error {

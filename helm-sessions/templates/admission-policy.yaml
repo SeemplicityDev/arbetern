@@ -169,6 +169,11 @@ spec:
       expression: >-
         request.userInfo.username == {{ $creator | quote }} ||
         object.metadata.?name.orValue('').startsWith('{{ $prefix }}')
+    {{- if .Values.subscriptions.enabled }}
+    - name: not-a-subscription
+      expression: >-
+        !object.metadata.?name.orValue('').startsWith('{{ include "subscriptions.prefix" . }}')
+    {{- end }}
   {{- end }}
   validations:
     - expression: >-

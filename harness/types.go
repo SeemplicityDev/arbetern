@@ -93,6 +93,8 @@ type Request struct {
 	Skills       []Skill
 	Now          time.Time
 	Pin          *Pin
+	// Covered reports the models the person's own subscription serves, which cost the deployment nothing; nil covers none.
+	Covered func(model string) bool
 }
 
 // Harness is the compiled result a session starts with.

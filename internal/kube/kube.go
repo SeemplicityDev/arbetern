@@ -1,4 +1,4 @@
-// Package kube is a minimal in-cluster Kubernetes API client for the session Jobs.
+// Package kube is a minimal in-cluster Kubernetes API client for the pods arbetern runs.
 package kube
 
 import (
@@ -28,6 +28,7 @@ const (
 // Client calls the API server with the pod's service account.
 type Client struct {
 	http      *http.Client
+	tls       *tls.Config
 	base      string
 	tokenFile string
 	userAgent string
@@ -50,8 +51,10 @@ func InCluster(dir, userAgent string) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// A proxy configured for outbound traffic never applies to the API server.
 	transport.Proxy = nil
-	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	trust := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	transport.TLSClientConfig = trust.Clone()
 	c := &Client{
+		tls: trust,
 		http: &http.Client{
 			Transport:     transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -115,7 +118,35 @@ func (c *Client) Do(ctx context.Context, method, path string, body any) (int, []
 	return resp.StatusCode, data, nil
 }
 
-// StatusError describes a failed call on one bounded line, with every value in redact replaced.
+// Get reads an object into a value; found is false when there is none.
+func (c *Client) Get(ctx context.Context, op, path string, into any) (found bool, err error) {
+	code, body, err := c.Do(ctx, http.MethodGet, path, nil)
+	switch {
+	case err != nil:
+		return false, CallError(op, err)
+	case code == http.StatusNotFound:
+		return false, nil
+	case code != http.StatusOK:
+		return false, StatusError(op, code, body)
+	}
+	if err := json.Unmarshal(body, into); err != nil {
+		return false, fmt.Errorf("%s: %w", op, err)
+	}
+	return true, nil
+}
+
+type callError struct {
+	op  string
+	err error
+}
+
+func (e *callError) Error() string { return e.op + ": " + RedactAddresses(e.err.Error()) }
+func (e *callError) Unwrap() error { return e.err }
+
+// CallError describes a call the API server did not answer. Its text can reach people, so it names no address; the cause stays reachable for errors.Is.
+func CallError(op string, err error) error { return &callError{op, err} }
+
+// StatusError describes a refused call on one bounded line without addresses, with every value in redact replaced.
 func StatusError(op string, code int, body []byte, redact ...string) error {
 	msg := fmt.Sprintf("%s: %d %s", op, code, http.StatusText(code))
 	var status struct {
@@ -124,7 +155,7 @@ func StatusError(op string, code int, body []byte, redact ...string) error {
 	if json.Unmarshal(body, &status) == nil && status.Message != "" {
 		msg += ": " + Clean(status.Message, redact...)
 	}
-	return errors.New(msg)
+	return errors.New(RedactAddresses(msg))
 }
 
 // Clean keeps a server message to one bounded line, with every value in redact replaced; the API server may echo request bodies back.

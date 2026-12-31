@@ -249,6 +249,14 @@ sessions:
       # The Python builds uv installs
       - releases.astral.sh
 
+# Subscriptions (docs/SUBSCRIPTIONS.md): people may connect their own plan at an AI provider, such as a Claude plan, and
+# their sessions then run on it until its limit is reached. Read what the provider's terms say about that before you turn
+# this on: for Claude, they do not allow it. Each plan runs in an always-on pod in this release's namespace, which the
+# helm-sessions release describes and fences: turn its own subscriptions.enabled on first. Off, nobody is shown the page.
+subscriptions:
+  enabled: false
+  max: ""             # 25   subscriptions connected at once, across everyone
+
 # The planner: a small self-hosted model (the helm-planner release) that reads
 # a request before its session starts: first what kind of work it is and how
 # hard, which picks the session's model and pod size, then which skills fit.

@@ -174,3 +174,9 @@ data:
     {{- include "sessions.job" (dict "root" . "size" "light") | fromYaml | toJson | nindent 4 }}
   code.json: |-
     {{- include "sessions.job" (dict "root" . "size" "code") | fromYaml | toJson | nindent 4 }}
+  {{- if .Values.subscriptions.enabled }}
+  {{- range include "subscriptions.providers" . | fromJsonArray }}
+  subscription-{{ . }}.json: |-
+    {{- include "subscriptions.deployment" (dict "root" $ "of" (index $.Values.subscriptions .)) | fromYaml | toJson | nindent 4 }}
+  {{- end }}
+  {{- end }}

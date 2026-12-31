@@ -532,6 +532,18 @@ spec:
               value: {{ include "arbetern.envValue" . | quote }}
             {{- end }}
             {{- end }}
+            {{- if .Values.subscriptions.enabled }}
+            - name: SUBSCRIPTIONS_ENABLED
+              value: "true"
+            - name: SUBSCRIPTIONS_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: SUBSCRIPTIONS_TEMPLATES
+              value: {{ include "arbetern.sessions.templatesDir" . }}
+            {{- with .Values.subscriptions.max }}
+            - name: SUBSCRIPTIONS_MAX
+              value: {{ include "arbetern.envValue" . | quote }}
+            {{- end }}
+            {{- end }}
             - name: SESSIONS_MAX_SUBAGENTS
               value: {{ include "arbetern.envValue" .Values.sessions.maxSubagents | quote }}
             - name: SESSIONS_ATTACHMENT_MAX_MB

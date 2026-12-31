@@ -20,12 +20,11 @@ export function splitBar({ label, parts, format = fmtInt }: { label: string; par
   </div>`;
 }
 
-/** Rows ranked by one number: a name, a thin bar as long as its share of the largest, and the number. */
-export function rankBars<T>({ label, rows, name, value, note, format = fmtInt, tone = () => 'now' }: { label: string; rows: T[]; name: (row: T) => unknown; value: (row: T) => number; note?: (row: T) => unknown; format?: (value: number) => string; tone?: (row: T) => 'now' | 'quiet' | 'failure' }) {
-  const most = Math.max(...rows.map(value), 0) || 1;
+/** Rows ranked by one number: a name, a thin bar as long as its share of the largest, and the number. most is what a full bar stands for in place of the largest. */
+export function rankBars<T>({ label, rows, name, value, note, most = Math.max(...rows.map(value), 0) || 1, format = fmtInt, tone = () => 'now' }: { label: string; rows: T[]; name: (row: T) => unknown; value: (row: T) => number; note?: (row: T) => unknown; most?: number; format?: (value: number) => string; tone?: (row: T) => 'now' | 'quiet' | 'failure' }) {
   return html`<ol class="rank" aria-label=${label}>${rows.map(r => html`<li>
     <div class="rank-name">${name(r)}${note ? html`<div class="small dim">${note(r)}</div>` : nothing}</div>
-    <div class="rank-track" aria-hidden="true"><i class="tone-${tone(r)}" .style=${`width: ${Math.max(value(r) > 0 ? 1 : 0, (value(r) / most) * 100).toFixed(1)}%`}></i></div>
+    <div class="rank-track" aria-hidden="true"><i class="tone-${tone(r)}" .style=${`width: ${Math.max(value(r) > 0 ? 1 : 0, Math.min((value(r) / most) * 100, 100)).toFixed(1)}%`}></i></div>
     <div class="num">${format(value(r))}</div>
   </li>`)}</ol>`;
 }

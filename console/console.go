@@ -15,24 +15,25 @@ import (
 
 // pages are the client-routed pages served from the SPA shell at /ui/<page>.
 var pages = map[string]bool{
-	"overview":     true,
-	"sessions":     true,
-	"integrations": true,
-	"mcp":          true,
-	"skills":       true,
-	"workflows":    true,
-	"dashboards":   true,
-	"pulls":        true,
-	"tickets":      true,
-	"backend":      true,
-	"changelog":    true,
-	"billing":      true,
-	"performance":  true,
-	"git":          true,
-	"context":      true,
-	"profile":      true,
-	"access":       true,
-	"api":          true,
+	"overview":      true,
+	"sessions":      true,
+	"integrations":  true,
+	"mcp":           true,
+	"skills":        true,
+	"workflows":     true,
+	"dashboards":    true,
+	"pulls":         true,
+	"tickets":       true,
+	"backend":       true,
+	"changelog":     true,
+	"billing":       true,
+	"performance":   true,
+	"git":           true,
+	"context":       true,
+	"profile":       true,
+	"subscriptions": true,
+	"access":        true,
+	"api":           true,
 }
 
 // The ids a channel's page and a person's profile are opened by: a Slack channel id, and a key a person's memory is stored under.
@@ -60,6 +61,7 @@ func New(files fs.FS, withProjects bool) (http.Handler, error) {
 				first == "session" && sessions.ValidID(second),
 				first == "channel" && channelIDRe.MatchString(second),
 				first == "profile" && personIDRe.MatchString(second),
+				first == "subscriptions" && second == "all",
 				first == "desktop" && second == "link":
 				serveShell(w)
 			default:

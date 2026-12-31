@@ -90,6 +90,17 @@ Downloads for the commands of code sessions; see [DOWNLOADS.md](DOWNLOADS.md).
 | `DOWNLOAD_HOSTS` | Hosts commands may download from through the gateway, with `GET` and `HEAD` only, written like `BROWSER_HOSTS`. Empty turns downloads off. | none; the chart lists Docker Hub, PyPI and the Python builds `uv` installs | `sessions.downloads.hosts` |
 | `DOWNLOAD_CREDENTIALS` | One `host=username:password` per line, which the gateway sends to that listed host. Session pods never hold it. | none | `secretValues.download-credentials` |
 
+## Subscriptions
+
+People's own plans at AI providers; see [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md), above all for [what the providers' terms say](SUBSCRIPTIONS.md#read-this-before-you-turn-it-on). Needs `subscriptions.enabled` in the `helm-sessions` release too.
+
+| Variable | What it does | Default | Chart value |
+|---|---|---|---|
+| `SUBSCRIPTIONS_ENABLED` | Lets people connect a plan that their sessions run on. | `false` | `subscriptions.enabled` |
+| `SUBSCRIPTIONS_MAX` | Subscriptions connected at once, across everyone. Each is an always-on pod. | `25` | `subscriptions.max` |
+| `SUBSCRIPTIONS_NAMESPACE` | Namespace of their pods. | none | the release's namespace |
+| `SUBSCRIPTIONS_TEMPLATES` | Folder with the pod template of each provider. | none | set by the chart |
+
 ## Planner and models
 
 See [PLANNER.md](PLANNER.md).

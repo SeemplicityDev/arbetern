@@ -567,6 +567,12 @@ export interface EventsFrame {
   events: SessionsEvent[] | null;
 }
 
+export interface EverySubscriptionAnswer {
+  max: number;
+  providers: SubscriptionsInfo[] | null;
+  subscriptions: SubscriptionsHeld[] | null;
+}
+
 export interface GitOpsAnswer {
   enabled: boolean;
   status?: GitopssyncStatus;
@@ -730,6 +736,7 @@ export interface LiveSession {
   may_share: boolean;
   missing?: AccessGrant;
   no_share?: boolean;
+  off_plans?: boolean;
   opener: AccessPrincipal;
   pending?: SessionsPrompt[];
   posts?: SessionsPost[];
@@ -1669,6 +1676,7 @@ export interface SessionView {
   may_share: boolean;
   missing?: AccessGrant;
   no_share?: boolean;
+  off_plans?: boolean;
   opener: AccessPrincipal;
   pending?: SessionsPrompt[];
   posts?: SessionsPost[];
@@ -1895,6 +1903,7 @@ export interface SettingsAnswer {
   desktop: DesktopSettings;
   header: string;
   projects: boolean;
+  subscriptions: boolean;
   version: string;
 }
 
@@ -1960,6 +1969,90 @@ export interface SlackGroup {
   id: string;
   members: number;
   name: string;
+}
+
+export interface SubscriptionRequest {
+  token: string;
+}
+
+export interface SubscriptionsAnswer {
+  providers: SubscriptionsInfo[] | null;
+  subscriptions: SubscriptionsView[] | null;
+}
+
+export interface SubscriptionsDay {
+  cache_read?: number;
+  cache_write?: number;
+  day: string;
+  fell_back?: number;
+  input?: number;
+  output?: number;
+  requests?: number;
+}
+
+export interface SubscriptionsHeld {
+  answered_at?: string;
+  connected_at: string;
+  days: SubscriptionsDay[] | null;
+  detail?: string;
+  hold?: SubscriptionsHold;
+  models?: SubscriptionsModelHold[];
+  person: string;
+  pod: string;
+  problem?: SubscriptionsProblem;
+  provider: string;
+  reported_at?: string;
+  state: SubscriptionsState;
+  windows: SubscriptionsWindow[] | null;
+}
+
+export interface SubscriptionsHold {
+  reason: string;
+  since: string;
+  until: string;
+  window?: string;
+}
+
+export interface SubscriptionsInfo {
+  except?: string;
+  id: string;
+  name: string;
+  terms: string;
+  terms_url: string;
+  token_command: string;
+  token_start: string;
+}
+
+export interface SubscriptionsModelHold {
+  model: string;
+  until: string;
+}
+
+export interface SubscriptionsProblem {
+  at: string;
+  detail: string;
+}
+
+export type SubscriptionsState = 'starting' | 'active' | 'limited' | 'refused' | 'down' | 'gone';
+
+export interface SubscriptionsView {
+  answered_at?: string;
+  connected_at: string;
+  days: SubscriptionsDay[] | null;
+  detail?: string;
+  hold?: SubscriptionsHold;
+  models?: SubscriptionsModelHold[];
+  problem?: SubscriptionsProblem;
+  provider: string;
+  reported_at?: string;
+  state: SubscriptionsState;
+  windows: SubscriptionsWindow[] | null;
+}
+
+export interface SubscriptionsWindow {
+  id: string;
+  resets_at?: string;
+  used: number;
 }
 
 export interface VectorsInfo {
@@ -2095,6 +2188,8 @@ export interface Operations {
   "DELETE /api/projects/{id}/memory/{note}": { path: { id: string; note: string }; answer: null };
   "DELETE /api/sessions/{id}/prompts/{key}": { path: { id: string; key: string }; answer: WithdrawAnswer };
   "DELETE /api/skills/{id}": { path: { id: string }; answer: null };
+  "DELETE /api/subscriptions/people/{person}/{provider}": { path: { person: string; provider: string }; answer: null };
+  "DELETE /api/subscriptions/{provider}": { path: { provider: string }; answer: null };
   "DELETE /api/workflows/{label}/{id}": { path: { label: string; id: string }; answer: null };
   "GET /api/access/audit": { query: { day?: string }; answer: AuditAnswer };
   "GET /api/access/catalog": { answer: PolicyCatalogAnswer };
@@ -2151,6 +2246,8 @@ export interface Operations {
   "GET /api/skills": { answer: SkillsSkill[] | null };
   "GET /api/skills/_gitops": { answer: GitOpsAnswer };
   "GET /api/skills/{id}": { path: { id: string }; answer: SkillsSkill };
+  "GET /api/subscriptions": { answer: SubscriptionsAnswer };
+  "GET /api/subscriptions/people": { answer: EverySubscriptionAnswer };
   "GET /api/tickets": { answer: AtlassianOwnIssue[] | null };
   "GET /api/workflows": { query: { label?: string }; answer: WorkflowsWorkflow[] | null };
   "GET /api/workflows/_gitops": { answer: GitOpsAnswer };
@@ -2189,4 +2286,5 @@ export interface Operations {
   "PUT /api/access/policy": { body: AccessPolicy; answer: AccessPolicy };
   "PUT /api/context/organization": { body: OrganizationAboutRequest; answer: CommandsOrganizationAbout };
   "PUT /api/sessions/{id}/share": { path: { id: string }; body: ShareRequest; answer: ShareAnswer };
+  "PUT /api/subscriptions/{provider}": { path: { provider: string }; body: SubscriptionRequest; answer: SubscriptionsView };
 }

@@ -19,16 +19,17 @@ import (
 )
 
 const (
-	AuditTool    = "tool"
-	AuditConfirm = "confirm"
-	AuditDeny    = "deny"
-	AuditPolicy  = "policy"
-	AuditKey     = "key"
-	AuditAPI     = "api"
-	AuditDevice  = "device"
-	AuditShare   = "share"
-	AuditJoin    = "join"
-	AuditContext = "context"
+	AuditTool         = "tool"
+	AuditConfirm      = "confirm"
+	AuditDeny         = "deny"
+	AuditPolicy       = "policy"
+	AuditKey          = "key"
+	AuditAPI          = "api"
+	AuditDevice       = "device"
+	AuditShare        = "share"
+	AuditJoin         = "join"
+	AuditContext      = "context"
+	AuditSubscription = "subscription"
 )
 
 const (

@@ -29,6 +29,7 @@ function adoptSettings(settings: SettingsAnswer | undefined) {
   if (!settings) return;
   if (settings.header) state.settings.header = String(settings.header);
   state.settings.projects = settings.projects === true;
+  state.settings.subscriptions = settings.subscriptions === true;
   state.settings.desktop = settings.desktop || null;
   state.settings.version = settings.version || '';
   redrawShell();

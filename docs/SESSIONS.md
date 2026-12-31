@@ -202,7 +202,7 @@ Every request carries the token of one session. The gateway reads that session f
 | Path | What it serves |
 |---|---|
 | `/v1/session/checkin`, `/poll`, `/events`, `/ended` | The session's own mailbox: harness in, prompts in, events out. |
-| `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | A model on the `messages` API, which every Claude model is, in the Anthropic Messages API on both providers (`MODEL_PROVIDER`). arbetern adds the provider's credential (`ANTHROPIC_API_KEY`, or a Databricks token) and, on Databricks, the served model name; the pod never holds either credential. |
+| `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models` | A model on the `messages` API, which every Claude model is, in the Anthropic Messages API on both providers (`MODEL_PROVIDER`). arbetern adds the provider's credential (`ANTHROPIC_API_KEY`, or a Databricks token) and, on Databricks, the served model name; the pod never holds either credential. A person who connected their own plan has their calls answered from it first ([SUBSCRIPTIONS.md](SUBSCRIPTIONS.md)). |
 | `/openai/v1/chat/completions` | A model of the lineup on the `chat` API, in the OpenAI-compatible Chat Completions API of the Databricks provider, with the same credential handling. |
 | `/mcp` | The integration tools, over MCP. |
 | `/git/<owner>/<repo>/...` | Git over smart HTTP to GitHub. arbetern adds its own GitHub credential. |
@@ -328,6 +328,8 @@ Session pods use no pull Secret, so the nodes themselves must be able to pull th
 
 - **The server's namespace** (`namespace` equal to `orchestrator.namespace`). Everything runs in one namespace; session pods are fenced by their labels. This is the simpler one to run.
 - **A namespace of their own** (any other `namespace`), which the chart creates with the `restricted` Pod Security Standard, or without one when `containers.enabled`. The release must then not be installed into that namespace.
+
+With `subscriptions.enabled` the chart also describes and fences the pods of [subscriptions](SUBSCRIPTIONS.md), which always run in the server's namespace.
 
 ```sh
 helm upgrade --install arbetern-sessions ./helm-sessions --namespace arbetern -f sessions.values.yaml

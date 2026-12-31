@@ -31,6 +31,7 @@ import (
 	"github.com/justmike1/arbetern/pullstats"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/skills"
+	"github.com/justmike1/arbetern/subscriptions"
 	"github.com/justmike1/arbetern/workflows"
 )
 
@@ -61,8 +62,9 @@ type meContextAnswer struct {
 }
 
 type settingsAnswer struct {
-	Header   string `json:"header"`
-	Projects bool   `json:"projects"`
+	Header        string `json:"header"`
+	Projects      bool   `json:"projects"`
+	Subscriptions bool   `json:"subscriptions"`
 	// Version is the build the server runs; Desktop says whether the desktop app may connect and which one.
 	Version string          `json:"version"`
 	Desktop desktopSettings `json:"desktop"`
@@ -196,7 +198,7 @@ func automationOps(kind, tag, role string) []apidoc.Op {
 
 // Ops describes every operation of the API.
 func Ops() []apidoc.Op {
-	const consoleTag, sessionsTag, accessTag, activityTag, desktopTag, contextTag = "Console", "Sessions", "Access", "Activity", "Desktop app", "Context"
+	const consoleTag, sessionsTag, accessTag, activityTag, desktopTag, contextTag, subscriptionsTag = "Console", "Sessions", "Access", "Activity", "Desktop app", "Context", "Subscriptions"
 	session, key := "/api/sessions/{id}", "/api/access/keys/{id}"
 	afterParam := apidoc.Param{Name: "after", Type: "integer", Doc: "The last sequence number already received; a reconnect sends it as Last-Event-ID instead."}
 	ops := []apidoc.Op{
@@ -279,6 +281,17 @@ func Ops() []apidoc.Op {
 		{Method: http.MethodGet, Path: "/api/context/people/{id}", Tag: contextTag, Summary: "What arbetern remembers of one person",
 			Notes: "For state viewers, and for the person themselves.", Answer: commands.UserContextProfile{}},
 
+		{Method: http.MethodGet, Path: "/api/subscriptions", Tag: subscriptionsTag, Summary: "The subscriptions you connected, how far each plan is used, and the providers you can connect one to",
+			Notes: "used is a share from 0 to 1, as the provider last reported it. days counts what arbetern asked of the plan in the last 30 days, and fell_back the calls that went to the deployment's own model provider instead.", Answer: subscriptionsAnswer{}},
+		{Method: http.MethodPut, Path: "/api/subscriptions/{provider}", Tag: subscriptionsTag, Summary: "Connect your plan at a provider with a token, in place of the one connected before",
+			Notes: "The token is kept in the Secret of the pod it starts and is never part of an answer. The subscription serves your sessions once its first call has worked. " +
+				"A token that someone else connected answers 409, and a deployment without room for another subscription 429.",
+			Body: subscriptionRequest{}, Answer: subscriptions.View{}},
+		{Method: http.MethodDelete, Path: "/api/subscriptions/{provider}", Tag: subscriptionsTag, Summary: "Disconnect your subscription at a provider", Notes: "Removes its pod, its token and its usage.", Status: http.StatusNoContent},
+		{Method: http.MethodGet, Path: "/api/subscriptions/people", Tag: subscriptionsTag, Summary: "Everyone's subscriptions, how far each plan is used, and how many there may be", Role: access.RoleStateViewer, Answer: everySubscriptionAnswer{}},
+		{Method: http.MethodDelete, Path: "/api/subscriptions/people/{person}/{provider}", Tag: subscriptionsTag, Summary: "Remove somebody's subscription", Role: access.RoleAccessAdmin,
+			Notes: "Removes its pod, its token and its usage. The person's sessions go on with the deployment's own model provider.", Status: http.StatusNoContent},
+
 		{Method: http.MethodPost, Path: "/api/desktop/authorizations", Tag: desktopTag, Summary: "Let the desktop app sign in as you",
 			Notes: "Called by the console's own page from a signed-in browser. The answer redirects to the app on 127.0.0.1 with a one-time code.",
 			Body:  authorizationRequest{}, Answer: authorizationAnswer{}},
@@ -358,6 +371,7 @@ func apiInfo(projectsOn bool) apidoc.Info {
 			{Name: "Activity", Doc: "Pull requests and Jira tickets arbetern works on."},
 			{Name: "Usage", Doc: "Estimated model spend and response times."},
 			{Name: "Access", Doc: "The access policy, the API keys and the audit log."},
+			{Name: "Subscriptions", Doc: "People's own plans at AI providers, which their sessions run on. Closed to API keys. Where the deployment does not offer them, every call answers 503."},
 			{Name: "Desktop app", Doc: "How the desktop app signs in as a person, and the devices linked that way. Closed to API keys."},
 			{Name: "State", Doc: "A read-only view of the state bucket and the vector index."},
 		},
@@ -388,9 +402,9 @@ func checkCatalog(mux *apidoc.Mux) {
 }
 
 // closedToKeys reports the paths no key is meant to reach: access management, what belongs to a person (memory, notices,
-// devices), what is remembered of everyone and the directory people share sessions from.
+// devices, subscriptions), what is remembered of everyone and the directory people share sessions from.
 func closedToKeys(path string) bool {
-	for _, prefix := range []string{"/api/access/", "/api/me/", "/api/desktop/", "/api/directory", "/api/context"} {
+	for _, prefix := range []string{"/api/access/", "/api/me/", "/api/desktop/", "/api/directory", "/api/context", "/api/subscriptions"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}

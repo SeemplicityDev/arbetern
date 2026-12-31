@@ -116,6 +116,27 @@ func (c *Controller) ThreadSessions(ctx context.Context, channel, threadTS strin
 	return d.Sessions, nil
 }
 
+// InheritThread keeps a session off people's own plans when an earlier session of its thread is, or cannot be read.
+func (c *Controller) InheritThread(ctx context.Context, s *Session) (offPlans bool, err error) {
+	members, err := c.ThreadSessions(ctx, s.Channel, s.ThreadTS)
+	offPlans = err != nil || slices.ContainsFunc(members, func(m ThreadSession) bool {
+		if m.Session == s.ID {
+			return false
+		}
+		other, err := c.load(ctx, m.Session)
+		return err != nil || !other.MayUsePlans()
+	})
+	if !offPlans {
+		return false, nil
+	}
+	_, err = c.update(ctx, s.ID, func(cur *Session) bool {
+		changed := !cur.OffPlans
+		cur.OffPlans = true
+		return changed
+	})
+	return true, err
+}
+
 func (s *Session) addSource(id string) {
 	if !slices.Contains(s.DrawsOn, id) {
 		s.DrawsOn = newest(append(s.DrawsOn, id), maxDrawsOn)
@@ -144,11 +165,11 @@ func (c *Controller) DrawOn(ctx context.Context, s, other *Session, covers func(
 	var refused error
 	_, err := c.update(ctx, s.ID, func(cur *Session) bool {
 		refused = nil
-		noShare := cur.NoShare || cur.Binds(other)
+		noShare, offPlans := cur.NoShare || cur.Binds(other), cur.OffPlans || !other.MayUsePlans()
 		switch {
 		case !cur.Within(other):
 			refused = ErrWider
-		case slices.Contains(cur.DrawsOn, other.ID) && cur.Shown.Covers(takes) && cur.NoShare == noShare:
+		case slices.Contains(cur.DrawsOn, other.ID) && cur.Shown.Covers(takes) && cur.NoShare == noShare && cur.OffPlans == offPlans:
 			return false
 		case slices.ContainsFunc(cur.Pending, func(p Prompt) bool { return p.Speaker.ID != cur.Opener.ID && !covers(p.Speaker, takes) }):
 			refused = ErrWaiting
@@ -158,7 +179,7 @@ func (c *Controller) DrawOn(ctx context.Context, s, other *Session, covers func(
 		}
 		cur.addSource(other.ID)
 		cur.Shown = cur.Shown.Plus(takes)
-		cur.NoShare = noShare
+		cur.NoShare, cur.OffPlans = noShare, offPlans
 		return true
 	})
 	return cmp.Or(err, refused)

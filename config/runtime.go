@@ -44,6 +44,8 @@ const (
 	DefaultSessionsAttachmentMaxMB = 100
 	DefaultSessionsAttachmentDays  = 7
 
+	DefaultSubscriptionsMax = 25
+
 	DefaultPlannerRouteTimeout    = 15 * time.Second
 	DefaultPlannerPlanTimeout     = 30 * time.Second
 	DefaultPlannerSlots           = 2
@@ -123,6 +125,12 @@ type Runtime struct {
 	DesktopRefreshMax  time.Duration
 	// SessionsShareDM sends a Slack direct message to a person a session is shared with.
 	SessionsShareDM bool
+
+	// SubscriptionsEnabled lets people connect their own plan at an AI provider, each in a pod of SubscriptionsNamespace.
+	SubscriptionsEnabled   bool
+	SubscriptionsNamespace string
+	SubscriptionsTemplates string // the folder with each provider's pod template
+	SubscriptionsMax       int
 }
 
 func envBool(name string, fallback bool) (bool, error) {
@@ -186,6 +194,9 @@ func loadRuntime() (Runtime, error) {
 		BrowserLoginClient:    strings.TrimSpace(os.Getenv("BROWSER_LOGIN_COGNITO_CLIENT")),
 		BrowserLoginUsername:  strings.TrimSpace(os.Getenv("BROWSER_LOGIN_USERNAME")),
 		DownloadHosts:         splitList(os.Getenv("DOWNLOAD_HOSTS")),
+
+		SubscriptionsNamespace: strings.TrimSpace(os.Getenv("SUBSCRIPTIONS_NAMESPACE")),
+		SubscriptionsTemplates: strings.TrimSpace(os.Getenv("SUBSCRIPTIONS_TEMPLATES")),
 	}
 	if r.SessionsRunner == "" {
 		r.SessionsRunner = RunnerKubernetes
@@ -231,6 +242,7 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_MAX_SUBAGENTS", &r.SessionsMaxSubagents, DefaultSessionsMaxSubagents},
 		{"SESSIONS_ATTACHMENT_MAX_MB", &r.SessionsAttachmentMaxMB, DefaultSessionsAttachmentMaxMB},
 		{"SESSIONS_ATTACHMENT_DAYS", &r.SessionsAttachmentDays, DefaultSessionsAttachmentDays},
+		{"SUBSCRIPTIONS_MAX", &r.SubscriptionsMax, DefaultSubscriptionsMax},
 		{"PLANNER_SLOTS", &r.PlannerSlots, DefaultPlannerSlots},
 		{"PLANNER_PROFILES_PER_HOUR", &r.PlannerProfilesPerHour, DefaultPlannerProfilesPerHour},
 	}
@@ -257,6 +269,9 @@ func loadRuntime() (Runtime, error) {
 		return r, err
 	}
 	if r.SessionsShareDM, err = envBool("SESSIONS_SHARE_DM", true); err != nil {
+		return r, err
+	}
+	if r.SubscriptionsEnabled, err = envBool("SUBSCRIPTIONS_ENABLED", false); err != nil {
 		return r, err
 	}
 	r.DesktopMinVersion = strings.TrimSpace(os.Getenv("DESKTOP_MIN_VERSION"))
@@ -316,6 +331,9 @@ func (c *Config) validateRuntime() error {
 		}
 	default:
 		return fmt.Errorf("invalid SESSIONS_RUNNER %q: must be kubernetes or local", r.SessionsRunner)
+	}
+	if r.SubscriptionsEnabled && (r.SessionsRunner != RunnerKubernetes || r.SubscriptionsNamespace == "" || r.SubscriptionsTemplates == "") {
+		return fmt.Errorf("SUBSCRIPTIONS_ENABLED needs SESSIONS_RUNNER=kubernetes, SUBSCRIPTIONS_NAMESPACE and SUBSCRIPTIONS_TEMPLATES: each subscription runs in a pod of its own")
 	}
 	if err := c.validateBrowser(); err != nil {
 		return err

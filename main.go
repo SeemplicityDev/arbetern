@@ -86,6 +86,8 @@ const (
 	// with the state bucket.
 	stateRefreshInterval = 30 * time.Second
 	sessionReapInterval  = 30 * time.Second
+	// subscriptionKeepInterval is how often the leader looks after the subscriptions' pods, which is how long a person waits to see that their token works.
+	subscriptionKeepInterval = 15 * time.Second
 	// schedulerLeaseTTL bounds how long a crashed leader blocks scheduling.
 	schedulerLeaseTTL = 30 * time.Second
 	// vectorIndexRetry is how often a vector index that failed to open at boot
@@ -553,6 +555,8 @@ func main() {
 	perfDone := perfStore.StartFlusher(perfStop)
 	perfStore.SetQueueStats(func() any { return tasks.Stats() })
 	perfStore.SetDependencies(func() any { return llm.Dependencies() })
+	plansStop := make(chan struct{})
+	var plansDone <-chan struct{}
 
 	var pullLister pullstats.Lister
 	if clients.GitHub != nil {
@@ -649,6 +653,9 @@ func main() {
 	}
 
 	rt.UseRecords(wfRegistry, projRegistry)
+	if rt.Subscriptions != nil {
+		plansDone = rt.Subscriptions.StartFlusher(plansStop)
+	}
 
 	gitOps := api.GitOps{
 		Workflows: gitopssync.Open(backend, clients.GitHub, "workflows", gitopssync.Config(cfg.WorkflowsGitOps), func(c gitopssync.Config) (*gitopssync.Syncer, error) {
@@ -679,7 +686,7 @@ func main() {
 		Access: rt.Access, Audit: rt.Audit, Directory: rt.Directory, Sessions: rt.Sessions, Entry: rt.Entry, Models: rt.Models,
 		Toolbox: tools.Toolbox(), Browser: rt.Browser, Downloads: rt.Downloads, Integrations: integrations,
 		Workflows: wfRegistry, Dashboards: dashRegistry, Projects: projRegistry, Skills: skillRegistry, Connectors: mcpRegistry,
-		Catalog: catalogIndex, GitOps: gitOps, UserContext: userContextStore, UserName: enricher.DisplayName,
+		Catalog: catalogIndex, GitOps: gitOps, UserContext: userContextStore, UserName: enricher.DisplayName, Subscriptions: rt.Subscriptions,
 		Billing: billingStore, Metrics: perfStore, Pulls: pullLedger, Console: pages,
 	})
 	tools.SetViewerCheck(consoleAPI.PersonMayView)
@@ -751,6 +758,9 @@ func main() {
 	if projRegistry != nil {
 		refreshers = append(refreshers, projRegistry.StartRefresh)
 	}
+	if rt.Subscriptions != nil {
+		refreshers = append(refreshers, rt.Subscriptions.StartRefresh)
+	}
 	for _, start := range refreshers {
 		start(context.Background(), stateRefreshInterval)
 	}
@@ -776,6 +786,9 @@ func main() {
 			inflight.StartRecovery(held, recoverySweepInterval)
 			userContextStore.StartGC(held, time.Hour)
 			rt.Sessions.StartReaper(held, sessionReapInterval)
+			if rt.Subscriptions != nil {
+				rt.Subscriptions.StartKeeper(held, subscriptionKeepInterval)
+			}
 			catalogIndex.StartSync(held, catalogSyncInterval)
 			pullLedger.StartSync(held)
 			<-held.Done()
@@ -873,11 +886,16 @@ func main() {
 	stopCtx, cancelStop := context.WithTimeout(context.Background(), 15*time.Second)
 	rt.Stop(stopCtx)
 	cancelStop()
-	// Both final flushes start as soon as their stop channel closes, so they share one deadline.
+	// The final flushes start as soon as their stop channels close, so they share one deadline.
 	close(billingStop)
 	close(perfStop)
+	close(plansStop)
+	final := []<-chan struct{}{billingDone, perfDone}
+	if plansDone != nil {
+		final = append(final, plansDone)
+	}
 	flushed := time.After(30 * time.Second)
-	for _, done := range []<-chan struct{}{billingDone, perfDone} {
+	for _, done := range final {
 		select {
 		case <-done:
 		case <-flushed:

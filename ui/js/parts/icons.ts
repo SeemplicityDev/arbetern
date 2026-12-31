@@ -12,6 +12,8 @@ const PATHS = {
   dashboards: 'M4 20h16M7 16.5V11M12 16.5V5M17 16.5V8.5',
   skills: 'M5 4.5h11.5A1.5 1.5 0 0 1 18 6v13.5H6.5A1.5 1.5 0 0 1 5 18zM5 17a1.5 1.5 0 0 1 1.5-1.5H18M9 8.5h5',
   connections: 'M9 3.5V8M15 3.5V8M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5v4',
+  subscriptions: 'M3.5 6h17v12h-17zM3.5 10h17M7 14.5h4',
+  'all-subscriptions': 'M7 8.5h13.5v10.5H7zM7 12h13.5M3.5 15.5V5H17',
   context: 'M12 3.5 20 7.5l-8 4-8-4zM4 12l8 4 8-4M4 16.5l8 4 8-4',
   usage: 'M4 17.5a8.5 8.5 0 1 1 16 0M12 15.5l4-5.5',
   access: 'M12 3.5 19 6v5.5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6z',

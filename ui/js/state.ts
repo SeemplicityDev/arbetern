@@ -4,7 +4,7 @@ import { own } from './data.js';
 interface ConsoleState {
   /** Who is signed in; null until the server has said. */
   me: MeAnswer | null;
-  settings: { header: string; projects: boolean; desktop: DesktopSettings | null; version: string };
+  settings: { header: string; projects: boolean; subscriptions: boolean; desktop: DesktopSettings | null; version: string };
   /** The days the usage pages look back; 0 is all time. */
   days: number;
 }
@@ -12,7 +12,7 @@ interface ConsoleState {
 /** What the whole console knows about the caller and the deployment. */
 export const state: ConsoleState = {
   me: null,
-  settings: { header: 'arbetern', projects: false, desktop: null, version: '' },
+  settings: { header: 'arbetern', projects: false, subscriptions: false, desktop: null, version: '' },
   days: 30,
 };
 
@@ -54,10 +54,10 @@ export const SENSITIVE_HINT = 'Sensitive: its results are kept in memory only an
 
 /** The roles of the access policy: the name shown, and what the role allows. */
 export const ROLE_LABELS: Readonly<Record<string, readonly [name: string, allows: string]>> = {
-  access_admin: ['Access admin', 'Edits the access policy and reads the audit log.'],
+  access_admin: ['Access admin', 'Edits the access policy, reads the audit log and can remove anybody’s subscription.'],
   project_admin: ['Project admin', 'Creates, edits and runs projects, and starts their GitOps sync.'],
   connector_admin: ['Connector admin', 'Adds, edits and tests connectors.'],
-  state_viewer: ['State viewer', 'Sees every session and every dashboard, browses the stored state, and reads what arbetern remembers of every person and channel.'],
+  state_viewer: ['State viewer', 'Sees every session and every dashboard, browses the stored state, reads what arbetern remembers of every person and channel, and sees whose AI plan is connected and how it is used.'],
   workflow_admin: ['Workflow admin', 'Creates, edits, pauses, runs and deletes workflows, and starts their GitOps sync.'],
   dashboard_admin: ['Dashboard admin', 'Edits, renders, refreshes and deletes dashboards, and starts their GitOps sync.'],
   skill_admin: ['Skill admin', 'Creates, edits and deletes stored skills, and starts their GitOps sync.'],

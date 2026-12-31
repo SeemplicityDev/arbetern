@@ -80,6 +80,12 @@ sessions:
   #     - releases.astral.sh
   #     - packages.example.com
 
+# People's own AI plans (docs/SUBSCRIPTIONS.md). The providers' terms may not allow it: read that part first. helm-sessions
+# needs its own subscriptions.enabled before this one.
+# subscriptions:
+#   enabled: true
+#   max: 25
+
 # The planner (helm-planner). Leave url empty to run without one.
 planner:
   url: "http://arbetern-planner.arbetern.svc:9931"

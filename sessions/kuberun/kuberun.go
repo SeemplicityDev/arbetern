@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -175,11 +174,11 @@ func (r *Runner) createJob(ctx context.Context, name, id string, job map[string]
 	case err != nil:
 		// The API server may have kept a Job whose creation answered with an error.
 		r.rollBack(ctx, name, "")
-		return "", &callError{op, err}
+		return "", kube.CallError(op, err)
 	case code == http.StatusConflict:
 		return r.adoptJob(ctx, name, id)
 	case code != http.StatusCreated && code != http.StatusOK:
-		return "", statusError(op, code, body)
+		return "", kube.StatusError(op, code, body)
 	}
 	uid, ok := kube.UID(body)
 	if !ok {
@@ -197,7 +196,7 @@ func (r *Runner) adoptJob(ctx context.Context, name, id string) (string, error) 
 			Annotations       map[string]string `json:"annotations"`
 		} `json:"metadata"`
 	}
-	found, err := r.get(ctx, "read job "+name, r.jobsPath()+"/"+name, &job)
+	found, err := r.cfg.Kube.Get(ctx, "read job "+name, r.jobsPath()+"/"+name, &job)
 	switch {
 	case err != nil:
 		return "", err
@@ -236,11 +235,11 @@ func (r *Runner) createSecret(ctx context.Context, name, uid string, s *sessions
 	code, body, err := r.cfg.Kube.Do(ctx, http.MethodPost, r.corePath("secrets"), secret)
 	switch {
 	case err != nil:
-		return &callError{op, err}
+		return kube.CallError(op, err)
 	case code == http.StatusCreated, code == http.StatusOK, code == http.StatusConflict:
 		return nil
 	}
-	return statusError(op, code, body, token, encoded)
+	return kube.StatusError(op, code, body, token, encoded)
 }
 
 func (r *Runner) rollBack(ctx context.Context, name, uid string) {
@@ -264,9 +263,9 @@ func (r *Runner) deleteJob(ctx context.Context, name, uid string) error {
 	code, body, err := r.cfg.Kube.Do(ctx, http.MethodDelete, r.jobsPath()+"/"+name, opts)
 	switch {
 	case err != nil:
-		return &callError{op, err}
+		return kube.CallError(op, err)
 	case code/100 != 2 && code != http.StatusNotFound:
-		return statusError(op, code, body)
+		return kube.StatusError(op, code, body)
 	}
 	return nil
 }
@@ -278,33 +277,4 @@ func (r *Runner) Stop(ctx context.Context, s *sessions.Session) error {
 		return err
 	}
 	return r.deleteJob(ctx, name, "")
-}
-
-func (r *Runner) get(ctx context.Context, op, path string, into any) (bool, error) {
-	code, body, err := r.cfg.Kube.Do(ctx, http.MethodGet, path, nil)
-	switch {
-	case err != nil:
-		return false, &callError{op, err}
-	case code == http.StatusNotFound:
-		return false, nil
-	case code != http.StatusOK:
-		return false, statusError(op, code, body)
-	}
-	if err := json.Unmarshal(body, into); err != nil {
-		return false, fmt.Errorf("%s: %w", op, err)
-	}
-	return true, nil
-}
-
-// The text of a callError can reach a chat thread, so it names no address; the cause stays reachable for errors.Is.
-type callError struct {
-	op  string
-	err error
-}
-
-func (e *callError) Error() string { return e.op + ": " + redactAddresses(e.err.Error()) }
-func (e *callError) Unwrap() error { return e.err }
-
-func statusError(op string, code int, body []byte, redact ...string) error {
-	return errors.New(redactAddresses(kube.StatusError(op, code, body, redact...).Error()))
 }

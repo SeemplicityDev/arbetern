@@ -57,9 +57,24 @@ func work(size Size) string {
 	return llm.WorkOther
 }
 
-func (c *Compiler) interactive(size Size, route planner.Route, source, chosen string) seat {
-	st := seat{model: c.models.Pick(work(size), route.Level, c.cost), source: source, size: size}
-	named := chosen
+func (c *Compiler) costFor(r Request) func(model string) (float64, bool) {
+	if r.Covered == nil {
+		return c.cost
+	}
+	return func(model string) (float64, bool) {
+		switch {
+		case r.Covered(model):
+			return 0, true
+		case c.cost == nil:
+			return 0, false
+		}
+		return c.cost(model)
+	}
+}
+
+func (c *Compiler) interactive(r Request, size Size, route planner.Route, source string) seat {
+	st := seat{model: c.models.Pick(work(size), route.Level, c.costFor(r)), source: source, size: size}
+	chosen, named := r.Model, r.Model
 	if chosen == "" {
 		named = route.Model
 	}
@@ -94,7 +109,7 @@ func (c *Compiler) pinned(pin *Pin) seat {
 
 // Start routes a new interactive session to its model, effort and pod size; the inference is nil when the planner was not asked.
 func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
-	st := c.interactive(Code, planner.Route{Level: llm.LevelStandard}, ModelDefault, r.Model)
+	st := c.interactive(r, Code, planner.Route{Level: llm.LevelStandard}, ModelDefault)
 	var inf *Inference
 	if strings.TrimSpace(r.Text) != "" {
 		route, trace, err := c.planner.Route(ctx, planner.RouteInput{Request: r.Text, Thread: r.Thread})
@@ -107,7 +122,7 @@ func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
 			if route.Code {
 				size = Code
 			}
-			st = c.interactive(size, route, ModelRouted, r.Model)
+			st = c.interactive(r, size, route, ModelRouted)
 			inf = &Inference{Trace: trace, Outcome: OutcomeUsed}
 		}
 	}

@@ -99,7 +99,10 @@ does not find it.
   pull request or a Jira comment: that service keeps it, for everyone who can
   read it there, and arbetern reads it back like any other text of that service.
 - The model provider, which receives tool results the way it receives any
-  other.
+  other. It is always the deployment's own provider: once a session has read a
+  sensitive integration, neither it nor a later session of its Slack thread runs
+  on a person's [subscription](SUBSCRIPTIONS.md). An answer that another session
+  finds in Slack with a search is text of Slack like any other.
 - The session pod, which holds its conversation on its own volumes until the
   pod ends.
 - What was stored before the integration was marked. Unmarking one applies to

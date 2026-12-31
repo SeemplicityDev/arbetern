@@ -50,8 +50,10 @@ type Options struct {
 	Calls func(metrics.Call)
 	// Provider serves the model routes; nil turns them off.
 	Provider llm.Provider
-	GitURL   string
-	GitToken func(context.Context) (string, error)
+	// Subscriptions answer a person's model calls before Provider does, each person's from their own plan; nil has every call go to Provider.
+	Subscriptions Subscriptions
+	GitURL        string
+	GitToken      func(context.Context) (string, error)
 	// GitAuthor is the commit identity sessions are told to use; nil leaves it to the pod.
 	GitAuthor    func(context.Context) (name, email string, err error)
 	Models       []string
@@ -89,6 +91,15 @@ type gateway struct {
 type caller struct {
 	s     *sessions.Session
 	model string
+	// asked is the body of a model call as the pod sent it.
+	asked []byte
+}
+
+func (c *caller) effort() string {
+	if c.s.Harness == nil {
+		return ""
+	}
+	return c.s.Harness.Effort
 }
 
 type callerKey struct{}

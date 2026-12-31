@@ -100,6 +100,7 @@ func (a *API) registerRoutes(mux httpx.Router) {
 	a.registerLive(mux)
 	a.registerPreferences(mux)
 	a.registerContext(mux)
+	a.registerSubscriptions(mux)
 }
 
 func (a *API) handleSessions(w http.ResponseWriter, r *http.Request) {

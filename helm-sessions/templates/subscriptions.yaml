@@ -1,0 +1,411 @@
+{{- /* Takes (dict "root" $ "of" <the values of a provider>). The server fills in the name, the labels that tell the pods apart, the command and the token Secret's name. */}}
+{{- define "subscriptions.deployment" -}}
+{{- $ := .root -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    {{- include "subscriptions.fenceLabels" $ | nindent 4 }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 0
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "subscriptions.fenceLabels" $ | nindent 8 }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+    spec:
+      serviceAccountName: {{ include "subscriptions.serviceAccount" $ }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- /* A pod that is replaced finishes the answers it is giving. */}}
+      terminationGracePeriodSeconds: 300
+      {{- with $.Values.subscriptions.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.subscriptions.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cli
+          image: {{ include "subscriptions.image" .of.image | quote }}
+          imagePullPolicy: {{ .of.image.pullPolicy }}
+          env:
+            - name: HOME
+              value: /home/cli
+            - name: TMPDIR
+              value: /tmp
+          resources:
+            {{- toYaml .of.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/home/cli/ready"]
+            periodSeconds: 2
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: token
+              mountPath: /run/arbetern
+              readOnly: true
+            - name: home
+              mountPath: /home/cli
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: token
+          secret:
+            secretName: arbetern-subscription-token
+            defaultMode: 0440
+        - name: home
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .of.scratchSize }}
+{{- end }}
+{{- if .Values.subscriptions.enabled }}
+{{- $ns := .Values.orchestrator.namespace }}
+{{- $creator := include "sessions.orchestratorUser" . }}
+{{- $prefix := include "subscriptions.prefix" . }}
+{{- $labels := include "sessions.labels" . }}
+{{- $fence := include "subscriptions.fenceLabels" . | fromYaml }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "subscriptions.serviceAccount" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: arbetern-subscriptions
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["create", "get", "list", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  {{- /* A command over a WebSocket is a GET request; newer clusters ask for create as well. */}}
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: arbetern-subscriptions
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: arbetern-subscriptions
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.orchestrator.serviceAccount }}
+    namespace: {{ $ns }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arbetern-subscriptions
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "subscriptions.fenceLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        {{- include "sessions.dnsPeers" . | trim | nindent 8 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- range include "subscriptions.providers" . | fromJsonArray }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arbetern-subscriptions-{{ . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "subscriptions.fenceLabels" $ | nindent 6 }}
+      arbetern.io/provider: {{ . }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- range (index $.Values.subscriptions .).egressCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+---
+{{- $same := "object.spec.template.spec == oldObject.spec.template.spec && object.spec.template.?metadata.?labels.orValue({}) == oldObject.spec.template.?metadata.?labels.orValue({})" }}
+{{- /* Controllers and administrators may still update a Deployment, to restart or to scale it down, as long as its pod stays the same. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-subscription-deployments
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  matchConditions:
+    - name: subscription
+      expression: >-
+        request.userInfo.username == {{ $creator | quote }} ||
+        object.metadata.?name.orValue('').startsWith('{{ $prefix }}')
+  validations:
+    - expression: >-
+        request.userInfo.username == {{ $creator | quote }} || (request.operation == 'UPDATE' && {{ $same }})
+      message: "only arbetern's service account may create a subscription's Deployment or change what its pod runs"
+      reason: Forbidden
+    - expression: >-
+        object.metadata.?name.orValue('').startsWith('{{ $prefix }}')
+      message: "arbetern's service account writes only the Deployments of subscriptions, named {{ $prefix }}<id>"
+      reason: Forbidden
+---
+{{- /* Only a change of the pod is checked: a Deployment that still runs an older image has to stay deletable. AppArmor is set in an annotation, which is not part of the pod's spec. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-subscription-pods
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  matchConditions:
+    - name: subscription
+      expression: >-
+        object.metadata.?name.orValue('').startsWith('{{ $prefix }}')
+    - name: another-pod
+      expression: >-
+        request.operation == 'CREATE' || !({{ $same }}) ||
+        object.spec.template.?metadata.?annotations.orValue({}).exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/'))
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: annotations
+      expression: object.spec.template.?metadata.?annotations.orValue({})
+  validations:
+    - expression: >-
+        size(variables.pod.containers) == 1 && variables.pod.containers[0].name == 'cli' &&
+        variables.pod.containers[0].?image.orValue('') in {{ include "subscriptions.images" . }}
+      message: {{ printf "subscription pods must run exactly one container, named cli, with an image of this list: %s" (include "subscriptions.images" . | fromJsonArray | join ", ") | quote }}
+    - expression: >-
+        variables.pod.?serviceAccountName.orValue('') == {{ include "subscriptions.serviceAccount" . | quote }} &&
+        variables.pod.?automountServiceAccountToken.orValue(true) == false
+      message: "subscription pods must use the subscription ServiceAccount, without its token"
+    - expression: >-
+        variables.pod.?volumes.orValue([]).all(v, !has(v.secret) || v.secret.?secretName.orValue('') == object.metadata.name)
+      message: "subscription pods may mount only the Secret named after their Deployment"
+    - expression: >-
+        {{ include "sessions.cel.everyContainer" "c.?envFrom.orValue([]).size() == 0 && c.?env.orValue([]).all(e, !e.?valueFrom.?secretKeyRef.hasValue())" }}
+      message: "subscription containers must not use envFrom or read Secrets through env"
+    - expression: >-
+        {{ range $i, $k := keys $fence | sortAlpha }}{{ if $i }} && {{ end }}object.spec.template.?metadata.?labels[?'{{ $k }}'].orValue('') == '{{ get $fence $k }}'{{ end }}
+      message: "subscription pods must carry the labels their network policies select"
+    {{- include "subscriptions.podValidations" . | nindent 4 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-subscription-deployment-deletes
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["DELETE"]
+        resources: ["deployments"]
+  matchConditions:
+    - name: by-arbetern
+      expression: >-
+        request.userInfo.username == {{ $creator | quote }}
+  validations:
+    - expression: >-
+        oldObject.metadata.name.startsWith('{{ $prefix }}')
+      message: "arbetern's service account may delete only the Deployments of subscriptions"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-subscription-secrets
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
+  matchConditions:
+    - name: subscription-secret
+      expression: >-
+        object.metadata.?name.orValue('').startsWith('{{ $prefix }}')
+        {{- if not (include "sessions.shared" .) }} || request.userInfo.username == {{ $creator | quote }}{{ end }}
+  validations:
+    - expression: >-
+        request.userInfo.username == {{ $creator | quote }}
+      message: "only arbetern's service account may write the Secrets of subscriptions, named {{ $prefix }}..."
+      reason: Forbidden
+    - expression: >-
+        object.metadata.?name.orValue('').startsWith('{{ $prefix }}')
+      message: "arbetern's service account writes only the Secrets of subscriptions here"
+      reason: Forbidden
+    - expression: >-
+        object.?type.orValue('') == 'Opaque' &&
+        object.metadata.?ownerReferences.orValue([]).exists(o, o.apiVersion == 'apps/v1' && o.kind == 'Deployment' && o.name == object.metadata.name)
+      message: "the Secret of a subscription must be of type Opaque and owned by the Deployment of the same name"
+---
+{{- /* The pod holds a person's token, and the permission to run commands in pods reaches every pod of the namespace, so each side is held to the other. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-subscription-commands
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec", "pods/attach"]
+  matchConditions:
+    - name: subscription
+      expression: >-
+        request.userInfo.username == {{ $creator | quote }} || request.name.startsWith('{{ $prefix }}')
+  validations:
+    - expression: >-
+        request.userInfo.username == {{ $creator | quote }}
+      message: "only arbetern's service account may run commands in the pod of a subscription, which holds a person's token"
+      reason: Forbidden
+    - expression: >-
+        request.name.startsWith('{{ $prefix }}')
+      message: "arbetern's service account may run commands only in the pods of subscriptions"
+      reason: Forbidden
+    - expression: >-
+        object.?container.orValue('') == 'cli' && !object.?tty.orValue(false)
+      message: "commands run in the cli container of a subscription's pod, without a terminal"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-subscription-pod-updates
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  matchConditions:
+    - name: subscription
+      expression: >-
+        oldObject.metadata.name.startsWith('{{ $prefix }}')
+  validations:
+    - expression: >-
+        object.spec == oldObject.spec
+      message: "the spec of a subscription's pod cannot change, ephemeral containers included"
+{{- range list "deployments" "pods" "deployment-deletes" "secrets" "commands" "pod-updates" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $ns }}-subscription-{{ . }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $ns }}-subscription-{{ . }}
+  validationActions:
+    - Deny
+{{- end }}
+{{- end }}

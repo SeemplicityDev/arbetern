@@ -144,6 +144,9 @@ func bareModelID(id string) string {
 	return strings.TrimPrefix(id, databricksEndpointPrefix)
 }
 
+// BareID is a model ID without what a provider puts before it.
+func BareID(id string) string { return bareModelID(strings.TrimSpace(id)) }
+
 // sameModel reports whether two names are one model's, whatever provider's form each is in.
 func sameModel(a, b string) bool {
 	bare := func(s string) string { return bareModelID(strings.ToLower(strings.TrimSpace(s))) }

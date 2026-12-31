@@ -223,6 +223,47 @@ podSelector: {}
   message: "session pods must not set sysctls, host processes, an unmasked /proc, an Unconfined AppArmor profile or SELinux options beyond a container type"
 {{- end }}
 
+{{- define "subscriptions.prefix" -}}
+arbetern-subscription-
+{{- end }}
+
+{{- define "subscriptions.serviceAccount" -}}
+arbetern-subscription
+{{- end }}
+
+{{- define "subscriptions.fenceLabels" -}}
+app.kubernetes.io/name: arbetern-subscription
+app.kubernetes.io/component: subscription
+{{- end }}
+
+{{- /* The providers a subscription can be connected to, by the names of their values. */}}
+{{- define "subscriptions.providers" -}}
+["claude"]
+{{- end }}
+
+{{- /* Takes the image values of a provider. */}}
+{{- define "subscriptions.image" -}}
+{{- if .digest }}
+{{- printf "%s@%s" .repository .digest }}
+{{- else }}
+{{- printf "%s:%s" .repository .tag }}
+{{- end }}
+{{- end }}
+
+{{- define "subscriptions.images" -}}
+{{- $images := list }}
+{{- range include "subscriptions.providers" . | fromJsonArray }}
+{{- $images = append $images (include "subscriptions.image" (index $.Values.subscriptions .).image) }}
+{{- end }}
+{{- $images | toJson }}
+{{- end }}
+
+{{- /* The rules of sessions.podValidations for a pod without a container engine and without a RuntimeClass. */}}
+{{- define "subscriptions.podValidations" -}}
+{{- $plain := dict "Values" (dict "containers" (dict "enabled" false) "sizes" (dict "only" (dict "runtimeClassName" ""))) }}
+{{- include "sessions.podValidations" $plain | replace "session pods" "subscription pods" | replace "session containers" "subscription containers" }}
+{{- end }}
+
 {{/*
 Fails the render when the fence would be incomplete or would lock out its own installer.
 */}}
@@ -232,6 +273,17 @@ Fails the render when the fence would be incomplete or would lock out its own in
 {{- end }}
 {{- if and .Values.containers.enabled (not .Values.sizes.code.runtimeClassName) }}
 {{- fail "containers.enabled needs sizes.code.runtimeClassName: the container engine runs privileged and as root, which on the cluster's default runtime is root on the node. Name a RuntimeClass that gives each pod a kernel of its own, such as a microVM runtime, and this chart admits the engine in pods of that class only" }}
+{{- end }}
+{{- if .Values.subscriptions.enabled }}
+{{- range include "subscriptions.providers" . | fromJsonArray }}
+{{- $of := index $.Values.subscriptions . }}
+{{- if not (and $of.image.repository (or $of.image.digest $of.image.tag)) }}
+{{- fail (printf "subscriptions.enabled needs subscriptions.%s.image: a repository, and a digest or a tag" .) }}
+{{- end }}
+{{- if not $of.egressCIDRs }}
+{{- fail (printf "subscriptions.%s.egressCIDRs is empty, and a rule without destinations would let its pods reach port 443 anywhere: list the addresses of the provider's API" .) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if and (not (include "sessions.shared" .)) (eq .Values.namespace .Release.Namespace) }}
 {{- fail "install this release outside a separate sessions namespace (for example in orchestrator.namespace): that namespace admits only session Secrets, so Helm could not store its release there; to run session pods next to arbetern, set namespace to orchestrator.namespace" }}

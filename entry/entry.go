@@ -80,6 +80,8 @@ type Options struct {
 	Behind func(ctx context.Context, s *sessions.Session) string
 	// CompileWait is how long a started pod is held back for its plan.
 	CompileWait time.Duration
+	// Covered reports whether a person's own subscription serves a model right now; nil means that nobody has one.
+	Covered func(person, model string) bool
 }
 
 // Entry opens sessions for people and feeds their follow-ups to the session of the thread.
@@ -195,6 +197,9 @@ func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.
 	if e.o.Organization != nil {
 		r.Organization = e.o.Organization(ctx)
 	}
+	if e.o.Covered != nil && a.Speaker.Kind == access.Person {
+		r.Covered = func(model string) bool { return e.o.Covered(a.Speaker.ID, model) }
+	}
 	return r
 }
 
@@ -275,6 +280,16 @@ func (e *Entry) start(ctx context.Context, s *sessions.Session, a Ask, grant acc
 	quotesUs := false
 	if a.Channel != "" && a.ThreadTS != "" && a.ThreadTS != a.MessageTS {
 		req.Thread, quotesUs = e.threadSoFar(a.Channel, a.ThreadTS, a.MessageTS)
+		if e.o.Covered != nil {
+			offPlans, err := e.o.Sessions.InheritThread(ctx, s)
+			if err != nil {
+				logger.Error("session not started", logs.SessionAttr(s.ID), logs.ErrAttr(err))
+				return
+			}
+			if offPlans {
+				req.Covered = nil
+			}
+		}
 	}
 	started, routed := e.o.Compiler.Start(ctx, req)
 	first := SessionHarness(started)

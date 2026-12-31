@@ -448,6 +448,8 @@ type Session struct {
 	Shown access.Grant `json:"shown,omitzero"`
 	// NoShare is set once the session was shown a private one that is not its opener's own, so it cannot be shared any more.
 	NoShare bool `json:"no_share,omitempty"`
+	// OffPlans is set once the session was shown what a session that may not use a person's own plan wrote or did.
+	OffPlans bool `json:"off_plans,omitempty"`
 }
 
 // MayReadSensitive reports whether the session may call sensitive integrations: only one whose answer is not read back from the store may.
@@ -463,6 +465,9 @@ func (s *Session) MayReadSensitive() bool {
 
 // Withholds reports whether the session has read sensitive data, so its events are stored without their text.
 func (s *Session) Withholds() bool { return len(s.Sensitive) > 0 }
+
+// MayUsePlans reports whether the session's model calls may go to a person's own plan at a provider: not once sensitive data may be in its conversation.
+func (s *Session) MayUsePlans() bool { return !s.Withholds() && !s.OffPlans }
 
 // Interrupted reports whether the session ended for a reason outside the work itself.
 func (s *Session) Interrupted() bool {
