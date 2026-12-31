@@ -19,7 +19,9 @@ arbetern then picks the model. Of the [models on offer](CONFIGURATION.md#models)
 
 A `hard` request runs at the strongest reasoning effort its model accepts, the `effort` of its entry in [`MODELS`](CONFIGURATION.md#models). A `quick` or `standard` one runs at the entry's `usual_effort`: `medium`, unless you set another. The stronger the effort, the more a model writes before each step, and that is most of the time a request takes. The gateway sets the effort on every model call, so the session cannot change it. Follow-ups keep the effort of the opening request: changing it inside a session would have the model read the whole conversation again, uncached.
 
-The answer is held to a grammar, and the planner reports how likely the other values were. When it gave the more demanding reading (`code` over `other`, or the next effort up) a probability of 20% or more, arbetern takes that reading: a pod without a workspace, or a model too small for the request, costs the person a failed answer, while the opposite costs a little money and time.
+The answer is held to a grammar, and the planner reports how likely the other values were. When it gave the more demanding reading (`code` over `other`, or the next effort up) a probability of 20% or more, arbetern takes that reading: a pod without a workspace, or a model too small for the request, costs the person a failed answer, while the opposite costs a little money and time. A level that was such a close call picks the stronger model and not its deepest thinking as well: the request runs at the effort of the lower level, and the notes on the session's page say so.
+
+The route rates one request. In a thread whose last session has ended, the new session [starts no weaker than that one](SESSIONS.md#what-a-session-is), whatever the route says of the message that opened it.
 
 ### Rules of your own
 
@@ -55,32 +57,26 @@ A system that opens sessions through the API may know what a rule asks for, such
 
 | Field | What it is | Bounds |
 |---|---|---|
-| Prompt | The request rewritten so the session can act on it without other context. References such as "it" or "same as last time" are resolved from the thread and the person's earlier requests. Names, ids, numbers and links are kept as written. A request that stands on its own comes back unchanged or empty, and the person's words go through as they wrote them. | 400 characters |
+| Prompt | What a short request refers to: words such as "it" or "same as last time" are resolved from the thread and the person's earlier requests. The session is given the person's own words first and this reading after them, marked as one that can be wrong. A request of more than 240 characters, or one with nothing before it, gets none. | 400 characters |
 | Skills | Which of the skills the person may use are worth loading. | 4 |
-| Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; otherwise the session is offered every tool the person may use. Slack and arbetern's own tools are always offered. The tools of the other integrations stay [on request](#tools-on-request). | |
+| Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; see [below](#the-tools-a-session-lists). | |
 
 What the planner reads for a plan, and why so little: on a CPU every token it reads or writes is time the person waits for.
 
 - **The catalogue**, in the system message: the fixed instructions, then each skill the person may use with the start of its description, and the tool groups when narrowing is on. People with the same access get the same bytes, so llama.cpp serves this part from its prompt cache and reads it only once.
-- **The request** and what resolves it, in the user message: three of the person's earlier requests (120 characters each, oldest first), the newest 500 characters of the thread (whole lines) and the request itself. The three are the latest request, for "same as last time", and, with an [S3 Vectors index](STATE.md#semantic-memory-s3-vectors), the two closest to this one; a request that repeats one already chosen is skipped, and the newest requests fill what the matches leave. Without an index they are the newest three. A request longer than 1,200 characters is planned from its first 1,200; its prompt is then left out and the person's words go through as written.
+- **The request** and what resolves it, in the user message: three of the person's earlier requests (120 characters each, oldest first), the newest 500 characters of the thread (whole lines) and the request itself. The three are the latest request, for "same as last time", and, with an [S3 Vectors index](STATE.md#semantic-memory-s3-vectors), the two closest to this one; a request that repeats one already chosen is skipped, and the newest requests fill what the matches leave. Without an index they are the newest three. A request longer than 1,200 characters is planned from its first 1,200.
 
 The answer is held to a grammar of one JSON object on one line, so the planner writes nothing but the fields.
 
-The route's instructions are the same bytes for every request and every person, about 1,100 tokens. arbetern has the planner read them at start and again every five minutes, so a route finds them in the prompt cache and reads only the request.
+The route's instructions are the same bytes for every request and every person, about 1,100 tokens. arbetern has the planner read them at start and again every five minutes, so a route finds them in the prompt cache and reads only the request. It does the same with the catalogues of the plans of the last 24 hours, up to four of them.
 
 The planner picks from a catalogue arbetern gives it, and the catalogue holds only what the person's access covers. An id the planner invents is dropped. It cannot grant anything: the gateway checks every call against the access policy whatever the plan says.
 
-### Tools on request
+### The tools a session lists
 
-The definition of every tool a session is offered travels with each of its model calls, and a person with wide access may use well over a hundred tools. With `PLANNER_NARROW_TOOLS=true` the session's tool list holds only the tools of the integrations the plan names, and of Slack and arbetern itself. The others are on request:
+A session lists the tools it most likely needs and looks up the others: see [Tools on request](SESSIONS.md#tools-on-request). The integrations that the picked skills name are among the ones it needs. With `PLANNER_NARROW_TOOLS=true` the plan also names the integrations the request needs, and a session whose skills or plan name any lists those and no others. Without a plan, or with one that names none, it lists as many as fit.
 
-- The session's context names each of them, by integration, and says how to use them.
-- `find_tools` describes the ones the session names, or searches all of them by words, and answers with what a tool does and the arguments it takes.
-- `call_tool` calls one. The gateway treats the call as a call of that tool: the same access check, the same confirmation by the person, the same audit entry, and the same step in the transcript. The step is stored without its arguments when they are over 2,000 characters together; the audit entry keeps their start, as for any call.
-
-So a plan that leaves out an integration costs the session one extra call, and a follow-up request can reach a tool the first request had no use for. The tool list itself never changes during a session, which keeps the model's prompt cache. A plan that names no group, or only groups the person has no tool of, leaves nothing out. Workflows, dashboards and projects do not go through the planner and always get every tool they may use.
-
-The person's own words always travel with the rewritten prompt. The session's page in the console shows the model, how it was chosen (picked by the planner, chosen by the person, or the default) and whether the harness came from the planner, from the skills the request named, or the default. In Slack the model is named in small print under each answer.
+The session's page in the console shows the model, how it was chosen (picked by the planner, chosen by the person, or the default) and whether the harness came from the planner, from the skills the request named, or the default. In Slack the model is named in small print under each answer.
 
 ## Seeing what it did
 
@@ -126,7 +122,7 @@ A request is stored as soon as it arrives, and its pod starts once the route has
 | The answer is not usable | The default model and a `code` pod for a route, the default harness for a plan. |
 | The planner restarted | The first route reads its instructions again, which takes about 20 seconds on 8 CPUs and runs into the route timeout; what it read stays cached, so the next one is fast. The warm-up every five minutes usually gets there first. |
 
-The default model is the lineup's cheapest model for standard requests, and it runs at the effort of one. The default harness leaves nothing out: it offers every tool and every skill the person may use. The session sees the name and description of each skill and reads the text of the ones it needs.
+The default model is the lineup's cheapest model for standard requests, and it runs at the effort of one. The default harness offers every skill the person may use: the session sees the name and description of each and reads the text of the ones it needs. Its tools are listed [as far as they fit](SESSIONS.md#tools-on-request).
 
 A session that fell back says why in the notes of its harness, for example "The planner did not answer in time. The default model and a pod for any kind of work were used."
 
@@ -139,7 +135,7 @@ A session that fell back says why in the notes of its harness, for example "The 
 | `PLANNER_SLOTS` | `planner.slots` | `2` | Routes and plans in flight at once, per arbetern replica. Match `parallel` of `helm-planner`. |
 | `PLANNER_ROUTE_TIMEOUT` | `planner.routeTimeout` | `15s` | Longest wait for a route. A new session's pod is not started before the route answered or this ran out. |
 | `PLANNER_PLAN_TIMEOUT` | `planner.planTimeout` | `30s` | Longest wait for a plan. |
-| `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | Let the plan's tool groups cut down the tools a session is offered; the rest stay [on request](#tools-on-request). |
+| `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | List only the tools a session is known to need; the rest stay [on request](SESSIONS.md#tools-on-request). |
 | `PLANNER_PROFILES_PER_HOUR` | `planner.profilesPerHour` | `6` | Profiles the hourly pass asks for; `0` turns profile writing off. |
 | `PLANNER_RULES` | `planner.rules` | none | Your own cases of how a request is routed, as a JSON list. See [Rules of your own](#rules-of-your-own). |
 | `MODELS` | `models.lineup` | the built-in Claude lineup | The models sessions run on and what each is picked for. See [CONFIGURATION.md](CONFIGURATION.md#models). |
@@ -180,7 +176,7 @@ How it behaves:
 - **Updates recreate the pod**, so two copies of the model never have to fit on the node at once. The planner is away for the length of a start; requests in that window use the default harness.
 - **Network.** A NetworkPolicy admits only the pods matching `clients`, and lets the planner reach only DNS and TCP 443. The planner holds no credentials and has no service account token.
 - **No GPU.** The defaults run on CPU.
-- **The prompt cache.** Qwen3.5 is a hybrid model: llama.cpp can reuse a cached prefix only from a checkpoint, and it keeps one where a message starts. That is why everything that repeats sits in the system message. A slot taken over by another call keeps its state in `promptCacheMiB`; a call cut short keeps what it had read in its slot. After a restart the first plan of each catalogue reads the whole of it.
+- **The prompt cache.** Qwen3.5 is a hybrid model: llama.cpp can reuse a cached prefix only from a checkpoint, and it keeps one where a message starts. That is why everything that repeats sits in the system message. A slot taken over by another call keeps its state in `promptCacheMiB`; a call cut short keeps what it had read in its slot. After a restart the next warm-up reads the route's instructions and the catalogues of the last day again; a plan that comes before it reads the whole of its catalogue.
 
 If the server chart is not installed in the namespace `arbetern`, or its pods carry another name label, set `clients` to match, or every call is dropped by the NetworkPolicy and looks like an unreachable planner.
 
@@ -229,6 +225,8 @@ On an Apple M4 Pro, llama.cpp of the pinned release in Docker with 8 CPUs and 8 
 A route reads its 1,100 tokens of instructions from the cache, about 36 tokens of request and writes about 17: 0.6 s on average on the Mac (1.8 s at most), with routes and plans taking turns on the two slots, and about 2 s on the cluster by the rates above. On 140 requests written for the purpose, 58 of them held back until the instructions were final, the route sized the pod right for 138 and never gave a request that needed a workspace a pod without one; it named the level right for 135, two too low and three too high.
 
 [Rules](#rules-of-your-own) were measured with two sets, one for reviews with a rated risk and one of five unrelated cases, on 38 requests written to be close calls. The planner took the right rule, or rightly none, for 32. Three requests that only mentioned what a rule is about took it, and three that fitted a loosely worded rule did not. None of the 140 requests above took a rule, and their sizes and levels stayed as accurate. A route with rules writes about three tokens more.
+
+The tools a session lists were measured on 72 requests written for the purpose, for a person who may use the 23 built-in integrations and four connectors, one of them with definitions of 567 KB. All definitions together are about 462,000 tokens. A session listed about 93,000 of them by what fits, and 8 of the requests started without a tool they needed. With `PLANNER_NARROW_TOOLS` it listed about 23,000, and 14 did. Each of those costs the session a look-up.
 
 A plan of 1.3 s on the Mac took 10 s beside a profile call that did not give way, and 2.9 s beside one that gave way with `batchSize` 256 (5.1 s with llama.cpp's default of 2048): the plan waits for the step the server is in. On the cluster one step of 256 tokens is about 5 seconds.
 

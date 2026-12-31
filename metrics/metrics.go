@@ -55,6 +55,7 @@ const (
 	OutcomeCompleted = "completed"
 	OutcomeMaxRounds = "max_rounds"
 	OutcomeMaxTokens = "max_tokens"
+	OutcomeNoRoom    = "no_room"
 	OutcomeError     = "error"
 )
 

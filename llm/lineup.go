@@ -83,13 +83,14 @@ func (m Model) EffortFor(level int, asked string) string {
 	default:
 		return m.Effort
 	}
-	if stronger(want, m.Effort) {
+	if Stronger(want, m.Effort) {
 		return m.Effort
 	}
 	return want
 }
 
-func stronger(a, b string) bool { return slices.Index(efforts, a) > slices.Index(efforts, b) }
+// Stronger reports whether one effort is above another; none is below them all.
+func Stronger(a, b string) bool { return slices.Index(efforts, a) > slices.Index(efforts, b) }
 
 // floats reports whether the entry names a family, which runs on the newest release the provider serves.
 func (m Model) floats() bool { return readName(m.ID).floats() }
@@ -188,10 +189,10 @@ func (m Model) normalized(defaults Lineup) (Model, error) {
 		m.Effort = cmp.Or(known.Effort, effortMax)
 	case m.Effort != "" && !ValidEffort(m.Effort):
 		return m, fmt.Errorf("model %q: effort must be one of %s", m.ID, strings.Join(efforts, ", "))
-	case !claude && m.API == APIMessages && stronger(m.Effort, effortHigh):
+	case !claude && m.API == APIMessages && Stronger(m.Effort, effortHigh):
 		return m, fmt.Errorf("model %q: the %s API takes at most %s effort for a model that is not a Claude model", m.ID, APIMessages, effortHigh)
 	}
-	if m.Usual != "" && (!ValidEffort(m.Usual) || stronger(m.Usual, m.Effort)) {
+	if m.Usual != "" && (!ValidEffort(m.Usual) || Stronger(m.Usual, m.Effort)) {
 		return m, fmt.Errorf("model %q: usual_effort must be one of %s, and no stronger than its effort", m.ID, strings.Join(efforts, ", "))
 	}
 	if (m.Context != 0 || m.Output != 0) && (m.Output <= 0 || m.Output >= m.Context) {

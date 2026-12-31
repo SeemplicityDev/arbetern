@@ -355,9 +355,11 @@ with conditional writes:
 - `locks/scheduler` — one replica at a time runs workflow schedules, dashboard
   syncs, project ticks, GitOps reconciles, the pull request sync, the session
   sweep (idle, lifetime and start-deadline rules, every 30 seconds), the
-  memory sweep and the recovery sweep. The lease lasts 30 seconds and is
-  renewed while the replica lives; when it stops renewing, another replica
-  takes over, and a graceful shutdown releases the lease immediately.
+  memory sweep, the recovery sweep, the [catalog search](#catalog-search) sync,
+  the upkeep of the [subscription](SUBSCRIPTIONS.md) pods and the removal of
+  [MCP clients](GATEWAY.md) that are no longer used. The lease lasts 30 seconds
+  and is renewed while the replica lives; when it stops renewing, another
+  replica takes over, and a graceful shutdown releases the lease immediately.
 - `locks/workflows/<label>/<id>` and `locks/dashboards/<label>/<id>` — taken
   for the duration of one run or sync, so a manual "Run now" handled by one
   replica cannot overlap a scheduled run on the leader. They expire 90
@@ -467,15 +469,25 @@ schedules start:
 ## Shutting down
 
 A pod that is told to stop goes on serving for `preStopDelaySeconds` (5 in the
-chart), so that its Services send requests elsewhere first. Then `SIGTERM`
-makes waiting session polls answer at once, ends the console's live streams,
-stops the HTTP servers, hands the scheduling lease over, waits up to
-20 seconds for the queue tasks that were already running, and then flushes the
-audit log and the buffered usage and performance samples. A server that does
-not stop in time is logged, and the steps after it still run.
+chart), so that its Services send requests elsewhere first. With `SIGTERM` the
+other replicas take over at once: the pod stops listening to Slack, taking queue
+tasks and serving the console, lets waiting session polls answer, and hands the
+scheduling lease over.
 
-The chart sets `terminationGracePeriodSeconds: 120` because all of that needs
-longer than Kubernetes' 30-second default.
+What it is in the middle of may finish: the model answers and tool calls of
+sessions, the sessions it was starting, and the queue tasks that were already
+running. A model that thinks hard can take ten minutes and more for one answer,
+and an answer that is cut off is paid for and starts over. A pod with nothing in progress stops within
+seconds. Whatever is not done a minute before the end is cut off, and the pod
+writes the last of the audit log, the usage and the performance samples.
+
+The chart sets `terminationGracePeriodSeconds: 900`, so work in progress has
+about 14 minutes. The server learns the time from `SHUTDOWN_GRACE`, which the
+chart derives from it. A rollout does not wait for pods that are finishing.
+
+A workflow run that its schedule started is the exception: it belongs to the
+scheduling lease and stops when the lease is handed over. The replica that takes
+over treats it as [interrupted work](#recovering-interrupted-work).
 
 ## Semantic memory (S3 Vectors)
 

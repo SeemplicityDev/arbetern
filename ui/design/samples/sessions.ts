@@ -142,6 +142,7 @@ const SESSIONS: Record<string, Sample> = {
       events: 22,
       turns: 2,
       usage: { requests: 11, input: 103400, output: 6710, cache_read: 67100, cache_write: 8800, model_ms: 46200, cost_usd: 0.42 },
+      fixed_tokens: 9400,
       tool_calls: 9,
       inferences: 2,
       attachments: [

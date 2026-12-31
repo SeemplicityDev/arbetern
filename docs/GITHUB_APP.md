@@ -19,7 +19,7 @@ sessions may clone and fetch, when the access policy lists them under
 `read` or `write` list. A session pushes and commits only to branches its own
 conversation created; work meant for any other branch goes to a new branch
 with a pull request into it (project sessions keep to their work order's
-branch). `rerun_workflow`, `close_pull_request` and `delete_branch` ask the
+branches). `rerun_workflow`, `close_pull_request` and `delete_branch` ask the
 person to confirm first. See [ACCESS.md](ACCESS.md).
 
 The App's installation is the outer bound: nobody reaches a repository the App
@@ -130,7 +130,8 @@ the token.
 
 ## Verifying the App
 
-- The startup log shows `GitHub: authenticating as GitHub App <id>`.
+- The startup log shows `authenticating to GitHub as a GitHub App`, with the
+  App's ID in `github_app`.
 - The console's **Connections** page shows that GitHub signs in with
   **GitHub App** and checks every permission above against what the
   installation grants. A permission the App has but arbetern does not use is
@@ -197,7 +198,7 @@ The bot's login is `<slug>[bot]` in the REST API and in searches
 **`403 Resource not accessible by integration`**
 - A permission is missing. After you change an App's permissions, an owner of
   the account must accept them on the installation before tokens carry them.
-  The Integrations panel shows which permission is missing.
+  The **Connections** page shows which permission is missing.
 
 **`404 Not Found` for a repository**
 - The App is not installed on that repository.

@@ -11,6 +11,7 @@ import { drawCode } from './sections/code.js';
 import { drawContext } from './sections/context.js';
 import { drawGlossary } from './sections/glossary.js';
 import { drawIdeas } from './sections/ideas.js';
+import { drawMemory } from './sections/memory.js';
 import { drawPlanner } from './sections/planner.js';
 import { drawRequest } from './sections/request.js';
 import { drawSessions } from './sections/sessions.js';
@@ -21,6 +22,7 @@ const SECTIONS: Record<string, (host: HTMLElement) => void> = {
   tour: drawTour,
   request: drawRequest,
   context: drawContext,
+  memory: drawMemory,
   planner: drawPlanner,
   access: drawAccess,
   sessions: drawSessions,

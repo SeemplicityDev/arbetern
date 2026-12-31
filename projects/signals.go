@@ -25,6 +25,8 @@ const (
 
 // signalKind is what differs between signal types outside their own scan and brief code.
 type signalKind struct {
+	// integration is where the problem is read, by its name in the access policy.
+	integration  string
 	noun         string
 	headline     string
 	needsDatadog bool
@@ -37,6 +39,7 @@ var signalTypes = []SignalType{SignalDatadog, SignalDatadogMetrics, SignalDepend
 
 var signalKinds = map[SignalType]signalKind{
 	SignalDatadog: {
+		integration:  "datadog",
 		noun:         "error group",
 		headline:     "naming what failed, where, and how much",
 		needsDatadog: true,
@@ -44,6 +47,7 @@ var signalKinds = map[SignalType]signalKind{
 		scan:         (*Registry).scan,
 	},
 	SignalDatadogMetrics: {
+		integration:  "datadog",
 		noun:         "metric series",
 		headline:     "naming what failed, where, and how much",
 		needsDatadog: true,
@@ -52,17 +56,19 @@ var signalKinds = map[SignalType]signalKind{
 		evidence:     (*Registry).evidence,
 	},
 	SignalDependabot: {
-		noun:      "vulnerable dependency",
-		headline:  "naming the package, the version it moves to, and the repository",
-		normalize: normalizeDependabot,
-		scan:      (*Registry).scanDependabot,
+		integration: "github",
+		noun:        "vulnerable dependency",
+		headline:    "naming the package, the version it moves to, and the repository",
+		normalize:   normalizeDependabot,
+		scan:        (*Registry).scanDependabot,
 	},
 	SignalJira: {
-		noun:      "Jira issue",
-		headline:  "naming what the issue asked for and what changed where",
-		normalize: normalizeJira,
-		scan:      (*Registry).scanJira,
-		evidence:  (*Registry).issueEvidence,
+		integration: "atlassian",
+		noun:        "Jira issue",
+		headline:    "naming what the issue asked for and what changed where",
+		normalize:   normalizeJira,
+		scan:        (*Registry).scanJira,
+		evidence:    (*Registry).issueEvidence,
 	},
 }
 

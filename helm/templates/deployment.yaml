@@ -514,6 +514,8 @@ spec:
                   name: {{ .Values.secretName }}
                   key: download-credentials
             {{- end }}
+            - name: SHUTDOWN_GRACE
+              value: {{ printf "%ds" (max 30 (sub (int .Values.terminationGracePeriodSeconds) (int .Values.preStopDelaySeconds))) | quote }}
             - name: SESSIONS_RUNNER
               value: kubernetes
             - name: SESSIONS_NAMESPACE
@@ -526,10 +528,11 @@ spec:
               value: {{ .Values.sessions.gateway.port | int | quote }}
             - name: SESSIONS_GATEWAY_URL
               value: {{ include "arbetern.sessions.gatewayURL" . | quote }}
-            {{- range $name, $key := dict "SESSIONS_IDLE_TIMEOUT" "idleTimeout" "SESSIONS_MAX_LIFETIME" "maxLifetime" "SESSIONS_START_DEADLINE" "startDeadline" "SESSIONS_START_GRACE" "startGrace" "SESSIONS_MAX_OPEN" "maxOpen" "SESSIONS_MAX_PER_PERSON" "maxPerPerson" "SESSIONS_MAX_STEPS" "maxSteps" "SESSIONS_MAX_TOKENS" "maxTokens" "SESSIONS_MAX_CONTEXT" "maxContext" }}
-            {{- with get $.Values.sessions $key }}
+            {{- range $name, $key := dict "SESSIONS_IDLE_TIMEOUT" "idleTimeout" "SESSIONS_MAX_LIFETIME" "maxLifetime" "SESSIONS_START_DEADLINE" "startDeadline" "SESSIONS_START_GRACE" "startGrace" "SESSIONS_MAX_OPEN" "maxOpen" "SESSIONS_MAX_PER_PERSON" "maxPerPerson" "SESSIONS_MAX_STEPS" "maxSteps" "SESSIONS_MAX_TOKENS" "maxTokens" "SESSIONS_MAX_CONTEXT" "maxContext" "SESSIONS_MAX_TOOL_TOKENS" "maxToolTokens" }}
+            {{- $value := get $.Values.sessions $key }}
+            {{- if include "arbetern.given" $value }}
             - name: {{ $name }}
-              value: {{ include "arbetern.envValue" . | quote }}
+              value: {{ include "arbetern.envValue" $value | quote }}
             {{- end }}
             {{- end }}
             {{- if .Values.subscriptions.enabled }}
@@ -568,7 +571,7 @@ spec:
               value: "true"
             {{- end }}
             {{- $perHour := $.Values.planner.profilesPerHour }}
-            {{- if or (kindIs "float64" $perHour) (kindIs "int64" $perHour) (kindIs "int" $perHour) (and (kindIs "string" $perHour) $perHour) }}
+            {{- if include "arbetern.given" $perHour }}
             - name: PLANNER_PROFILES_PER_HOUR
               value: {{ include "arbetern.envValue" $perHour | quote }}
             {{- end }}

@@ -4,7 +4,7 @@ A person can connect their own plan at an AI provider, and their sessions then r
 
 In this guide, *the standard API key* is the credential the deployment calls models with: `ANTHROPIC_API_KEY`, or the Databricks service principal ([CONFIGURATION.md](CONFIGURATION.md#models)).
 
-![The Subscriptions page, with the limits and the usage of a connected plan](../assets/design-subscriptions.png)
+![The Subscription page, with the limits and the usage of a connected plan](../assets/design-subscriptions.png)
 
 ## Read this before you turn it on
 

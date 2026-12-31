@@ -16,6 +16,7 @@ import (
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/commands"
+	"github.com/justmike1/arbetern/internal/httpx"
 	"github.com/justmike1/arbetern/internal/logs"
 	"github.com/justmike1/arbetern/internal/text"
 	"github.com/justmike1/arbetern/internal/toolcall"
@@ -96,6 +97,13 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, p access.Princip
 		g.ledger.seen(p.ID, c.client)
 	}
 	g.http.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
+}
+
+// Refuse turns a client's request away with a reason, as the JSON-RPC error some clients need to show it.
+func Refuse(w http.ResponseWriter, reason string) {
+	httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{
+		"jsonrpc": "2.0", "id": nil, "error": &jsonrpc.Error{Code: jsonrpc.CodeInvalidRequest, Message: reason},
+	})
 }
 
 func (g *Gateway) server(r *http.Request) *mcp.Server {

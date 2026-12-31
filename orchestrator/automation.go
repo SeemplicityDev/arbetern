@@ -103,7 +103,7 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	}
 	grant := rt.Access.Grant(ctx, principal)
 	h, _ := rt.compiler.Static(harness.Request{
-		Dest: job.Source, Grant: grant, Text: job.Steps[0].Prompt, Now: time.Now(), Organization: rt.organization(ctx), Deployment: rt.deployment,
+		Dest: job.Source, Grant: grant, Text: promptsOf(job.Steps), Now: time.Now(), Organization: rt.organization(ctx), Deployment: rt.deployment,
 		Instructions: rt.catalog.Instructions(job.Source), Tools: rt.catalog.Tools(), Skills: rt.catalog.Skills(),
 		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model, Size: job.Size},
 	})
@@ -176,6 +176,14 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 		}
 	}
 	return answers, nil
+}
+
+func promptsOf(steps []workflows.Step) string {
+	out := make([]string, len(steps))
+	for i, st := range steps {
+		out[i] = st.Prompt
+	}
+	return strings.Join(out, "\n\n")
 }
 
 func (rt *Runtime) subagentsOf(st workflows.Step) *sessions.Subagents {

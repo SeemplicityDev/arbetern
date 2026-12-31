@@ -42,8 +42,8 @@ arbetern enables the Azure tools only when the three required values are
 set. On startup the server fetches a token to verify the credentials work;
 a failure is logged with:
 
-```
-Azure integration misconfigured (tools will be unavailable): ...
+```json
+{"level":"WARN","msg":"integration disabled: its configuration cannot be used","component":"server","integration":"azure","error":"…"}
 ```
 
 ## Required RBAC
@@ -172,7 +172,7 @@ Daily Azure cost summary — 08:00 UTC
 
 ## Troubleshooting
 
-**`Azure integration misconfigured (tools will be unavailable)`**
+**`integration disabled: its configuration cannot be used` for `azure`**
 - Token endpoint rejected the service principal. Verify `AZURE_TENANT_ID`,
   `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` are correct and the secret has
   not expired (AAD client secrets expire — rotate on schedule).

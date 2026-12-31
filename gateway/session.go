@@ -185,10 +185,14 @@ func (g *gateway) nameSpentTurn(s *sessions.Session, runs [][]sessions.Event) {
 	if s.Turn == nil || s.Turn.Script != nil || g.c.MayCallModel(s) {
 		return
 	}
+	outcome := sessions.OutcomeMaxTokens
+	if g.c.NoRoom(s) {
+		outcome = sessions.OutcomeNoRoom
+	}
 	for _, run := range runs {
 		for i := range run {
 			if e := &run[i]; e.Type == sessions.EventTurnEnded && e.Turn == s.Turn.Key && e.Outcome == sessions.OutcomeFailed {
-				e.Outcome = sessions.OutcomeMaxTokens
+				e.Outcome = outcome
 			}
 		}
 	}
@@ -198,6 +202,7 @@ var turnOutcomes = map[string]string{
 	sessions.OutcomeSucceeded: metrics.OutcomeCompleted,
 	sessions.OutcomeMaxSteps:  metrics.OutcomeMaxRounds,
 	sessions.OutcomeMaxTokens: metrics.OutcomeMaxTokens,
+	sessions.OutcomeNoRoom:    metrics.OutcomeNoRoom,
 }
 
 // Repeated events and further ends of a turn are not counted; the figures come from the record re-read after an upload that ends the turn.

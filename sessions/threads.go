@@ -116,25 +116,33 @@ func (c *Controller) ThreadSessions(ctx context.Context, channel, threadTS strin
 	return d.Sessions, nil
 }
 
-// InheritThread keeps a session off people's own plans when an earlier session of its thread is, or cannot be read.
-func (c *Controller) InheritThread(ctx context.Context, s *Session) (offPlans bool, err error) {
+// InheritThread returns the last session that answered in the thread, or nil, and keeps s off people's own plans when an earlier one is or cannot be read.
+func (c *Controller) InheritThread(ctx context.Context, s *Session) (last *Session, offPlans bool, err error) {
 	members, err := c.ThreadSessions(ctx, s.Channel, s.ThreadTS)
-	offPlans = err != nil || slices.ContainsFunc(members, func(m ThreadSession) bool {
+	offPlans = err != nil
+	for _, m := range members {
 		if m.Session == s.ID {
-			return false
+			continue
 		}
 		other, err := c.load(ctx, m.Session)
-		return err != nil || !other.MayUsePlans()
-	})
+		if err != nil {
+			offPlans = true
+			continue
+		}
+		offPlans = offPlans || !other.MayUsePlans()
+		if last == nil && !m.Posted {
+			last = other
+		}
+	}
 	if !offPlans {
-		return false, nil
+		return last, false, nil
 	}
 	_, err = c.update(ctx, s.ID, func(cur *Session) bool {
 		changed := !cur.OffPlans
 		cur.OffPlans = true
 		return changed
 	})
-	return true, err
+	return last, true, err
 }
 
 func (s *Session) addSource(id string) {

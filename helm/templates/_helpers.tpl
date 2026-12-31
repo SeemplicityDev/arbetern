@@ -116,6 +116,11 @@ Renders a number without the exponent Helm gives large integers from a values fi
 {{- if kindIs "float64" . }}{{ printf "%.0f" . }}{{ else }}{{ . }}{{ end }}
 {{- end }}
 
+{{- /* "true" for a value that was given, a 0 included, which "if" and "with" take for empty. */}}
+{{- define "arbetern.given" -}}
+{{- if not (or (kindIs "invalid" .) (eq (toString .) "")) }}true{{ end }}
+{{- end }}
+
 {{- define "arbetern.sessions.gatewayName" -}}
 {{- printf "%s-sessions-gateway" (include "arbetern.fullname" . | trunc 46 | trimSuffix "-") }}
 {{- end }}

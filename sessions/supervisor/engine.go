@@ -246,6 +246,8 @@ type eventData struct {
 	Error     json.RawMessage `json:"error"`
 	Input     json.RawMessage `json:"input"`
 	Metadata  json.RawMessage `json:"metadata"`
+	InboxID   string          `json:"inboxID"`
+	Item      json.RawMessage `json:"item"`
 }
 
 func (d eventData) args() map[string]string {
@@ -327,6 +329,10 @@ func newEngineAPI(base, password string) *engineAPI {
 func (a *engineAPI) call(ctx context.Context, method, path string, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	return a.send(ctx, method, path, in, out)
+}
+
+func (a *engineAPI) send(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		raw, err := json.Marshal(in)
@@ -402,6 +408,17 @@ func (a *engineAPI) createSession(ctx context.Context, provider, model string) (
 
 func (a *engineAPI) prompt(ctx context.Context, session, id, text string) error {
 	return a.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(session)+"/prompt", map[string]string{"id": id, "text": text}, nil)
+}
+
+// ask puts a question to a session's model beside its conversation, which keeps neither the question nor the answer.
+func (a *engineAPI) ask(ctx context.Context, session, question string) (string, error) {
+	var out struct {
+		Data struct {
+			Text string `json:"text"`
+		} `json:"data"`
+	}
+	err := a.send(ctx, http.MethodPost, "/api/session/"+url.PathEscape(session)+"/generate", map[string]string{"prompt": question}, &out)
+	return out.Data.Text, err
 }
 
 func (a *engineAPI) interrupt(ctx context.Context, session string) error {

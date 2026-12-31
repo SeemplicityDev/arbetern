@@ -70,14 +70,16 @@ func NewListener(appToken, botToken, apiURL string, h Handlers) *Listener {
 	return &Listener{sm: sm, acks: sm, h: h}
 }
 
-// Start runs until the connection is closed for good; it reconnects by itself.
-func (l *Listener) Start() {
+// Run listens until ctx ends or the connection is closed for good; it reconnects by itself.
+func (l *Listener) Run(ctx context.Context) {
 	safego.Go("slack: listener events", func() {
 		for evt := range l.sm.Events {
 			safego.Run("slack: event "+string(evt.Type), func() { l.dispatch(evt) })
 		}
 	})
-	logger.Error("listener stopped", logs.ErrAttr(l.sm.Run()))
+	if err := l.sm.RunContext(ctx); ctx.Err() == nil {
+		logger.Error("listener stopped", logs.ErrAttr(err))
+	}
 }
 
 func (l *Listener) ack(evt socketmode.Event, payload ...any) {

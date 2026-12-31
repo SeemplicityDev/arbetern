@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -47,7 +48,7 @@ var (
 type downloadProxy struct {
 	gateway string
 	token   string
-	client  *http.Client
+	relay   *httputil.ReverseProxy
 	note    string
 	url     string
 	caFile  string
@@ -126,11 +127,10 @@ func setUpDownloads(cfg Config, d *sessions.Downloads) (*downloadProxy, error) {
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	p := &downloadProxy{
 		gateway: strings.TrimRight(cfg.Gateway, "/"), token: cfg.Token, note: d.Note,
-		// A redirect goes back to the client, which asks for the new address through this proxy like any other.
-		client: &http.Client{Transport: directTransport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		caFile: filepath.Join(dir, "ca.pem"), bundle: filepath.Join(dir, "bundle.pem"),
 		ca: ca, caKey: caKey, leafKey: leafKey, slots: make(chan struct{}, downloadsAtOnce), leaves: map[string]*tls.Certificate{},
 	}
+	p.relay = p.newRelay()
 	if err := writeReadOnly(p.caFile, caPEM); err != nil {
 		return nil, err
 	}
@@ -270,7 +270,6 @@ func (p *downloadProxy) leaf(name string) (*tls.Certificate, error) {
 }
 
 func (p *downloadProxy) fetch(w http.ResponseWriter, req *http.Request) {
-	target, _ := req.Context().Value(proxyTargetKey{}).(string)
 	if req.Method != http.MethodGet && req.Method != http.MethodHead {
 		http.Error(w, onlyDownloadsText, http.StatusMethodNotAllowed)
 		return
@@ -281,50 +280,45 @@ func (p *downloadProxy) fetch(w http.ResponseWriter, req *http.Request) {
 	case <-req.Context().Done():
 		return
 	}
-	resp, err := p.ask(req, target)
-	if err != nil {
-		if req.Context().Err() == nil {
-			http.Error(w, "this session's gateway could not be reached: "+err.Error(), http.StatusBadGateway)
-		}
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-	header := w.Header()
-	for name, vals := range resp.Header {
-		if !slices.Contains(downloadHeaderDrops, name) {
-			header[name] = vals
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(flushing{w}, resp.Body)
+	p.relay.ServeHTTP(w, req)
 }
 
-// ask sends the request to the gateway; its own Authorization header names the session, so the client's travels beside it.
-func (p *downloadProxy) ask(req *http.Request, target string) (*http.Response, error) {
-	out, err := http.NewRequestWithContext(req.Context(), req.Method, p.gateway+sessions.PathDownload+"/"+target+req.URL.RequestURI(), nil)
-	if err != nil {
-		return nil, err
-	}
-	for name, vals := range req.Header {
+func withoutDrops(h http.Header) http.Header {
+	out := http.Header{}
+	for name, vals := range h {
 		if !slices.Contains(downloadHeaderDrops, name) {
-			out.Header[name] = vals
+			out[name] = vals
 		}
 	}
-	if auth := req.Header.Get("Authorization"); auth != "" {
-		out.Header.Set(sessions.HeaderUpstreamAuthorization, auth)
-	}
-	out.Header.Set("Authorization", "Bearer "+p.token)
-	return p.client.Do(out)
+	return out
 }
 
-type flushing struct{ w http.ResponseWriter }
-
-func (f flushing) Write(p []byte) (int, error) {
-	n, err := f.w.Write(p)
-	if fl, ok := f.w.(http.Flusher); ok {
-		fl.Flush()
+func (p *downloadProxy) newRelay() *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			target, _ := pr.In.Context().Value(proxyTargetKey{}).(string)
+			// An address that does not parse leaves no URL, and the request fails like one the gateway never got.
+			pr.Out.URL, _ = url.Parse(p.gateway + sessions.PathDownload + "/" + target + pr.In.URL.RequestURI())
+			pr.Out.Host = ""
+			pr.Out.Header = withoutDrops(pr.In.Header)
+			// The request's own Authorization header names the session to the gateway, so the client's travels beside it.
+			if auth := pr.In.Header.Get("Authorization"); auth != "" {
+				pr.Out.Header.Set(sessions.HeaderUpstreamAuthorization, auth)
+			}
+			pr.Out.Header.Set("Authorization", "Bearer "+p.token)
+		},
+		FlushInterval: -1,
+		Transport:     directTransport(),
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header = withoutDrops(resp.Header)
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
+			if req.Context().Err() == nil {
+				http.Error(w, "this session's gateway could not be reached: "+err.Error(), http.StatusBadGateway)
+			}
+		},
 	}
-	return n, err
 }
 
 var errNoDownloads = errors.New("the session has no downloads")

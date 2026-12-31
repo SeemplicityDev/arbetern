@@ -101,6 +101,10 @@ const (
 	catalogSyncInterval = 5 * time.Minute
 	// pullSyncInterval is how often the leader brings the pull request ledger in step with GitHub.
 	pullSyncInterval = 2 * time.Hour
+	// shutdownReserve is the part of a shutdown kept for writing what is still in memory, minInProgress what work in
+	// progress gets in any case.
+	shutdownReserve = time.Minute
+	minInProgress   = 30 * time.Second
 )
 
 // newDataAccess builds what the database tools share; without a masking key, lookups and configuration reads stay off.
@@ -742,10 +746,13 @@ func main() {
 	http.Handle("/api/", consoleAPI.Handler())
 	consoleAPI.Warm()
 
+	// runCtx ends with the first word of a shutdown, servingCtx once the last answer is out.
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
-	rt.Start(runCtx)
-	safego.Go("slack: listener", rt.Listener.Start)
+	servingCtx, cancelServing := context.WithCancel(context.Background())
+	defer cancelServing()
+	rt.Start(servingCtx)
+	safego.Go("slack: listener", func() { rt.Listener.Run(runCtx) })
 	logger.Info("listening for mentions, thread replies and direct messages over Socket Mode")
 
 	tasks.Start(runCtx)
@@ -862,36 +869,40 @@ func main() {
 	}
 
 	sig := <-shutdown
-	logger.Info("shutting down, with 30 seconds to finish", signalAttr(sig.String()))
+	inProgress := max(cfg.Runtime.ShutdownGrace-shutdownReserve, minInProgress)
+	logger.Info("shutting down: work in progress may finish, new work goes to the other replicas", signalAttr(sig.String()), logs.DurationAttr(inProgress))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	// A model can think for many minutes before it answers, and an answer that is cut off is paid for and starts over.
+	finishCtx, cancelFinish := context.WithTimeout(context.Background(), inProgress)
+	defer cancelFinish()
+	cancelRun()
+	// Hand the scheduling lease over right away rather than letting it expire.
+	cancelLeader()
 	rt.Drain()
 	consoleAPI.Close()
-	var stopping sync.WaitGroup
+	var finishing sync.WaitGroup
 	for name, s := range servers {
-		stopping.Go(func() {
-			if err := s.Shutdown(ctx); err != nil {
+		finishing.Go(func() {
+			if err := s.Shutdown(finishCtx); err != nil {
 				logger.Warn("a server did not shut down cleanly", logs.NameAttr(name), logs.ErrAttr(err))
 			}
 		})
 	}
-	// Not fatal: the lease, the running tasks and the unwritten records below still have to be seen to.
-	if err := srv.Shutdown(ctx); err != nil {
+	// Whatever does not land in time is recorded in the journal and picked up after the restart.
+	finishing.Go(func() { tasks.Drain(finishCtx) })
+	finishing.Go(func() { rt.Entry.Drain(finishCtx) })
+	consoleCtx, cancelConsole := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelConsole()
+	// Not fatal: the lease, the work in progress and the unwritten records below still have to be seen to.
+	if err := srv.Shutdown(consoleCtx); err != nil {
 		logger.Warn("the console server did not shut down cleanly", logs.ErrAttr(err))
 	}
-	stopping.Wait()
-	// Hand the scheduling lease over right away rather than letting it expire.
-	cancelLeader()
-	cancelRun()
 	select {
 	case <-leaderDone:
 	case <-time.After(10 * time.Second):
 	}
-	// Whatever does not land in time is recorded in the journal and picked up after the restart.
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 20*time.Second)
-	tasks.Drain(drainCtx)
-	cancelDrain()
+	finishing.Wait()
+	cancelServing()
 	stopCtx, cancelStop := context.WithTimeout(context.Background(), 15*time.Second)
 	rt.Stop(stopCtx)
 	cancelStop()

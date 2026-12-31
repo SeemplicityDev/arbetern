@@ -312,8 +312,12 @@ func (g *gateway) handleModel(api modelAPI) http.HandlerFunc {
 // admit buffers the whole request so it is checked before a byte goes upstream; release returns its memory to the reservoir.
 func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller, api modelAPI) (release func(), ok bool) {
 	if !g.c.MayCallModel(c.s) {
+		why := "this session's token budget is spent"
+		if g.c.NoRoom(c.s) {
+			why = "the instructions and tool definitions of this session leave no room for its work"
+		}
 		// Not a 429: the engine tries those again, and no later attempt would be served.
-		modelError(w, http.StatusPaymentRequired, "billing_error", "this session's token budget is spent")
+		modelError(w, http.StatusPaymentRequired, "billing_error", why)
 		return nil, false
 	}
 	size := req.ContentLength
@@ -357,7 +361,7 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller, api
 		modelError(w, http.StatusForbidden, "permission_error", "this session may not use that model")
 		return nil, false
 	}
-	c.model, c.asked = model, body
+	c.model, c.asked, c.fixed = model, body, fixedShare(body, fields)
 	body = adapt(g.o.Provider, body, fields, api.edits(model, c.effort(), streams(body, fields)))
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
@@ -412,6 +416,38 @@ func requestModel(api modelAPI, body []byte) (model string, fields []bodyField, 
 		return "", nil, "", false
 	}
 	return model, fields, refused, seen == 1 && model != ""
+}
+
+func fixedShare(body []byte, fields []bodyField) float64 {
+	n := 0
+	for _, f := range fields {
+		switch f.name {
+		case "system", "tools":
+			n += f.end - f.start
+		case "messages":
+			n += leadingInstructions(body[f.start:f.end])
+		}
+	}
+	return float64(n) / float64(len(body))
+}
+
+// leadingInstructions is the size of the messages a conversation opens with where the API has no field of its own for the instructions.
+func leadingInstructions(messages []byte) (n int) {
+	dec := json.NewDecoder(bytes.NewReader(messages))
+	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
+		return 0
+	}
+	for dec.More() {
+		var m struct {
+			Role string `json:"role"`
+		}
+		from := dec.InputOffset()
+		if dec.Decode(&m) != nil || (m.Role != "system" && m.Role != "developer") {
+			break
+		}
+		n += int(dec.InputOffset() - from)
+	}
+	return n
 }
 
 func streams(body []byte, fields []bodyField) bool {
@@ -633,7 +669,7 @@ func (g *gateway) recordUsage(c *caller, u apiUsage, took time.Duration) {
 	if !priced {
 		spent.Unpriced = 1
 	}
-	err := g.c.AddUsage(ctx, s.ID, spent)
+	err := g.c.AddUsage(ctx, s.ID, spent, c.fixedTokens(int64(u.total()-u.OutputTokens)))
 	if err != nil {
 		logger.Error("usage not recorded", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}

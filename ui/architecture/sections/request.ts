@@ -9,7 +9,7 @@ const { sessions } = DEFAULTS;
 const ENTRIES: [from: string, how: string, as: string][] = [
   ['Slack: a channel, a thread or a group message', 'A message that mentions arbetern. The person who started a thread can then just reply, until someone else writes in it. From there on every request needs the mention, and other replies are left alone, so people can talk to each other.', 'The person who wrote'],
   ['Slack: a direct message to arbetern', 'Any message.', 'The person who wrote'],
-  ['The console', 'The start box on Overview and on Sessions, behind the sign-in proxy.', 'The person signed in'],
+  ['The console', 'The start box on Overview and on Sessions, in a browser behind the sign-in proxy or in the desktop app.', 'The person signed in'],
   ['The API', 'A request to open a session, sent with an API key that may write sessions.', 'The key'],
   ['A schedule or a signal', 'A workflow’s trigger, a dashboard’s refresh or a project’s signal.', 'A service principal'],
 ];
@@ -29,10 +29,10 @@ export function drawRequest(host: HTMLElement) {
     ${steps([
       ['Who, and may they', 'arbetern takes the person from Slack, or from the console’s sign-in proxy, and reads the access policy: may they use it, and which integrations may they read and write.'],
       ['Session', 'One open session for a Slack thread, a direct message or a console chat. A follow-up joins the running session. In Slack, someone whose access does not cover what the session has used gets a session of their own in the same thread.'],
-      ['Route, pod, plan', 'The planner’s route picks the model and the pod size, then the Kubernetes Job starts. While it starts, the plan rewrites the request and picks up to four skills. A plan that is ready before the pod checks in costs no time.'],
+      ['Route, pod, plan', 'The planner’s route picks the model and the pod size, then the Kubernetes Job starts. While it starts, the plan says what a short request refers to and picks up to four skills. A plan that is ready before the pod checks in costs no time.'],
       ['Check-in', 'The supervisor in the pod calls the gateway with the token of its one session and is handed the harness. The session is live from then on. The supervisor then fetches what the work needs and starts opencode.'],
       ['Work', 'opencode reaches the model, the tools and git only through the gateway, which adds the credentials and checks every call against the access of the person who asked and of the opener.'],
-      ['End', `After ${secondsText(sessions.idleSeconds)} without a request, or ${secondsText(sessions.lifetimeSeconds)} in all, the session ends and its pod is removed. What lasts is in the state bucket. The next mention starts a new session with the thread so far.`],
+      ['End', `After ${secondsText(sessions.idleSeconds)} without a request, or ${secondsText(sessions.lifetimeSeconds)} in all, the session ends and its pod is removed. What lasts is in the state bucket. The next mention starts a new session with the thread so far, no weaker than the last one.`],
       ['Unattended', 'Workflows, prompt dashboards and projects open the same kind of session, as a service principal, with a harness from their definition and not from the planner.'],
     ])}
     <h3 class="subhead">Where a request comes from</h3>
@@ -55,7 +55,7 @@ export function drawRequest(host: HTMLElement) {
           { name: 'Runs as', width: '32%', cell: ([, , as]) => as },
         ],
       })}
-      <p class="guide-text">A session’s id is ${code('arb_')} and 32 hex characters, and its Job is ${code('arbetern-session-')} with the same characters. The supervisor in the pod asks the gateway for the next request and holds the line open until one comes. It sends back what happens: a turn started, text, a tool called, a tool done, a note, a turn ended. The console shows these as they arrive. Slack gets one “Still working” line while a request runs long, and then the answer.</p>`, draw)}
+      <p class="guide-text">A session’s id is ${code('arb_')} and 32 hex characters, and its Job is ${code('arbetern-session-')} with the same characters. The supervisor in the pod asks the gateway for the next request and holds the line open until one comes. It sends back what happens: a turn started, text, a tool called, a tool done, a note, a turn ended. The console shows these as they arrive, to everyone who may see the session. Slack gets one “Still working” line while a request runs long, and then the answer.</p>`, draw)}
     ${readMore(DOCS.sessions, DOCS.slack)}`, host);
   draw();
 }

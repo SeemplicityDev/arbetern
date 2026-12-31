@@ -379,6 +379,7 @@ function factsView(d: State, on: Handlers) {
     ['Step limit', s.max_steps ? `${fmtInt(s.max_steps)} a request` : ''],
     ['Time in tools', d.transcript.toolMs ? fmtDuration(d.transcript.toolMs) : ''],
     ['Model use', u.requests ? `${plural(u.requests, 'call')}, ${tok(u.input)} in, ${tok(u.output)} out${u.cache_read ? `, ${tok(u.cache_read)} cached` : ''}` : ''],
+    ['In every call', s.fixed_tokens ? `About ${tok(s.fixed_tokens)} tokens of instructions and tools` : ''],
     ['Cost', u.cost_usd ? `${u.unpriced ? 'At least ' : ''}${money(u.cost_usd)}` : ''],
     ['Model', h ? h.model_name || h.model || '' : ''],
     ['Workspace', !h ? '' : h.size === 'code' ? 'With a shell and checkouts' : h.size === 'light' ? 'No checkouts' : h.size || ''],
@@ -462,18 +463,24 @@ function reachView(d: State) {
 }
 
 function setupSource(s: Held, plan: Inference | null) {
+  const lookedUp = (s.harness?.on_request || []).length ? ' The session lists the tools it most likely needs, and looks up the others when it needs one.' : '';
+  const from = setupOrigin(s, plan);
+  return from && from + lookedUp;
+}
+
+function setupOrigin(s: Held, plan: Inference | null) {
   const h = s.harness;
   if (AUTOMATED.has(s.kind)) return 'It comes from what this run was set up with: its pinned skills and model. These runs do not go through the inference model.';
   if (!h) return '';
   const seen = !s.inferences ? ''
     : mayInspect(s) ? ' What it read and answered is under each request in the transcript.'
       : ' Only the person who opened the session and state viewers see what it read and answered.';
-  if (h.source === 'planner') return `The inference model read the opening request and chose the skills${(h.on_request || []).length ? ' and the tools' : ''} below.${seen}`;
+  if (h.source === 'planner') return `The inference model read the opening request and chose the skills below.${seen}`;
   if (h.source === 'pinned') return `The request named the skills below, so the inference model did not choose any.${seen}`;
   if (h.source !== 'default') return 'The record does not say how this was chosen.';
   if (isOpen(s.state) && hasTime(s.harness_by)) return 'The inference model is still preparing the opening request; until it answers, the session holds the default setup.';
   const why = (h.notes || []).length ? ' The notes say why.' : plan && plan.outcome === 'used' && !plan.applied ? ' It answered after the session had already started.' : '';
-  return `The inference model did not shape this session, so it got the default setup: ${(h.skills || []).length ? 'every tool and every skill the person may use' : 'every tool the person may use and no skills'}.${why}${seen}`;
+  return `The inference model did not shape this session, so it got the default setup, with ${(h.skills || []).length ? 'every skill the person may use' : 'no skills'}.${why}${seen}`;
 }
 
 function setupView(d: State, on: Handlers) {

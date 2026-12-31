@@ -448,6 +448,7 @@ function workState(turn: Turn, steps: Step[], wait: Waiting | null, o: Options):
     case 'interrupted': return ['paused', `Stopped ${after}`];
     case 'max_steps': return ['paused', `Stopped at the step limit, ${after}`];
     case 'max_tokens': return ['paused', `Stopped at the token limit, ${after}`];
+    case 'no_room': return ['paused', `Stopped for lack of room, ${after}`];
   }
   return ['done', turn.outcome ? capital(turn.outcome) : 'Ended'];
 }

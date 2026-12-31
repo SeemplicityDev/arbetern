@@ -93,7 +93,7 @@ descriptor's own folder, so keep a prompt file beside its descriptor.
 
 Earlier releases took the label of a descriptor in `<basePath>/<label>/` from
 the folder's name. A descriptor written for that layout has no `label`, so it
-is skipped with a `parse <path>: ...` line, and the item it synced is kept as
+is skipped with a log line that names it, and the item it synced is kept as
 it was. Set `label` to the folder's name, in place or after moving the file:
 the next poll updates the stored item, with its run history and enabled state,
 and changes its `source_ref`.
@@ -109,7 +109,8 @@ Projects and skills have no label, so this section and
   starting with a letter or digit. A `run_as` that is not a valid label (one
   with `:` or `/`, for example) cannot stand in for one: set `label`.
 - A descriptor with neither, or with an invalid label, is skipped with a
-  `parse <path>: ...` line in the log. What it synced before stays as it is.
+  log line, `a file is skipped: it could not be used`, that has its `path` and
+  the `error`. What it synced before stays as it is.
 - When two files name the same label and `id`, the first one read wins and
   the other is logged as a duplicate.
 
@@ -139,8 +140,8 @@ be used, and the move waits as described below.
 
 A poll moves an item when the descriptor names an `id` under a label that
 holds no item yet, and exactly one item synced from git has that `id` under
-a label git no longer gives it. It logs
-`moved <old label>/<id> to <new label>/<id> with its history`, counts the
+a label git no longer gives it. It logs `an item moved with its history`, with
+the new `<label>/<id>` in `item` and the old one in `moved_from`, counts the
 moves in its summary line, and lists them in the sync status under `moved`
 (old `<label>/<id>` to new), with `moved_at`; the status keeps the moves of
 the last poll that made any. Otherwise:
@@ -398,7 +399,7 @@ written and reviewed as Markdown.
 | `instructions`      | yes\*    | What a session is told, as plain text or Markdown, up to 16 KiB. \* Or `instructions_path`. |
 | `instructions_path` | optional | Load `instructions` from a companion file, resolved as in [Prompt files](#prompt-files). Wins over `instructions` if both are set. |
 | `audience`          | optional | Who is offered the skill: [access-policy subjects](ACCESS.md) such as `group:S0123456789` or `domain:example.com`. Left out, everyone is, and the sessions of every project are given it too. |
-| `integrations`      | optional | Ids of the integrations the skill needs. Only a session that can reach them is offered it. |
+| `integrations`      | optional | Ids of the integrations the skill needs. Only a session that can reach them is offered it, and one that loads it [lists their tools first](SESSIONS.md#tools-on-request). Leave out what the skill can do without: the session finds those tools on request, and nobody loses the skill over them. |
 | `enabled`           | optional | `false` disables the skill. Left out, it is enabled. The console cannot switch a skill from git on or off. |
 | `created_by`        | optional | Slack user ID or email address, shown on the skill's page. Read when the skill is created. |
 
@@ -622,9 +623,8 @@ spec:
   error from GitHub, and so on) does not abort the rest of the tick: that
   file is logged and skipped, and what it last synced stays stored. The sync
   status lists it under `failed` with the reason, and so does the console page.
-- A folder a poll did not read gets one `did not read <path>/...` line per
-  reconcile, naming it and the items it keeps from being pruned. See
-  [Folders](#folders).
+- The folders a poll did not read are named in one line per reconcile, with
+  the items they keep from being pruned. See [Folders](#folders).
 - Reconciles run on the replica that holds the scheduling lease. The first
   one runs as soon as that replica takes the lease.
 - Status: `GET /api/workflows/_gitops` (and the same path under `dashboards`,
@@ -633,4 +633,5 @@ spec:
   its equivalents) starts a reconcile at once; it needs the `workflow_admin`
   role, or `dashboard_admin`, `project_admin` or `skill_admin` for the other
   kinds.
-- Failures are also in the log: watch for `gitopssync] reconcile failed`.
+- Failures are also in the log: watch for `sync failed` from the same
+  components.

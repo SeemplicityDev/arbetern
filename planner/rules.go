@@ -96,5 +96,6 @@ func (r Route) under(rules []Rule, name string) (Route, error) {
 	}
 	rule := rules[n-1]
 	r.Level, r.Model, r.Effort = cmp.Or(rule.Level, r.Level), rule.Model, rule.Effort
+	r.Leaned = r.Leaned && rule.Level == 0 && rule.Effort == ""
 	return r, nil
 }

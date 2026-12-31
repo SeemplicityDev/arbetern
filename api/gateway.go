@@ -25,7 +25,7 @@ type signInHeader struct {
 
 const (
 	mcpPath        = "/api/gateway/mcp"
-	noGateway      = "this deployment has no gateway for MCP clients"
+	noGateway      = "MCP clients are turned off in this deployment"
 	unknownPerson  = "the sign-in is valid, but its address was not found in the Slack workspace, or Slack could not be asked just now; try again in a minute"
 	onlyBrowsers   = "only the OAuth header of a browser that is signed in to the console connects a client"
 	noSignInCookie = "This browser is not signed in through the bundled auth proxy, so there is no header to copy here."
@@ -64,12 +64,12 @@ func (a *API) clientSignIn(r *http.Request) string {
 	case clientEmail(r) != "":
 		return unknownPerson
 	}
-	// In words, since Claude Code blanks the path of an address it shows.
-	where := "the console's Gateway page"
+	// Claude Code blanks the parts of its server's address in what it shows, so the page's name would not arrive.
+	where := "the console"
 	if console := strings.TrimRight(a.o.Config.AppURL, "/"); console != "" {
-		where = "the Gateway page of " + console
+		where = console
 	}
-	return "The sign-in this client sends is missing or has expired. Open " + where + " in a browser and connect the client again."
+	return "The sign-in this client sends is missing or has expired. Open " + where + " in a browser and, under Setup, connect the client again."
 }
 
 func (a *API) handleGateway(w http.ResponseWriter, r *http.Request) {

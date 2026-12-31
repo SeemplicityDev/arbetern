@@ -734,6 +734,7 @@ export interface LiveSession {
   ended_at?: string;
   events: number;
   expires_at: string;
+  fixed_tokens?: number;
   harness?: SessionsHarness;
   harness_by?: string;
   has_harness: boolean;
@@ -1711,6 +1712,7 @@ export interface SessionView {
   ended_at?: string;
   events: number;
   expires_at: string;
+  fixed_tokens?: number;
   harness?: SessionsHarness;
   harness_by?: string;
   id: string;
@@ -1815,6 +1817,7 @@ export interface SessionsHarness {
   context?: string;
   effort?: string;
   instructions: string;
+  level?: number;
   max_context?: number;
   max_output?: number;
   model: string;

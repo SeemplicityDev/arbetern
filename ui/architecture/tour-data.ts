@@ -58,7 +58,7 @@ export const BOXES: Box[] = [
   { id: 'session', x: 205, y: 195, width: 160, height: 58, title: 'Session', lines: ['one for each thread'] },
   { id: 'route', x: 385, y: 195, width: 160, height: 58, title: 'Route and plan', lines: ['asks the planner'] },
   { id: 'planner', x: 385, y: 330, width: 160, height: 58, title: 'Planner', lines: ['a small model, on CPU'] },
-  { id: 'bucket', x: 185, y: 450, width: 405, height: 58, title: 'State bucket', lines: ['policy · sessions · transcripts · audit · profiles'] },
+  { id: 'bucket', x: 185, y: 450, width: 405, height: 58, title: 'State bucket', lines: ['policy · sessions · transcripts · audit · memory'] },
   { id: 'pod', x: 615, y: 85, width: 180, height: 110, title: 'Session pod', lines: ['a Job of its own', 'opencode and its supervisor', 'light or code', 'holds no credentials'] },
   { id: 'others', x: 615, y: 215, width: 180, height: 55, title: 'Other sessions', lines: ['a pod each'] },
   { id: 'gateway', x: 860, y: 85, width: 105, height: 185, title: 'Gateway', lines: ['the pod’s', 'only door:', 'model keys,', 'policy checks,', 'approvals,', 'audit'] },
@@ -118,11 +118,11 @@ export const CHAPTERS: [Chapter, ...Chapter[]] = [
   },
   {
     title: 'Planning while it starts', view: [595, 240, 700], boxes: ['planner', 'route', 'pod'], edges: ['asks', '-asks'],
-    says: 'While the pod starts, the small model is asked a second time. It rewrites the request so that it stands on its own, and picks up to four skills. The person’s own words always travel with it, and win where the two differ.',
+    says: 'While the pod starts, the small model is asked a second time. It says what a short request refers to, such as “it” or “same as last time”, and picks up to four skills. The person’s own words come first, and they are what counts.',
   },
   {
     title: 'Check-in', view: [790, 175, 480], boxes: ['pod', 'gateway'], edges: ['checkin'],
-    says: 'The pod checks in through the gateway, with a token that is good for this session only, and is handed its harness: the rules, who is asking and when, the skills, and only the tools this person may use.',
+    says: 'The pod checks in through the gateway, with a token that is good for this session only, and is handed its harness: the rules, who is asking and when, the skills, and the tools this person may use: the likely ones at hand, the others to look up.',
   },
   {
     title: 'The pod holds nothing', view: [905, 170, 620], boxes: ['pod', 'gateway', 'model'], edges: ['checkin', 'key', '-key', '-checkin'],
@@ -146,7 +146,7 @@ export const CHAPTERS: [Chapter, ...Chapter[]] = [
   },
   {
     title: 'Unattended work, same machinery', view: WHOLE, boxes: ['git', 'schedule', 'session', 'pod'], edges: ['sync', 'tick'],
-    says: 'Unattended work runs on the same machinery. Workflows, prompt dashboards and projects run as sessions under a service principal of their own. Their definitions can be kept in git, and they skip the small model: their set-up comes from the definition.',
+    says: 'Unattended work runs on the same machinery. Workflows, prompt dashboards and projects run as sessions under a service principal of their own. Their set-up comes from a definition that can be kept in git, not from the small model. A project also keeps notes, which every later session of it is given.',
   },
   {
     title: 'The whole idea', view: WHOLE, boxes: 'all', edges: [],

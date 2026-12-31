@@ -28,7 +28,7 @@ holds only the reads they need. See [ACCESS.md](ACCESS.md).
 | `clickhouse-diagnose` | `clickhouse_slow_queries`, `clickhouse_estimate` | The shape and cost of one database's slowest statements, and how much a SELECT would read |
 | `databricks-data` | `databricks_schema`, `databricks_aggregate` | Schemas, tables, columns with their partition and clustering keys, and aggregates of the data workspaces |
 
-The Integrations page lists the capabilities under their database. A
+The **Connections** page lists the capabilities under their database. A
 capability inherits its database's sensitive flag: marking `postgres`
 sensitive covers `postgres-lookup` and `postgres-config` too. See
 [SENSITIVE.md](SENSITIVE.md). It inherits nothing else: `databricks`, the grant

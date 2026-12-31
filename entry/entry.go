@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	slacklib "github.com/slack-go/slack"
@@ -87,6 +88,8 @@ type Options struct {
 // Entry opens sessions for people and feeds their follow-ups to the session of the thread.
 type Entry struct {
 	o Options
+
+	starting atomic.Int64
 
 	mu       sync.Mutex
 	progress map[string]progressState
@@ -220,7 +223,7 @@ func (e *Entry) checkSkills(a Ask, grant access.Grant) error {
 func SessionHarness(h harness.Harness) sessions.Harness {
 	out := sessions.Harness{
 		Instructions: h.Instructions, Context: h.Context, Brief: h.Brief, Tools: h.Tools, OnRequest: h.OnRequest,
-		Model: h.Model, ModelName: h.ModelName, ModelSource: h.ModelSource, API: h.API, Effort: h.Effort,
+		Model: h.Model, ModelName: h.ModelName, ModelSource: h.ModelSource, API: h.API, Level: h.Level, Effort: h.Effort,
 		MaxContext: h.MaxContext, MaxOutput: h.MaxOutput,
 		Size: sessions.Size(h.Size), Source: h.Source, Notes: h.Notes,
 	}
@@ -228,6 +231,20 @@ func SessionHarness(h harness.Harness) sessions.Harness {
 		out.Skills = append(out.Skills, sessions.Skill{ID: s.ID, Name: s.Name, Description: s.Description, Body: s.Body})
 	}
 	return out
+}
+
+func previous(s *sessions.Session) *harness.Previous {
+	if s == nil || s.Harness == nil {
+		return nil
+	}
+	p := &harness.Previous{Size: harness.Size(s.Harness.Size), Level: s.Harness.Level, Effort: s.Harness.Effort, Integrations: s.Used.Read}
+	// Without a plan or a pin a session is offered every skill, which says nothing about the ones it needed.
+	if s.Harness.Source != harness.SourceDefault {
+		for _, skill := range s.Harness.Skills {
+			p.Skills = append(p.Skills, skill.ID)
+		}
+	}
+	return p
 }
 
 // recallWait bounds what is fetched about the person and the thread, so that it never eats into the time the plan has.
@@ -250,8 +267,23 @@ func (e *Entry) open(ctx context.Context, a Ask, grant access.Grant) (Outcome, e
 	if !created {
 		return e.followUp(ctx, s, a, grant)
 	}
-	safego.Go("entry: start session", func() { e.start(context.WithoutCancel(ctx), s, a, grant) })
+	e.starting.Add(1)
+	safego.Go("entry: start session", func() {
+		defer e.starting.Add(-1)
+		e.start(context.WithoutCancel(ctx), s, a, grant)
+	})
 	return Outcome{Session: s, Opened: true, Queued: true}, nil
+}
+
+// Drain returns once every session that was being started has its pod and its plan, or when ctx ends.
+func (e *Entry) Drain(ctx context.Context) {
+	for e.starting.Load() > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func (e *Entry) start(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) {
@@ -259,11 +291,12 @@ func (e *Entry) start(ctx context.Context, s *sessions.Session, a Ask, grant acc
 	quotesUs := false
 	if a.Channel != "" && a.ThreadTS != "" && a.ThreadTS != a.MessageTS {
 		req.Thread, quotesUs = e.threadSoFar(a.Channel, a.ThreadTS, a.MessageTS)
-		offPlans, err := e.o.Sessions.InheritThread(ctx, s)
+		last, offPlans, err := e.o.Sessions.InheritThread(ctx, s)
 		if err != nil {
 			logger.Error("session not started", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 			return
 		}
+		req.Previous = previous(last)
 		if offPlans {
 			req.Covered = nil
 		}
@@ -377,7 +410,7 @@ func clip(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// A session out of tokens closes once its last turn is over: held open, it would fail every follow-up it was given.
+// A session that can serve no further request closes once its last turn is over: held open, it would fail every follow-up it was given.
 func (e *Entry) settleTurn(ctx context.Context, s *sessions.Session, ev sessions.Event) (closed bool) {
 	if ev.Type != sessions.EventTurnEnded {
 		return false
@@ -386,8 +419,12 @@ func (e *Entry) settleTurn(ctx context.Context, s *sessions.Session, ev sessions
 	if !e.o.Sessions.Spent(s) || s.WrapsUpNext() {
 		return false
 	}
-	if err := e.o.Sessions.Close(ctx, s.ID, sessions.ReasonMaxTokens); err != nil {
-		logger.Error("a session with no tokens left could not be closed", logs.SessionAttr(s.ID), logs.ErrAttr(err))
+	reason := sessions.ReasonMaxTokens
+	if e.o.Sessions.NoRoom(s) {
+		reason = sessions.ReasonNoRoom
+	}
+	if err := e.o.Sessions.Close(ctx, s.ID, reason); err != nil {
+		logger.Error("a session that can serve no further request could not be closed", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 		return false
 	}
 	return true

@@ -7,7 +7,7 @@ const PROMPTS_KEY = 'arbetern-console-prompts';
 const PROMPTS_KEPT = 50;
 const KINDS: Record<SessionsKind, string> = { thread: 'Slack thread', console: 'Console', workflow: 'Workflow run', dashboard: 'Dashboard render', project: 'Project task' };
 const REASONS: Record<string, string> = {
-  stopped: 'Stopped by a person', idle: 'Closed after being idle', lifetime: 'Reached its maximum lifetime', max_tokens: 'Reached its token limit', completed: 'Completed', error: 'Ended with an error',
+  stopped: 'Stopped by a person', idle: 'Closed after being idle', lifetime: 'Reached its maximum lifetime', max_tokens: 'Reached its token limit', no_room: 'Had no room to work in', completed: 'Completed', error: 'Ended with an error',
   'interrupted:not_started': 'Its pod never started', 'interrupted:pod_lost': 'Its pod was lost', 'interrupted:terminated': 'Its pod was terminated',
 };
 

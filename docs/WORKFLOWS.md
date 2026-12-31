@@ -33,7 +33,7 @@ A workflow is a prompt, or an ordered list of task prompts, with a trigger.
 | `id` | Stable identifier, unique within the label. |
 | `name`, `short_name`, `description` | What the console shows. |
 | `cron` | For scheduled workflows: a 5-field cron expression in UTC (`0 5 * * *`, `*/15 * * * *`, `0 5 * * 0-4`), or `@daily`, `@hourly`, `@every 1h`. |
-| `prompt` | The work, in plain language. Say where the result goes, for example a Slack channel id. |
+| `prompt` | The work, in plain language. Say where the result goes, for example a Slack channel id. The integrations whose tools it names, such as `search_jira_issues`, are the first the run [has at hand](SESSIONS.md#tools-on-request). |
 | `tasks` | Instead of `prompt`: a list of `{ "name": ..., "prompt": ... }`. The tasks run in order in one session, so each sees what the earlier ones did. The first task that fails ends the run, unless it continues on error. A task can also be read-only, end with a checked result and have a time limit: see [Read-only tasks and checked results](#read-only-tasks-and-checked-results). A task can run a script instead of a prompt: see [Run tasks](#run-tasks). A task can do parts of its work side by side: see [Subagents](#subagents). |
 | `inputs` | Values a run takes, each `{ "name", "description", "default" }`. See [Inputs](#inputs). |
 | `items` | Where a run finds its own input when it is given none. See [Items](#items). |
@@ -125,7 +125,7 @@ A script reaches what the model would, through the gateway and under the same ru
 
 | To | Use |
 |---|---|
-| Call a tool | `arbetern-session tool <name> '<arguments as a JSON object>'`, or `-` to read the arguments from standard input. It prints the tool's text and exits 0, 1 when the tool failed or was refused, and 2 when the call could not be made. |
+| Call a tool | `arbetern-session tool <name> '<arguments as a JSON object>'`, or `-` to read the arguments from standard input. Any tool the principal may use can be called. It prints the tool's text and exits 0, 1 when the tool failed or was refused, and 2 when the call could not be made. |
 | Hand a file over | `arbetern-session attach <file> [<file> ...]` keeps a file the script made, such as a test report or a recording, with the run's session ([SESSIONS.md](SESSIONS.md#attachments)). It prints the file's name and links and exits 0, 1 when a file was refused, and 2 when one could not be sent. |
 | Clone a repository | `git clone https://github.com/<owner>/<repo>.git`. Git goes through the gateway, which needs `github` read for the principal. |
 | Push a branch | `git push origin HEAD:refs/heads/<branch>`, with `github` write for the principal: a new branch of any name, or one that a run of this workflow created. |

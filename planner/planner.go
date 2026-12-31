@@ -98,6 +98,7 @@ type Client struct {
 	routeGrammar string
 
 	mu        sync.Mutex
+	plans     []planCatalog // the ones lately planned with, the newest first
 	failures  int
 	openUntil time.Time
 	active    int

@@ -80,7 +80,7 @@ The server needs no setting for the engine. Whether a pod has one is the pod's o
 | The chart fails with "containers.enabled needs sizes.code.runtimeClassName" | Name the cluster's sandbox RuntimeClass. Without one the engine would be root on the node. |
 | A session's detail says "session pods must have no ephemeral containers, and no init container but the container engine …" | The Job template and the admission rules disagree: they come from different releases of `helm-sessions`, or the server still mounts an older Job-templates ConfigMap. |
 | Session note "the container engine was left out: it did not answer within 45s" | `kubectl logs job/arbetern-session-<id> -c containers`. "this image has no dockerd" means the image was built without the `docker` tool. |
-| `containers:` log line "images cannot be pulled" | The session has no downloads: the policy does not give `downloads` to the person, or no host is listed. |
+| The `containers` container logs "this session has no downloads, so images cannot be pulled" | The session has no downloads: the policy does not give `downloads` to the person, or no host is listed. |
 | A pull fails with `403` | The registry, or the host it redirected to, is not a download host. See [DOWNLOADS.md](DOWNLOADS.md#troubleshooting). |
 | A service is not at `localhost` | Use `127.0.0.1`. Some sandbox runtimes write the pod's `/etc/hosts` themselves. |
 | A container is killed for memory | All containers share `containers.resources.limits.memory`. Raise it, with the request. |

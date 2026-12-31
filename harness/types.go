@@ -42,12 +42,13 @@ type Skill struct {
 	Body         string   `json:"body"`
 }
 
-// Tool is one callable tool and the integration whose grant it needs.
+// Tool is one callable tool and the integration whose grant it needs. Size is the length of its definition in bytes.
 type Tool struct {
 	Name        string
 	Description string
 	Integration string
 	Write       bool
+	Size        int
 }
 
 // Person is who asked.
@@ -73,6 +74,30 @@ func (p *Pin) skills() []string {
 	return p.Skills
 }
 
+// Previous is what the last session of the same conversation ran with and used.
+type Previous struct {
+	Size   Size
+	Level  int
+	Effort string
+	// Skills are the ones that were chosen for it; none when it was offered every skill there is.
+	Skills       []string
+	Integrations []string
+}
+
+func (p *Previous) skills() []string {
+	if p == nil {
+		return nil
+	}
+	return p.Skills
+}
+
+func (p *Previous) integrations() []string {
+	if p == nil {
+		return nil
+	}
+	return p.Integrations
+}
+
 // Request is everything the compiler may use for one run; Subjects are the access subjects the person matches, Model the model they picked.
 type Request struct {
 	Dest     origin.Source
@@ -93,6 +118,10 @@ type Request struct {
 	Skills       []Skill
 	Now          time.Time
 	Pin          *Pin
+	// Needs are the integrations a run without a plan is known to work with, the surest first.
+	Needs []string
+	// Previous is the session a conversation goes on from; nil for one that starts.
+	Previous *Previous
 	// Covered reports the models the person's own subscription serves, which cost the deployment nothing; nil covers none.
 	Covered func(model string) bool
 }
@@ -104,11 +133,12 @@ type Harness struct {
 	Brief        string   `json:"brief,omitempty"`
 	Skills       []Skill  `json:"skills,omitempty"`
 	Tools        []string `json:"tools"`
-	OnRequest    []string `json:"on_request,omitempty"` // allowed tools the plan left out of Tools; the session looks them up when it needs one
+	OnRequest    []string `json:"on_request,omitempty"` // allowed tools left out of Tools; the session looks them up when it needs one
 	Model        string   `json:"model"`
 	ModelName    string   `json:"model_name,omitempty"`
 	ModelSource  string   `json:"model_source,omitempty"`
 	API          string   `json:"api,omitempty"`
+	Level        int      `json:"level,omitempty"` // how hard the request was taken for, from 1 to 3
 	Effort       string   `json:"effort,omitempty"`
 	MaxContext   int      `json:"max_context,omitempty"` // with MaxOutput, the model's token limits; zero leaves the session engine its own
 	MaxOutput    int      `json:"max_output,omitempty"`
@@ -117,7 +147,7 @@ type Harness struct {
 	Notes        []string `json:"notes,omitempty"`
 }
 
-// Prompt is what the session is asked; Text always carries the person's own words.
+// Prompt is what the session is asked; Text always opens with the person's own words.
 type Prompt struct {
 	Text      string `json:"text"`
 	Original  string `json:"original"`

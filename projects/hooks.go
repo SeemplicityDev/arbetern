@@ -246,6 +246,8 @@ func (r *Registry) endOf(ctx context.Context, s *sessions.Session) sessionEnd {
 		end.reason = exitMaxSteps
 	case sessions.OutcomeMaxTokens:
 		end.reason = sessions.ReasonMaxTokens
+	case sessions.OutcomeNoRoom:
+		end.reason = sessions.ReasonNoRoom
 	case sessions.OutcomeInterrupted:
 		end.reason = sessions.ReasonStopped
 	}

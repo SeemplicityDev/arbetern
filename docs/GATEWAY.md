@@ -14,7 +14,15 @@ Open **Gateway** in the console, in a browser.
 
 **Another client.** Pick **Another client**, press **Copy the configuration** and put it into the MCP settings of the client. A client that asks for each part by itself needs the address, `https://<console address>/api/gateway/mcp`, the transport HTTP (also called Streamable HTTP), and one header, which **Copy only the header** copies.
 
-**Again when your sign-in has expired.** With the bundled auth proxy that is a week after you signed in. The client then says that the sign-in has expired and names this page. Sign in to the console, copy the command again and run it.
+Gemini CLI takes the configuration as it is, in `~/.gemini/settings.json`. These want the same parts in a form of their own:
+
+| Client | Where | What |
+|---|---|---|
+| Codex | `~/.codex/config.toml` | `[mcp_servers.arbetern]` with `url = "<address>"` and `http_headers = { "Cookie" = "<value>" }` |
+| opencode | `~/.config/opencode/opencode.json` | Under `mcp`: `"arbetern": {"type": "remote", "url": "<address>", "headers": {"Cookie": "<value>"}}` |
+| VS Code | Its user `mcp.json` | The configuration, with `servers` in place of `mcpServers` |
+
+**Again when your sign-in has expired.** With the bundled auth proxy that is a week after you signed in. The client then cannot connect. Claude Code says why, others may only show arbetern as not connected. Sign in to the console, and copy the command or the configuration again.
 
 **Tools on request.** A client usually puts every tool it is offered in front of the model, and with many integrations that is a lot to read for a small one. With **Tools on request** the client gets two tools that find and call the others instead. Claude Code does not need it: it looks tools up by itself.
 
@@ -23,7 +31,7 @@ Open **Gateway** in the console, in a browser.
 | What | How |
 |---|---|
 | The integrations | The tools that only read, of every integration and [connector](MCP.md) the [access policy](ACCESS.md) lets the person read. They are the tools a session has, with the same checks: a Slack channel, for example, is read only by its members |
-| The skills | Every [skill](GITOPS.md) the person's own sessions would be offered. The tool `read_skill` lists and reads them in any client. A client that knows the [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) of the protocol also shows them as skills of its own, as `/arbetern:<skill>` in Claude Code where MCP skills are turned on |
+| The skills | Every [skill](GITOPS.md) the person's own sessions would be offered. The tool `read_skill` lists and reads them in any client. A client that knows the [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) of the protocol also shows them as skills of its own, as `/arbetern:<skill>` in Claude Code where [MCP skills](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) are on: on a Team or Enterprise plan an administrator decides that |
 | What arbetern remembers | `read_context`: the organization, its repositories and channels, and the person themselves, exactly as far as the **Context** page shows them |
 | Sessions, workflows, dashboards and guides | `find_sessions` and `read_session` for what arbetern did, as far as the person may open the session in the console, the lists of workflows and dashboards, and arbetern's own guides |
 

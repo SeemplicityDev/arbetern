@@ -30,10 +30,14 @@ func (l projectLauncher) Prepare(ctx context.Context, in projects.LaunchInput) (
 		return projects.LaunchPlan{}, fmt.Errorf("no service principal %q in the access policy: add it under services, or set run_as to one that exists", in.Service)
 	}
 	grant := rt.Access.Grant(ctx, principal)
+	needs := []string{in.Integration}
+	for _, id := range in.Connectors {
+		needs = append(needs, connectorIntegrationPrefix+id)
+	}
 	h, _ := rt.compiler.Static(harness.Request{
 		Dest: origin.Project, Grant: grant, Text: in.Prompt, Now: time.Now(), Organization: rt.organization(ctx), Deployment: rt.deployment,
 		Instructions: rt.catalog.Instructions(origin.Project), Tools: namedConnectorTools(rt.catalog.Tools(), in.Connectors), Skills: rt.catalog.Skills(),
-		Pin: &harness.Pin{Skills: in.Skills, Model: in.Model, Size: harness.Code},
+		Pin: &harness.Pin{Skills: in.Skills, Model: in.Model, Size: harness.Code}, Needs: needs,
 	})
 	return projects.LaunchPlan{Principal: principal, Ceiling: grant, Harness: entry.SessionHarness(h)}, nil
 }

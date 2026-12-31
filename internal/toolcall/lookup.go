@@ -19,6 +19,8 @@ const (
 	maxName      = 64
 	maxDescribed = 6
 	maxAlsoFound = 12
+	// A model gets about 50 KB of a result whole, and one tool of a large connector can take half of that.
+	maxDescribedBytes = 40 << 10
 )
 
 // FindSchema and CallSchema are the arguments of FindTool and CallTool.
@@ -73,8 +75,24 @@ func namesOf(tools []Tool) string {
 	return strings.Join(names, ", ")
 }
 
+// descriptions describes tools until there is no room for another, the first one in any case.
+type descriptions struct {
+	parts []string
+	bytes int
+}
+
+func (d *descriptions) add(t Tool) bool {
+	text := describe(t)
+	if len(d.parts) >= maxDescribed || (d.bytes > 0 && d.bytes+len(text) > maxDescribedBytes) {
+		return false
+	}
+	d.parts, d.bytes = append(d.parts, text), d.bytes+len(text)
+	return true
+}
+
 func (l Lookup) named(names []string) string {
 	var parts, later []string
+	var described descriptions
 	for _, given := range names {
 		name := l.Bare(given)
 		_, listed := byName(l.Listed, name)
@@ -85,12 +103,11 @@ func (l Lookup) named(names []string) string {
 			parts = append(parts, name+" is in the tool list: call it directly.")
 		case !ok:
 			parts = append(parts, text.OneLine(name, maxName)+" is not a tool on request.")
-		case len(parts) >= maxDescribed:
+		case !described.add(tool):
 			later = append(later, name)
-		default:
-			parts = append(parts, describe(tool))
 		}
 	}
+	parts = append(described.parts, parts...)
 	if len(later) > 0 {
 		parts = append(parts, "Ask again for: "+strings.Join(later, ", "))
 	}
@@ -125,16 +142,14 @@ func (l Lookup) matching(query string) string {
 		return "No tool on request matches. These are on request: " + namesOf(l.OnRequest)
 	}
 	slices.SortStableFunc(hits, func(a, b hit) int { return cmp.Compare(b.score, a.score) })
-	var parts []string
+	var described descriptions
 	var also []Tool
-	for i, h := range hits {
-		switch {
-		case i < maxDescribed:
-			parts = append(parts, describe(h.tool))
-		case len(also) < maxAlsoFound:
+	for _, h := range hits {
+		if !described.add(h.tool) && len(also) < maxAlsoFound {
 			also = append(also, h.tool)
 		}
 	}
+	parts := described.parts
 	if len(also) > 0 {
 		parts = append(parts, "Also matching: "+namesOf(also))
 	}

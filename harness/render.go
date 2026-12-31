@@ -23,9 +23,9 @@ const organizationLabel = "About the organization, as one of its admins wrote it
 
 const deploymentLabel = "About this deployment of arbetern, the assistant this session is part of, as its configuration says:"
 
-const ownWordsLabel = "The person's own words, in full. Where they differ from the text above, they win:"
+const readingLabel = "What those words may refer to, as a small model read it from the conversation so far. It can be wrong, and the words above are what counts:"
 
-const onRequestNote = "Tools on request: the tool list of this session holds the tools its first request seemed to need. " +
+const onRequestNote = "Tools on request: the tool list of this session holds the tools it most likely needs. " +
 	"The tools below are not in that list, and the session may use them all the same. " +
 	"When the work needs one, get its arguments from " + sessions.FindToolsTool + " and call it through " + sessions.CallToolTool + ". " +
 	"Never tell the person that something cannot be done because its tool is only listed here."
@@ -42,7 +42,7 @@ func rewritten(planned, original string) Prompt {
 		return verbatim(original)
 	}
 	return Prompt{
-		Text:      planned + "\n\n" + ownWordsLabel + "\n<<<\n" + original + "\n>>>",
+		Text:      original + "\n\n" + readingLabel + "\n<<<\n" + planned + "\n>>>",
 		Original:  original,
 		Rewritten: true,
 	}

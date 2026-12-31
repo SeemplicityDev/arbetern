@@ -35,8 +35,10 @@ type LaunchInput struct {
 	Service    string
 	Skills     []string
 	Connectors []string
-	Model      string
-	Prompt     string
+	// Integration is the one the project's signal is read from.
+	Integration string
+	Model       string
+	Prompt      string
 }
 
 // LaunchPlan is who a project session runs as and what it is given.
@@ -68,7 +70,10 @@ func (p *Project) runAs() string {
 }
 
 func (p *Project) launchInput() LaunchInput {
-	return LaunchInput{Service: p.runAs(), Skills: p.Skills, Connectors: p.Connectors, Model: p.Session.Model, Prompt: workOrderPrompt}
+	return LaunchInput{
+		Service: p.runAs(), Skills: p.Skills, Connectors: p.Connectors, Integration: kindOf(p.Signal.Type).integration,
+		Model: p.Session.Model, Prompt: workOrderPrompt,
+	}
 }
 
 // sessionKey is stable for one dispatch, so a repeated dispatch finds its session instead of opening a second one.

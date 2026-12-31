@@ -269,6 +269,9 @@ func quoted(value string) string {
 }
 
 func stringRule(minLen, maxLen int) string {
+	if maxLen == 0 {
+		return quoted("")
+	}
 	return fmt.Sprintf(`"\"" char{%d,%d} "\""`, minLen, maxLen)
 }
 
@@ -304,8 +307,9 @@ func grammar(fields []field, extra ...string) string {
 	return strings.Join(append(append([]string{root.String()}, rules...), extra...), "\n") + "\n"
 }
 
-func planGrammar(c Catalog) string {
-	fields := []field{{"prompt", stringRule(0, maxPromptChars)}}
+// planGrammar lets the plan rewrite the request in at most rewrite characters; at zero that field stays empty.
+func planGrammar(c Catalog, rewrite int) string {
+	fields := []field{{"prompt", stringRule(0, rewrite)}}
 	var items []string
 	for _, p := range c.parts() {
 		if len(p.options) == 0 {

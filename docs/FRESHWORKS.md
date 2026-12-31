@@ -62,8 +62,8 @@ Each product authenticates differently:
 A product is enabled only when **both** of its values are set. Startup logs the
 configured products:
 
-```
-Freshworks integration enabled (products: [Freshdesk Freshchat Freshworks CRM])
+```json
+{"level":"INFO","msg":"integration enabled","component":"server","integration":"freshworks","products":["Freshdesk","Freshchat","Freshworks CRM"]}
 ```
 
 ## Setup

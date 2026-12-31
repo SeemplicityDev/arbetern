@@ -33,7 +33,7 @@ These are the scopes the console's **Connections** page checks against the insta
 | `users:read.email` | Match a console sign-in to its Slack member, and `email:` and `domain:` subjects of the access policy. |
 | `usergroups:read` | Read user-group membership, which the `group:` subjects of the access policy are checked against, and list the groups the access-policy editor offers. |
 
-One more scope is used but not checked by the Integrations page: `files:write`, for the tools that upload a snippet or a CSV file, and for the [files a session hands over](SESSIONS.md#attachments), which go into its thread and, through `attachments`, under the messages it posts. Add it if sessions should be able to upload files.
+One more scope is used but not checked by the **Connections** page: `files:write`, for the tools that upload a snippet or a CSV file, and for the [files a session hands over](SESSIONS.md#attachments), which go into its thread and, through `attachments`, under the messages it posts. Add it if sessions should be able to upload files.
 
 ### Bot events
 
@@ -45,7 +45,7 @@ One more scope is used but not checked by the Integrations page: `files:write`, 
 | `message.im` | Direct messages to the bot. |
 | `message.mpim` | Group direct messages the bot is in. Optional. |
 
-Event subscriptions are not token scopes, so the Integrations page lists them but cannot confirm them.
+Event subscriptions are not token scopes, so the **Connections** page lists them but cannot confirm them.
 
 Without `message.channels` and `message.groups`, Slack sends arbetern only the channel messages that mention the bot. Every reply then needs a mention, and a thread's session ends when it goes idle rather than when its first message is deleted. With them, Slack sends every message of the channels the bot is in. arbetern drops each one that does not mention the bot as it arrives, unless it is a reply in a thread that has an open session.
 
@@ -100,7 +100,7 @@ Without `message.channels` and `message.groups`, Slack sends arbetern only the c
 
 After a change of scopes Slack asks you to reinstall the app. The bot token stays the same.
 
-When arbetern has connected, its log shows `[slack] listener connected`. Every replica holds one Socket Mode connection, and Slack delivers each event to one of them. Slack allows ten connections per app, so keep the replica count, plus the surge of a rolling update, below that.
+When arbetern has connected, its log shows `listener connected` from the `slack` component. Every replica holds one Socket Mode connection, and Slack delivers each event to one of them. Slack allows ten connections per app, so keep the replica count, plus the surge of a rolling update, below that.
 
 ## How it behaves
 
@@ -162,13 +162,14 @@ Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
 | "I stopped here because this request reached its step limit. Mention me to continue." ("Reply to continue." in a direct message) | `SESSIONS_MAX_STEPS`. |
 | "This session reached its time limit." | `SESSIONS_MAX_LIFETIME`. The message says how to continue in a new session: mention the bot in a channel thread, reply in a thread of a direct message, or just write in the direct message. |
 | "I stopped here because this session reached its token limit.", or "This session reached its token limit." after an answer | `SESSIONS_MAX_TOKENS`. Before it stops, the session pushes its work and says what is done and what is left. The message says how to continue in a new session, as above; a request that was already waiting moves there by itself. |
+| ":warning: I stopped at the first step: my instructions and tool definitions take about …k tokens of every model call here" | A session without room to work in. Whoever runs arbetern lowers `SESSIONS_MAX_TOOL_TOKENS` or raises `SESSIONS_MAX_CONTEXT`. See [SESSIONS.md](SESSIONS.md#limits). |
 | ":warning: The session behind this thread ended unexpectedly", with the cluster's reason when the pod was lost | The pod was lost or failed. The message says how to continue in a new session, as above. |
 
 ## Checking the setup
 
 - The console's **Connections** page lists every scope above with whether the installed token has it.
 - `SOCKET_MODE_DEBUG=1` logs the Socket Mode connection at wire level.
-- No reaction on a mention: the bot is not in the channel, the `app_mention` event is not subscribed, or no replica is connected (look for `[slack] listener connected`).
+- No reaction on a mention: the bot is not in the channel, the `app_mention` event is not subscribed, or no replica is connected (look for `listener connected` in the log).
 - A reply without a mention gets no answer: someone else has written in the thread or started it, its session has ended, or the `message.channels` or `message.groups` event is not subscribed. A mention works in all of these cases.
 - A session does not know what was said in its thread, or no reply without a mention is ever answered: the matching `*:history` scope is missing, and the log has Slack's error for that thread or message.
 - Buttons do nothing: Interactivity is off.

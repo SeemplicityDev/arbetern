@@ -336,12 +336,19 @@ func (a *subagents) work(ctx context.Context, c *crew, x *exchange, task subagen
 func (a *subagents) follow(ctx context.Context, c *crew, x *exchange, task subagentTask) (end subagentEnd) {
 	var said string
 	ended := func(outcome, why string) subagentEnd {
-		end.outcome, end.why, end.text = outcome, why, said
+		end.outcome, end.why, end.text = outcome, why, x.whole(said)
 		return end
 	}
-	done := func() subagentEnd {
-		said = orDefault(x.reply(), said)
-		return ended(sessions.OutcomeSucceeded, "")
+	answered := func() bool {
+		switch {
+		case x.complete(said):
+			said = orDefault(x.reply(), said)
+			ended(sessions.OutcomeSucceeded, "")
+			return true
+		case len(x.said) > 0:
+			said = ""
+		}
+		return false
 	}
 	stopped := func() subagentEnd {
 		return ended(sessions.OutcomeInterrupted, context.Cause(ctx).Error())
@@ -357,28 +364,47 @@ func (a *subagents) follow(ctx context.Context, c *crew, x *exchange, task subag
 	events, leave := a.route(session)
 	defer a.halt(x)
 	defer leave()
+	defer x.resume()
 	prompt := fmt.Sprintf(subagentRules, time.Now().UTC().Format("2006-01-02 15:04:05"), task.room, task.Name, task.Prompt)
 	if err := a.s.api.prompt(ctx, session, x.id, prompt); err != nil && ctx.Err() == nil {
 		return ended(sessions.OutcomeFailed, "it could not be given its prompt: "+err.Error())
 	}
 	quiet := time.NewTimer(a.s.cfg.tune.quiet)
 	defer quiet.Stop()
+	look := time.NewTicker(a.s.cfg.tune.flush)
+	defer look.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return stopped()
 		case <-a.s.proc.Done():
 			return ended(sessions.OutcomeFailed, "the engine exited")
+		case n := <-x.pause.asked:
+			x.learnNeed(n)
+			if answered() {
+				return end
+			}
+		case <-look.C:
+			if !x.paused() {
+				x.lookAtLeftovers(time.Now())
+			} else if answered() {
+				return end
+			}
+			continue
 		case <-quiet.C:
 			switch finish, over := x.settled(ctx); {
+			case x.paused():
 			case over && finish == "stop":
-				return done()
+				if answered() {
+					return end
+				}
 			case over:
 				return ended(sessions.OutcomeFailed, "it ended without an answer")
 			}
 		case e := <-events:
 			switch e.Type {
 			case "session.step.started":
+				x.resume()
 				end.steps++
 				if a.stepsSpent(c.turn.steps.Add(1)) {
 					c.stop(errSubagentSteps)
@@ -387,8 +413,12 @@ func (a *subagents) follow(ctx context.Context, c *crew, x *exchange, task subag
 				if strings.TrimSpace(e.Data.Text) != "" {
 					said = e.Data.Text
 				}
+			case "session.execution.started":
+				x.resume()
 			case "session.execution.succeeded":
-				return done()
+				if answered() {
+					return end
+				}
 			case "session.execution.failed":
 				return ended(sessions.OutcomeFailed, orDefault(e.Data.errorText(), "the engine gave no reason"))
 			case "session.execution.interrupted":
@@ -405,22 +435,16 @@ func (a *subagents) follow(ctx context.Context, c *crew, x *exchange, task subag
 // left behind can wake it. What an engine does not stop would go on under the rules of the next turn, so that engine
 // goes, and the session with it.
 func (a *subagents) halt(x *exchange) {
-	ctx, cancel := context.WithTimeout(context.Background(), a.s.cfg.tune.subagentStop)
+	ctx, cancel := context.WithTimeout(context.Background(), a.s.cfg.tune.engineStop)
 	defer cancel()
-	for {
-		if active, err := a.s.api.active(ctx, x.session); err == nil && !active {
-			break
-		}
-		_ = a.s.api.interrupt(ctx, x.session)
+	if !a.s.idle(ctx, x.session) {
 		select {
 		case <-a.s.proc.Done():
-			return
-		case <-ctx.Done():
+		default:
 			x.note("the engine did not stop this subagent, so the session ends here")
 			a.s.proc.Stop(2 * time.Second)
-			return
-		case <-time.After(100 * time.Millisecond):
 		}
+		return
 	}
 	if err := a.s.api.remove(ctx, x.session); err != nil {
 		a.s.log.Warn("a subagent that had ended could not be removed from the engine", subagentAttr(x.agent), logs.ErrAttr(err))

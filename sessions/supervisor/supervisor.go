@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/justmike1/arbetern/internal/logs"
@@ -43,6 +44,8 @@ type Config struct {
 	Logger *slog.Logger
 
 	launch launchFunc
+	kill   func(pid int, signal syscall.Signal) error
+	proc   string
 	tune   tuning
 }
 
@@ -59,7 +62,14 @@ type tuning struct {
 	engineLimit  time.Duration
 	memoryCheck  time.Duration
 	memorySettle time.Duration
-	subagentStop time.Duration
+	engineStop   time.Duration
+	// wakeUp is how soon after a command's end the engine starts the model again, at the latest.
+	wakeUp   time.Duration
+	askLimit time.Duration
+	// serverQuiet is how long a command that listens does next to nothing before it counts as a server, where the model did not say.
+	serverQuiet time.Duration
+	// leftoverLimit is how long a turn waits for the commands it left running.
+	leftoverLimit time.Duration
 }
 
 func (t tuning) withDefaults() tuning {
@@ -80,7 +90,11 @@ func (t tuning) withDefaults() tuning {
 	def(&t.engineLimit, 45*time.Second)
 	def(&t.memoryCheck, 25*time.Millisecond)
 	def(&t.memorySettle, time.Second)
-	def(&t.subagentStop, 10*time.Second)
+	def(&t.engineStop, 10*time.Second)
+	def(&t.wakeUp, 10*time.Second)
+	def(&t.askLimit, 2*time.Minute)
+	def(&t.serverQuiet, 30*time.Second)
+	def(&t.leftoverLimit, 30*time.Minute)
 	return t
 }
 
@@ -117,6 +131,12 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.launch == nil {
 		c.launch = launchEngine
+	}
+	if c.kill == nil {
+		c.kill = syscall.Kill
+	}
+	if c.proc == "" {
+		c.proc = "/proc"
 	}
 	c.tune = c.tune.withDefaults()
 	return c, nil
@@ -396,6 +416,9 @@ func (s *supervisor) loop(ctx context.Context) error {
 			s.handle(e)
 		case end := <-s.scriptEnds:
 			s.scriptEnded(end)
+		case n := <-s.asked():
+			s.turn.learnNeed(n)
+			s.answered(s.turn)
 		case stop := <-s.memStops:
 			s.noteStop(stop)
 		case <-s.up.moved:

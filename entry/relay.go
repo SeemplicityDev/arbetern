@@ -179,12 +179,23 @@ func (e *Entry) finishTurn(ctx context.Context, s *sessions.Session, ev sessions
 			text = ""
 		}
 		e.answer(s, strings.TrimSpace(text+"\n\n_I stopped here because this session reached its token limit. "+howToContinue(s)+"_"), footer)
+	case sessions.OutcomeNoRoom:
+		e.answer(s, ":warning: I stopped at the first step: "+noRoomText(s), "")
 	default:
 		e.answer(s, strings.TrimSpace(":warning: I couldn't finish this request. "+replyHint(s)+" to try again.\n"+text), footer)
 	}
-	if e.settleTurn(ctx, s, ev) && outcome != sessions.OutcomeMaxTokens {
+	switch closed := e.settleTurn(ctx, s, ev); {
+	case !closed || outcome == sessions.OutcomeMaxTokens || outcome == sessions.OutcomeNoRoom:
+	case e.o.Sessions.NoRoom(s):
+		e.say(s.Channel, s.ThreadTS, ":warning: This session ends with that answer: "+noRoomText(s))
+	default:
 		e.say(s.Channel, s.ThreadTS, "_This session reached its token limit. "+howToContinue(s)+"_")
 	}
+}
+
+func noRoomText(s *sessions.Session) string {
+	return fmt.Sprintf("my instructions and tool definitions take about %dk tokens of every model call here, which leaves no room for the work. "+
+		"Whoever runs arbetern can have sessions list fewer tools (`SESSIONS_MAX_TOOL_TOKENS`) or hold longer conversations (`SESSIONS_MAX_CONTEXT`).", s.Fixed/1000)
 }
 
 func (e *Entry) answer(s *sessions.Session, text, footer string) {
@@ -243,6 +254,11 @@ func (e *Entry) relayEnded(ctx context.Context, s *sessions.Session) {
 		e.say(s.Channel, s.ThreadTS, "_This session reached its time limit. "+howToContinue(s)+"_")
 	case sessions.ReasonMaxTokens:
 		e.passOn(ctx, s)
+	case sessions.ReasonNoRoom:
+		// A new session would have no more room for them than this one had.
+		if n := len(s.Pending); n > 0 {
+			e.say(s.Channel, s.ThreadTS, fmt.Sprintf("_Requests that were still waiting here and were not started, for the same reason: %d._", n))
+		}
 	case sessions.ReasonIdle:
 		if e.threadStillServed(ctx, s) {
 			return

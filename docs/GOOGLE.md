@@ -121,8 +121,9 @@ invites the model to editorialise about internals nobody can act on:
 The **service-account address is not printed into channels** either. It
 identifies internal infrastructure and reveals the GCP project name, and a Slack
 reply travels further than the channel once it is screenshotted. Errors point at
-the operator surfaces instead; the address is shown on the arbetern integrations
-page and in the boot log, which is where whoever needs to act on it is looking.
+the operator surfaces instead; the address is shown on the console's
+**Connections** page and in the boot log, which is where whoever needs to act on
+it is looking.
 
 ## Auth mode
 
@@ -154,21 +155,21 @@ base64 -i   acme-mgmt-0123456789ab.json    # macOS
 Startup logs on success — the second line tells you what the connector can
 actually reach, which is the thing worth checking after a deploy:
 
-```
-Google integration enabled (service account: arbetern-sheets@acme-mgmt.iam.gserviceaccount.com, scope: all folders shared with the account)
-Google Drive: 1 folder reachable ("CS Reporting", 1AbCdEf...) — it will be used automatically
+```json
+{"level":"INFO","msg":"integration enabled","component":"server","integration":"google","service_account":"arbetern-sheets@acme-mgmt.iam.gserviceaccount.com","scope":"all folders shared with the account"}
+{"level":"INFO","msg":"Google Drive: one folder reachable, which is used automatically","component":"server","name":"CS Reporting","folder":"1AbCdEf..."}
 ```
 
 With several folders shared:
 
-```
-Google Drive: 3 locations reachable: "CS Reporting", "Renewals FY26", "Acme Account Plans"
+```json
+{"level":"INFO","msg":"Google Drive: locations reachable","component":"server","count":3,"folders":["CS Reporting","Renewals FY26","Acme Account Plans"]}
 ```
 
 With nothing shared yet:
 
-```
-Google Drive access check failed — nothing is shared with arbetern-sheets@… — share a Drive folder with that address (Editor to allow appends)
+```json
+{"level":"WARN","msg":"Google Drive access check failed","component":"server","error":"nothing is shared with arbetern-sheets@… — share a Drive folder with that address (Editor to allow appends)"}
 ```
 
 A failed first token exchange is not fatal — the client retries every 5 seconds
@@ -347,8 +348,8 @@ many spreadsheets in one run. The connector is built so volume does not turn int
 - **Rows are batched per destination.** Every row bound for the same
   `(spreadsheet, tab)` pair travels in **one** `values:append` request. 50 rows
   across 15 spreadsheets is **one tool call and 15 requests**, not 50 — which
-  also matters for the 200-round per-tick tool budget in
-  [`config/config.go`](../config/config.go).
+  also matters for the 200 model steps one request may take
+  (`SESSIONS_MAX_STEPS`).
 - **Reads are batched per spreadsheet.** Several ranges collapse into one
   `values:batchGet`.
 - **Name lookups are batched.** `drive_find_file` resolves an entire list of
@@ -514,10 +515,10 @@ tools; nothing about the credential or the folder model has to change.
 - **The Drive and Sheets tools are not offered** — `google-credentials-json` is
   empty (check the pod env vars), or the person is not listed under
   `integrations.google` in the policy.
-- **Tool returns "not connected, may still be initializing"** — the first token
-  exchange has not succeeded yet. Check the logs for `[google] token retry
-  failed`; the usual causes are a mangled private key (see base64 above) or the
-  Sheets/Drive APIs not being enabled on the project.
+- **Tool returns "is not connected. It may still be initializing"** — the first
+  token exchange has not succeeded yet. Check the log for `sign-in failed again`
+  from the `google` component; the usual causes are a mangled private key (see
+  base64 above) or the Sheets/Drive APIs not being enabled on the project.
 - **"Nothing is shared with arbetern-…"** — the connector authenticated fine but
   no folder has been shared with it. Share one with the service-account address.
   Sharing the *file* alone also works, but sharing a folder is what makes
@@ -526,10 +527,11 @@ tools; nothing about the credential or the folder model has to change.
   a different address (check for a typo in the service-account email), or it was
   made under 5 minutes ago and discovery has not refreshed. A shared *drive* also
   requires the account to be added as a member, not just given a link.
-- **The answer reports "a defect in arbetern… the Google connector issued a
-  request Google rejected"** — a connector bug, not a data or permissions
-  problem. The real message is in the pod log (`google error while …`); grep for
-  it there rather than asking the bot for detail it deliberately does not have.
+- **The answer reports "the Google connector issued a request Google rejected
+  … This is a defect in arbetern"** — a connector bug, not a data or permissions
+  problem. Google's own message is in the server log, in `detail` of the line
+  `an integration call failed` for `google`; look there rather than asking the
+  bot for detail it deliberately does not have.
 - **HTTP 403 with "has not been used in project … or it is disabled"** (pod log)
   — enable the Google Sheets API and Google Drive API on the project. In the
   channel this surfaces as a generic "access was denied".

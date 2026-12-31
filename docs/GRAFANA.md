@@ -132,8 +132,8 @@ datasource's own credentials and network path.
 Startup verifies the token against `/api/user` in the background with retries
 and logs the account:
 
-```
-[grafana] connected to https://acme.grafana.net as arbetern (sa-1-arbetern)
+```json
+{"level":"INFO","msg":"connected","component":"grafana","url":"https://acme.grafana.net","signed_in_as":"arbetern (sa-1-arbetern)"}
 ```
 
 The tools are advertised once the token has been accepted.

@@ -56,8 +56,8 @@ expected rather than a fault to retry around.
 
 Startup logs the resolved project:
 
-```
-Document360 integration enabled (region: eu, project: Product Docs (46f48bc7-…))
+```json
+{"level":"INFO","msg":"integration enabled","component":"server","integration":"document360","region":"eu","name":"Product Docs (46f48bc7-…)"}
 ```
 
 The project is verified in the background with retries, so a slow or briefly

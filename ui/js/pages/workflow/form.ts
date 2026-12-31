@@ -117,7 +117,7 @@ export function openWorkflowForm(w: Workflow | null, { skills, label, onSaved }:
         <legend class="field-label">Pinned skills</legend>
         ${offered.length ? offered.map(k => html`<label class="check" title=${k.missing ? 'This skill no longer exists' : k.description || nothing}><input type="checkbox" .checked=${draft.skills.has(k.id)}
           @change=${(ev: Event) => { if (checkedOf(ev)) draft.skills.add(k.id); else draft.skills.delete(k.id) }}><span>${k.name || k.id}</span></label>`) : html`<p class="small dim">No skills exist yet.</p>`}
-        <p class="field-hint small dim">Given to every run on top of what the planner picks.</p>
+        <p class="field-hint small dim">Pinned to every run, which loads the first four its service may use.</p>
       </fieldset>
       ${checkField({ name: 'enabled', label: 'Starts by itself', checked: !!e.enabled, hint: 'Off pauses it: it then runs only when started by hand.' })}
       <fieldset class="form-row choices">

@@ -228,7 +228,7 @@ export function openProjectForm(p: Project | null, { skills, connectors, onSaved
           textField({ name: 'repo', label: 'Repository', value: r.name || '', code: true, placeholder: 'repository', hint: 'Empty with repository patterns.' }),
         )}
         ${textField({ name: 'base', label: 'Base branch', value: r.base_branch || '', code: true, placeholder: 'main', hint: isNew ? 'Empty uses the default branch of the repository.' : '' })}
-        ${textField({ name: 'include', label: 'Repository patterns', value: (r.include || []).join(', '), maxlength: 1000, code: true, placeholder: 'api-*, *-service', hint: 'To work across the owner’s repositories, leave Repository and Base branch empty and list name patterns, separated by commas. Each session picks the matching repository the problem is in and works on its default branch.' })}`)}
+        ${textField({ name: 'include', label: 'Repository patterns', value: (r.include || []).join(', '), maxlength: 1000, code: true, placeholder: 'api-*, *-service', hint: 'To work across the owner’s repositories, leave Repository and Base branch empty and list name patterns, separated by commas. Each session picks the matching repository the problem is in, or up to five when the fix spans them, and works from their default branches.' })}`)}
       ${section('What it looks for', html`
         ${selectField({ name: 'type', label: 'Signal', value: draft.type, options: Object.entries(SIGNALS).map(([type, kind]) => [type, kind.option]), onChange: value => { draft.type = signalKey(value); sheet.redraw() } })}
         <div class="form-row" ?hidden=${draft.type !== 'datadog'}>${logFields(sig, was === 'datadog')}</div>

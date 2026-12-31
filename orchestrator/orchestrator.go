@@ -189,6 +189,7 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 	rt.deployment = describeDeployment(d.Config, rt.Models.Lineup(), box.Catalog())
 	rt.compiler = harness.NewCompiler(rt.Planner, rt.Models, modelCost(provider))
 	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
+	rt.compiler.LimitTools(cfg.SessionsMaxToolTokens)
 	if rt.Planner.Enabled() {
 		safego.Go("planner: warm", func() { rt.warmPlanner(ctx) })
 	} else {

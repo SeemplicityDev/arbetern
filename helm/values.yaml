@@ -108,14 +108,13 @@ podLabels: {}
 # below. 0 turns it off, as a cluster older than Kubernetes 1.30 needs.
 preStopDelaySeconds: 5
 
-# Long enough for the whole shutdown sequence: close the listeners and release
-# the session pods' long polls (30s), hand the scheduling lease over (10s), let
-# the deferred tasks already running finish (20s), flush the access audit log
-# (15s) and the buffered usage and performance samples (30s). Kubernetes
-# defaults to 30s, which cuts that off partway. Work that still does not finish
-# inside this window is recorded in the state bucket's journal and resumed
-# after the restart.
-terminationGracePeriodSeconds: 120
+# How long a pod that is told to stop may take. New work goes to the other
+# replicas at once; the model answers, tool calls and deferred tasks it is in the
+# middle of may finish until the last minute of this time, which is kept for the
+# audit log, usage and performance samples still to be written. A model that
+# thinks hard can take ten minutes and more for one answer, and one that is cut
+# off starts over. A pod with nothing in progress stops within seconds.
+terminationGracePeriodSeconds: 900
 
 podSecurityContext:
   # distroless/static:nonroot runs as uid/gid 65532.
@@ -203,6 +202,7 @@ sessions:
   maxSteps: ""        # 200   model steps in one request
   maxTokens: ""       # 60000000  model tokens one session may spend, cached input included
   maxContext: ""      # 400000  tokens a conversation may hold before it is summarised
+  maxToolTokens: ""   # 100000  tokens the tool definitions of a session may take; it looks up the tools that do not fit
   # Subagents a workflow task may run at once, for a task that asks for them with its "subagents" field; none does
   # otherwise (docs/WORKFLOWS.md#subagents). At most 6; 0 turns them off.
   maxSubagents: 6
@@ -436,9 +436,9 @@ state:
     #   arn:aws:s3:::acme-arbetern-state/prod     -> objects under prod/
     arn: ""
   # Optional S3 Vectors index. When set, per-person memory becomes semantic:
-  # each completed turn is embedded and stored, and the turns handed to a
-  # session are the ones closest to the current question plus the latest few,
-  # instead of a plain recency window. Create a vector bucket and an index
+  # each completed turn is embedded and stored, and the planner reads a new
+  # request next to the person's latest one and the ones closest to it, instead
+  # of only the latest few. Create a vector bucket and an index
   # whose dimension matches the embedding model (cosine metric), and grant
   # s3vectors:GetIndex / PutVectors / GetVectors / ListVectors / QueryVectors / DeleteVectors on the
   # index plus bedrock:InvokeModel on the embedding model.
@@ -524,9 +524,10 @@ skills:
     interval: "5m"
     prune: true
 
-# Projects: arbetern pursues a standing goal on one GitHub repository through
-# unattended sessions. Needs GitHub access (the App or a token below), because
-# projects open pull requests. See docs/PROJECTS.md.
+# Projects: arbetern pursues a standing goal on one GitHub repository, or on
+# several of one owner, through unattended sessions. Needs GitHub access (the
+# App or a token below), because projects open pull requests. See
+# docs/PROJECTS.md.
 projects:
   enabled: false
   # Same model as workflows above. Projects made in the console stay editable
@@ -594,7 +595,7 @@ secretValues:
   # Chorus / ZoomInfo (optional — call intelligence and deal momentum)
   chorus-api-token: ""   # Chorus API token from Personal Settings
   # chorus-base-url: ""  # Defaults to https://chorus.ai
-  # Datadog (optional — log search, monitor inspection, and infrastructure visibility)
+  # Datadog (optional — logs, metrics, monitors, hosts, PostgreSQL statements, on-call). See docs/DATADOG.md.
   # Supports dual-site: configure US, EU, or both. Site is inferred from the request.
   # dd-api-key-us: ""   # Datadog US API key (datadoghq.com)
   # dd-app-key-us: ""   # Datadog US Application key

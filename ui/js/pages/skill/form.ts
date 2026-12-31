@@ -115,7 +115,7 @@ export function openSkillForm(skill: Skill | null, { catalog, onSaved }: { catal
       <fieldset class="form-row checks">
         <legend class="field-label">Needs</legend>
         ${offered.length ? html`<div class="form-pair"><div>${offered.slice(0, half).map(need)}</div><div>${offered.slice(half).map(need)}</div></div>` : html`<p class="small dim">No integrations could be listed.</p>`}
-        <p class="field-hint small dim">The skill is only offered to a session whose access can read every one that is ticked.</p>
+        <p class="field-hint small dim">The skill is only offered to a session whose access can read every one that is ticked, and a session that loads it has their tools at hand. Leave out what the skill can do without: the session looks those tools up.</p>
       </fieldset>
       ${checkField({ name: 'enabled', label: 'Enabled', checked: e.enabled !== false, hint: 'Off keeps the skill, and offers it to no session.' })}`,
     async save(values) {

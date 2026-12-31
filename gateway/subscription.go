@@ -40,7 +40,7 @@ func (g *gateway) fromSubscription(w http.ResponseWriter, req *http.Request, c *
 		}
 		stored = true
 		usage, _ := answer.Usage()
-		g.addSubscriptionUsage(c.s.ID, usage, time.Since(sent))
+		g.addSubscriptionUsage(c, usage, time.Since(sent))
 	}
 	defer store()
 	defer answer.Close()
@@ -107,13 +107,13 @@ func (s *eventStream) close() {
 }
 
 // The tokens count toward the session's own limit. They cost the deployment nothing, so the usage ledger has no entry for them.
-func (g *gateway) addSubscriptionUsage(session string, u subscriptions.Usage, took time.Duration) {
+func (g *gateway) addSubscriptionUsage(c *caller, u subscriptions.Usage, took time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 	defer cancel()
-	err := g.c.AddUsage(ctx, session, sessions.Usage{
+	err := g.c.AddUsage(ctx, c.s.ID, sessions.Usage{
 		Requests: 1, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, ModelMS: took.Milliseconds(),
-	})
+	}, c.fixedTokens(u.Input+u.CacheRead+u.CacheWrite))
 	if err != nil {
-		logger.Error("usage not recorded", logs.SessionAttr(session), logs.ErrAttr(err))
+		logger.Error("usage not recorded", logs.SessionAttr(c.s.ID), logs.ErrAttr(err))
 	}
 }

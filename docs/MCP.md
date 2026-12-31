@@ -87,7 +87,9 @@ principal still needs each one in the policy.
 Each discovered tool is offered under the name `mcp_<connector-slug>_<tool>`
 (non-alphanumeric characters replaced, 64 characters at most, made unique when
 two tools would share a name). The server's `inputSchema` is passed through
-unchanged. A call opens a fresh MCP session (`initialize` + `tools/call`),
+unchanged. A connector with many or long definitions may not fit into the list
+of tools a session carries; the session then finds its tools
+[on request](SESSIONS.md#tools-on-request). A call opens a fresh MCP session (`initialize` + `tools/call`),
 flattens the text content blocks and returns up to 32 KiB of output to the
 model. A tool-side `isError` result is returned as text prefixed with
 `Error from <connector>` so the model can react.

@@ -36,6 +36,7 @@ const (
 	DefaultSessionsMaxSteps      = 200
 	DefaultSessionsMaxTokens     = 60_000_000
 	DefaultSessionsMaxContext    = 400_000
+	DefaultSessionsMaxToolTokens = 100_000
 	DefaultSessionsMaxSubagents  = sessions.MaxSubagents
 	// The tools and instructions alone take tens of thousands of tokens of every call, so a lower cap would leave a
 	// session summarising instead of working.
@@ -45,6 +46,8 @@ const (
 	DefaultSessionsAttachmentDays  = 7
 
 	DefaultSubscriptionsMax = 25
+
+	DefaultShutdownGrace = 2 * time.Minute
 
 	DefaultPlannerRouteTimeout    = 15 * time.Second
 	DefaultPlannerPlanTimeout     = 30 * time.Second
@@ -71,6 +74,7 @@ type Runtime struct {
 	SessionsMaxSteps      int
 	SessionsMaxTokens     int64
 	SessionsMaxContext    int
+	SessionsMaxToolTokens int
 	SessionsMaxSubagents  int
 	SessionsLocalRoot     string
 	SessionsOpencodeBin   string
@@ -88,6 +92,9 @@ type Runtime struct {
 	PlannerProfilesPerHour int
 	// PlannerRules are the deployment's own cases of how a request is routed.
 	PlannerRules []planner.Rule
+
+	// ShutdownGrace is how long the server may take to stop, answers in progress included.
+	ShutdownGrace time.Duration
 
 	// Models are the models sessions run on, in order of preference.
 	Models llm.Lineup
@@ -227,6 +234,7 @@ func loadRuntime() (Runtime, error) {
 		{"PLANNER_PLAN_TIMEOUT", &r.PlannerPlanTimeout, DefaultPlannerPlanTimeout},
 		{"DESKTOP_REFRESH_IDLE", &r.DesktopRefreshIdle, 30 * 24 * time.Hour},
 		{"DESKTOP_REFRESH_MAX", &r.DesktopRefreshMax, 90 * 24 * time.Hour},
+		{"SHUTDOWN_GRACE", &r.ShutdownGrace, DefaultShutdownGrace},
 	}
 	for _, d := range durations {
 		if *d.into, err = envDuration(d.name, d.fallback); err != nil {
@@ -242,6 +250,7 @@ func loadRuntime() (Runtime, error) {
 		{"SESSIONS_MAX_PER_PERSON", &r.SessionsMaxPerPerson, DefaultSessionsMaxPerPerson},
 		{"SESSIONS_MAX_STEPS", &r.SessionsMaxSteps, DefaultSessionsMaxSteps},
 		{"SESSIONS_MAX_CONTEXT", &r.SessionsMaxContext, DefaultSessionsMaxContext},
+		{"SESSIONS_MAX_TOOL_TOKENS", &r.SessionsMaxToolTokens, DefaultSessionsMaxToolTokens},
 		{"SESSIONS_MAX_SUBAGENTS", &r.SessionsMaxSubagents, DefaultSessionsMaxSubagents},
 		{"SESSIONS_ATTACHMENT_MAX_MB", &r.SessionsAttachmentMaxMB, DefaultSessionsAttachmentMaxMB},
 		{"SESSIONS_ATTACHMENT_DAYS", &r.SessionsAttachmentDays, DefaultSessionsAttachmentDays},

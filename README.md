@@ -74,7 +74,7 @@ A session knows four kinds of context, assembled for the request at hand.
 | **Organization** | The rules every session follows, the output rules of its destination, the skills, the tools of the integrations the person may use, what an access admin wrote about the organization, and how this deployment of arbetern is set up. | Instruction blocks and built-in skills in this repository, skills written in the console or synced from git, the integrations, the console's Context page, and the deployment's own configuration. |
 | **Channel** | Where the request came from and where the answer goes, and the thread so far. | The Slack thread, the direct message or the console conversation. |
 | **Profile** | Who opened the session, their local time, and a short profile of their work and preferences. | Slack, and the profile the planner writes from the person's earlier requests. |
-| **Request** | The request, rewritten to stand on its own, with the person's own words beside it. | The message itself, the person's earlier requests, and the planner. |
+| **Request** | The request in the person's own words and, for a short one, what it refers to. | The message itself, the person's earlier requests, and the planner. |
 
 **Organization context.** The [instruction blocks](instructions/blocks) are the same for everyone who asks in the same place; the skills and tools on offer depend on the person. The blocks are the rules arbetern ships: security and scope, how to treat untrusted content, response style, planning a change before making it, incident analysis, updating a pull request that already shipped, and how to format an answer for the session's destination (Slack, the console, a workflow or a dashboard). Skills are knowledge a session loads when it needs it. arbetern ships built-in ones, such as Jira queries, CI failure triage and Datadog observability, and the organization adds its own, in the console or [from git](docs/GITOPS.md#skills), such as conventions, runbooks or how a system is laid out, each offered to an audience of people, Slack user groups or domains. A skill is offered only to someone who may read every integration it names, and the planner picks at most four for a request. A session that starts without a plan is offered every skill the person may use, and reads the ones it needs. The session is offered the tools of every integration the person may use; `PLANNER_NARROW_TOOLS` lets the plan narrow them to what the request needs, and the session looks up the others when it needs one.
 
@@ -84,7 +84,7 @@ A session knows four kinds of context, assembled for the request at hand.
 
 **Profile context** is the person a session is built around: whoever opened it. The session knows their name, Slack id, email and title, and what time it is for them. When someone else writes in the thread, their message reaches the session with a first line giving their name, Slack id and email, so "me" in it means its writer. In the background the planner writes a short profile of the people who use arbetern, a few each hour, up to 1,200 characters, from their recent requests: what they work on, the systems and repositories they ask about, and how they like their answers. Every session a person opens is handed theirs as hints, never as instructions, and the person can read it on the console's Profile page.
 
-**Request context** is the message itself. The planner resolves references such as "it" or "same as last time" from the thread and the person's earlier requests. Those are recalled from the person's memory, by similarity when an S3 Vectors index is configured and otherwise by recency; the session itself is not handed them, and without a planner they are not used. The planner keeps names, ids, numbers and links as written. The person's own words always travel with the rewrite, and where they differ, the person's words win.
+**Request context** is the message itself. For a short request, the planner reads what words such as "it" or "same as last time" refer to, from the thread and the person's earlier requests. Those are recalled from the person's memory, by similarity when an S3 Vectors index is configured and otherwise by recency; the session itself is not handed them, and without a planner they are not used. The person's own words always come first and are what counts; the planner's reading follows them, marked as one that can be wrong.
 
 A session that works on code also reads the repository's own instruction files (AGENTS.md, CLAUDE.md and the like) before it changes anything.
 
@@ -101,7 +101,7 @@ What arbetern remembers across requests is on the console's **Context** page, on
 - **Desktop devices.** The desktop app is linked from a signed-in browser and then acts as that person, with a token for the one device that only a hash is stored of.
 - **API keys.** A script calls the console API with a key an access admin created. A key is a principal of its own with its own permission set, only a hash of it is stored, and it can never change the policy or manage keys.
 - **Audit.** Every tool call, every clone and push, every refusal of one and every confirmation is logged with who it ran for, and what an API key did is logged under the key's name.
-- **Git.** Repositories are reached through the gateway with the GitHub identity arbetern is given, and only those the person may read or write. A conversation updates only branches it created itself. Work on any other branch goes on a new branch with a pull request into it. A project pushes only to the branch of its work order.
+- **Git.** Repositories are reached through the gateway with the GitHub identity arbetern is given, and only those the person may read or write. A conversation updates only branches it created itself. Work on any other branch goes on a new branch with a pull request into it. A project pushes only to the branches its work order names.
 - **The fence.** Session pods run under admission rules, network policies and a quota that the sessions chart installs. A pod's only routes are cluster DNS and the gateway, which it reaches with a token valid for its one session. The network policies need a cluster that enforces them.
 
 ## Unattended work
@@ -110,7 +110,7 @@ Workflows, prompt dashboards and projects run as sessions of a service principal
 
 - **Workflows** are a prompt, or an ordered list of tasks, on a schedule, by hand, or after another workflow succeeds or fails. A task can do independent parts of its work side by side, in subagents. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
 - **Dashboards** are either written by a session from a prompt, optionally from a template with inputs, or are a set of read-only queries that arbetern runs itself, without a session. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md#dashboards).
-- **Projects** give arbetern a standing goal on a repository or an organization's repositories. A signal (error groups or metrics from Datadog, Dependabot alerts from GitHub, the issues a Jira query finds) becomes one session per problem, which fixes it on a branch. arbetern opens the pull request and, with follow-through on, runs follow-up sessions for failing checks and review comments. See [docs/PROJECTS.md](docs/PROJECTS.md).
+- **Projects** give arbetern a standing goal on a repository or an organization's repositories. A signal (error groups or metrics from Datadog, Dependabot alerts from GitHub, the issues a Jira query finds) becomes one session per problem, which fixes it on a branch. arbetern opens the pull request, or one in each repository when the fix spans several, and, with follow-through on, runs follow-up sessions for failing checks and review comments. What sessions learn on the way is kept with the project and handed to the next ones. See [docs/PROJECTS.md](docs/PROJECTS.md).
 
 Workflows, dashboards, projects and skills can be defined in a git repository, where pull requests review them, and arbetern syncs them ([docs/GITOPS.md](docs/GITOPS.md)). Labels group workflows and dashboards, for example by the owning team. Changing an item's label moves it with its history.
 
@@ -129,7 +129,7 @@ Workflows, dashboards, projects and skills can be defined in a git repository, w
 
 ## Integrations
 
-Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost Management, Chorus, ClickHouse, Databricks SQL, Datadog, Document360, Figma, Freshdesk, Freshchat and Freshworks CRM, Google Drive and Sheets, Grafana, PostgreSQL, Salesforce, NVD, PyPI, public web pages, arbetern's own workflows and dashboards, and any MCP server added as a connector in the console. [docs/SETUP.md](docs/SETUP.md#integrations) lists each one's policy id and the guide that says how to set its credential.
+Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost Management, Chorus, ClickHouse, Databricks SQL, Datadog, Document360, Figma, Freshdesk, Freshchat and Freshworks CRM, Google Drive and Sheets, Grafana, PostgreSQL, Salesforce, NVD, PyPI, public web pages, arbetern's own workflows, dashboards and sessions, and any MCP server added as a connector in the console. [docs/SETUP.md](docs/SETUP.md#integrations) lists each one's policy id and the guide that says how to set its credential.
 
 ## Documentation
 
@@ -153,7 +153,8 @@ Slack, GitHub, Jira and Confluence, AWS (Cost Explorer, Athena, S3), Azure Cost 
 | What lives where in the state bucket | [docs/STATE.md](docs/STATE.md) |
 | The log: its format, its settings in each chart, its attributes | [docs/LOGGING.md](docs/LOGGING.md) |
 | Integrations whose results are never stored | [docs/SENSITIVE.md](docs/SENSITIVE.md) |
-| What the PostgreSQL and ClickHouse tools may return | [docs/DATABASES.md](docs/DATABASES.md) |
+| What the PostgreSQL, ClickHouse and Databricks tools may return | [docs/DATABASES.md](docs/DATABASES.md) |
+| What code sessions can use besides a repository: a browser, downloads, containers | [docs/BROWSER.md](docs/BROWSER.md), [docs/DOWNLOADS.md](docs/DOWNLOADS.md), [docs/CONTAINERS.md](docs/CONTAINERS.md) |
 
 ## Contributing
 

@@ -29,11 +29,12 @@ The guide is a document of its own beside the console, as the [design guide](DES
 | The tour | One request in 15 chapters, from a mention to its answer, stepped through with **Back** and **Next**, the chapter bar or the arrow keys. The words of every chapter are under the drawing and in **Show the script** | |
 | A request, end to end | The same path as numbered steps, and what a session is | [SESSIONS.md](SESSIONS.md), [SLACK_BOT.md](SLACK_BOT.md) |
 | Context | The four kinds of context a session is handed, a made-up message with what each kind adds to it, and which one wins where they differ | [README.md](../README.md), [PLANNER.md](PLANNER.md), [GITOPS.md](GITOPS.md) |
+| What is remembered | What outlasts a session and who is given it: a person's requests and profile, channels and the organization, threads, a project's memory, and other sessions | [STATE.md](STATE.md), [PROJECTS.md](PROJECTS.md), [SESSIONS.md](SESSIONS.md) |
 | The planner | What the route and the plan decide, and what happens when the planner is slow or down | [PLANNER.md](PLANNER.md), [CONFIGURATION.md](CONFIGURATION.md) |
-| Access and safety | The policy, the checks on every call, the gateway, the roles and the audit log | [ACCESS.md](ACCESS.md), [SENSITIVE.md](SENSITIVE.md), [SESSIONS.md](SESSIONS.md) |
-| Sessions and limits | The states of a session, the limits a deployment gets where it sets nothing, and how a session ends | [SESSIONS.md](SESSIONS.md), [CONFIGURATION.md](CONFIGURATION.md) |
-| Unattended work | Workflows, dashboards and projects, a project tick by tick, and definitions from git | [WORKFLOWS.md](WORKFLOWS.md), [PROJECTS.md](PROJECTS.md), [GITOPS.md](GITOPS.md) |
-| Parts and code | Each part with its folders in the repository, the file that documents each topic, the integrations and what is in the state bucket | [README.md](../README.md), [STATE.md](STATE.md) |
+| Access and safety | The policy, the checks on every call, sensitive integrations and databases, the gateway, the roles and the audit log | [ACCESS.md](ACCESS.md), [SENSITIVE.md](SENSITIVE.md), [DATABASES.md](DATABASES.md), [SESSIONS.md](SESSIONS.md), [GATEWAY.md](GATEWAY.md) |
+| Sessions and limits | The states of a session, the limits a deployment gets where it sets nothing, how a session ends, what a code session has, sharing one, and the files it hands over | [SESSIONS.md](SESSIONS.md), [CONFIGURATION.md](CONFIGURATION.md), [BROWSER.md](BROWSER.md), [DOWNLOADS.md](DOWNLOADS.md), [CONTAINERS.md](CONTAINERS.md) |
+| Unattended work | Workflows, dashboards and projects, a project tick by tick, how its pull requests stand, what else shapes it, and definitions from git | [WORKFLOWS.md](WORKFLOWS.md), [PROJECTS.md](PROJECTS.md), [GITOPS.md](GITOPS.md) |
+| Parts and code | Each part with its folders in the repository, the file that documents each topic, the integrations, what is in the state bucket, and what happens to the work when a replica goes away | [README.md](../README.md), [STATE.md](STATE.md) |
 | Glossary | The words the guide and the other files use | |
 
 ## Files
@@ -84,7 +85,7 @@ A new chapter is one more entry in `CHAPTERS`; the chapter bar, the count and th
 
 ### What stays out
 
-The guide describes arbetern as this repository has it, which is the same for every deployment. Nothing about one deployment belongs in it: not an organisation's name, its teams, channels, repositories, ticket keys or accounts, and not how many workflows it runs. The worked example is made up, like the samples of the design guide. What an organisation wants to say about its own set-up belongs in a skill or in its own documents.
+The guide describes arbetern as this repository has it, which is the same for every deployment. Nothing about one deployment belongs in it: not an organization's name, its teams, channels, repositories, ticket keys or accounts, and not how many workflows it runs. The worked example is made up, like the samples of the design guide. What an organization wants to say about its own set-up belongs in a skill or in its own documents.
 
 ### Check a change
 

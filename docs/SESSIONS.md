@@ -16,6 +16,8 @@ A session carries a **harness**: the instructions, the context about the asker, 
 
 The model, its reasoning effort and the pod size are fixed when the session starts and stay for its life. For a person's session the [planner's route](PLANNER.md#the-route-model-and-pod-size) reads the opening request and picks all three, except a model the person picked in the console's composer. A workflow, dashboard or project run takes the model and the pod size from its descriptor and runs at the model's own default effort. The models on offer are [`MODELS`](CONFIGURATION.md#models).
 
+A conversation that goes on starts no weaker than it was. When the session of a Slack thread has ended and the next message opens a new one, that one gets at least the pod size, the level of model and the effort of the last, the skills that were chosen for it, after the ones its own plan picks and up to four in all, and the tools of the integrations it used, as far as the person asking may use them. A planner rule that names a model or an effort for the new message still decides that part. "Continue" says nothing about the work that is to go on; the session before does.
+
 A session id looks like `arb_` followed by 32 hex characters. Its Job is named `arbetern-session-<those 32 characters>`.
 
 ## Lifecycle
@@ -24,7 +26,7 @@ A session id looks like `arb_` followed by 32 hex characters. Its Job is named `
 2. **Route.** For a person's session the planner then names the kind of work and how hard the request is, which picks the model and the pod size; this takes about two seconds and at most `PLANNER_ROUTE_TIMEOUT`. arbetern creates a Job from the template of that size and a Secret that holds the session's token. The Secret is owned by the Job. The start deadline counts from here. An unattended run skips this step: its Job is created with the record.
 3. **Plan.** While the pod starts, the planner shapes the rest of the harness. The pod is held at check-in until the harness is attached or the wait runs out; the wait is the plan timeout plus 15 seconds, and never longer than the start deadline. See [PLANNER.md](PLANNER.md).
 4. **Check-in.** The supervisor in the pod calls the gateway with its token and receives the harness. The session becomes `live`. It writes the opencode configuration, clones the repositories the session starts with, and starts opencode.
-5. **Turns.** The supervisor long-polls for the next prompt, runs it, and uploads events as they happen: turn started, text, tool called, tool done, turn ended. arbetern relays them to the thread or the console. A follow-up in the same thread, which must mention the bot once [someone else writes there](SLACK_BOT.md#threads), becomes the next prompt of the same session as it was written, with the replies posted since the previous request as context; if a request is still running it waits its turn. A prompt from anyone but the opener reaches the pod with a first line naming its writer, with their name, Slack id and email.
+5. **Turns.** The supervisor long-polls for the next prompt, runs it, and uploads events as they happen: turn started, text, tool called, tool done, turn ended. arbetern relays them to the thread or the console. A follow-up in the same thread, which must mention the bot once [someone else writes there](SLACK_BOT.md#threads), becomes the next prompt of the same session as it was written, with the replies posted since the previous request as context; if a request is still running it waits its turn. When the model ends its answer while a command of its own is still running, the supervisor asks it, beside the conversation, whether its work still depends on that command. If it does, as with a test suite, the request stays open: the model goes on when the command ends and is told how it ended, and after 30 minutes of waiting the command is stopped and the model told so. If it does not, as with a development server, the request ends and the command runs on until the session does. A prompt from anyone but the opener reaches the pod with a first line naming its writer, with their name, Slack id and email.
 6. **Idle.** A live session with no request running and none waiting ends after `SESSIONS_IDLE_TIMEOUT` (30 minutes), and says so in its thread or direct message, with how to continue. When several sessions share a thread, only the last one to go idle says so. The next mention in the thread (or the next direct message) opens a new session, which is given the thread so far as context, and [what is behind it](#sessions-that-know-each-other); a direct message outside a thread starts without the earlier messages.
 7. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
 8. **Token limit.** The last tenth of `SESSIONS_MAX_TOKENS` is held back in a session of a thread, the console or a project. When the rest is used, the request in progress stops and arbetern asks the session to wrap up: push its work, then say what is done and what is left; a project's session reports the outcome of its task. The wrap-up runs for the person the stopped request ran for, ahead of every waiting request, and may spend what was held back. A thread's or the console's session then closes and says how to continue in a new one. Requests that were waiting in a thread move to that new session; in the console they are shown as not started. Workflow and dashboard sessions have no wrap-up and may use every token.
@@ -39,6 +41,7 @@ How a session ended is in its record:
 | `idle` | Nothing happened for the idle timeout. |
 | `lifetime` | It reached the maximum lifetime. |
 | `max_tokens` | It used the model tokens one session may spend. |
+| `no_room` | Its instructions and tool definitions alone filled its conversation, so it stopped at its first step. See [Limits](#limits). |
 | `stopped` | It was closed, for example because the thread's first message was deleted. |
 | `error` | The pod reported a failure. |
 | `interrupted:not_started` | The pod never checked in, or the session was never given one. |
@@ -63,18 +66,39 @@ Unattended sessions use shorter limits: a workflow or dashboard session is idle 
 | Lifetime | `SESSIONS_MAX_LIFETIME` | 8h | The session ends as `lifetime` and the thread or direct message is told how to continue in a new session. |
 | Model steps in one request | `SESSIONS_MAX_STEPS` | 200 | The request stops with what it has and says it reached its step limit. Reply to continue. The steps of a workflow task's subagents count too. |
 | Model tokens in one session | `SESSIONS_MAX_TOKENS` | 60,000,000 | Counted across input, output and cached input. The session wraps up with the last tenth and ends as `max_tokens`; see [Lifecycle](#lifecycle). `0` removes the limit. |
-| Tokens in one conversation | `SESSIONS_MAX_CONTEXT` | 400,000 | At about 85% of it the engine summarises the conversation so far and goes on from the summary, which the transcript notes. Every model call reads the whole conversation again, so this bounds what one call costs. A model with a smaller context window keeps its own limit. `0` leaves it to the model's window. |
+| Tokens in one conversation | `SESSIONS_MAX_CONTEXT` | 400,000 | At about 85% of it the engine summarises the conversation so far and goes on from the summary, which the transcript notes. Every model call reads the whole conversation again, so this bounds what one call costs. A model with a smaller context window keeps its own limit. `0` leaves it to the model's window. A session whose instructions and tool definitions alone take that much would summarise after every step, so it stops at its first one, ends as `no_room` and says why. |
+| Tokens of tool definitions | `SESSIONS_MAX_TOOL_TOKENS` | 100,000 | The tools that do not fit are [on request](#tools-on-request): the session looks them up when it needs one. `0` removes the limit. |
 | Subagents one workflow task runs at once | `SESSIONS_MAX_SUBAGENTS` | 6 | A task that asks for more gets this many, and the session's notes say so. A task that asks for none has none, and `0` turns them off. See [WORKFLOWS.md](WORKFLOWS.md#subagents). |
 
-In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sessions.startDeadline`, `sessions.startGrace`, `sessions.idleTimeout`, `sessions.maxLifetime`, `sessions.maxSteps`, `sessions.maxTokens`, `sessions.maxContext` and `sessions.maxSubagents`. Empty keeps the default.
+In the server chart these are `sessions.maxOpen`, `sessions.maxPerPerson`, `sessions.startDeadline`, `sessions.startGrace`, `sessions.idleTimeout`, `sessions.maxLifetime`, `sessions.maxSteps`, `sessions.maxTokens`, `sessions.maxContext`, `sessions.maxToolTokens` and `sessions.maxSubagents`. Empty keeps the default.
 
 Session pods have their own hard caps as a ResourceQuota (`quota` in `helm-sessions`): 20 pods, 16 CPU and 32Gi of memory requested by default, and 100Gi of ephemeral storage in a separate namespace. Keep `SESSIONS_MAX_OPEN` and the quota in step: a Job the quota refuses has no pod, and its session ends as `interrupted:not_started`.
 
 The commands of a code session share the memory of its container (`sizes.code.resources` in `helm-sessions`, 4Gi by default) with the session itself. When less than a tenth of it is left (512 MiB at most), the supervisor stops the command that uses the most. The command's output and the transcript say so, and the session goes on. Left to the kernel, the whole container would be ended, and the session with it.
 
+## Tools on request
+
+The definition of every tool a session lists travels with each of its model calls. A person with wide access may use hundreds of tools, and a single [connector](MCP.md) can bring more text than all the built-in tools together. So a session lists the tools it most likely needs, as long as they fit into `SESSIONS_MAX_TOOL_TOKENS` or half of its model's context window, whichever is less:
+
+1. Slack's and arbetern's own, always.
+2. Those of the integrations it is known to need: the ones whose tools its prompt calls by name, as the prompts of workflows do, GitHub in a session with a code workspace, the ones its skills name under `integrations`, the ones the [planner's plan](PLANNER.md#the-plan-prompt-and-skills) picked, and the ones the last session of its thread used. A project's session also needs the integration its signal is read from and the connectors the project names.
+3. Those of the other integrations, the smallest first. With [`PLANNER_NARROW_TOOLS`](CONFIGURATION.md#planner-and-models) a person's or a project's session that is known to need something leaves these out.
+
+The tools of an integration are listed together or not at all. One that is too large to fit stays on request even when the session needs it.
+
+Every other tool the session may use is on request:
+
+- The session's context names each of them, by integration, and says how to use them.
+- `find_tools` describes the ones the session names, or searches all of them by words, and answers with what a tool does and the arguments it takes.
+- `call_tool` calls one. The gateway treats the call as a call of that tool: the same access check, the same confirmation by the person, the same audit entry, and the same step in the transcript. The step is stored without its arguments when they are over 2,000 characters together; the audit entry keeps their start, as for any call.
+
+A [script](WORKFLOWS.md#run-tasks) of a workflow calls any tool the run may use by its name, listed or not.
+
+So an integration that was not foreseen costs the session one extra call, and a follow-up request can reach a tool the first request had no use for. The list itself never changes during a session, which keeps the model's prompt cache. The session's page shows how many tools are listed and on request, and about how many tokens of every model call are instructions and tool definitions.
+
 ## Shared sessions
 
-A session opened in the console belongs to the person who opened it. That person can share it while it is open, with the **Share** button on its page or `PUT /api/sessions/{id}/share`, naming people and Slack user groups and giving each a role:
+A session opened in the console belongs to the person who opened it. That person can share it while it is open, with the **Share** button on its page or `PUT /api/sessions/{id}/share`, naming at most 20 people and Slack user groups and giving each a role:
 
 | Role | May |
 |---|---|
@@ -459,7 +483,7 @@ Read it with `kubectl --namespace arbetern logs job/arbetern-session-<id>` while
 Work from the outside in. The commands assume session pods run in `arbetern`, next to the server; with a namespace of their own, use its name (for example `arbetern-sessions`) for the Jobs, pods and events.
 
 1. **What the person saw.** "I can't start another session right now" is a limit (`SESSIONS_MAX_OPEN` or `SESSIONS_MAX_PER_PERSON`). "I couldn't start a session for this" followed by a detail is a start failure; the detail is the cluster's own message with addresses removed.
-2. **The session's page.** `Runner` empty: the Job was never created. Look at the detail and at the server log.
+2. **The session's page.** No **Pod**, or "Not started yet" there: the Job was not created. Look at the detail and at the server log.
 3. **The server log.**
 
    ```sh
@@ -494,6 +518,6 @@ Work from the outside in. The commands assume session pods run in `arbetern`, ne
 
    `ARBETERN_GATEWAY_URL is not set` or a connection error means the pod cannot reach the gateway: check `sessions.gateway.url`, the egress NetworkPolicy's `orchestrator.podSelector` and `gatewayPort`, and the server's NetworkPolicy. A `lookup ...` error that ends in `i/o timeout` means DNS is blocked: the egress NetworkPolicy's DNS rule must name the address in kubelet's `clusterDNS` (`egress.clusterDNS`, [Network policy enforcement](#network-policy-enforcement)). An `unauthorized` answer means the session had already ended when the pod arrived.
 9. **Does the pod wait at check-in?** It is held while the harness is compiled, at most the plan timeout plus 15 seconds. A planner that is down costs nothing here; a planner that is slow costs up to `PLANNER_PLAN_TIMEOUT`.
-10. **Is there a session without a Job?** A person's session gets its Job only once the planner's route answered, so for up to `PLANNER_ROUTE_TIMEOUT` (15 seconds) a `starting` session has no Runner. The `planner call` lines of the server whose `kind` is `route` say how long routes take, in `duration`.
+10. **Is there a session without a Job?** A person's session gets its Job only once the planner's route answered, so for up to `PLANNER_ROUTE_TIMEOUT` (15 seconds) a `starting` session shows **Pod** as "Not started yet". The `planner call` lines of the server whose `kind` is `route` say how long routes take, in `duration`.
 
 Finished Jobs are removed after `ttlSecondsAfterFinished` (300 seconds), so look soon after the failure or raise that value while you debug.

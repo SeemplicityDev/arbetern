@@ -92,7 +92,11 @@ type caller struct {
 	model string
 	// asked is the body of a model call as the pod sent it.
 	asked []byte
+	// fixed is the share of a model call that is not the conversation.
+	fixed float64
 }
+
+func (c *caller) fixedTokens(read int64) int64 { return int64(float64(read) * c.fixed) }
 
 func (c *caller) effort() string {
 	if c.s.Harness == nil {

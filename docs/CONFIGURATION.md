@@ -29,6 +29,7 @@ How to install arbetern is in [SETUP.md](SETUP.md); the guide of each subject ex
 | `SOCKET_MODE_DEBUG` | `1` logs the Socket Mode connection at wire level. | off | `env.SOCKET_MODE_DEBUG` |
 | `LOG_FORMAT` | How the log is written: `json`, one JSON object a line, or `text`. Session pods read the same variable. See [LOGGING.md](LOGGING.md). | `json` | `logging.format` |
 | `LOG_LEVEL` | The least severe level written: `debug`, `info`, `warn` or `error`. | `info` | `logging.level` |
+| `SHUTDOWN_GRACE` | How long the server may take to [stop](STATE.md#shutting-down), as a Go duration. All but the last minute is for answers, tool calls and deferred tasks in progress. | `2m` | `terminationGracePeriodSeconds` less `preStopDelaySeconds` |
 | `MCP_ALLOWED_ENV` | Comma-separated variables an MCP connector header may expand with `${NAME}`, besides `MCP_*`. | empty | `env.MCP_ALLOWED_ENV` |
 | `MCP_<NAME>` | A credential an MCP connector header reads as `${MCP_<NAME>}`. See [MCP.md](MCP.md). | none | `secretValues.mcp-<name>` |
 
@@ -55,6 +56,7 @@ See [SESSIONS.md](SESSIONS.md).
 | `SESSIONS_MAX_STEPS` | Model steps in one request of a session. | `200` | `sessions.maxSteps` |
 | `SESSIONS_MAX_TOKENS` | Model tokens one session may spend, cached input included; the last tenth is [for wrapping up](SESSIONS.md#lifecycle). `0` removes the cap. | `60000000` | `sessions.maxTokens` |
 | `SESSIONS_MAX_CONTEXT` | Tokens a session's conversation may hold before the engine summarises it: `200000` or more, or `0` for as many as the model takes. | `400000` | `sessions.maxContext` |
+| `SESSIONS_MAX_TOOL_TOKENS` | About how many tokens the definitions of the tools a session lists may take. It looks up the ones that do not fit: see [Tools on request](SESSIONS.md#tools-on-request). `0` removes the limit. | `100000` | `sessions.maxToolTokens` |
 | `SESSIONS_MAX_SUBAGENTS` | [Subagents](WORKFLOWS.md#subagents) a workflow task may run at once, for a task that asks for them: at most `6`. `0` turns them off. | `6` | `sessions.maxSubagents` |
 | `SESSIONS_ATTACHMENT_MAX_MB` | The largest file a code session may [hand over](SESSIONS.md#attachments), in megabytes. `0` turns attachments off. | `100` | `sessions.attachments.maxSizeMB` |
 | `SESSIONS_ATTACHMENT_DAYS` | How many days a handed-over file is kept and served: `1` or more. The bucket's lifecycle rule should name the same days. | `7` | `sessions.attachments.retentionDays` |
@@ -120,7 +122,7 @@ See [PLANNER.md](PLANNER.md).
 | `PLANNER_SLOTS` | Planner calls in flight at once; match the planner's `parallel`. | `2` | `planner.slots` |
 | `PLANNER_ROUTE_TIMEOUT` | Longest wait for the route of a new session, which picks its model and pod size. The pod is not started before it. | `15s` | `planner.routeTimeout` |
 | `PLANNER_PLAN_TIMEOUT` | Longest wait for the plan of a new session. | `30s` | `planner.planTimeout` |
-| `PLANNER_NARROW_TOOLS` | `true` lets the plan cut down the tools a session is offered. The session can still look up and call the others: see [Tools on request](PLANNER.md#tools-on-request). | `false` | `planner.narrowTools` |
+| `PLANNER_NARROW_TOOLS` | `true` has a session list only the tools it is known to need, by its skills and its plan. It can still look up and call the others: see [Tools on request](SESSIONS.md#tools-on-request). | `false` | `planner.narrowTools` |
 | `PLANNER_PROFILES_PER_HOUR` | Profiles of people the planner may write in one hourly pass, and as many again of channels and the organization; `0` writes none. | `6` | `planner.profilesPerHour` |
 | `PLANNER_RULES` | Your own cases of how a request is routed to a model and an effort, as a JSON list; see [Rules of your own](PLANNER.md#rules-of-your-own). | none | `planner.rules` |
 | `MODEL_PROVIDER` | Where the session gateway sends model calls: `anthropic` (the Anthropic API with `ANTHROPIC_API_KEY`) or `databricks` (the AI Gateway of `DATABRICKS_HOST`, signed as the `DATABRICKS_CLIENT_ID` service principal; see [DATABRICKS.md](DATABRICKS.md#model-provider)). | `anthropic` | `models.provider` |
@@ -181,7 +183,7 @@ The server log says what was found:
 
 How a session gets its model:
 
-- **A person's session** (a Slack thread or a console conversation): the [planner's route](PLANNER.md#the-route-model-and-pod-size) names the kind of work and the level, and the cheapest model that takes both runs it. Cheapest is by the price table (`PRICE_SOURCE_URL`, `LLM_PRICE_OVERRIDES`) for a session's usual mix of five tokens read for each one written. A release the table does not list yet ranks at the price of the release before it, and a model without any price ranks after every priced one. Prices within 1% of each other count as equal, and equal prices fall to the lower level, then to the order of the list. When no model reaches the level, the strongest that takes the work runs it. In the console a person can pick any model of the list for a new session instead; `GET /api/models` lists them.
+- **A person's session** (a Slack thread or a console conversation): the [planner's route](PLANNER.md#the-route-model-and-pod-size) names the kind of work and the level, and the cheapest model that takes both runs it. In a thread that had a session before, the level is at least that one's. Cheapest is by the price table (`PRICE_SOURCE_URL`, `LLM_PRICE_OVERRIDES`) for a session's usual mix of five tokens read for each one written. A release the table does not list yet ranks at the price of the release before it, and a model without any price ranks after every priced one. Prices within 1% of each other count as equal, and equal prices fall to the lower level, then to the order of the list. When no model reaches the level, the strongest that takes the work runs it. In the console a person can pick any model of the list for a new session instead; `GET /api/models` lists them.
 - **A workflow, dashboard or project**: the model its descriptor names, as a family, a model ID or an `id` of the list. A family, and any release of it that is not later than the lineup's, runs on the lineup's model of that family, so an old ID follows its family. A Claude release later than the lineup's runs as written, and so does one of a Claude family the lineup does not list; such a family named without a version runs on its newest listed release. Without a model, or with a name that is not on offer, it runs on the cheapest model for standard requests.
 
 A person's session runs at its model's `effort` when the route calls the opening request hard and at its `usual_effort` otherwise, unless one of your [rules](PLANNER.md#rules-of-your-own) asks for another. Workflows, dashboards and projects run at the model's own default.

@@ -5,7 +5,7 @@ This guide takes arbetern from nothing to a running deployment: a local trial fi
 ## What you need
 
 - A Slack app in Socket Mode, with its bot token and app-level token. [SLACK_BOT.md](SLACK_BOT.md) walks through it.
-- An Anthropic API key, or a Databricks workspace whose Claude models a service principal may query ([DATABRICKS.md](DATABRICKS.md#model-provider)).
+- An Anthropic API key, or a Databricks workspace whose models a service principal may query ([DATABRICKS.md](DATABRICKS.md#model-provider)).
 - An S3 bucket for state. A local trial can keep state in memory instead.
 - For a deployment, a Kubernetes cluster: every session runs as a Job. A local trial runs sessions as child processes and needs Go 1.27 and an `opencode` binary of the version the session image pins (`OPENCODE_VERSION` in [runner/Dockerfile](../runner/Dockerfile)).
 - Optional: somewhere to run the planner (CPU is enough, see [PLANNER.md](PLANNER.md)), an S3 Vectors index and Bedrock access for semantic memory ([STATE.md](STATE.md)), and the credentials of the integrations you want.
@@ -106,11 +106,11 @@ curl -H "$ARBETERN_HEADER" https://ai.example.local/api/me
 
 Without the gateway, copy the value of the cookie the proxy set (`_oauth2_proxy` with the bundled oauth2-proxy) from the browser's developer tools, and send it with `curl -b "_oauth2_proxy=$ARBETERN_COOKIE"`.
 
-Startup logs a warning for any route the reference does not describe, and for any route outside access management that no API key could be granted.
+Startup logs a warning for any route the reference does not describe, and for any route that no API key could be granted, except those closed to keys on purpose.
 
 The console keeps what it reads in memory, per tab: [`ui/js/cache.ts`](../ui/js/cache.ts) says how long each answer is served without asking, and which writes make which answers stale (in every open tab). An older answer is shown at once while it is asked for again with `If-None-Match`; the server tags each answer to a GET with an `ETag` and answers 304 when it has not changed. Nothing is written to the browser's disk cache: API answers stay `Cache-Control: no-store`.
 
-The console's own files are the exception. The shell maps every module to a URL carrying a hash of its content (an import map, admitted by its hash in the shell's `Content-Security-Policy`), and a file asked for by its current hash is served `immutable`, so a browser loads each one once per deploy. The shell itself is never cached. Answers to GET requests and the console's files are gzip-compressed for clients that accept it; the desktop app does not ask for it and gets them as before.
+The console's own files are the exception. The shell maps every module to a URL carrying a hash of its content (an import map, admitted by its hash in the shell's `Content-Security-Policy`), and a file asked for by its current hash is served `immutable`, so a browser loads each one once per deploy. The shell itself is never cached. Answers to GET requests and the console's files are gzip-compressed for clients that accept it, as browsers and the desktop app do.
 
 On the server, lists that come from slower services (GitHub pull requests, Jira tickets, the changelog, Slack user groups) are served from memory while a fresher copy is fetched in the background, and are never served older than a bound of their own. Identity and membership lookups behind every request are shared by requests that need the same one at the same time, and are renewed in the background shortly before they expire, so nothing is served past its lifetime.
 
@@ -128,7 +128,7 @@ Each guide says how to obtain and set the credential. An integration without its
 | Chorus | `chorus` | [CHORUS.md](CHORUS.md) |
 | ClickHouse | `clickhouse`, `clickhouse-lookup`, `clickhouse-diagnose` | [CLICKHOUSE.md](CLICKHOUSE.md), [DATABASES.md](DATABASES.md) |
 | Databricks SQL | `databricks`, `databricks-data` | [DATABRICKS.md](DATABRICKS.md), [DATABASES.md](DATABASES.md) |
-| Datadog | `datadog` | `DD_API_KEY_US` / `DD_APP_KEY_US`, `DD_API_KEY_EU` / `DD_APP_KEY_EU`. On the application key, `datadog_get_on_call` needs the On-Call Read scope (`on_call_read`), and Teams Read (`teams_read`) to find a team by its handle; `datadog_create_page` needs On-Call Page (`on_call_page`). Paging is the only Datadog tool that writes, so `datadog` write in the access policy means paging. |
+| Datadog | `datadog` | [DATADOG.md](DATADOG.md) |
 | Document360 | `document360` | [DOCUMENT360.md](DOCUMENT360.md) |
 | Figma | `figma` | [FIGMA.md](FIGMA.md) |
 | Freshdesk, Freshchat, Freshworks CRM | `freshworks` | [FRESHWORKS.md](FRESHWORKS.md) |
@@ -141,7 +141,7 @@ Each guide says how to obtain and set the credential. An integration without its
 | Fetching a public URL | `web` | no credential |
 | A browser in code sessions | `browser` | [BROWSER.md](BROWSER.md) |
 | Downloads in code sessions: packages, images | `downloads` | [DOWNLOADS.md](DOWNLOADS.md) |
-| arbetern's own workflows and dashboards | `arbetern` | no credential |
+| arbetern's own workflows, dashboards, sessions and guides | `arbetern` | no credential |
 | An MCP connector | `mcp:<connector id>` | [MCP.md](MCP.md) |
 
 ## Next steps

@@ -25,9 +25,18 @@ type exchange struct {
 	agent    int
 	id       string
 	tools    map[string]string
+	commands map[string]string
 	called   map[string]bool
 	finished map[string]bool
 	refused  map[string]bool
+	// leftovers are the commands that outlived their step, by the engine's id for each. woken holds when it said that one
+	// had ended, until the model is told.
+	leftovers map[string]*leftover
+	woken     map[string]time.Time
+	pause     pause
+	// said are the answers given before such a command ended, and from is the message the next one comes after.
+	said []string
+	from string
 }
 
 // The engine's own message ids open with a millisecond stamp and sort by it, so this id keeps that shape ahead of the part taken from the key.
@@ -40,9 +49,11 @@ func promptID(key string, at time.Time) string {
 func (s *supervisor) newExchange(session, key string, agent int) exchange {
 	x := exchange{
 		s: s, session: session, key: key, agent: agent,
-		tools: map[string]string{}, called: map[string]bool{}, finished: map[string]bool{}, refused: map[string]bool{},
+		tools: map[string]string{}, commands: map[string]string{}, called: map[string]bool{}, finished: map[string]bool{}, refused: map[string]bool{},
+		leftovers: map[string]*leftover{}, woken: map[string]time.Time{},
 	}
 	x.id = promptID(x.scoped(key), time.Now())
+	x.from = x.id
 	return x
 }
 
@@ -73,7 +84,9 @@ func (x *exchange) observe(e engineEvent) {
 			return
 		}
 		x.called[d.ID] = true
-		x.emit(sessions.Event{Type: sessions.EventToolCalled, Tool: x.tools[d.ID], CallID: x.scoped(d.ID), Args: d.args()})
+		args := d.args()
+		x.commands[d.ID] = args["command"]
+		x.emit(sessions.Event{Type: sessions.EventToolCalled, Tool: x.tools[d.ID], CallID: x.scoped(d.ID), Args: args})
 	case "session.tool.success", "session.tool.failed":
 		if x.finished[d.ID] {
 			return
@@ -83,7 +96,13 @@ func (x *exchange) observe(e engineEvent) {
 		if e.Type == "session.tool.failed" {
 			done.Failed, done.Text = true, clip(d.errorText(), 500)
 		}
+		x.noteLeftover(d)
+		delete(x.commands, d.ID)
 		x.emit(done)
+	case "session.inbox.enqueued":
+		x.noteWakeUp(d)
+	case "session.inbox.delivered":
+		delete(x.woken, d.InboxID)
 	case "session.retry.scheduled":
 		x.note(fmt.Sprintf("the model call failed (%s); attempt %d is scheduled", orDefault(clip(d.errorText(), 200), "no detail"), d.Attempt))
 	case "session.compaction.ended":
@@ -117,14 +136,22 @@ func (x *exchange) refuse(d eventData) {
 	x.note(fmt.Sprintf("refused a request to %s %s", orDefault(d.Action, "act on"), clip(strings.Join(d.Resources, ", "), 200)))
 }
 
-func (x *exchange) reply() string {
+func (x *exchange) replies() (replies []engineMessage, found bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	msgs, err := x.s.api.recent(ctx, x.session)
 	if err != nil {
-		return ""
+		return nil, false
 	}
-	replies, _ := repliesTo(msgs, x.id)
+	return repliesTo(msgs, x.from)
+}
+
+func (x *exchange) reply() string {
+	replies, _ := x.replies()
+	return answerIn(replies)
+}
+
+func answerIn(replies []engineMessage) string {
 	for _, m := range replies {
 		if text := m.text(); m.Finish == "stop" && text != "" {
 			return text
@@ -133,9 +160,25 @@ func (x *exchange) reply() string {
 	return ""
 }
 
-func repliesTo(msgs []engineMessage, promptID string) (replies []engineMessage, found bool) {
+func (x *exchange) keep(last string) {
+	if replies, found := x.replies(); found && len(replies) > 0 {
+		last, x.from = answerIn(replies), replies[0].ID
+	}
+	if strings.TrimSpace(last) != "" {
+		x.said = append(x.said, last)
+	}
+}
+
+func (x *exchange) whole(last string) string {
+	if n := len(x.said); last != "" && (n == 0 || last != x.said[n-1]) {
+		return strings.Join(append(slices.Clone(x.said), last), "\n\n")
+	}
+	return strings.Join(x.said, "\n\n")
+}
+
+func repliesTo(msgs []engineMessage, id string) (replies []engineMessage, found bool) {
 	for _, m := range msgs {
-		if m.ID == promptID {
+		if m.ID == id {
 			return replies, true
 		}
 		if m.Type == "assistant" {

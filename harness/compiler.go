@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,8 +18,6 @@ const MaxSkills = 4
 
 const groupDescriptionMax = 200
 
-var alwaysOffered = []string{"arbetern", "slack"}
-
 // Models are the models on offer, as a lineup or a roster gives them.
 type Models interface {
 	Pick(work string, level int, cost func(model string) (float64, bool)) llm.Model
@@ -28,10 +27,11 @@ type Models interface {
 
 // Compiler builds harnesses; the planner routes and shapes them and the grant decides what they may hold.
 type Compiler struct {
-	planner *planner.Client
-	models  Models
-	cost    func(model string) (float64, bool)
-	narrow  bool
+	planner    *planner.Client
+	models     Models
+	cost       func(model string) (float64, bool)
+	narrow     bool
+	toolTokens int
 }
 
 // NewCompiler returns a compiler; without a planner every harness is the default one.
@@ -39,13 +39,17 @@ func NewCompiler(p *planner.Client, models Models, cost func(model string) (floa
 	return &Compiler{planner: p, models: models, cost: cost}
 }
 
-// NarrowTools lets the planner's tool groups cut down the tools a session is offered; without it every allowed tool is offered.
+// NarrowTools leaves out of a session's tool list what neither its plan nor its skills name; the session looks those up when it needs one.
 func (c *Compiler) NarrowTools(on bool) { c.narrow = on }
+
+// LimitTools bounds the tokens the definitions of a session's listed tools take; zero does not.
+func (c *Compiler) LimitTools(tokens int) { c.toolTokens = tokens }
 
 type seat struct {
 	model  llm.Model
 	source string
 	size   Size
+	level  int
 	effort string
 	notes  []string
 }
@@ -72,26 +76,52 @@ func (c *Compiler) costFor(r Request) func(model string) (float64, bool) {
 	}
 }
 
+var levelNames = map[int]string{llm.LevelQuick: "a quick", llm.LevelStandard: "a standard", llm.LevelHard: "a hard"}
+
+// A session that goes on from another starts no weaker than that one: "go on" says nothing of what is to go on.
 func (c *Compiler) interactive(r Request, size Size, route planner.Route, source string) seat {
-	st := seat{model: c.models.Pick(work(size), route.Level, c.costFor(r)), source: source, size: size}
-	chosen, named := r.Model, r.Model
-	if chosen == "" {
-		named = route.Model
+	st := seat{source: source, size: size, level: route.Level}
+	before := cmp.Or(r.Previous, &Previous{})
+	var kept []string
+	if before.Size == Code && size != Code {
+		st.size, kept = Code, append(kept, "kind of pod")
 	}
-	if m, ok := c.models.Find(named); ok {
-		st.model = m
-		if chosen != "" {
+	named := cmp.Or(r.Model, route.Model)
+	m, found := c.models.Find(named)
+	if found {
+		st.model, st.level = m, cmp.Or(m.Level, route.Level)
+		if r.Model != "" {
 			st.source = ModelChosen
 		}
-	} else if named != "" {
-		st.notes = append(st.notes, fmt.Sprintf("The model %q is not on offer, so one was picked for the request.", oneLine(named, maxFieldRunes)))
+	} else {
+		if named != "" {
+			st.notes = append(st.notes, fmt.Sprintf("The model %q is not on offer, so one was picked for the request.", oneLine(named, maxFieldRunes)))
+		}
+		if before.Level > route.Level {
+			st.level, kept = before.Level, append(kept, "level of model")
+		}
+		st.model = c.models.Pick(work(st.size), st.level, c.costFor(r))
 	}
-	st.effort = st.model.EffortFor(route.Level, route.Effort)
+	depth := route.Level
+	if route.Leaned {
+		// A close call gets the stronger model, not the deepest thinking as well: that is most of what a request costs.
+		depth--
+	}
+	st.effort = st.model.EffortFor(depth, route.Effort)
+	if carried := st.model.EffortFor(depth, before.Effort); route.Effort == "" && before.Effort != "" && llm.Stronger(carried, st.effort) {
+		st.effort, kept = carried, append(kept, "effort")
+	} else if route.Leaned && !found && st.level == route.Level {
+		st.notes = append(st.notes, fmt.Sprintf("The planner was torn between %s and %s request, so the model is one for the harder reading, at the effort of the other.",
+			levelNames[route.Level-1], levelNames[route.Level]))
+	}
+	if len(kept) > 0 {
+		st.notes = append(st.notes, fmt.Sprintf("This conversation had a session before, so this one keeps at least its %s.", strings.Join(kept, ", its ")))
+	}
 	return st
 }
 
 func (c *Compiler) pinned(pin *Pin) seat {
-	st := seat{source: ModelDefault, size: Light}
+	st := seat{source: ModelDefault, size: Light, level: llm.LevelStandard}
 	if pin != nil && pin.Size == Code {
 		st.size = Code
 	}
@@ -128,19 +158,19 @@ func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
 	}
 	skills, source, notes := unplanned(r)
 	st.notes = append(st.notes, notes...)
-	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, nil, source, st), inf
+	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, c.unplannedChoice(skills, source), source, st), inf
 }
 
 // Compile applies the planner's plan to a started session's harness and prompt; its model, effort and pod size stay. Pinned skills need no plan.
 func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Harness, Prompt, *Inference) {
 	st := seat{
 		model:  llm.Model{ID: started.Model, Name: started.ModelName, API: started.API, Context: started.MaxContext, Output: started.MaxOutput},
-		source: started.ModelSource, size: started.Size, effort: started.Effort, notes: started.Notes,
+		source: started.ModelSource, size: started.Size, level: started.Level, effort: started.Effort, notes: started.Notes,
 	}
 	tools := allowedTools(r.Grant, r.Tools)
 	skills, source, _ := unplanned(r)
 	if strings.TrimSpace(r.Text) == "" || source == SourcePinned {
-		return c.assemble(r, tools, skills, nil, source, st), verbatim(r.Text), nil
+		return c.assemble(r, tools, skills, c.unplannedChoice(skills, source), source, st), verbatim(r.Text), nil
 	}
 	plan, trace, err := c.planner.Plan(ctx, planner.PlanInput{
 		Request: r.Text,
@@ -151,10 +181,22 @@ func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Har
 	if err != nil {
 		_, note := fallback(err)
 		st.notes = append(slices.Clone(st.notes), note+" The default harness and the person's own words were used.")
-		return c.assemble(r, tools, skills, nil, source, st), verbatim(r.Text), failed(trace, err)
+		return c.assemble(r, tools, skills, choice{}, source, st), verbatim(r.Text), failed(trace, err)
 	}
 	p := rewritten(plan.Prompt, r.Text)
-	return c.assemble(r, tools, pickSkills(skills, plan.Skills), plan.ToolGroups, SourcePlanner, st), p, &Inference{Trace: trace, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
+	picked := pickSkills(skills, slices.Concat(plan.Skills, r.Previous.skills()))
+	needs := slices.Concat(integrationsOf(picked), plan.ToolGroups)
+	return c.assemble(r, tools, picked, choice{needs: needs, narrow: c.narrow && len(needs) > 0}, SourcePlanner, st),
+		p, &Inference{Trace: trace, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
+}
+
+// unplannedChoice goes by the skills only where somebody chose them: every skill there is names every integration.
+func (c *Compiler) unplannedChoice(skills []Skill, source string) choice {
+	if source != SourcePinned {
+		return choice{}
+	}
+	needs := integrationsOf(skills)
+	return choice{needs: needs, narrow: c.narrow && len(needs) > 0}
 }
 
 // Static builds a harness without the planner, from the request's pin, for workflows, dashboards and projects.
@@ -162,11 +204,19 @@ func (c *Compiler) Static(r Request) (Harness, Prompt) {
 	st := c.pinned(r.Pin)
 	skills, notes := pinnedSkills(eligibleSkills(r), r.Pin.skills())
 	st.notes = append(st.notes, notes...)
-	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, nil, SourceDefault, st), verbatim(r.Text)
+	chosen := choice{needs: slices.Concat(r.Needs, integrationsOf(skills)), narrow: c.narrow && len(r.Needs) > 0}
+	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, chosen, SourceDefault, st), verbatim(r.Text)
 }
 
-func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, groups []string, source string, st seat) Harness {
-	offered, onRequest := c.split(tools, groups)
+func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, chosen choice, source string, st seat) Harness {
+	// A choice that names no integration of these tools is no choice: nothing is left out for it.
+	chosen.narrow = chosen.narrow && slices.ContainsFunc(tools, func(t Tool) bool { return slices.Contains(chosen.needs, t.Integration) })
+	needs := named(r.Text, tools)
+	if st.size == Code {
+		needs = append(needs, codeHost)
+	}
+	chosen.needs = slices.Concat(needs, chosen.needs, r.Previous.integrations())
+	offered, onRequest := c.offer(tools, chosen, st.model.Context)
 	return Harness{
 		Instructions: r.Instructions,
 		Context:      contextSection(r) + onRequestSection(onRequest),
@@ -178,6 +228,7 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, groups []st
 		ModelName:    st.model.Name,
 		ModelSource:  st.source,
 		API:          st.model.API,
+		Level:        st.level,
 		Effort:       st.effort,
 		MaxContext:   st.model.Context,
 		MaxOutput:    st.model.Output,
@@ -236,23 +287,6 @@ func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
 	return cat
 }
 
-type toolGroup struct {
-	integration string
-	names       []string
-}
-
-func toolGroups(tools []Tool) []toolGroup {
-	var out []toolGroup
-	for _, t := range tools {
-		i := slices.IndexFunc(out, func(g toolGroup) bool { return g.integration == t.Integration })
-		if i < 0 {
-			i, out = len(out), append(out, toolGroup{integration: t.Integration})
-		}
-		out[i].names = append(out[i].names, t.Name)
-	}
-	return out
-}
-
 func allowedTools(g access.Grant, tools []Tool) []Tool {
 	var out []Tool
 	for _, t := range tools {
@@ -265,28 +299,6 @@ func allowedTools(g access.Grant, tools []Tool) []Tool {
 		}
 	}
 	return out
-}
-
-func (c *Compiler) split(tools []Tool, groups []string) (offered, onRequest []Tool) {
-	if !c.narrow {
-		return tools, nil
-	}
-	return narrow(tools, groups)
-}
-
-func narrow(tools []Tool, groups []string) (offered, onRequest []Tool) {
-	// A choice that names no group of these tools is no choice: nothing is left out.
-	if !slices.ContainsFunc(tools, func(t Tool) bool { return slices.Contains(groups, t.Integration) }) {
-		return tools, nil
-	}
-	for _, t := range tools {
-		if slices.Contains(groups, t.Integration) || slices.Contains(alwaysOffered, t.Integration) {
-			offered = append(offered, t)
-		} else {
-			onRequest = append(onRequest, t)
-		}
-	}
-	return offered, onRequest
 }
 
 func toolNames(tools []Tool) []string {

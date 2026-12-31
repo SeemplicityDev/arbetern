@@ -72,6 +72,7 @@ const (
 	ReasonIdle        = "idle"
 	ReasonLifetime    = "lifetime"
 	ReasonMaxTokens   = "max_tokens"
+	ReasonNoRoom      = "no_room"
 	ReasonCompleted   = "completed"
 	ReasonError       = "error"
 	ReasonNotStarted  = "interrupted:not_started"
@@ -106,11 +107,12 @@ type Harness struct {
 	Brief        string   `json:"brief,omitempty"`
 	Skills       []Skill  `json:"skills,omitempty"`
 	Tools        []string `json:"tools"`
-	OnRequest    []string `json:"on_request,omitempty"` // tools the plan left out of Tools; the session reaches them through FindToolsTool and CallToolTool
+	OnRequest    []string `json:"on_request,omitempty"` // tools left out of Tools; the session reaches them through FindToolsTool and CallToolTool
 	Model        string   `json:"model"`
 	ModelName    string   `json:"model_name,omitempty"`
 	ModelSource  string   `json:"model_source,omitempty"`
-	API          string   `json:"api,omitempty"` // empty in a record from before models had one: the Messages API
+	API          string   `json:"api,omitempty"`   // empty in a record from before models had one: the Messages API
+	Level        int      `json:"level,omitempty"` // how hard the opening request was taken for, from 1 to 3
 	Effort       string   `json:"effort,omitempty"`
 	MaxContext   int      `json:"max_context,omitempty"` // with MaxOutput, the model's token limits; zero leaves the session engine its own
 	MaxOutput    int      `json:"max_output,omitempty"`
@@ -344,8 +346,9 @@ const (
 	OutcomeFailed      = "failed"
 	OutcomeInterrupted = "interrupted"
 	OutcomeMaxSteps    = "max_steps"
-	// OutcomeMaxTokens is named by the gateway: a pod only learns that the model refused it.
+	// OutcomeMaxTokens and OutcomeNoRoom are named by the gateway: a pod only learns that the model refused it.
 	OutcomeMaxTokens = "max_tokens"
+	OutcomeNoRoom    = "no_room"
 )
 
 // Event is one thing that happened in a session, in arbetern's own schema.
@@ -437,8 +440,10 @@ type Session struct {
 	Relaying    *relayClaim       `json:"relaying,omitempty"`
 	Turns       int               `json:"turns"`
 	Usage       Usage             `json:"usage"`
-	ToolCalls   int64             `json:"tool_calls,omitempty"`
-	Inferences  int               `json:"inferences,omitempty"`
+	// Fixed is about how many tokens of every model call are instructions and tool definitions, as the first call showed.
+	Fixed      int64 `json:"fixed_tokens,omitempty"`
+	ToolCalls  int64 `json:"tool_calls,omitempty"`
+	Inferences int   `json:"inferences,omitempty"`
 	// Attachments are the files the session handed over, in the order it did.
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Posts are the Slack threads the session wrote in besides the one it answers in.

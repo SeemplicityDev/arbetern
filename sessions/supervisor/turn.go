@@ -18,6 +18,8 @@ const (
 
 type turn struct {
 	exchange
+	// given is set once the engine has the turn's prompt: what it says before that is about a run of an earlier one.
+	given   bool
 	started bool
 	// steps counts those of its subagents too, which run beside the loop that owns the rest of the turn.
 	steps       atomic.Int64
@@ -38,6 +40,13 @@ func (s *supervisor) newTurn(key string) *turn {
 }
 
 func (s *supervisor) running() bool { return s.turn != nil && s.turn.endedSeq == 0 }
+
+func (s *supervisor) asked() <-chan need {
+	if !s.running() {
+		return nil
+	}
+	return s.turn.pause.asked
+}
 
 func (s *supervisor) emit(e sessions.Event) int64 {
 	e.Text = s.withoutToken(e.Text)
@@ -95,6 +104,7 @@ func (s *supervisor) begin(p sessions.WirePrompt) {
 	if s.browser != nil && s.browser.login {
 		s.signIn(context.Background(), t.key)
 	}
+	s.quieten(t)
 	if p.Script != nil {
 		s.startScript(t, p.Script)
 		return
@@ -117,22 +127,63 @@ func (s *supervisor) begin(p sessions.WirePrompt) {
 	s.closeTurn(sessions.OutcomeFailed)
 }
 
+// quieten ends what a command left behind by an earlier turn has the model do, so that this turn's prompt starts a run of its own.
+func (s *supervisor) quieten(t *turn) {
+	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.tune.engineStop)
+	defer cancel()
+	if !s.idle(ctx, s.session) {
+		s.log.Warn("the engine did not stop what it ran before this turn", logs.TurnAttr(t.key))
+	}
+}
+
+func (s *supervisor) idle(ctx context.Context, session string) bool {
+	for {
+		if active, err := s.api.active(ctx, session); err == nil && !active {
+			return true
+		}
+		_ = s.api.interrupt(ctx, session)
+		select {
+		case <-s.proc.Done():
+			return false
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func (s *supervisor) handle(e engineEvent) {
 	if e.Type == streamConnected {
+		if s.running() {
+			s.turn.given = true
+		}
 		s.reconcile()
 		return
 	}
 	d := e.Data
-	if s.subagents.pass(e) || !s.running() || d.SessionID != s.session {
+	if s.subagents.pass(e) || d.SessionID != s.session {
+		return
+	}
+	if !s.running() || s.turn.script != nil {
+		// A command left behind by an earlier turn wakes the model, and nobody asked for what it would do now.
+		if e.Type == "session.execution.started" {
+			s.interruptEngine()
+		}
 		return
 	}
 	t := s.turn
+	if !t.given {
+		t.given = d.InboxID == t.id
+		return
+	}
 	t.activeAt = time.Now()
 	switch e.Type {
 	case "session.execution.started":
 		t.started = true
+		t.resume()
 	case "session.step.started":
 		t.started = true
+		t.resume()
 		if n := t.steps.Add(1); s.maxSteps > 0 && n > int64(s.maxSteps) {
 			s.interrupt(causeMaxSteps)
 		}
@@ -187,7 +238,23 @@ func (s *supervisor) executionEnded(t *turn, outcome, detail string) {
 	if detail != "" {
 		s.note(t.key, "the turn failed: "+detail)
 	}
+	if outcome == sessions.OutcomeSucceeded {
+		s.answered(t)
+		return
+	}
 	s.closeTurn(outcome)
+}
+
+func (s *supervisor) answered(t *turn) {
+	s.flushText()
+	if t.cause != "" || t.complete(t.stopText) {
+		s.closeTurn(sessions.OutcomeSucceeded)
+		return
+	}
+	if len(t.said) > 0 {
+		t.stopText, t.lastText = "", ""
+		t.part.Reset()
+	}
 }
 
 func (t *turn) interruptedOutcome() string {
@@ -215,6 +282,7 @@ func (s *supervisor) flushText() bool {
 
 func (s *supervisor) closeTurn(outcome string) {
 	t := s.turn
+	t.resume()
 	s.subagents.close()
 	s.flushText()
 	t.endedSeq = s.emit(sessions.Event{Type: sessions.EventTurnEnded, Turn: t.key, Outcome: outcome, Steps: int(t.steps.Load()), Text: s.finalText(t)})
@@ -227,10 +295,10 @@ func (s *supervisor) finalText(t *turn) string {
 	}
 	for _, text := range []string{t.reply(), t.stopText, t.lastText, t.part.String()} {
 		if strings.TrimSpace(text) != "" {
-			return text
+			return t.whole(text)
 		}
 	}
-	return ""
+	return t.whole("")
 }
 
 // release lets the gateway hand out the next prompt, once it holds this turn's closing event.
@@ -255,20 +323,39 @@ func (s *supervisor) interrupt(cause string) {
 		t.script.stop()
 		return
 	}
+	t.stopLeftovers("because the request it was for was stopped")
+	if t.paused() {
+		s.closeTurn(t.interruptedOutcome())
+		return
+	}
 	if time.Since(t.interruptAt) < 5*time.Second {
 		return
 	}
+	if s.interruptEngine() {
+		t.interruptAt = time.Now()
+	}
+}
+
+func (s *supervisor) interruptEngine() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.api.interrupt(ctx, s.session); err != nil {
 		s.log.Warn("the engine could not be interrupted", logs.ErrAttr(err))
-		return
+		return false
 	}
-	t.interruptAt = time.Now()
+	return true
 }
 
 func (s *supervisor) watch() {
-	if !s.running() || s.turn.script != nil || time.Since(s.turn.activeAt) < s.cfg.tune.quiet {
+	if !s.running() || s.turn.script != nil {
+		return
+	}
+	if s.turn.paused() {
+		s.answered(s.turn)
+		return
+	}
+	s.turn.lookAtLeftovers(time.Now())
+	if time.Since(s.turn.activeAt) < s.cfg.tune.quiet {
 		return
 	}
 	s.turn.activeAt = time.Now()
@@ -286,7 +373,7 @@ func (s *supervisor) reconcile() {
 	case t.cause != "":
 		s.closeTurn(t.interruptedOutcome())
 	case finish == "stop":
-		s.closeTurn(sessions.OutcomeSucceeded)
+		s.answered(t)
 	default:
 		s.closeTurn(sessions.OutcomeFailed)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/internal/ipgate"
 	"github.com/justmike1/arbetern/internal/logs"
+	"github.com/justmike1/arbetern/mcpgateway"
 )
 
 const identityHeader = "X-Auth-Request-Email"
@@ -313,13 +314,14 @@ const signInFirst = "sign in to use this"
 // refuse turns a request away. An MCP client takes 401 and 403 for a call to sign in at an OAuth server, finds none and
 // tells the person only that; any other error it shows as it is.
 func (a *API) refuse(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	if r.URL.Path == mcpPath {
-		status = http.StatusBadRequest
-		if msg == signInFirst {
-			msg = a.clientSignIn(r)
-		}
+	if r.URL.Path != mcpPath {
+		apiError(w, status, msg)
+		return
 	}
-	apiError(w, status, msg)
+	if msg == signInFirst {
+		msg = a.clientSignIn(r)
+	}
+	mcpgateway.Refuse(w, msg)
 }
 
 // Who the caller is and what the console is called stay readable, so the shell can say why it is empty.

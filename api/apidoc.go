@@ -207,7 +207,7 @@ func Ops() []apidoc.Op {
 		{Method: http.MethodGet, Path: "/api/me", Tag: consoleTag, Summary: "Who you are signed in as, your roles and what the access policy grants you",
 			Notes: "Answers without a sign-in too, as {\"anonymous\": true}. Called with an API key, it describes the key.", Answer: meAnswer{}},
 		{Method: http.MethodGet, Path: "/api/me/context", Tag: consoleTag, Summary: "What the assistant remembers about you",
-			Notes: "Answers without a sign-in too, as {\"anonymous\": true}.", Answer: meContextAnswer{}},
+			Answer: meContextAnswer{}},
 		{Method: http.MethodGet, Path: "/api/settings", Tag: consoleTag, Summary: "The console's title, the server's build, which optional pages are on and whether the desktop app may connect",
 			Notes: "Answers without a sign-in.", Answer: settingsAnswer{}},
 		{Method: http.MethodGet, Path: "/api/directory", Tag: consoleTag, Summary: "Find who a session can be shared with",
@@ -248,11 +248,12 @@ func Ops() []apidoc.Op {
 			Notes: "For the person who opened it and its collaborators; the turn runs for whoever sends it. A session keeps the model and the skills it started with, so naming either is refused. Answers 409 once the session has ended.",
 			Body:  composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
 		{Method: http.MethodDelete, Path: session + "/prompts/{key}", Tag: sessionsTag, Summary: "Withdraw a request that still waits for its turn",
-			Notes: "For whoever sent it, and for the session's opener.", Answer: withdrawAnswer{}},
+			Notes: "For whoever sent it, and for the session's opener. Console sessions only.", Answer: withdrawAnswer{}},
 		{Method: http.MethodGet, Path: session + "/share", Tag: sessionsTag, Summary: "Who a session is shared with, and what each person's own access lets them be in it",
 			Notes: "For the person who opened the session.", Answer: shareAnswer{}},
 		{Method: http.MethodPut, Path: session + "/share", Tag: sessionsTag, Summary: "Replace who a console session is shared with",
-			Notes: "For the person who opened the session. Name a person as user:<Slack id> or email:<address>, a Slack user group as group:<id>. " +
+			Notes: fmt.Sprintf("For the person who opened the session, with at most %d people and groups. ", sessions.MaxShare) +
+				"Name a person as user:<Slack id> or email:<address>, a Slack user group as group:<id>. " +
 				"A viewer must be able to read everything the session has used; a collaborator must cover all of it. " +
 				"One that has read a private session of somebody else, or a Slack thread, answers 409.",
 			Body: shareRequest{}, Answer: shareAnswer{}},
@@ -323,7 +324,7 @@ func Ops() []apidoc.Op {
 		{Method: http.MethodPut, Path: "/api/access/policy", Tag: accessTag, Summary: "Replace the access policy",
 			Notes: "version must be the version the edit started from; a policy saved since answers 409.", Role: access.RoleAccessAdmin, Body: access.Policy{}, Answer: access.Policy{}},
 		{Method: http.MethodGet, Path: "/api/access/catalog", Tag: accessTag, Summary: "The tools, capability labels and Slack user groups a policy can name", Role: access.RoleAccessAdmin, Answer: policyCatalogAnswer{}},
-		{Method: http.MethodGet, Path: "/api/access/audit", Tag: accessTag, Summary: "Access decisions and policy changes of a day, at most 500",
+		{Method: http.MethodGet, Path: "/api/access/audit", Tag: accessTag, Summary: "The audit log of one day, at most its newest 500 entries",
 			Role: access.RoleAccessAdmin, Query: []apidoc.Param{{Name: "day", Doc: "A UTC day as YYYY-MM-DD; today when left out."}}, Answer: auditAnswer{}},
 		{Method: http.MethodGet, Path: "/api/access/keys", Tag: accessTag, Summary: "The API keys, and the areas of this API a key can be granted",
 			Notes: "Tokens are not part of the answer: only a hash of each is stored.", Role: access.RoleAccessAdmin, Answer: keysAnswer{}},
@@ -361,7 +362,7 @@ func keyNeed(route keyRoute) string {
 }
 
 func apiInfo(projectsOn bool) apidoc.Info {
-	projectsDoc := "Standing goals: sessions keep fixing what a signal finds in a repository and follow the pull requests."
+	projectsDoc := "Standing goals: sessions keep fixing what a signal finds in one repository or several, and follow the pull requests."
 	if !projectsOn {
 		projectsDoc = "Not enabled in this deployment: every call answers 503."
 	}

@@ -8,8 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justmike1/arbetern/commands"
 	"github.com/justmike1/arbetern/config"
+	"github.com/justmike1/arbetern/internal/dbpolicy"
 	"github.com/justmike1/arbetern/orchestrator"
+	"github.com/justmike1/arbetern/planner"
+	"github.com/justmike1/arbetern/projects"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/workflows"
 )
@@ -37,9 +41,12 @@ var guidePaths = []guidePart{
 	{"subscriptions", []string{"subscriptions/"}},
 	{"gateway", []string{"mcpgateway/"}},
 	{"instructions", []string{"instructions/blocks/", "skills/", "deployment/", "guides/"}},
+	{"models", []string{"llm/"}},
 	{"integrations", []string{"integrations/", "commands/", "mcp/"}},
+	{"code", []string{"browser/", "downloads/"}},
 	{"unattended", []string{"workflows/", "dashboards/", "projects/"}},
-	{"state", []string{"internal/store/", "backend/"}},
+	{"usage", []string{"billing/", "metrics/", "pullstats/"}},
+	{"state", []string{"internal/store/", "internal/queue/", "internal/journal/", "backend/"}},
 	{"console", []string{"ui/", "console/"}},
 	{"desktop", []string{"desktop/", "Casks/"}},
 }
@@ -52,6 +59,11 @@ var guideDocs = []guideDoc{
 	{"slack", "docs/SLACK_BOT.md"},
 	{"access", "docs/ACCESS.md"},
 	{"sensitive", "docs/SENSITIVE.md"},
+	{"databases", "docs/DATABASES.md"},
+	{"connectors", "docs/MCP.md"},
+	{"browser", "docs/BROWSER.md"},
+	{"downloads", "docs/DOWNLOADS.md"},
+	{"containers", "docs/CONTAINERS.md"},
 	{"subscriptions", "docs/SUBSCRIPTIONS.md"},
 	{"gateway", "docs/GATEWAY.md"},
 	{"planner", "docs/PLANNER.md"},
@@ -59,6 +71,7 @@ var guideDocs = []guideDoc{
 	{"projects", "docs/PROJECTS.md"},
 	{"gitops", "docs/GITOPS.md"},
 	{"state", "docs/STATE.md"},
+	{"logging", "docs/LOGGING.md"},
 	{"design", "docs/DESIGN.md"},
 	{"desktop", "docs/DESKTOP.md"},
 	{"architecture", "docs/ARCHITECTURE.md"},
@@ -81,6 +94,7 @@ func guideFacts(root string) ([]byte, error) {
 			{"maxTokens", config.DefaultSessionsMaxTokens},
 			{"wrapUpTokens", config.DefaultSessionsMaxTokens / sessions.WrapUpShare},
 			{"maxContext", config.DefaultSessionsMaxContext},
+			{"maxToolTokens", config.DefaultSessionsMaxToolTokens},
 			{"maxSubagents", config.DefaultSessionsMaxSubagents},
 			{"attachmentMaxMB", config.DefaultSessionsAttachmentMaxMB},
 			{"attachmentDays", config.DefaultSessionsAttachmentDays},
@@ -96,8 +110,19 @@ func guideFacts(root string) ([]byte, error) {
 			{"slots", config.DefaultPlannerSlots},
 			{"profilesPerHour", config.DefaultPlannerProfilesPerHour},
 		}},
+		{"memory", []guideDefault{
+			{"requestsRecalled", planner.MaxRecent},
+			{"silentDays", int(commands.UserContextTTL / (24 * time.Hour))},
+			{"organizationText", commands.OrganizationAboutMax},
+		}},
 		{"workflows", []guideDefault{
 			{"failuresBeforeOff", workflows.MaxConsecutiveFailures},
+		}},
+		{"projects", []guideDefault{
+			{"failuresBeforePause", projects.MaxConsecutiveFailures},
+		}},
+		{"databases", []guideDefault{
+			{"rowsPerHour", dbpolicy.DefaultRowsPerHour},
 		}},
 		{"audit", []guideDefault{
 			{"flushSeconds", seconds(orchestrator.AuditFlush)},

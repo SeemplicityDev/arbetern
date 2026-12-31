@@ -217,7 +217,10 @@ func (c sessionCatalog) Tools() []harness.Tool {
 	catalog := c.box.Catalog()
 	out := make([]harness.Tool, 0, len(catalog))
 	for _, info := range catalog {
-		out = append(out, harness.Tool{Name: info.Name, Description: info.Description, Integration: info.Policy.Integration, Write: info.Policy.Write})
+		out = append(out, harness.Tool{
+			Name: info.Name, Description: info.Description, Integration: info.Policy.Integration, Write: info.Policy.Write,
+			Size: len(info.Name) + len(info.Description) + len(info.Schema),
+		})
 	}
 	return out
 }

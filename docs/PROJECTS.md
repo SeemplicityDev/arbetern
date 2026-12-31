@@ -88,8 +88,9 @@ What happens on each tick:
 The session runtime of the deployment: the `helm-sessions` release, the session
 image and the server chart's `sessions` block. See [SESSIONS.md](SESSIONS.md).
 A build or test that needs a toolchain needs it in the session image
-([runner/tools.yaml](../runner/tools.yaml)), and one that downloads dependencies needs a mirror
-opened with `egress.extraCIDRs` of `helm-sessions`.
+([runner/tools.yaml](../runner/tools.yaml)). One that downloads dependencies needs their
+hosts among the deployment's [downloads](DOWNLOADS.md) and `downloads` in the
+`read` list of the project's service principal.
 
 ### GitHub
 
@@ -126,8 +127,9 @@ Saving such a project without the connection is refused.
 ### Datadog
 
 The `dd-api-key-us` / `dd-app-key-us` or EU pair, for each site a project's
-signal names. A project with a Dependabot or Jira signal needs none. The keys stay in
-arbetern; sessions query Datadog only through the gateway's tools.
+signal names ([DATADOG.md](DATADOG.md#credentials)). A project with a Dependabot
+or Jira signal needs none. The keys stay in arbetern; sessions query Datadog
+only through the gateway's tools.
 
 ### Who may manage projects
 
@@ -137,7 +139,7 @@ the console can read projects.
 
 ## Creating a project
 
-Open **Projects** in the console rail. The page is shown only when the
+Open **Projects** in the console's menu. The page is shown only when the
 deployment has projects enabled, and **New project** only to project admins.
 
 A project can also come from a git repository, as a JSON file with the fields
@@ -436,9 +438,9 @@ is running and a session slot is free: a round counts against
 dispatched before new work. It counts toward `max_sessions_per_day` without
 being held back by it, because new work spends the day's budget before review
 feedback arrives; `max_rounds` bounds a pull request's rounds instead. Its work
-order lists up to 15 comments, every failing check with its annotations and the
-end of its GitHub Actions job log, and the conflict, ahead of the original
-problem.
+order lists up to 15 comments, up to ten failing checks, the first three with
+their annotations and the end of their GitHub Actions job logs, and the
+conflict, ahead of the original problem.
 
 Every round starts from a branch that contains its base. Right before the round's session
 starts, arbetern compares the pull request branch with its base and, when the
@@ -910,7 +912,7 @@ pull request. Besides the integration tools its principal may reach, a project s
 | `get_task` | none | Returns the work order |
 | `report_outcome` | `status`: `fixed`, `not_reproducible`, `cannot_fix` or `already_fixed` (a follow-up round takes `fixed`, `answered` or `cannot_fix`); `summary` (required, up to 4000, or 12,000 when the conventions make it the whole description); `title` (up to 120) and `branch`, both required for `fixed` in a first session, `branch` for `fixed` in a round for one pull request (a round over several leaves it out), where a `title` renames the pull request (laid out by the conventions and checked against their pattern, and only while the title is still the one arbetern set); `repository`, required for `fixed` in an organization-scoped first session (the repository the branch was pushed to; with several, the one that holds the main change); `more`, in a first session of an organization-scoped project, up to four further repositories of the same fix, each with `repository`, `title`, `summary` and optionally `testing` and `branch` (see [A fix across repositories](#a-fix-across-repositories)); `testing` (up to 2000); `question` (up to 1000, a decision for reviewers, with `fixed`); `headline` (up to 300, one line for the channel); `ticket` (`summary` up to 250, `description` up to 4000, and the `fields` the conventions let the session set), required for `fixed` when the project files tickets; in a round, `replies` (`id` and `body` up to 2000, one per comment), `rerun_checks`, `question_resolved` (the round settled the open question itself; not with `question` or `cannot_fix`), and `description` (up to 12,000, the whole corrected pull request description, only with `description: session`) | For `fixed`, arbetern checks the title against the conventions' pattern, checks that the branch is the one the work order named or a name derived from it (the same rule the git proxy enforces), is not the base branch, exists on GitHub and has commits ahead of the base, files the ticket, places the convention branch, then reuses an open pull request from that branch or opens one, as a draft with `review.draft` or a `question`; with `more`, it does so in each repository and records the pull requests together. A problem comes back as a tool error the session can act on, such as a branch that is not pushed yet. A `fixed` report is checked at most 10 times per work order; after that the session must report another status. Any other status records the outcome and starts the group's cooldown. In a round, see [Rounds](#rounds). Calling it again returns what was recorded |
 | `record_learning` | `note`, 1–500 characters | Saves a durable fact into project memory for later sessions, at most five per work order. The note is redacted first. Refused once the session has read a [sensitive integration](SENSITIVE.md), whose data is never stored |
-| arbetern's integration tools | as on the Integrations page | The tools of the integrations the project's service principal may reach: reads for the ids in its `read` list, writes for those in its `write` list. See [ACCESS.md](ACCESS.md#service-principals-and-run_as) |
+| arbetern's integration tools | as on the **Connections** page | The tools of the integrations the project's service principal may reach: reads for the ids in its `read` list, writes for those in its `write` list. The session lists those of GitHub, of the integration the signal is read from, of the connectors the project names and of its skills first, and [looks up the others](SESSIONS.md#tools-on-request). See [ACCESS.md](ACCESS.md#service-principals-and-run_as) |
 | `pypi_release` | `package`; optional `version`, `requires_python` (the lockfile's), `upload_time` (default true) | Reads public release metadata from pypi.org. Without a version, it lists the newest releases with their dates and Requires-Python. With one, it returns the release's Requires-Python and Requires-Dist and its sdist and wheels as uv.lock lines: url, sha256 hash, size and upload time, sorted as uv sorts them. It keeps only the wheels for the Python versions `requires_python` admits, the same ones uv keeps. A session can then update a `uv.lock` entry without network access and without typing a hash. The host is fixed and names and versions are validated; answers are cached for ten minutes. It is an integration tool like the others: the service principal needs `pypi` in its `read` list |
 | The project's MCP connectors | as the connector lists them | The tools of the enabled connectors the project names in `connectors` that its service principal may reach, named `mcp_<connector>_<tool>`. arbetern calls them with the connector's stored credentials and logs each call |
 
@@ -1193,9 +1195,9 @@ covers what is specific to projects.
 
 ## Operations
 
-- **After enabling projects** the server logs `Projects: <bucket>/projects/ (N
-  project(s), sessions run as "projects" unless a project names another service
-  principal)`. Create a project and press **Run now**: a session of kind
+- **After enabling projects** the server logs `projects ready`, with the number
+  of projects in `count` and, in `run_as`, the service principal of those that
+  name none. Create a project and press **Run now**: a session of kind
   `project` appears on the console's Sessions page and a Job named
   `arbetern-session-…` in the sessions namespace. The task moves to `pr_open`
   or `no_fix` when the session reports.
@@ -1220,9 +1222,9 @@ covers what is specific to projects.
   per work order. A follow-up round opens no pull request in a repository its
   task has none in. Sessions start from the base branch; follow-up rounds start
   on the pull request branch.
-- **Offline sessions.** A session reaches nothing but the gateway, so a build
-  or test that downloads dependencies at run time fails unless the session
-  image holds them or `egress.extraCIDRs` of `helm-sessions` opens a mirror.
+- **No open network.** A session reaches nothing but the gateway, so a build or
+  test that needs the network fails unless what it fetches is in the session
+  image or comes from one of the [download hosts](DOWNLOADS.md#hosts).
 - **Grouping is heuristic.** A message whose variable part is plain words, such
   as a user name, produces one group per value. Set `error.fingerprint` on such
   logs, set `signal.group_pattern`, or narrow the query.

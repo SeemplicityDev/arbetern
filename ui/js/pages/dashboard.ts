@@ -445,7 +445,7 @@ function openEditForm(d: Dashboard, skills: SkillsSkill[], onSaved: (saved: Dash
           <legend class="field-label">Pinned skills</legend>
           ${offered.length ? offered.map(k => html`<label class="check" title=${k.missing ? 'This skill no longer exists' : k.description || nothing}><input type="checkbox" .checked=${picked.has(k.id)}
             @change=${(e: Event) => { if (checkedOf(e)) picked.add(k.id); else picked.delete(k.id) }}><span>${k.name || k.id}${k.missing ? html` <span class="dim">(no longer exists)</span>` : nothing}</span></label>`) : html`<p class="small dim">No skills exist yet.</p>`}
-          <p class="field-hint small dim">Given to every render on top of what the planner picks.</p>
+          <p class="field-hint small dim">Pinned to every render, which loads the first four its service may use.</p>
         </fieldset>` : nothing}
       <p class="form-row small dim">Its sources, prompt and schedule are changed by asking arbetern in a session, or in the repository that dashboards are read from.</p>`,
     async save(values) {

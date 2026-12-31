@@ -6,7 +6,7 @@ return the results as a table — ad-hoc analytics over Unity Catalog tables and
 Databricks system tables (cost/DBU reporting from `system.billing.usage`, job
 run history, lineage, etc.).
 
-The same service principal can also serve the Claude models sessions run on;
+The same service principal can also serve the models sessions run on;
 see [Model provider](#model-provider).
 
 ## Access
@@ -53,8 +53,8 @@ set. The OAuth token exchange is attempted in the background and retried, so
 the tool becomes available once the first handshake succeeds; until then it is
 not advertised to the model. Startup logs:
 
-```
-Databricks integration enabled (host: https://dbc-....cloud.databricks.com, warehouse: 1234567890abcdef)
+```json
+{"level":"INFO","msg":"integration enabled","component":"server","integration":"databricks","url":"https://dbc-....cloud.databricks.com","warehouse":"1234567890abcdef"}
 ```
 
 ## Setup & RBAC

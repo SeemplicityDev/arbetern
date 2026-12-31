@@ -626,9 +626,12 @@ func (c *Controller) Held(ctx context.Context, key string, since time.Time) ([]*
 	return out, nil
 }
 
-// AddUsage adds model usage to the session's total.
-func (c *Controller) AddUsage(ctx context.Context, id string, u Usage) error {
+// AddUsage adds a model call to the session's total; fixed is how many of its tokens were not the conversation.
+func (c *Controller) AddUsage(ctx context.Context, id string, u Usage, fixed int64) error {
 	_, err := c.update(ctx, id, func(s *Session) bool {
+		if s.Fixed == 0 {
+			s.Fixed = fixed
+		}
 		s.Usage.Requests += u.Requests
 		s.Usage.Input += u.Input
 		s.Usage.Output += u.Output

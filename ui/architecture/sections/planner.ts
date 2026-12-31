@@ -8,7 +8,7 @@ import { inShort, readMore, terms } from '../parts.js';
 const { planner } = DEFAULTS;
 
 const FALLBACKS: [when: string, then: string][] = [
-  ['No planner is set up', 'The default model on a code pod, and a default harness: every tool and every skill the person may use, and their own words.'],
+  ['No planner is set up', 'The default model on a code pod, and a default harness: every skill the person may use, the tools that fit, and their own words.'],
   [`The route takes longer than ${secondsText(planner.routeTimeoutSeconds)}`, 'The default model on a code pod, which fits any work. The plan is still asked.'],
   [`The plan takes longer than ${secondsText(planner.planTimeoutSeconds)}`, 'The model and the pod stay as the route chose them. The harness is the default one.'],
   ['It cannot be reached, or answers with an error', 'Defaults at once. After three failures in a row it is left alone for 15 seconds.'],
@@ -17,11 +17,11 @@ const FALLBACKS: [when: string, then: string][] = [
 
 export function drawPlanner(host: HTMLElement) {
   render(html`
-    ${inShort('Optional. A small model that llama.cpp serves on CPU, asked twice for each new session of a person. The route picks the model, its effort and the pod size before anything starts. The plan runs while the pod starts: it rewrites the request and picks up to four skills. It can grant nothing, and when it is slow or down the session starts with defaults and is never held up.')}
+    ${inShort('Optional. A small model that llama.cpp serves on CPU, asked twice for each new session of a person. The route picks the model, its effort and the pod size before anything starts. The plan runs while the pod starts: it says what a short request refers to and picks up to four skills. It can grant nothing, and when it is slow or down the session starts with defaults and is never held up.')}
     ${terms([
-      ['The route decides', 'Whether the work is on code, which gives a code pod or a light one, and how hard it is: quick, standard or hard. The session then runs on the cheapest model of the lineup that takes that kind of work at that level, at the model’s strongest effort for a hard request and at medium for any other, unless the lineup says otherwise. Where the model leans at least one in five towards the more demanding reading, that reading wins. A model the person picked in the console is kept, and the route then only sets its effort and sizes the pod.'],
+      ['The route decides', 'Whether the work is on code, which gives a code pod or a light one, and how hard it is: quick, standard or hard. The session then runs on the cheapest model of the lineup that takes that kind of work at that level, at the model’s strongest effort for a hard request and at medium for any other, unless the lineup says otherwise. Where the model leans at least one in five towards the more demanding reading, that reading wins; a level won that way brings the stronger model without its strongest effort. In a thread that had a session before, the new one starts no weaker than that one. A model the person picked in the console is kept, and the route then only sets its effort and sizes the pod.'],
       ['A deployment adds its own rules', 'Which requests it wants served differently, in plain words, and the level, the model or the effort they get. The route names the one rule a request clearly fits, or none, in the same answer. A rule changes neither the pod nor what the session may reach.'],
-      ['The plan decides', 'The request rewritten to stand alone, in 400 characters at most; up to four skills; and, where a deployment asks for it, a narrower set of tools, with the others left for the session to look up when it needs one. It reads the list of what this person’s access allows, three of their earlier requests, the end of the thread and the request. Every token is time a person waits, so it reads little.'],
+      ['The plan decides', 'What a short request refers to, such as “it” or “same as last time”; up to four skills; and, where a deployment asks for it, the integrations the work needs. The tools of those, and of the ones the skills name, are the first a session lists. It reads the list of what this person’s access allows, three of their earlier requests, the end of the thread and the request. Every token is time a person waits, so it reads little.'],
       ['It also writes profiles', `Once an hour, for at most ${plural(planner.profilesPerHour, 'person', 'people')} a pass, as many again for channels and the organization, and only while no route or plan needs it.`],
     ])}
     <h3 class="subhead">When it is slow or down</h3>

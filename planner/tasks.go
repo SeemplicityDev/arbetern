@@ -3,19 +3,23 @@ package planner
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/internal/text"
 )
 
 // The planner reads few tokens per request: on a CPU every token it reads or writes costs time a person waits for.
 const (
-	maxPromptChars  = 400
+	maxPromptChars = 400
+	// A longer request would lose part of itself in a rewrite, and says what it is about on its own.
+	maxRewritten    = 240
 	maxProfileChars = 1200
 	maxSkills       = 4
 	requestViewMax  = 1200
@@ -30,6 +34,11 @@ const (
 	routeMaxTokens   = 60
 	planMaxTokens    = 300
 	profileMaxTokens = 600
+	warmMaxTokens    = 60
+
+	// Each catalogue kept warm holds a piece of the server's prompt cache.
+	maxWarmPlans  = 4
+	planStaysWarm = 24 * time.Hour
 
 	routeAlternatives = 5
 	// routeLean is the probability at which the more demanding reading wins over the one the model wrote.
@@ -71,7 +80,7 @@ type Route struct {
 	// Model and Effort are what the rule the request fits asks for, if any.
 	Model  string
 	Effort string
-	// Leaned is set when the model was torn and the more demanding reading was taken.
+	// Leaned is set when the level was a close call and the harder reading was taken.
 	Leaned bool
 }
 
@@ -172,7 +181,7 @@ func readRoute(answer []string, tokens []writtenToken, lean float64, rules []Rul
 	}
 	route := Route{Code: work == workCode, Level: effort + 1}
 	if !route.Code && chance(tokens, workOther, workCode) >= lean {
-		route.Code, route.Leaned = true, true
+		route.Code = true
 	}
 	if effort+1 < len(routeEfforts) && chance(tokens, routeEfforts[effort], routeEfforts[effort+1]) >= lean {
 		route.Level, route.Leaned = route.Level+1, true
@@ -183,22 +192,55 @@ func readRoute(answer []string, tokens []writtenToken, lean float64, rules []Rul
 	return route, nil
 }
 
-// Warm has the server read the route's instructions, so that the next route finds them cached.
+// Warm has the server read the instructions of the route and of the plans lately made, so that the next ones find them cached.
 func (c *Client) Warm(ctx context.Context) error {
 	if !c.Enabled() {
 		return ErrDisabled
 	}
-	var answer []string
+	var route []string
+	if err := c.warm(ctx, c.routeSystem, c.routeGrammar, &route); err != nil {
+		return err
+	}
+	for _, p := range c.warmPlans() {
+		var plan planAnswer
+		if err := c.warm(ctx, p.system, p.grammar, &plan); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Client) warm(ctx context.Context, system, grammar string, answer any) error {
 	_, err := c.run(ctx, call{
-		kind:       TaskWarm,
-		timeout:    warmTimeout,
-		background: true,
-		system:     c.routeSystem,
-		input:      data(Block{"request", "hello"}),
-		grammar:    c.routeGrammar,
-		maxTokens:  routeMaxTokens,
-	}, &answer)
+		kind: TaskWarm, timeout: warmTimeout, background: true, system: system,
+		input: data(Block{"request", "hello"}), grammar: grammar, maxTokens: warmMaxTokens,
+	}, answer)
+	// An answer that is of no use changes nothing: the server has read the instructions by then.
+	if errors.Is(err, ErrInvalid) {
+		return nil
+	}
 	return err
+}
+
+// planCatalog is the part of a plan's prompt that people with the same access share.
+type planCatalog struct {
+	system, grammar string
+	at              time.Time
+}
+
+func (c *Client) keepWarm(system, grammar string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.plans = slices.DeleteFunc(c.plans, func(p planCatalog) bool { return p.system == system })
+	c.plans = slices.Insert(c.plans, 0, planCatalog{system: system, grammar: grammar, at: time.Now()})
+	c.plans = c.plans[:min(len(c.plans), maxWarmPlans)]
+}
+
+func (c *Client) warmPlans() []planCatalog {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.plans = slices.DeleteFunc(c.plans, func(p planCatalog) bool { return time.Since(p.at) > planStaysWarm })
+	return slices.Clone(c.plans)
 }
 
 func chance(tokens []writtenToken, chosen, other string) float64 {
@@ -241,18 +283,25 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 		label = "request, cut"
 	}
 	catalog := in.Catalog.normalized()
+	system := planSystem(catalog)
+	c.keepWarm(system, planGrammar(catalog, 0))
+	// Only a short request leans on what was said before it, and only where something was.
+	rewrite := 0
+	if (in.Thread != "" || len(in.Recent) > 0) && utf8.RuneCountInString(request) <= maxRewritten {
+		rewrite = maxPromptChars
+	}
 
 	var answer planAnswer
 	tr, err := c.run(ctx, call{
 		kind:    TaskPlan,
 		timeout: c.cfg.PlanTimeout,
-		system:  planSystem(catalog),
+		system:  system,
 		input: data(
 			Block{"earlier requests", bullets(newest(in.Recent))},
 			Block{"thread", tailLines(clean(in.Thread), threadViewMax)},
 			Block{label, view},
 		),
-		grammar:   planGrammar(catalog),
+		grammar:   planGrammar(catalog, rewrite),
 		maxTokens: planMaxTokens,
 	}, &answer)
 	if err != nil {
@@ -264,7 +313,7 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 		ToolGroups: known(answer.ToolGroups, catalog.ToolGroups),
 	}
 	// A rewrite of half a request would read as the whole of it.
-	if cut {
+	if cut || rewrite == 0 {
 		plan.Prompt = ""
 	}
 	if len(plan.Skills) > maxSkills {

@@ -128,7 +128,7 @@ It is a deployment setting on purpose: a policy that could appoint its own edito
 
 arbetern has no login. An auth proxy in front of the console signs people in and sets the header `X-Auth-Request-Email` on each request. arbetern believes that header, and `X-Forwarded-For`, only from the auth proxy: a request whose direct peer is inside `TRUSTED_PROXY_CIDRS` (chart value `console.trustedProxyCIDRs`) and that carries the proxy secret, `TRUSTED_PROXY_SECRET` (chart value `console.proxySecret`), in the header `X-Arbetern-Proxy-Secret`. The identity header must appear exactly once, and so must the secret.
 
-Without `TRUSTED_PROXY_CIDRS` no request carries an identity. Every console API call except `/api/me` and `/api/settings` answers 401, and the console shows that nobody is signed in. This is why the console is closed by default: a header from an unknown peer is a claim anyone can make, and every allow-list in the policy would hang on it.
+Without `TRUSTED_PROXY_CIDRS` no request carries an identity. Every console API call except `/api/me`, `/api/settings` and the desktop app's token exchange answers 401, and the console shows that nobody is signed in. This is why the console is closed by default: a header from an unknown peer is a claim anyone can make, and every allow-list in the policy would hang on it.
 
 Set it to the address range the auth proxy connects from. For a proxy that runs as pods this is the pod network. A CIDR cannot tell the proxy's pods from other pods in the same network: without more, any pod there, a session pod included, could reach the console port, claim to be anyone, an access admin too, and name its own client address in `X-Forwarded-For` to pass `UI_ALLOWED_CIDRS`. Two things close that:
 
@@ -248,7 +248,7 @@ Unlike a person `use` lists, a key reads nothing it was not granted. The areas:
 | Area | Paths | `read` | `write` |
 |---|---|---|---|
 | `console` | `/api/integrations`, `/api/instructions`, `/api/changes` | The integration catalogue, the global instructions and the changelog. | |
-| `sessions` | `/api/sessions` | The sessions it opened. | Opening sessions, sending them requests and stopping them. |
+| `sessions` | `/api/sessions`, `/api/models` | The sessions it opened, and the models a new one can run on. | Opening sessions, sending them requests and stopping them. |
 | `workflows` | `/api/workflows` | Workflows, their run history and their GitOps status. | What `workflow_admin` allows. |
 | `dashboards` | `/api/dashboards` | Dashboards with their data, and their GitOps status. | What `dashboard_admin` allows. |
 | `projects` | `/api/projects` | Projects with their tasks and notes, the list of their sessions, and their GitOps status. | What `project_admin` allows. |
@@ -375,7 +375,7 @@ The log is flushed on shutdown. If the bucket cannot be written for long enough 
 
 ## Installing the first policy
 
-A state bucket without `policy/guardrail.json` denies everything, and the server logs `no policy at policy/guardrail.json: everything is denied until one is saved`.
+A state bucket without `policy/guardrail.json` denies everything, and the server logs `no policy is stored: everything is denied until one is saved`.
 
 Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Access → Policy**, add your audiences and services, tick what each may do and save. Start small: your own domain allowed to use the assistant, the integrations you have configured, and the service principals your workflows and projects need. A prepared document can be installed with `PUT /api/access/policy` instead.
 
@@ -383,7 +383,7 @@ Set `ACCESS_ADMINS`, sign in to the console as one of those people, open **Acces
 
 A save replaces the whole document. The replica that took the save uses it at once; the other replicas re-read the policy every 30 seconds. When two admins edit at the same time the second save is refused with a conflict. The console then reloads the stored policy with your changes on top, lists any it left out because the other admin changed the same permission, and you save again.
 
-A stored document that fails validation is ignored: the server keeps the last valid version it loaded and logs `stored policy rejected`.
+A stored document that fails validation is ignored: the server keeps the last valid version it loaded and logs `the stored policy was rejected, keeping the version in use`.
 
 The policy can also be read and written over the API by an access admin: `GET /api/access/policy` and `PUT /api/access/policy`.
 

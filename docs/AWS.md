@@ -76,8 +76,8 @@ at least one of these looks present (`AWS_INTEGRATION_ACCESS_KEY_ID`,
 `Credentials.Retrieve()` so misconfiguration fails loudly with a log line
 like:
 
-```
-AWS integration misconfigured (tools will be unavailable): ...
+```json
+{"level":"WARN","msg":"integration disabled: its configuration cannot be used","component":"server","integration":"aws","error":"…"}
 ```
 
 ## Required IAM Permissions
@@ -423,8 +423,8 @@ go run .
 
 On startup you should see:
 
-```
-AWS integration enabled (signing region: us-east-1)
+```json
+{"level":"INFO","msg":"integration enabled","component":"server","integration":"aws","region":"us-east-1"}
 ```
 
 If credentials are misconfigured, arbetern logs the reason and leaves the
@@ -559,18 +559,19 @@ Create it in the console under **Workflows**, or sync it from a repository
 
 ## Troubleshooting
 
-**`AWS integration misconfigured (tools will be unavailable)`**
+**`integration disabled: its configuration cannot be used` for `aws`**
 - Credentials did not resolve. Check `AWS_ACCESS_KEY_ID` / `AWS_PROFILE` /
   IRSA annotations. On EKS, run
-  `kubectl exec <pod> -- env | grep AWS_` to confirm the SDK sees
+  `kubectl get pod <pod> -o yaml | grep AWS_` to confirm the pod has
   `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`.
 
 **`AccessDeniedException: ... is not authorized to perform: ce:GetCostAndUsage`**
 - The IAM policy is missing one of the three required actions. Verify with
   `aws iam simulate-principal-policy`.
 
-**`state backend: resolve region of bucket …` or `AccessDenied` at boot**
-- The pod cannot reach the state bucket. Check `S3_BACKEND_ARN` and that the
+**`the state backend could not be opened` at boot**
+- The pod cannot reach the state bucket; `error` says why, such as
+  `AccessDenied`. Check `S3_BACKEND_ARN` and that the
   role has `s3:ListBucket` on the bucket plus `s3:GetObject` /
   `s3:PutObject` / `s3:DeleteObject` on the prefix. The process exits until
   this is fixed — it never runs without its state.

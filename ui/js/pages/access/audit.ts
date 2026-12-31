@@ -166,7 +166,7 @@ export function auditTab(ctx: PageContext, draw: () => void) {
     const today = utcDay();
     const shown = s.entries && s.entries.length ? rowsOf().length : 0;
     const count = !s.entries ? '' : s.query.trim() ? `${fmtInt(shown)} of ${plural(s.entries.length, 'entry', 'entries')}` : plural(s.entries.length, 'entry', 'entries');
-    return html`<p class="tab-text">Every tool call, clone and push with every refusal, everything people read with their own MCP clients, every change an API key made through the API, and every change to the policy, to a key, to a device or to a subscription, by UTC day.</p>
+    return html`<p class="tab-text">Every tool call, clone and push with every refusal and confirmation, everything people read with their own MCP clients, every change an API key made through the API, every session shared or joined, and every change to the policy, to a key, to a device, to a subscription or to what sessions are told about the organization, by UTC day.</p>
       <form class="filters" role="search" @submit=${(e: Event) => e.preventDefault()}>
         ${searchBox({ label: 'Filter the entries of this day', placeholder: 'Filter entries', value: s.query, onInput: on.filter })}
         <button type="button" class="button" @click=${() => on.step(-1)}>Previous day</button>

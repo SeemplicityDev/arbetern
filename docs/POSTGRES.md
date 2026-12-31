@@ -63,13 +63,13 @@ postgres://<user>:<password>@<host>:5432/<database>?sslmode=require,postgres://<
 - A connection is named after its database, such as `app`. When two share a
   database name, both are named `host/database` instead, with the port when it
   is not 5432. Two URLs for the same host and database are refused. The model
-  picks a database by that name, and the Integrations page lists them.
+  picks a database by that name, and the **Connections** page lists them.
 - An invalid URL disables the integration with a startup log line that gives
   its position in the list, never its text.
 
 Connections open on first use, at most four per database. Each database is
 probed in the background until it answers, and the tool is offered once any of
-them has; the Integrations page names any that have not answered yet.
+them has; the **Connections** page names any that have not answered yet.
 
 The databases must be reachable from arbetern's server pods, which open the
 connections; private addresses are fine.

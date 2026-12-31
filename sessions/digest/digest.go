@@ -38,6 +38,7 @@ var endings = map[string]string{
 	sessions.ReasonIdle:       "nothing was asked of it for a while",
 	sessions.ReasonLifetime:   "it reached its time limit",
 	sessions.ReasonMaxTokens:  "it reached its token limit",
+	sessions.ReasonNoRoom:     "its instructions and tools left no room to work in",
 	sessions.ReasonCompleted:  "its work was done",
 	sessions.ReasonError:      "it ended with an error",
 	sessions.ReasonNotStarted: "its pod never started",

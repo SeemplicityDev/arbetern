@@ -52,9 +52,9 @@ the same paths and permissions the tools use) is attempted and retried, so a
 tool becomes available once its first call succeeds; until then it is not
 advertised to the model. Startup logs:
 
-```
-ClickHouse integration enabled (organization: 00000000-0000-0000-0000-000000000000)
-ClickHouse SQL enabled (connections: analytics, otel)
+```json
+{"level":"INFO","msg":"integration enabled","component":"server","integration":"clickhouse","organization":"00000000-0000-0000-0000-000000000000"}
+{"level":"INFO","msg":"ClickHouse SQL enabled","component":"server","connections":["analytics","otel"]}
 ```
 
 ## Setup
@@ -110,7 +110,7 @@ https://<user>:<password>@<host>:8443,http://<user>:<password>@<other-host>:8123
   the port when it is not 8123 for `http` or 8443 for `https`) when it names
   none. When two share a name, the ones with a database are named
   `host/database`; two URLs for the same server and database are refused. The
-  model picks a connection by that name, and the Integrations page lists them
+  model picks a connection by that name, and the **Connections** page lists them
   with any that have not answered yet.
 - An invalid URL disables the integration with a startup log line that gives
   its position in the list, never its text.

@@ -16,10 +16,7 @@ import (
 	"github.com/justmike1/arbetern/internal/logs"
 )
 
-const (
-	procRoot         = "/proc"
-	maxMemoryReserve = 512 << 20
-)
+const maxMemoryReserve = 512 << 20
 
 // memoryGuard stops the heaviest command just short of the container's memory limit, where the kernel would end every
 // process in it, the supervisor and the engine included.
@@ -53,7 +50,7 @@ func (s *supervisor) guardMemory(ctx context.Context) {
 	if s.cfg.CgroupDir == "" {
 		return
 	}
-	g, err := newMemoryGuard(s.cfg.CgroupDir, procRoot, syscall.Getpgrp(), s.proc.Group())
+	g, err := newMemoryGuard(s.cfg.CgroupDir, s.cfg.proc, syscall.Getpgrp(), s.proc.Group())
 	if err != nil {
 		s.log.Warn("no memory guard, so a command that uses up the memory will end the session", logs.ErrAttr(err))
 		return
@@ -130,8 +127,7 @@ func (g *memoryGuard) heaviest() memoryUser {
 			continue
 		}
 		group, own, err := processMemory(filepath.Join(g.proc, e.Name()))
-		// Signalled as a group, 0 is the supervisor's own and 1 is every process there is.
-		if err != nil || group <= 1 || slices.Contains(g.keep, group) {
+		if err != nil || !ownGroup(group) || slices.Contains(g.keep, group) {
 			continue
 		}
 		u := users[group]
@@ -148,15 +144,30 @@ func (g *memoryGuard) heaviest() memoryUser {
 	return top
 }
 
-func processMemory(dir string) (group int, own int64, err error) {
-	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+type processStat struct {
+	state          string
+	group, session int
+	cpu            time.Duration
+}
+
+func readStat(dir string) (processStat, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "stat"))
 	if err != nil {
-		return 0, 0, err
+		return processStat{}, err
 	}
-	var state string
-	var parent int
+	var p processStat
+	var skipped [8]int64
+	var user, system int64
 	// The program's name comes first, in parentheses, and may hold spaces and parentheses of its own.
-	if _, err := fmt.Sscan(string(stat[bytes.LastIndexByte(stat, ')')+1:]), &state, &parent, &group); err != nil {
+	_, err = fmt.Sscan(string(raw[bytes.LastIndexByte(raw, ')')+1:]), &p.state, &skipped[0], &p.group, &p.session,
+		&skipped[1], &skipped[2], &skipped[3], &skipped[4], &skipped[5], &skipped[6], &skipped[7], &user, &system)
+	p.cpu = time.Duration(user+system) * cpuTick
+	return p, err
+}
+
+func processMemory(dir string) (group int, own int64, err error) {
+	stat, err := readStat(dir)
+	if err != nil {
 		return 0, 0, err
 	}
 	statm, err := os.ReadFile(filepath.Join(dir, "statm"))
@@ -167,7 +178,7 @@ func processMemory(dir string) (group int, own int64, err error) {
 	if _, err := fmt.Sscan(string(statm), &size, &resident, &shared); err != nil {
 		return 0, 0, err
 	}
-	return group, (resident - shared) * int64(os.Getpagesize()), nil
+	return stat.group, (resident - shared) * int64(os.Getpagesize()), nil
 }
 
 // program names what a process runs without its arguments, which may hold a secret.
@@ -183,30 +194,34 @@ func (g *memoryGuard) program(pid int) string {
 
 // stop ends the whole process group: a shell that lives on can hide the loss of one process behind another's exit status.
 func (g *memoryGuard) stop(u memoryUser, why string) bool {
-	out, err := g.errorOutput(u)
-	if err == nil {
-		defer func() { _ = out.Close() }()
+	// The group's first process is the shell the engine reads, unless the command outlived it.
+	out, err := errorOutput(g.proc, u.group, u.pid)
+	killed := syscall.Kill(-u.group, syscall.SIGKILL) == nil
+	switch {
+	case err != nil:
+	case killed:
+		tellCommand(out, why+". Do not repeat it as it was: run fewer workers, or only the part you need")
+	default:
+		_ = out.Close()
 	}
-	if syscall.Kill(-u.group, syscall.SIGKILL) != nil {
-		return false
-	}
-	if err == nil {
-		_ = out.SetWriteDeadline(time.Now().Add(time.Second))
-		_, _ = fmt.Fprintf(out, "\narbetern stopped this command %s. Do not repeat it as it was: run fewer workers, or only the part you need.\n", why)
-	}
-	return true
+	return killed
 }
 
-func (g *memoryGuard) errorOutput(u memoryUser) (*os.File, error) {
-	open := func(pid int) (*os.File, error) {
+func errorOutput(proc string, pids ...int) (out *os.File, err error) {
+	for _, pid := range pids {
 		// Neither waits for a pipe's reader nor makes a terminal the supervisor's own.
-		return os.OpenFile(filepath.Join(g.proc, strconv.Itoa(pid), "fd", "2"), os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+		out, err = os.OpenFile(filepath.Join(proc, strconv.Itoa(pid), "fd", "2"), os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+		if err == nil {
+			return out, nil
+		}
 	}
-	// The group's first process is the shell the engine reads, unless the command outlived it.
-	if out, err := open(u.group); err == nil {
-		return out, nil
-	}
-	return open(u.pid)
+	return nil, err
+}
+
+func tellCommand(out *os.File, why string) {
+	defer func() { _ = out.Close() }()
+	_ = out.SetWriteDeadline(time.Now().Add(time.Second))
+	_, _ = fmt.Fprintf(out, "\narbetern stopped this command %s.\n", why)
 }
 
 func readNumber(file string) (int64, error) {

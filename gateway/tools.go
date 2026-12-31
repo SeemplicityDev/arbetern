@@ -82,7 +82,7 @@ func (g *gateway) toolset(s *sessions.Session) toolset {
 			}
 		}
 	}
-	if g.o.Toolbox == nil || g.o.Access == nil || s.Harness == nil || len(s.Harness.Tools) == 0 {
+	if g.o.Toolbox == nil || g.o.Access == nil || s.Harness == nil || len(s.Harness.Tools)+len(s.Harness.OnRequest) == 0 {
 		return set
 	}
 	if len(s.Harness.OnRequest) > 0 {
@@ -163,7 +163,8 @@ func (g *gateway) callTool(ctx context.Context, id, name string, raw json.RawMes
 	case set.isLookup(name):
 		return g.callLookup(ctx, s, set, name, args)
 	}
-	spec, ok := set.spec(name)
+	// A script knows its tools by name and has no model that could look one up.
+	spec, ok := set.reachable(name)
 	if !ok {
 		return text.OneLine(name, maxToolName) + " is not available in this session.", true
 	}
