@@ -404,10 +404,12 @@ function filesView(d: State) {
       return html`<li class="file">
         ${icon('file', { size: 18 })}
         <span>${kept ? link : html`<span class="dim">${f.name}</span>`}
+          ${f.unpushed ? html`<br><span>${plural(f.unpushed.files, 'changed file')} not pushed to ${f.unpushed.repo}${f.unpushed.left_out ? `, without ${plural(f.unpushed.left_out, 'new file')} that ${f.unpushed.left_out === 1 ? 'is' : 'are'} large, too many or named like a secret` : ''}</span>` : nothing}
           <br><span class="dim">${fmtBytes(f.size)}, ${kept ? `kept until ${fmtDateTime(f.expires_at)}` : 'no longer kept'}</span></span>
       </li>`;
     })}</ul>
-    <p class="dim small">What the session handed over. A file is kept for a limited time, and anyone who may see the session may download it.</p>
+    <p class="dim small">What the session handed over. A file is kept for a limited time, and anyone who may see the session may download it.
+      ${files.some(f => f.unpushed) ? 'To go on from changes that were not pushed, give a new session the link to this page.' : nothing}</p>
   </section>`;
 }
 

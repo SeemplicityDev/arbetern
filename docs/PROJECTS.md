@@ -948,7 +948,8 @@ dropped first.
    ([Jira signals](#jira-signals)).
 4. **Rules**: work only on this problem, keep the change minimal and in the
    repository's style, follow the repository's own agent instructions and contributing
-   rules, run the linters and tests that work offline, commit and push the
+   rules, run the linters and tests as far as the session can and say what is
+   left to the repository's checks, commit and push the
    branch the work order names and call `report_outcome` once, report
    `cannot_fix`, `not_reproducible` or `already_fixed` instead of changing code
    when that is the case, never push to the base branch, never start other

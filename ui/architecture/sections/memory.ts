@@ -11,7 +11,7 @@ const KEPT: [what: string, holds: string, told: string][] = [
   ['A person, summed up', 'Their profile: a few lines on what they work on and how they like their answers, which the planner writes from those requests in the background.', 'Every session the person opens, as a hint.'],
   ['A channel, the organization', 'What was asked in it, counted and summed up.', 'People, on the Context page. What was asked in public channels is open to everyone, the rest to state viewers. No session is told it.'],
   ['The organization, in an admin’s words', `What an access admin wrote on the Context page: what it builds, who its teams are, what its words mean. Up to ${fmtInt(memory.organizationText)} characters.`, 'Every session, unattended ones too.'],
-  ['A Slack thread', 'Which sessions answered in it, and which posted there for a workflow or a project.', 'A new session in that thread, with what those sessions did. It gets at least the pod and the level of model of the last one.'],
+  ['A Slack thread', 'Which sessions answered in it, and which posted there for a workflow or a project.', 'A new session in that thread, with what those sessions did and the changes one of them had not pushed. It gets at least the pod and the level of model of the last one.'],
   ['A project', 'Notes from its admins, its sessions and its reviewers, and a ledger of its problems, sessions and pull requests.', 'Every later session of the project is given the notes.'],
   ['A session', 'What it was asked and answered, its steps, and what each tool was called with.', 'Whoever may open it in the console, and another session that looks it up for them.'],
 ];

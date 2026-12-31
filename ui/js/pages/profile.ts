@@ -1,6 +1,6 @@
 import * as api from '../api.js';
 import type { ApiError } from '../api.js';
-import type { CommandsPersonFacts, CommandsUserContextMetrics, MeAnswer, MeContextAnswer } from '../api.gen.js';
+import type { CommandsPersonFacts, CommandsUserContextMetrics, CommandsUserContextProfile, MeAnswer } from '../api.gen.js';
 import { own } from '../data.js';
 import type { PageContext } from '../router.js';
 import { html, nothing } from '../view.js';
@@ -26,8 +26,8 @@ const CONNECTOR = 'mcp:';
 /** Who is signed in, as far as the server has said. */
 type Me = Partial<MeAnswer>;
 
-/** What is remembered about the person; only anonymous without a sign-in. */
-type Memory = Partial<MeContextAnswer>;
+/** What is remembered about the person. */
+type Memory = Partial<CommandsUserContextProfile>;
 
 /** An integration and what the person may do with it. */
 interface Reach {
@@ -185,8 +185,6 @@ function memoryView(s: State, on: Handlers) {
     body = s.memoryError
       ? couldNotLoad({ title: 'What arbetern remembers could not be read', note: `${errorSentence(s.memoryError)} Nothing was lost; what you can reach above is not affected.`, retry: on.retry })
       : loading('what arbetern remembers', 3);
-  } else if (p.anonymous) {
-    body = message({ kind: 'lock', title: 'Sign in to see what arbetern remembers about you', note: 'Turns are kept for a person, and this request arrived without one.' });
   } else if (!(p.turns || []).length) {
     body = firstUse({
       title: 'Nothing is remembered yet',

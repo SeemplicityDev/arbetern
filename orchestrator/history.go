@@ -2,11 +2,14 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/commands"
@@ -30,6 +33,7 @@ const (
 	maxListBytes    = 40000
 	stepsAtOnce     = 400
 	requestEvents   = 5000
+	maxFileBytes    = 8 << 20
 
 	maxListedRuns = 15
 	runDays       = 7
@@ -239,7 +243,10 @@ func (h sessionHistory) Read(ctx context.Context, q commands.SessionQuery) (stri
 	if err != nil {
 		return "", err
 	}
-	if q.Transcript {
+	switch {
+	case q.File != "":
+		return h.file(ctx, id, q.File, q.Base64)
+	case q.Transcript:
 		return h.steps(ctx, id, max(q.After, 0))
 	}
 	other, events, err := h.events(ctx, id, func() ([]sessions.Event, error) {
@@ -248,7 +255,7 @@ func (h sessionHistory) Read(ctx context.Context, q commands.SessionQuery) (stri
 	if err != nil {
 		return "", err
 	}
-	parts := []string{digest.Facts(other, h.console)}
+	parts := []string{digest.Facts(other, h.console, h.recorded())}
 	if record, ok := h.taskRecord(ctx, other, maxRecordBytes); ok {
 		parts = append(parts, record)
 	}
@@ -256,6 +263,36 @@ func (h sessionHistory) Read(ctx context.Context, q commands.SessionQuery) (stri
 		parts = append(parts, asked)
 	}
 	return strings.Join(append(parts, "Call read_session with transcript for its steps."), "\n\n"), nil
+}
+
+func (h sessionHistory) file(ctx context.Context, id, name string, encoded bool) (string, error) {
+	other, _, err := h.events(ctx, id, func() ([]sessions.Event, error) { return nil, nil })
+	if err != nil {
+		return "", err
+	}
+	a, blob, err := h.ctrl.OpenAttachment(ctx, other, name, "")
+	switch {
+	case errors.Is(err, sessions.ErrNotFound):
+		return "", errors.New("that session handed over no file of this name, or it is no longer kept")
+	case err != nil:
+		logger.Warn("a file of a session could not be read for another one", logs.SessionAttr(id), logs.ErrAttr(err))
+		return "", errNotNow
+	}
+	defer func() { _ = blob.Body.Close() }()
+	if a.Size > maxFileBytes {
+		return "", fmt.Errorf("that file has %s, more than is read here; it can be downloaded from the session's page in the console", text.Bytes(a.Size))
+	}
+	raw, err := io.ReadAll(blob.Body)
+	switch {
+	case err != nil:
+		logger.Warn("a file of a session could not be read for another one", logs.SessionAttr(id), logs.ErrAttr(err))
+		return "", errNotNow
+	case encoded:
+		return base64.StdEncoding.EncodeToString(raw), nil
+	case !utf8.Valid(raw):
+		return "", errors.New("that file is not text; ask for it with base64, or download it from the session's page in the console")
+	}
+	return string(raw), nil
 }
 
 func (h sessionHistory) steps(ctx context.Context, id string, after int64) (string, error) {
@@ -406,10 +443,14 @@ func (h sessionHistory) behindThread(ctx context.Context) []string {
 		return nil
 	}
 	var parts, further []string
+	var answered []string
 	left, accounts, hidden, unread := maxBehindBytes, 0, false, false
 	for _, m := range members {
 		if m.Session == h.s.ID {
 			continue
+		}
+		if !m.Posted {
+			answered = append(answered, m.Session)
 		}
 		if !m.Posted || accounts == maxAccounts || left < minAccountBytes {
 			further = append(further, m.Session)
@@ -437,11 +478,30 @@ func (h sessionHistory) behindThread(ctx context.Context) []string {
 		parts = append(parts, "A session of arbetern wrote in this thread, but what it did could not be read just now. If they ask about its work, say so.")
 	}
 	if h.hasTools() {
+		if kept := h.unpushed(ctx, answered[:min(len(answered), maxFurther)]); kept != "" {
+			parts = append(parts, kept)
+		}
 		if lines := h.lines(ctx, further[:min(len(further), maxFurther)]); len(lines) > 0 {
 			parts = append(parts, "Further sessions that answered or wrote in this thread, which read_session reads:\n"+strings.Join(lines, "\n"))
 		}
 	}
 	return parts
+}
+
+func (h sessionHistory) unpushed(ctx context.Context, answered []string) string {
+	for _, id := range answered {
+		other, err := h.session(ctx, id)
+		switch {
+		case err != nil:
+		case other.State.Open() && !other.ClosingAt.IsZero() && h.ctrl.KeepsUnpushed(other):
+			return "The session " + other.ID + " of this thread is just ending, and what it had not pushed is still on its way. When the request goes on with that work, read that session with read_session before you start, and once more a little later if it tells of no changes yet."
+		default:
+			if kept := digest.Unpushed(other, time.Now(), true); kept != "" {
+				return "An earlier session of this thread ended before it had pushed all of its changes. When the request goes on with that work, look first whether a branch or a pull request has them by now, and if none does, start from them and not from scratch.\n" + kept
+			}
+		}
+	}
+	return ""
 }
 
 func (h sessionHistory) account(ctx context.Context, id string, limit int) (string, error) {
@@ -470,6 +530,6 @@ func (h sessionHistory) account(ctx context.Context, id string, limit int) (stri
 	if err != nil {
 		return "", err
 	}
-	facts := digest.Facts(other, h.console) + "\n\n"
+	facts := digest.Facts(other, h.console, h.recorded()) + "\n\n"
 	return text.Truncate(strings.TrimSpace(facts+digest.Requests(events, limit-len(facts))), limit), nil
 }

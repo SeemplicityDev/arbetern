@@ -58,6 +58,39 @@ func githubAppPermissions(ctx context.Context, client *github.Client) []permissi
 	return out
 }
 
+func confluencePermissions() []permission {
+	return []permission{
+		{Scope: "read:confluence-content.all", Description: "Search and read Confluence pages and content", Required: true},
+		{Scope: "read:confluence-space.summary", Description: "List and browse Confluence spaces", Required: true},
+		{Scope: "write:confluence-content", Description: "Create Confluence pages"},
+		{Scope: "write:confluence-file", Description: "Attach files a session handed over to a page it creates"},
+	}
+}
+
+func datadogPermissions() []permission {
+	return []permission{
+		{Scope: "logs_read_data", Description: "Search, read and count log entries", Required: true},
+		{Scope: "timeseries_query", Description: "Query metrics, the ones about PostgreSQL statements included", Required: true},
+		{Scope: "monitors_read", Description: "Search monitors and read their state, query and message", Required: true},
+		{Scope: "hosts_read", Description: "List infrastructure hosts and their metadata", Required: true},
+		{Scope: "dashboards_read", Description: "List and read dashboard definitions and widgets", Required: true},
+		{Scope: "on_call_read", Description: "See who is on call"},
+		{Scope: "teams_read", Description: "Find an on-call team by its handle"},
+		{Scope: "on_call_page", Description: "Page a team or a person through Datadog On-Call"},
+		{Scope: "unscoped application key", Description: "Read PostgreSQL query samples and explain plans, which Datadog gives to no key with scopes"},
+	}
+}
+
+func assumeRequired(perms []permission, accepted bool) []permission {
+	// Neither provider says which scopes a credential has, so an accepted one is taken to have what the integration cannot do without.
+	for i := range perms {
+		if perms[i].Required {
+			perms[i].Granted = new(accepted)
+		}
+	}
+	return perms
+}
+
 // hasScope checks if a scope exists in a granted scopes list.
 // For hierarchical scopes like "repo" covering "repo:status", does prefix matching.
 // Also handles classic PAT implicit grants (e.g. "repo" implies "actions" and "checks").
@@ -246,26 +279,12 @@ func (in *Integrations) refresh(cfg *config.Config, slackClient *slack.Client, c
 		})
 
 		// --- Confluence (shares the same Atlassian client) ---
-		confluencePerms := []permission{
-			{Scope: "read:confluence-content.all", Description: "Search and read Confluence pages and content", Required: true},
-			{Scope: "read:confluence-space.summary", Description: "List and browse Confluence spaces", Required: true},
-		}
-		if cfg.AtlassianUseOAuth() {
-			for i := range confluencePerms {
-				confluencePerms[i].Granted = new(jiraConnected)
-			}
-		} else {
-			// Basic Auth inherits all permissions of the account.
-			for i := range confluencePerms {
-				confluencePerms[i].Granted = new(jiraConnected)
-			}
-		}
 		result = append(result, integration{
 			ID:          "confluence",
 			Name:        "Confluence",
 			Configured:  jiraConnected,
 			AuthMode:    authMode,
-			Permissions: confluencePerms,
+			Permissions: assumeRequired(confluencePermissions(), jiraConnected),
 		})
 	} else {
 		result = append(result, integration{
@@ -280,15 +299,7 @@ func (in *Integrations) refresh(cfg *config.Config, slackClient *slack.Client, c
 				{Scope: "ASSIGN_ISSUES", Description: "Search assignable users and set issue assignees", Required: false},
 			},
 		})
-		result = append(result, integration{
-			ID:         "confluence",
-			Name:       "Confluence",
-			Configured: false,
-			Permissions: []permission{
-				{Scope: "read:confluence-content.all", Description: "Search and read Confluence pages and content", Required: true},
-				{Scope: "read:confluence-space.summary", Description: "List and browse Confluence spaces", Required: true},
-			},
-		})
+		result = append(result, integration{ID: "confluence", Name: "Confluence", Permissions: confluencePermissions()})
 	}
 
 	// --- NVD (National Vulnerability Database) ---
@@ -390,12 +401,6 @@ func (in *Integrations) refresh(cfg *config.Config, slackClient *slack.Client, c
 	// --- Datadog ---
 	if cfg.DatadogConfigured() {
 		ddConnected := clients.Datadog != nil
-		ddPerms := []permission{
-			{Scope: "logs_read_data", Description: "Search and read log entries via Log Search API", Required: true, Granted: new(ddConnected)},
-			{Scope: "monitors_read", Description: "List and get monitor details, status, and configuration", Required: true, Granted: new(ddConnected)},
-			{Scope: "hosts_read", Description: "List infrastructure hosts and their metadata", Required: true, Granted: new(ddConnected)},
-			{Scope: "dashboards_read", Description: "List and read dashboard definitions and widgets", Required: true, Granted: new(ddConnected)},
-		}
 		activeSites := make(map[string]string)
 		if clients.Datadog != nil {
 			activeSites["Sites"] = clients.Datadog.Sites()
@@ -405,21 +410,11 @@ func (in *Integrations) refresh(cfg *config.Config, slackClient *slack.Client, c
 			Name:         "Datadog",
 			Configured:   ddConnected,
 			AuthMode:     "API Key + App Key (per-site)",
-			Permissions:  ddPerms,
+			Permissions:  assumeRequired(datadogPermissions(), ddConnected),
 			ActiveModels: activeSites,
 		})
 	} else {
-		result = append(result, integration{
-			ID:         "datadog",
-			Name:       "Datadog",
-			Configured: false,
-			Permissions: []permission{
-				{Scope: "logs_read_data", Description: "Search and read log entries via Log Search API", Required: true},
-				{Scope: "monitors_read", Description: "List and get monitor details, status, and configuration", Required: true},
-				{Scope: "hosts_read", Description: "List infrastructure hosts and their metadata", Required: true},
-				{Scope: "dashboards_read", Description: "List and read dashboard definitions and widgets", Required: true},
-			},
-		})
+		result = append(result, integration{ID: "datadog", Name: "Datadog", Permissions: datadogPermissions()})
 	}
 
 	{

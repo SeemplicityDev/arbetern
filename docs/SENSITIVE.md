@@ -69,8 +69,9 @@ for the rest of the session.
   the session page lists the sensitive integrations it read. Another session
   that [reads it](SESSIONS.md#sessions-that-know-each-other) finds no more than
   that either.
-- The session hands no more [files](SESSIONS.md#attachments) over, since a file
-  could carry what it read into the bucket. The files it handed over before
+- The session hands no more [files](SESSIONS.md#attachments) over, and what it
+  has [not pushed](SESSIONS.md#changes-that-were-not-pushed) when it ends is not
+  kept, since either could carry what it read into the bucket. The files it handed over before
   the read stay. One that was still coming in is removed again; a bucket that
   keeps versions holds its bytes as an older version, out of reach of every
   arbetern API, until the lifecycle rule clears it a day later.

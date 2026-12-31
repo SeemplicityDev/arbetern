@@ -534,6 +534,8 @@ type Hooks struct {
 	// WrapUp is what a session is asked once it is out of tokens, with some held back for it; without it the session
 	// may spend them all on its work.
 	WrapUp string
+	// KeepUnpushed has the changes a session had not pushed kept with it as it ends.
+	KeepUnpushed bool
 }
 
 // RunnerStatus is what the runner knows about a session's pod.

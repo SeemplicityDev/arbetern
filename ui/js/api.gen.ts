@@ -884,25 +884,6 @@ export interface MeAnswer {
   start: string[] | null;
 }
 
-export interface MeContextAnswer {
-  anonymous?: boolean;
-  bytes: number;
-  fingerprint?: string;
-  identities: string[] | null;
-  max_turns: number;
-  metrics: CommandsUserContextMetrics;
-  person: CommandsPersonFacts;
-  retention_days: number;
-  semantic: boolean;
-  summary?: string;
-  summary_at: string;
-  summary_failed_at: string;
-  summary_failed_for?: string;
-  summary_for?: string;
-  turns: CommandsUserContextTurn[] | null;
-  updated: string;
-}
-
 export interface MetricsCallRow {
   attempts: number;
   cached?: number;
@@ -1770,6 +1751,7 @@ export interface SessionsAttachment {
   posted_in?: string;
   size: number;
   turn?: string;
+  unpushed?: SessionsUnpushed;
 }
 
 export interface SessionsBlock {
@@ -1938,6 +1920,15 @@ export interface SessionsTally {
   tool_calls?: number;
   tool_ms?: number;
   usage: SessionsUsage;
+}
+
+export interface SessionsUnpushed {
+  base: string;
+  base64?: boolean;
+  branch?: string;
+  files: number;
+  left_out?: number;
+  repo: string;
 }
 
 export interface SessionsUsage {
@@ -2282,7 +2273,7 @@ export interface Operations {
   "GET /api/mcp/{id}": { path: { id: string }; answer: McpConnector };
   "GET /api/me": { answer: MeAnswer };
   "GET /api/me/confirmations": { answer: AskedOfMeAnswer };
-  "GET /api/me/context": { answer: MeContextAnswer };
+  "GET /api/me/context": { answer: CommandsUserContextProfile };
   "GET /api/me/preferences": { answer: PreferencesConsole };
   "GET /api/me/stream": { query: { after?: number }; answer: InboxFrames };
   "GET /api/metrics/summary": { query: { days?: number }; answer: PerformanceSummary };

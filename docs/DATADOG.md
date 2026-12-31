@@ -21,13 +21,13 @@ key decides what can be read. See [ACCESS.md](ACCESS.md).
 
 | Tool | Description |
 |---|---|
-| `datadog_search_logs` | The newest logs that match a search query, with their tags and attributes: 20 unless asked for more, and at most 30 are shown. Default window: the last hour |
+| `datadog_search_logs` | The newest logs that match a search query, with their tags and attributes: 20 unless asked for more, 50 at most, and whether there are more. Default window: the last hour |
 | `datadog_logs_aggregate` | Counts over every matching log, without sampling, for the largest values of up to four facets, with the p50, p95 and p99 of a numeric `measure`. With `interval`, counts over time for the ten largest groups and when each changed level. Default window: the last 14 days |
 | `datadog_query_metrics` | The series of a metric query, up to 50, with the average, minimum, maximum and last value of each, and for the top ten when they changed level. Default window: the last hour |
-| `datadog_list_monitors` | Monitors with their state, type, tags and link |
-| `datadog_get_monitor` | One monitor by its id: its query, message, state, tags and creator |
+| `datadog_list_monitors` | How many monitors match a search in the syntax of Datadog's Manage Monitors page, such as `status:Alert tag:env:prod`, or plain words of their names and messages, and the first 20 of them, 50 at most: state, type, the start of the message, tags and link |
+| `datadog_get_monitor` | One monitor by its id: its query, its whole message, state, tags and creator |
 | `datadog_list_hosts` | Hosts with whether they are up, their apps, tags and platform |
-| `datadog_list_dashboards` | Dashboards with their id, description, author and link |
+| `datadog_list_dashboards` | How many dashboards hold the given words in their title or description, and the first 20 of them, 50 at most, with their id, description, author and link |
 | `datadog_get_dashboard` | One dashboard by its id: its description, layout and the titles and types of its widgets |
 | `datadog_dbm_top_queries` | PostgreSQL statements ranked by total time or by mean time per call, from Database Monitoring's query metrics, with calls and rows per call. `baseline_days` compares each with the days before. Default window: the last 24 hours |
 | `datadog_dbm_samples` | What was running on a PostgreSQL database: each statement's longest duration, users, applications and wait events, how often it blocked others or was blocked, and its explain plans. Datadog keeps these for 15 days. Default window: the last hour |

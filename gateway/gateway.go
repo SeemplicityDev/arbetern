@@ -176,6 +176,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST "+sessions.PathBrowserLogin, g.handleBrowserLogin)
 	mux.HandleFunc("GET "+sessions.PathDownload+"/", g.handleDownload)
 	mux.HandleFunc("PUT "+sessions.PathAttachments+"/{name}", g.handleAttach)
+	mux.HandleFunc("PUT "+sessions.PathUnpushed+"/{owner}/{repo}", g.handleUnpushed)
 	api := g.authenticate(mux)
 	if o.Browser == nil {
 		return api

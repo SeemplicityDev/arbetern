@@ -3,6 +3,7 @@ package digest
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -110,14 +111,51 @@ func span(s *sessions.Session) string {
 	return ended
 }
 
+// Unpushed says which changes a session had not pushed when it ended and how to get them, for a reader with or without a
+// session's shell; empty when none are kept.
+func Unpushed(s *sessions.Session, now time.Time, shell bool) string {
+	var lines []string
+	for _, a := range s.Unpushed(now) {
+		u := a.Unpushed
+		on := "on top of commit " + u.Base
+		switch u.Branch {
+		case "":
+		case sessions.StashRef:
+			on = "stashed " + on
+		default:
+			on = "made on branch " + u.Branch + " " + on
+		}
+		if u.LeftOut > 0 {
+			on += fmt.Sprintf(", without new files that were large, too many or named like a secret (%d)", u.LeftOut)
+		}
+		how := fmt.Sprintf("read_session gives the patch for the file %q%s, and git apply --3way puts them back in a checkout of that repository.", a.Name, map[bool]string{true: ", encoded with base64: true"}[u.Base64])
+		if shell {
+			how = "In a checkout of that repository, this puts them back: " + putBack(s.ID, a)
+		}
+		lines = append(lines, fmt.Sprintf("Changes to %s that it had not pushed (files: %d), %s. %s", u.Repo, u.Files, on, how))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func putBack(id string, a sessions.Attachment) string {
+	args, decode := map[string]any{"session": id, "file": a.Name}, ""
+	if a.Unpushed.Base64 {
+		args["base64"], decode = true, " | base64 -d"
+	}
+	call, _ := json.Marshal(args)
+	const patch = "/tmp/unpushed.patch"
+	// A refusal is printed where the patch would be, so it is shown when nothing could be applied.
+	return fmt.Sprintf("arbetern-session tool read_session '%s'%s > %s && git apply --3way %s || head -c 500 %s", call, decode, patch, patch, patch)
+}
+
 // Line is a session in one line: its id, what it ran for and when.
 func Line(s *sessions.Session) string { return s.ID + ": " + RanFor(s) + ", " + span(s) }
 
 // Unnamed is Line without what the session ran for and for whom.
 func Unnamed(s *sessions.Session) string { return s.ID + ": a private session, " + span(s) }
 
-// Facts says what a session is: what it ran for, when, how it ended and what it has used.
-func Facts(s *sessions.Session, console string) string {
+// Facts says what a session is, for a reader with or without a session's shell: what it ran for, when, how it ended and what it has used.
+func Facts(s *sessions.Session, console string, shell bool) string {
 	lines := []string{"Session " + Line(s)}
 	if console != "" {
 		lines = append(lines, "Page: "+console+sessions.PagePath(s.ID))
@@ -133,10 +171,15 @@ func Facts(s *sessions.Session, console string) string {
 	}
 	var files []string
 	for _, a := range s.Attachments {
-		files = append(files, a.Name)
+		if a.Unpushed == nil {
+			files = append(files, a.Name)
+		}
 	}
 	if len(files) > 0 {
 		lines = append(lines, "Files it handed over: "+strings.Join(files, ", "))
+	}
+	if kept := Unpushed(s, time.Now(), shell); kept != "" {
+		lines = append(lines, strings.Split(kept, "\n")...)
 	}
 	if len(s.Posts) > maxPosts {
 		lines = append(lines, fmt.Sprintf("Wrote in %d Slack threads, the last ones:", len(s.Posts)))

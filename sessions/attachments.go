@@ -28,8 +28,15 @@ const (
 	// DefaultAttachmentRetention is how long a handed-over file is kept where a deployment sets nothing.
 	DefaultAttachmentRetention = 7 * 24 * time.Hour
 
+	// StashRef is where git keeps the changes that were stashed last.
+	StashRef = "refs/stash"
+	// MaxUnpushedBytes is how large one patch of changes that were not pushed may be.
+	MaxUnpushedBytes = 4 << 20
+
 	maxAttachmentName = 120
+	maxUnpushed       = 10
 	binaryType        = "application/octet-stream"
+	patchExt          = ".patch"
 )
 
 var (
@@ -40,7 +47,7 @@ var (
 		".webm": "video/webm", ".mp4": "video/mp4", ".mov": "video/quicktime",
 		".pdf": "application/pdf", ".zip": "application/zip", ".gz": "application/gzip", ".tgz": "application/gzip", ".tar": "application/x-tar",
 		".json": "application/json", ".har": "application/json", ".xml": "application/xml", ".html": "text/html",
-		".csv": "text/csv", ".txt": "text/plain", ".log": "text/plain", ".md": "text/markdown",
+		".csv": "text/csv", ".txt": "text/plain", ".log": "text/plain", ".md": "text/markdown", patchExt: "text/x-patch",
 	}
 )
 
@@ -60,6 +67,22 @@ type Attachment struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	// PostedIn names the place the session answers in, once the file was posted there.
 	PostedIn string `json:"posted_in,omitempty"`
+	// Unpushed is set on a patch of changes the session had not pushed when it ended.
+	Unpushed *Unpushed `json:"unpushed,omitempty"`
+}
+
+// Unpushed says which changes a kept patch holds.
+type Unpushed struct {
+	// Repo is owner/name, and Base the commit of it that the changes are on top of.
+	Repo string `json:"repo"`
+	Base string `json:"base"`
+	// Branch is StashRef for changes that were stashed.
+	Branch string `json:"branch,omitempty"`
+	Files  int    `json:"files"`
+	// LeftOut counts new files that are not in the patch: large ones, ones beyond a number, ones named like a secret.
+	LeftOut int `json:"left_out,omitempty"`
+	// Base64 is set when the patch holds text that is not UTF-8, which a session can only read encoded.
+	Base64 bool `json:"base64,omitempty"`
 }
 
 // Kept reports whether the file is still held at now.
@@ -99,7 +122,7 @@ func (c *Controller) attachRefusal(s *Session, name string) error {
 		return AttachRefused("This session cannot hand files over.")
 	case s.Withholds():
 		return AttachRefused("This session has read data marked sensitive, so it hands no files over: a file could carry that data into storage.")
-	case slices.ContainsFunc(s.Attachments, func(a Attachment) bool { return a.Name == name }):
+	case s.attached(name):
 		return nameTaken(name)
 	case len(s.Attachments) >= MaxAttachments:
 		return AttachRefused(fmt.Sprintf("This session has handed over %d files, as many as one session may.", MaxAttachments))
@@ -113,13 +136,80 @@ func (c *Controller) Attach(ctx context.Context, s *Session, rawName string, bod
 	if !ok {
 		return nil, Attachment{}, AttachRefused(fmt.Sprintf("Name the file in letters, digits, dots, hyphens and underscores, at most %d characters.", maxAttachmentName))
 	}
-	if err := c.attachRefusal(s, name); err != nil {
-		return nil, Attachment{}, err
-	}
-	a := Attachment{Name: name, ContentType: attachmentType(name)}
+	a := Attachment{Name: name}
 	if s.Turn != nil {
 		a.Turn = s.Turn.Key
 	}
+	return c.attach(ctx, s, a, body, func(cur *Session) error {
+		switch refusal := c.attachRefusal(cur, name); {
+		case refusal != nil:
+			return refusal
+		case a.Turn != "" && (cur.Turn == nil || cur.Turn.Key != a.Turn):
+			return AttachRefused("The request this file was made for is over, so the file was not taken.")
+		}
+		return nil
+	})
+}
+
+// KeepsUnpushed reports whether what the session has not pushed is kept when it ends.
+func (c *Controller) KeepsUnpushed(s *Session) bool {
+	return c.Attaches(s) && c.Hooks(s.Kind).KeepUnpushed
+}
+
+// KeepUnpushed stores a patch of what an ending session had not pushed; a refusal is an AttachRefused.
+func (c *Controller) KeepUnpushed(ctx context.Context, s *Session, u Unpushed, patch io.Reader) (*Session, Attachment, error) {
+	a := Attachment{Unpushed: &u, Name: u.fileName(1)}
+	for n := 2; s.attached(a.Name); n++ {
+		a.Name = u.fileName(n)
+	}
+	return c.attach(ctx, s, a, patch, func(cur *Session) error {
+		kept := 0
+		for _, other := range cur.Attachments {
+			if other.Unpushed != nil {
+				kept++
+			}
+		}
+		switch {
+		case !c.KeepsUnpushed(cur):
+			return AttachRefused("The changes of this session are not kept.")
+		case cur.Withholds():
+			return AttachRefused("This session has read data marked sensitive, so its changes are not kept: they could carry that data into storage.")
+		case cur.attached(a.Name):
+			return nameTaken(a.Name)
+		case kept >= maxUnpushed:
+			return AttachRefused(fmt.Sprintf("%d patches are kept already, as many as are kept of one session.", maxUnpushed))
+		}
+		return nil
+	})
+}
+
+func (u Unpushed) fileName(n int) string {
+	_, repo, _ := strings.Cut(u.Repo, "/")
+	name := "unpushed-" + repo
+	if branch := attachmentNameRe.ReplaceAllString(strings.TrimPrefix(u.Branch, "refs/"), "-"); branch != "" {
+		name += "-" + branch
+	}
+	if n > 1 {
+		name = fmt.Sprintf("%s-%d", name[:min(len(name), maxAttachmentName/2)], n)
+	}
+	return name[:min(len(name), maxAttachmentName-len(patchExt))] + patchExt
+}
+
+// Unpushed lists the patches of what the session had not pushed when it ended, as far as they are still held at now.
+func (s *Session) Unpushed(now time.Time) []Attachment {
+	return slices.DeleteFunc(slices.Clone(s.Attachments), func(a Attachment) bool { return a.Unpushed == nil || !a.Kept(now) })
+}
+
+func (s *Session) attached(name string) bool {
+	return slices.ContainsFunc(s.Attachments, func(a Attachment) bool { return a.Name == name })
+}
+
+func (c *Controller) attach(ctx context.Context, s *Session, a Attachment, body io.Reader, refuse func(cur *Session) error) (*Session, Attachment, error) {
+	if err := refuse(s); err != nil {
+		return nil, Attachment{}, err
+	}
+	name := a.Name
+	a.ContentType = attachmentType(name)
 	in := bufio.NewReader(body)
 	if _, err := in.Peek(1); errors.Is(err, io.EOF) {
 		return nil, Attachment{}, AttachRefused("The file is empty, so it was not taken.")
@@ -136,12 +226,9 @@ func (c *Controller) Attach(ctx context.Context, s *Session, rawName string, bod
 	var refusal error
 	cur, err := c.update(ctx, s.ID, func(cur *Session) bool {
 		// Checked again on the record as it stands now: the session may have read sensitive data, or ended, while the file came in.
-		switch refusal = c.attachRefusal(cur, name); {
-		case refusal != nil:
-		case !cur.State.Open():
+		refusal = refuse(cur)
+		if refusal == nil && !cur.State.Open() {
 			refusal = AttachRefused("The session has ended, so the file was not taken.")
-		case a.Turn != "" && (cur.Turn == nil || cur.Turn.Key != a.Turn):
-			refusal = AttachRefused("The request this file was made for is over, so the file was not taken.")
 		}
 		if refusal != nil {
 			return false

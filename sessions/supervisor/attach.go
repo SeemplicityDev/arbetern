@@ -23,6 +23,14 @@ const (
 	attachAskWait = 20 * time.Second
 )
 
+func refusalIn(raw []byte) string {
+	var problem struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &problem)
+	return problem.Error
+}
+
 // AttachFile hands a file of the pod over through the gateway; refusal is the gateway's reason for not taking it.
 func AttachFile(ctx context.Context, gatewayURL, token, file string) (out sessions.AttachResponse, refusal string, err error) {
 	f, err := os.Open(file)
@@ -63,16 +71,14 @@ func AttachFile(ctx context.Context, gatewayURL, token, file string) (out sessio
 		return out, "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		var problem struct {
-			Error string `json:"error"`
-		}
-		switch {
-		case json.Unmarshal(raw, &problem) != nil || problem.Error == "":
+		switch reason := refusalIn(raw); {
+		case reason == "":
 			return out, "", &statusError{resp.StatusCode}
 		case resp.StatusCode/100 == 4:
-			return out, problem.Error, nil
+			return out, reason, nil
+		default:
+			return out, "", errors.New(reason)
 		}
-		return out, "", errors.New(problem.Error)
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return out, "", fmt.Errorf("decode the gateway's answer: %w", err)

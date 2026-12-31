@@ -38,11 +38,7 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 // Reads only the documents keyed to the identities this request authenticated as, so it takes no role.
 func (a *API) handleContext(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	p, ok := a.principalOf(r)
-	if !ok {
-		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"anonymous": true})
-		return
-	}
+	p, _ := a.principalOf(r)
 	profile, err := a.o.UserContext.Profile(r.Context(), []string{p.Email, p.ID})
 	if err != nil {
 		contextLogger.Warn("profile not read", emailAttr(redactEmail(p.Email)), logs.ErrAttr(err))

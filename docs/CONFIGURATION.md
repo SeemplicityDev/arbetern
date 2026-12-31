@@ -58,7 +58,7 @@ See [SESSIONS.md](SESSIONS.md).
 | `SESSIONS_MAX_CONTEXT` | Tokens a session's conversation may hold before the engine summarises it: `200000` or more, or `0` for as many as the model takes. | `400000` | `sessions.maxContext` |
 | `SESSIONS_MAX_TOOL_TOKENS` | About how many tokens the definitions of the tools a session lists may take. It looks up the ones that do not fit: see [Tools on request](SESSIONS.md#tools-on-request). `0` removes the limit. | `100000` | `sessions.maxToolTokens` |
 | `SESSIONS_MAX_SUBAGENTS` | [Subagents](WORKFLOWS.md#subagents) a workflow task may run at once, for a task that asks for them: at most `6`. `0` turns them off. | `6` | `sessions.maxSubagents` |
-| `SESSIONS_ATTACHMENT_MAX_MB` | The largest file a code session may [hand over](SESSIONS.md#attachments), in megabytes. `0` turns attachments off. | `100` | `sessions.attachments.maxSizeMB` |
+| `SESSIONS_ATTACHMENT_MAX_MB` | The largest file a code session may [hand over](SESSIONS.md#attachments), in megabytes. `0` turns attachments off, and with them the keeping of [changes a session had not pushed](SESSIONS.md#changes-that-were-not-pushed). | `100` | `sessions.attachments.maxSizeMB` |
 | `SESSIONS_ATTACHMENT_DAYS` | How many days a handed-over file is kept and served: `1` or more. The bucket's lifecycle rule should name the same days. | `7` | `sessions.attachments.retentionDays` |
 | `SESSIONS_SHARE_DM` | A Slack direct message tells a person that a console session was shared with them. Needs `APP_URL` for the link. | `true` | `sessions.shareDM` |
 

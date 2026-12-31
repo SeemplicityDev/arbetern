@@ -26,6 +26,8 @@ const (
 	PathDownload = "/download"
 	// PathAttachments takes a file the session hands over: PUT PathAttachments/<name> with the file as the body.
 	PathAttachments = "/v1/session/attachments"
+	// PathUnpushed takes what an ending session had not pushed: PUT PathUnpushed/<owner>/<repo> with the patch as the body and the rest of an Unpushed in the query.
+	PathUnpushed = "/v1/session/unpushed"
 )
 
 // HeaderUpstreamAuthorization carries the Authorization header a download's own client sent, since the request's own names the session.
@@ -75,6 +77,8 @@ type CheckInResponse struct {
 	Containers *Containers `json:"containers,omitempty"`
 	// Attachments is set when the session may hand files over through PathAttachments.
 	Attachments *Attachments `json:"attachments,omitempty"`
+	// KeepUnpushed asks for what the session has not pushed when it ends, through PathUnpushed.
+	KeepUnpushed bool `json:"keep_unpushed,omitempty"`
 	// MaxContext is how many tokens the conversation may hold before the engine summarises it; zero is as many as the model takes.
 	MaxContext int `json:"max_context,omitempty"`
 }

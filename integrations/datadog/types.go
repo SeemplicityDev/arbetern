@@ -17,6 +17,24 @@ type Monitor struct {
 	Options      interface{}    `json:"options,omitempty"`
 }
 
+// MonitorSearchResponse is the response from GET /api/v1/monitor/search.
+type MonitorSearchResponse struct {
+	Monitors []FoundMonitor `json:"monitors"`
+	Metadata struct {
+		TotalCount int `json:"total_count"`
+	} `json:"metadata"`
+}
+
+// FoundMonitor is a monitor as the search lists it.
+type FoundMonitor struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	Status  string   `json:"status"`
+	Message string   `json:"message"`
+	Tags    []string `json:"tags"`
+}
+
 // MonitorAuthor represents the creator of a monitor.
 type MonitorAuthor struct {
 	Name   string `json:"name"`

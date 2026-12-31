@@ -95,11 +95,11 @@ func (h *GeneralHandler) datadogTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolDatadogListMonitors,
-				Description: "List Datadog monitors, optionally filtered by query. Use this to find monitors related to a service, environment, or alert type. Supports Datadog monitor search syntax (e.g. 'tag:service:my-service', 'tag:env:prod', monitor name substrings). Returns monitor name, status (OK/Alert/Warn/No Data), type, tags, and direct links.",
+				Description: "Search Datadog monitors. Use this to find monitors related to a service, environment, or alert type, or the ones that are alerting. Takes the search syntax of Datadog's Manage Monitors page (e.g. 'tag:service:my-service', 'status:Alert', 'status:(Alert OR Warn) tag:env:prod', words of the name or message). Returns how many match and, for each one listed, its name, status (OK/Alert/Warn/No Data), type, the start of its message, tags, and direct link.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"query":{"type":"string","description":"Monitor search query (e.g. 'tag:env:prod', 'my-service', 'tag:team:devops'). Empty returns all monitors."},
+						"query":{"type":"string","description":"Monitor search query (e.g. 'tag:env:prod', 'status:Alert tag:team:devops', 'checkout latency'). Plain words are looked for in names and messages, also as parts of words, and all of them must occur. Empty finds all monitors."},
 						"limit":{"type":"integer","description":"Max monitors to return (default: 20, max: 50)"},
 						"site":{"type":"string","enum":["us","eu"],"description":"Datadog site to query: 'us' (datadoghq.com), 'eu' (datadoghq.eu). Infer from URLs in the user's message. Omit to query all configured sites."}
 					}
@@ -151,11 +151,11 @@ func (h *GeneralHandler) datadogTools() []llm.Tool {
 			Type: "function",
 			Function: llm.ToolFunction{
 				Name:        ToolDatadogListDashboards,
-				Description: "List Datadog dashboards, optionally filtered by title keyword. Use this to discover available dashboards for a team, service, or topic.",
+				Description: "List Datadog dashboards, optionally the ones whose title or description holds given words. Use this to discover available dashboards for a team, service, or topic. Returns how many match.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"query":{"type":"string","description":"Filter dashboards by title keyword (e.g. 'my-service', 'production', 'SLO'). Empty returns all."},
+						"query":{"type":"string","description":"Words a dashboard's title or description must hold, all of them, in any order and case (e.g. 'my-service', 'production SLO'). Empty finds all."},
 						"count":{"type":"integer","description":"Max dashboards to return (default: 20, max: 50)"},
 						"site":{"type":"string","enum":["us","eu"],"description":"Datadog site to query: 'us' (datadoghq.com), 'eu' (datadoghq.eu). Infer from URLs in the user's message. Omit to query all configured sites."}
 					}

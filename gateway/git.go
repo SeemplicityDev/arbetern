@@ -308,12 +308,14 @@ func (g *gateway) noteGitUse(c gitCall, push pushHead, answer *countedResponse, 
 
 func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 	s := callerFrom(req).s
-	if !s.Serving(time.Now()) {
+	// A session that is closing works out what it had not pushed, for which it may still ask what a repository has.
+	asks := strings.HasSuffix(req.URL.Path, "/info/refs") && req.URL.Query().Get("service") == uploadPack && g.c.KeepsUnpushed(s)
+	if !s.Serving(time.Now()) && (!asks || !s.State.Open()) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	target := gitTarget{owner: req.PathValue("owner"), name: strings.TrimSuffix(req.PathValue("repo"), ".git")}
-	if !ownerRe.MatchString(target.owner) || !repoNameRe.MatchString(target.name) || target.name == "." || target.name == ".." {
+	if !validRepo(target.owner, target.name) {
 		http.Error(w, "not a repository path", http.StatusBadRequest)
 		return
 	}
@@ -402,6 +404,10 @@ func (g *gateway) handleGit(w http.ResponseWriter, req *http.Request) {
 	if created := push.created(); scope.Created != nil && len(created) > 0 {
 		g.recordCreated(req.Context(), s.ID, scope, target, created)
 	}
+}
+
+func validRepo(owner, name string) bool {
+	return ownerRe.MatchString(owner) && repoNameRe.MatchString(name) && name != "." && name != ".."
 }
 
 func validBranchName(b string) bool {

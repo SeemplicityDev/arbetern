@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,7 +29,24 @@ const (
 	// Metric queries across large kube_app_name fanouts can easily exceed
 	// 5 MiB; use a generous cap to avoid truncating the JSON mid-stream.
 	maxResponseBody = 64 << 20 // 64 MiB
+
+	usualRows          = 20
+	mostRows           = 50
+	mostHosts          = 100
+	dashboardPage      = 100
+	mostDashboardPages = 100
+
+	maxListedMessage  = 300
+	maxMonitorMessage = 10_000
+	maxMonitorQuery   = 4_000
 )
+
+func rows(asked, most int) int {
+	if asked <= 0 {
+		return usualRows
+	}
+	return min(asked, most)
+}
 
 var errAskPanicked = errors.New("the query failed unexpectedly")
 
@@ -57,23 +75,33 @@ func NewClient(apiKey, appKey, site string) *Client {
 
 // Public methods
 
-// ListMonitors returns monitors matching an optional query string.
-// query can be empty to list all, or use Datadog monitor search syntax (e.g. "tag:env:prod").
-func (c *Client) ListMonitors(ctx context.Context, query string, limit int) ([]Monitor, error) {
-	if limit <= 0 || limit > 50 {
-		limit = 20
-	}
-	params := url.Values{
-		"page_size": {fmt.Sprintf("%d", limit)},
-	}
-	if query != "" {
+// SearchMonitors returns the first monitors a search finds and how many it found; an empty query finds them all.
+func (c *Client) SearchMonitors(ctx context.Context, query string, limit int) (*MonitorSearchResponse, error) {
+	params := url.Values{"per_page": {strconv.Itoa(rows(limit, mostRows))}}
+	if query = monitorQuery(query); query != "" {
 		params.Set("query", query)
 	}
-	var monitors []Monitor
-	if err := c.get(ctx, "/api/v1/monitor", params, &monitors); err != nil {
+	var found MonitorSearchResponse
+	if err := c.get(ctx, "/api/v1/monitor/search", params, &found); err != nil {
 		return nil, err
 	}
-	return monitors, nil
+	return &found, nil
+}
+
+func monitorQuery(query string) string {
+	words := strings.Fields(query)
+	if strings.ContainsAny(query, `"()\`) {
+		return strings.Join(words, " ")
+	}
+	// Datadog matches whole words only, except where a star stands, so a plain word is given one on each side.
+	for i, w := range words {
+		operator := w == "AND" || w == "OR" || w == "NOT" || strings.HasPrefix(w, "-")
+		id := strings.Trim(w, "0123456789") == ""
+		if !operator && !id && !strings.ContainsAny(w, ":*?") {
+			words[i] = "*" + w + "*"
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // GetMonitor fetches a single monitor by its numeric ID.
@@ -87,9 +115,6 @@ func (c *Client) GetMonitor(ctx context.Context, monitorID string) (*Monitor, er
 
 // SearchLogs searches Datadog logs using the Log Search API (v2).
 func (c *Client) SearchLogs(ctx context.Context, query string, from, to string, limit int) (*LogSearchResponse, error) {
-	if limit <= 0 || limit > 50 {
-		limit = 20
-	}
 	from, to, err := logsWindow(from, to, time.Hour)
 	if err != nil {
 		return nil, err
@@ -103,7 +128,7 @@ func (c *Client) SearchLogs(ctx context.Context, query string, from, to string, 
 		},
 		"sort": "-timestamp",
 		"page": map[string]interface{}{
-			"limit": limit,
+			"limit": rows(limit, mostRows),
 		},
 	}
 
@@ -116,12 +141,7 @@ func (c *Client) SearchLogs(ctx context.Context, query string, from, to string, 
 
 // ListHosts returns infrastructure hosts, optionally filtered.
 func (c *Client) ListHosts(ctx context.Context, filter string, count int) (*HostListResponse, error) {
-	if count <= 0 || count > 100 {
-		count = 20
-	}
-	params := url.Values{
-		"count": {fmt.Sprintf("%d", count)},
-	}
+	params := url.Values{"count": {strconv.Itoa(rows(count, mostHosts))}}
 	if filter != "" {
 		params.Set("filter", filter)
 	}
@@ -141,65 +161,63 @@ func (c *Client) GetDashboard(ctx context.Context, dashboardID string) (*Dashboa
 	return &d, nil
 }
 
-// ListDashboards lists all dashboards, optionally filtered by query.
-func (c *Client) ListDashboards(ctx context.Context, query string, count int) ([]DashboardSummary, error) {
-	if count <= 0 || count > 50 {
-		count = 20
-	}
-	params := url.Values{
-		"count": {fmt.Sprintf("%d", count)},
-	}
-	if query != "" {
-		params.Set("filter[shared]", "false")
-	}
-	var resp DashboardListResponse
-	if err := c.get(ctx, "/api/v1/dashboard", params, &resp); err != nil {
-		return nil, err
-	}
-	// Client-side filter by query string in title/description.
-	if query == "" {
-		if len(resp.Dashboards) > count {
-			return resp.Dashboards[:count], nil
+// FindDashboards returns every dashboard whose title and description hold all words of the query; an empty one finds them all.
+func (c *Client) FindDashboards(ctx context.Context, query string) ([]DashboardSummary, error) {
+	words := strings.Fields(strings.ToLower(query))
+	var found []DashboardSummary
+	// Datadog has no search for dashboards, so the whole list is read.
+	for page := range mostDashboardPages {
+		params := url.Values{"count": {strconv.Itoa(dashboardPage)}, "start": {strconv.Itoa(page * dashboardPage)}}
+		var resp DashboardListResponse
+		if err := c.get(ctx, "/api/v1/dashboard", params, &resp); err != nil {
+			return nil, err
 		}
-		return resp.Dashboards, nil
-	}
-	queryLower := strings.ToLower(query)
-	var filtered []DashboardSummary
-	for _, d := range resp.Dashboards {
-		if strings.Contains(strings.ToLower(d.Title), queryLower) || strings.Contains(strings.ToLower(d.Description), queryLower) {
-			filtered = append(filtered, d)
-			if len(filtered) >= count {
-				break
+		for _, d := range resp.Dashboards {
+			about := strings.ToLower(d.Title + " " + d.Description)
+			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(about, w) }) {
+				found = append(found, d)
 			}
 		}
+		if len(resp.Dashboards) < dashboardPage {
+			break
+		}
 	}
-	return filtered, nil
+	return found, nil
 }
 
 // Formatting helpers
 
-// FormatMonitors returns a Slack-friendly summary of monitors.
-func FormatMonitors(monitors []Monitor, site string) string {
-	if len(monitors) == 0 {
+func listHead(total, shown int, noun, narrow string) string {
+	if total <= shown {
+		return fmt.Sprintf("Found %d %s(s):\n\n", shown, noun)
+	}
+	return fmt.Sprintf("Found %d %ss, the first %d of them (%s):\n\n", total, noun, shown, narrow)
+}
+
+func monitorEmoji(status string) string {
+	switch status {
+	case "Alert":
+		return ":rotating_light:"
+	case "Warn":
+		return ":warning:"
+	case "No Data":
+		return ":grey_question:"
+	}
+	return ":white_check_mark:"
+}
+
+// FormatMonitors returns a Slack-friendly summary of the monitors a search found.
+func FormatMonitors(res *MonitorSearchResponse, site string) string {
+	if len(res.Monitors) == 0 {
 		return "No monitors found."
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Found %d monitor(s):\n\n", len(monitors))
-	for _, m := range monitors {
-		status := m.OverallState
-		emoji := ":white_check_mark:"
-		switch status {
-		case "Alert":
-			emoji = ":rotating_light:"
-		case "Warn":
-			emoji = ":warning:"
-		case "No Data":
-			emoji = ":grey_question:"
-		}
-		fmt.Fprintf(&sb, "%s *%s* (ID: %d)\n", emoji, m.Name, m.ID)
-		fmt.Fprintf(&sb, "  Status: %s | Type: %s\n", status, m.Type)
+	sb.WriteString(listHead(res.Metadata.TotalCount, len(res.Monitors), "monitor", "narrow the query, or raise limit"))
+	for _, m := range res.Monitors {
+		fmt.Fprintf(&sb, "%s *%s* (ID: %d)\n", monitorEmoji(m.Status), m.Name, m.ID)
+		fmt.Fprintf(&sb, "  Status: %s | Type: %s\n", m.Status, m.Type)
 		if m.Message != "" {
-			fmt.Fprintf(&sb, "  Message: %s\n", text.Truncate(m.Message, 300))
+			fmt.Fprintf(&sb, "  Message: %s\n", text.Truncate(m.Message, maxListedMessage))
 		}
 		if len(m.Tags) > 0 {
 			fmt.Fprintf(&sb, "  Tags: %s\n", strings.Join(m.Tags, ", "))
@@ -212,24 +230,14 @@ func FormatMonitors(monitors []Monitor, site string) string {
 // FormatMonitorDetail returns a detailed Slack-friendly summary of a single monitor.
 func FormatMonitorDetail(m *Monitor, site string) string {
 	var sb strings.Builder
-	status := m.OverallState
-	emoji := ":white_check_mark:"
-	switch status {
-	case "Alert":
-		emoji = ":rotating_light:"
-	case "Warn":
-		emoji = ":warning:"
-	case "No Data":
-		emoji = ":grey_question:"
-	}
-	fmt.Fprintf(&sb, "%s *%s* (ID: %d)\n", emoji, m.Name, m.ID)
+	fmt.Fprintf(&sb, "%s *%s* (ID: %d)\n", monitorEmoji(m.OverallState), m.Name, m.ID)
 	fmt.Fprintf(&sb, "• Type: %s\n", m.Type)
-	fmt.Fprintf(&sb, "• Status: %s\n", status)
+	fmt.Fprintf(&sb, "• Status: %s\n", m.OverallState)
 	if m.Query != "" {
-		fmt.Fprintf(&sb, "• Query: `%s`\n", text.Truncate(m.Query, 500))
+		fmt.Fprintf(&sb, "• Query: `%s`\n", text.Truncate(m.Query, maxMonitorQuery))
 	}
 	if m.Message != "" {
-		fmt.Fprintf(&sb, "• Message:\n%s\n", text.Truncate(m.Message, 500))
+		fmt.Fprintf(&sb, "• Message:\n%s\n", text.Truncate(m.Message, maxMonitorMessage))
 	}
 	if len(m.Tags) > 0 {
 		fmt.Fprintf(&sb, "• Tags: %s\n", strings.Join(m.Tags, ", "))
@@ -282,12 +290,12 @@ func FormatLogSearch(resp *LogSearchResponse, site string) string {
 		return "No log entries found matching the query."
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Found %d log entries:\n\n", len(resp.Data))
-	for i, entry := range resp.Data {
-		if i >= 30 {
-			fmt.Fprintf(&sb, "... and %d more entries (truncated)\n", len(resp.Data)-30)
-			break
-		}
+	if resp.Meta.Page.After == "" {
+		fmt.Fprintf(&sb, "Found %d log entries:\n\n", len(resp.Data))
+	} else {
+		fmt.Fprintf(&sb, "The newest %d log entries that match, and there are more (narrow the query or the time range, or count them with datadog_logs_aggregate):\n\n", len(resp.Data))
+	}
+	for _, entry := range resp.Data {
 		attrs := entry.Attributes
 		ts := attrs.Timestamp
 		svc := attrs.Service
@@ -403,14 +411,15 @@ func FormatDashboard(d *Dashboard, site string) string {
 	return sb.String()
 }
 
-// FormatDashboardList returns a Slack-friendly summary of dashboards.
-func FormatDashboardList(dashboards []DashboardSummary, site string) string {
+// FormatDashboardList returns a Slack-friendly summary of the first dashboards of a list.
+func FormatDashboardList(dashboards []DashboardSummary, count int, site string) string {
 	if len(dashboards) == 0 {
 		return "No dashboards found."
 	}
+	shown := dashboards[:min(len(dashboards), rows(count, mostRows))]
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Dashboards (%d):\n\n", len(dashboards))
-	for _, d := range dashboards {
+	sb.WriteString(listHead(len(dashboards), len(shown), "dashboard", "add a word to the query, or raise count"))
+	for _, d := range shown {
 		fmt.Fprintf(&sb, "• *%s* (ID: %s)\n", d.Title, d.ID)
 		if d.Description != "" {
 			fmt.Fprintf(&sb, "  %s\n", text.Truncate(d.Description, 150))
@@ -764,7 +773,7 @@ func (mc *MultiClient) SearchLogs(ctx context.Context, site, query, from, to str
 // ListMonitors queries monitors on the target site(s) and returns formatted output.
 func (mc *MultiClient) ListMonitors(ctx context.Context, site, query string, limit int) (string, error) {
 	return mc.labelled(site, "\n", func(c *Client) (string, error) {
-		resp, err := c.ListMonitors(ctx, query, limit)
+		resp, err := c.SearchMonitors(ctx, query, limit)
 		if err != nil {
 			return "", err
 		}
@@ -830,11 +839,11 @@ func (mc *MultiClient) GetDashboard(ctx context.Context, site, dashboardID strin
 // ListDashboards queries dashboards on the target site(s) and returns formatted output.
 func (mc *MultiClient) ListDashboards(ctx context.Context, site, query string, count int) (string, error) {
 	return mc.labelled(site, "\n", func(c *Client) (string, error) {
-		resp, err := c.ListDashboards(ctx, query, count)
+		resp, err := c.FindDashboards(ctx, query)
 		if err != nil {
 			return "", err
 		}
-		return FormatDashboardList(resp, c.Site()), nil
+		return FormatDashboardList(resp, count, c.Site()), nil
 	})
 }
 

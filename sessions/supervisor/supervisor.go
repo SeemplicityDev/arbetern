@@ -160,6 +160,7 @@ type supervisor struct {
 	stopFeed   context.CancelFunc
 	session    string
 	maxSteps   int
+	keepsWork  bool
 	turn       *turn
 	lastDone   string
 	browser    *browser
@@ -193,7 +194,7 @@ func Run(ctx context.Context, cfg Config) error {
 		s.log = s.log.With(logs.SessionAttr(in.Session))
 	}
 	s.log.Info("session checked in")
-	s.maxSteps = in.MaxSteps
+	s.maxSteps, s.keepsWork = in.MaxSteps, in.KeepUnpushed
 
 	// Reports must still go out after ctx is cancelled, so the helpers live on their own context.
 	bg, stop := context.WithCancel(context.Background())
@@ -510,16 +511,17 @@ func (s *supervisor) end(reason, detail string, cause error) error {
 	if s.stopPoll != nil {
 		s.stopPoll()
 	}
-	tries, grace := 3, 5*time.Second
+	tries, grace, keep, drain := 3, 5*time.Second, keepTime, s.cfg.tune.drainLimit
 	if reason == sessions.ReasonTerminated {
-		tries, grace = 1, 2*time.Second
+		tries, grace, keep, drain = 1, 2*time.Second, keepTimeCut, min(drain, 5*time.Second)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.tune.drainLimit)
+	s.halt(grace)
+	s.keepUnpushed(keep)
+	ctx, cancel := context.WithTimeout(context.Background(), drain)
 	if !s.up.drain(ctx) {
 		s.log.Warn("the last events were not uploaded")
 	}
 	cancel()
-	s.halt(grace)
 
 	ctx, cancel = context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()

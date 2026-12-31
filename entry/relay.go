@@ -253,6 +253,9 @@ func (e *Entry) relayEnded(ctx context.Context, s *sessions.Session) {
 	case sessions.ReasonLifetime:
 		e.say(s.Channel, s.ThreadTS, "_This session reached its time limit. "+howToContinue(s)+"_")
 	case sessions.ReasonMaxTokens:
+		if len(s.Unpushed(time.Now())) > 0 {
+			e.say(s.Channel, s.ThreadTS, "_This session ended before it had pushed all of its changes. "+howToContinue(s)+"_")
+		}
 		e.passOn(ctx, s)
 	case sessions.ReasonNoRoom:
 		// A new session would have no more room for them than this one had.
@@ -331,13 +334,18 @@ func replyHint(s *sessions.Session) string {
 }
 
 func howToContinue(s *sessions.Session) string {
+	reads, starts := "the new session reads this thread.", "Your next message starts a new one, without the earlier messages."
+	if len(s.Unpushed(time.Now())) > 0 {
+		reads = "the new session reads this thread and gets the changes this one had not pushed."
+		starts += " The changes this one had not pushed are kept on its page."
+	}
 	switch {
 	case !directChannel(s.Channel):
-		return "Mention me here to continue: the new session reads this thread."
+		return "Mention me here to continue: " + reads
 	case s.ThreadTS != "":
-		return "Reply here to continue: the new session reads this thread."
+		return "Reply here to continue: " + reads
 	default:
-		return "Your next message starts a new one, without the earlier messages."
+		return starts
 	}
 }
 

@@ -81,6 +81,7 @@ func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
 	out.Browser = g.browserFor(s)
 	out.Downloads = g.downloadsFor(s)
 	out.Attachments = g.attachmentsFor(s)
+	out.KeepUnpushed = g.c.KeepsUnpushed(s)
 	if in.Containers && g.o.ContainersNote != "" {
 		out.Containers = &sessions.Containers{Note: g.o.ContainersNote}
 	}

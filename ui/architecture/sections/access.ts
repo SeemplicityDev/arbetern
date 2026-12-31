@@ -13,6 +13,7 @@ const GATEWAY: [path: string, serves: string][] = [
   ['CONNECT host:port', 'The browser of a code session, to listed hosts only. The gateway signs it in, so the pod never has the password.'],
   ['/download/…', 'Downloads for a code session, from listed hosts only.'],
   ['/v1/session/attachments/<name>', 'A file the session hands over, which is kept beside its record.'],
+  ['/v1/session/unpushed/<owner>/<repo>', 'What an ending session had not pushed, as a patch, for the next one to go on from.'],
 ];
 
 const SPECIAL: [id: string, means: string][] = [

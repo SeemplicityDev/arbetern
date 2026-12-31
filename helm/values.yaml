@@ -210,12 +210,13 @@ sessions:
   # env.APP_URL for the link; without one nothing is sent.
   shareDM: true
   # Files a code session hands over when it is asked for them, such as a recording, a screenshot or a report
-  # (docs/SESSIONS.md#attachments). They are kept in the state bucket beside the session's record, listed on its page
-  # and posted in the Slack thread of a session that answers there. The bucket removes them through a lifecycle rule on
+  # (docs/SESSIONS.md#attachments), and patches of what it had not pushed when it ended. They are kept in the state
+  # bucket beside the session's record and listed on its page, and what it hands over is posted in the Slack thread of a
+  # session that answers there. The bucket removes them through a lifecycle rule on
   # the object tag arbetern-retention=attachments: crossplane.bucket writes that rule, and docs/STATE.md has it for a
   # bucket managed elsewhere. The server's role needs s3:PutObjectTagging for the tag.
   attachments:
-    maxSizeMB: 100     # the largest file a session may hand over; 0 turns attachments off
+    maxSizeMB: 100     # the largest file a session may hand over; 0 turns both off
     retentionDays: 7   # how long a file is kept and served
   # A browser for code sessions (docs/BROWSER.md): headless Chromium in the session pod, which reaches only these
   # hosts, through the gateway, while a request runs. Empty turns it off. An entry is a host name, a "*." suffix (its

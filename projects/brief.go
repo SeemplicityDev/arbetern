@@ -688,7 +688,7 @@ func briefRules(p *Project, t *Task) string {
 		"Work only on this " + kind.noun + "; leave unrelated problems alone.",
 		"Keep the change minimal and in the repository's existing style.",
 		repositoryRules,
-		"Run the relevant linters and tests when they work offline.",
+		"Run the relevant linters and tests as far as this session can: it reaches only what its instructions list, so leave the rest to the repository's checks and say so in your report.",
 		commit,
 		elsewhere + ", cannot be reproduced, or is already fixed on the base branch, call `report_outcome` with status `cannot_fix`, `not_reproducible` or `already_fixed` instead of changing code.",
 		never,

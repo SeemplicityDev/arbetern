@@ -31,7 +31,7 @@ A session id looks like `arb_` followed by 32 hex characters. Its Job is named `
 7. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
 8. **Token limit.** The last tenth of `SESSIONS_MAX_TOKENS` is held back in a session of a thread, the console or a project. When the rest is used, the request in progress stops and arbetern asks the session to wrap up: push its work, then say what is done and what is left; a project's session reports the outcome of its task. The wrap-up runs for the person the stopped request ran for, ahead of every waiting request, and may spend what was held back. A thread's or the console's session then closes and says how to continue in a new one. Requests that were waiting in a thread move to that new session; in the console they are shown as not started. Workflow and dashboard sessions have no wrap-up and may use every token.
 9. **Stop.** The stop word (with a mention where a follow-up needs one) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
-10. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job and logs why, as a `session ended` line of the `sessions` component with the `session`, the `reason` and the `detail`. The token stops working the moment the record says the session has ended.
+10. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job and logs why, as a `session ended` line of the `sessions` component with the `session`, the `reason` and the `detail`. The token stops working the moment the record says the session has ended. The workspace goes with the pod; what a session of a thread or of the console had not pushed is [kept](#changes-that-were-not-pushed) first.
 
 How a session ended is in its record:
 
@@ -164,6 +164,23 @@ A file is answered so that it can never act as a page of the console: a picture 
 
 The bucket removes the files through a lifecycle rule ([STATE.md](STATE.md#what-the-bucket-removes)), and the server stops serving a file once its days are over whether or not the bucket has removed it yet. What was posted in Slack stays there as long as Slack keeps files. The server's role needs `s3:PutObjectTagging` and `s3:AbortMultipartUpload` beside its other rights on the bucket ([AWS.md](AWS.md)), and the Slack app `files:write`.
 
+### Changes that were not pushed
+
+A person can come back after an hour to answer "shall I push it?". So when a session of a Slack thread or of the console ends, for whatever reason but a lost pod, the supervisor looks through the checkouts in its workspace, asks each one's remote which commits it has, and hands over the rest as patches: one for the branch that is checked out, with its loose changes and new files, one for every other branch with commits the remote does not have, and one for the newest stash. A patch is kept and served like any other file of the session, under **Files** as `unpushed-<repository>-<branch>.patch`.
+
+- **In a Slack thread**, a new session is told of them as it starts: the repository, the branch, the commit they are on top of, what is left out, and the command that puts them back into a checkout. It looks first whether somebody has pushed them since. While the old session is still ending, the new one is told to look at it again a little later. When the old one posts that it ended, it says that the next one gets the changes.
+- **In the console**, a person gives a new session the link to the page of the one that ended, and it finds the same there.
+- **By hand**, `git apply --3way <file>` in a checkout does it.
+
+What stays out:
+
+- Files the repository ignores.
+- New files whose names say they hold a secret, such as `.env`, `*.pem`, `*.key` or `id_ed25519`, also when they were staged or committed.
+- New files over 512 KB, and new files beyond 2,000 or 2 MB in all. Those near the top of the checkout are taken first, since what a tool left behind is mostly deep down.
+- Everything, once the session has read a [sensitive](SENSITIVE.md) integration.
+
+How many new files are left out is said with the patch. A branch whose patch is over 4 MB is not kept, and at most ten patches are. The session's transcript notes what was kept and what could not be. Checkouts are looked for in the workspace and up to three folders down; submodules and clones inside a checkout count as checkouts of their own. Runs of workflows, dashboards and projects keep nothing: they push what they are for, or their next run starts afresh. `SESSIONS_ATTACHMENT_MAX_MB=0` turns this off with the attachments.
+
 ## Sessions that know each other
 
 A session remembers nothing of another one, but it can look up what another did. arbetern links a Slack thread and the sessions that wrote in it, both ways:
@@ -182,6 +199,7 @@ Besides the thread so far, the new session is given this, as context and not as 
 | A notice about a project's task | What the project recorded of the task: what it works on, its ticket and pull requests, what its first session and each round reported, and what it waits for |
 | A post of a workflow's run or of a session in another place | What that session ran for and when, what it has used, and its last requests with their answers |
 | An earlier session that answered in the same thread | Its id, to read it by |
+| One of those that ended with [changes it had not pushed](#changes-that-were-not-pushed) | Which repository, branch and commit they belong to, and the command that puts them back |
 | A channel that gets a project's notices | The project, by name and link, so its sessions can be listed |
 
 That covers up to three of the newest sessions that posted there, in at most 20 KB. For the rest every session has two tools, under the integration id [`arbetern`](ACCESS.md#integration-ids):
@@ -189,7 +207,7 @@ That covers up to three of the newest sessions that posted there, in at most 20 
 | Tool | Arguments | What it does |
 |---|---|---|
 | `find_sessions` | `of`: a project or a workflow, by its id or the link to its page, or a link to a Slack message. Left out, the thread the session answers in | Lists the sessions of a project's tasks with their tickets and pull requests, the runs of a workflow in the last seven days, or the sessions of a Slack thread |
-| `read_session` | `session`: an id or the link to its page. `transcript`: the steps in place of requests and answers. `after`: the number of the last step already read | Reads what a session was asked and what it answered or, with `transcript`, its steps: what it wrote, the tools it called with their arguments, and what failed. What a tool returned [is not kept](#reading-a-session-in-the-console) |
+| `read_session` | `session`: an id or the link to its page. `transcript`: the steps in place of requests and answers. `after`: the number of the last step already read. `file`: the name of a file it handed over, with `base64` for one that is not text | Reads what a session was asked and what it answered or, with `transcript`, its steps: what it wrote, the tools it called with their arguments, and what failed. With `file`, the content of that file, up to 8 MB; from a shell, `arbetern-session tool` writes it straight into a file. What a tool returned [is not kept](#reading-a-session-in-the-console) |
 
 **Who may read what.** A session reads another only when the person its request runs for could open that one in the console, and its own opener could too. A session they may not open is answered like one that does not exist. A service principal reads the unattended sessions its rule covers, except those of a dashboard that names its `viewers`. A session an [API key](ACCESS.md#sessions-a-key-opens) opened also needs the key to hold `sessions: read`, and `projects: read` for what a project recorded.
 
@@ -221,7 +239,7 @@ The streams need a proxy and a load balancer that do not buffer responses. The b
 
 The session gateway is a second listener on the arbetern pods (`SESSIONS_GATEWAY_PORT`, default 8081) with its own ClusterIP Service. No Ingress or HTTPRoute routes to it. It is the only thing a session pod can reach besides cluster DNS.
 
-Every request carries the token of one session. The gateway reads that session from the bucket on each request, so a session that has ended, or been asked to close, loses access at once.
+Every request carries the token of one session. The gateway reads that session from the bucket on each request, so a session that has ended, or been asked to close, loses access at once. A closing one may only hand over [what it had not pushed](#changes-that-were-not-pushed), and ask the repositories its person may read which commits they have.
 
 | Path | What it serves |
 |---|---|
@@ -233,6 +251,7 @@ Every request carries the token of one session. The gateway reads that session f
 | `CONNECT <host>:<port>`, `/v1/session/browser/login` | The browser of a code session: a TLS tunnel to a listed host, with the session token as the proxy password, and its sign-in. See [BROWSER.md](BROWSER.md). |
 | `/download/<host>/<path>` | A download for a code session's commands: `GET` or `HEAD` of an https address on a listed host, with arbetern's credential for the host where it has one. See [DOWNLOADS.md](DOWNLOADS.md). |
 | `PUT /v1/session/attachments/<name>` | A file the session hands over, as the body of the request. See [Attachments](#attachments). |
+| `PUT /v1/session/unpushed/<owner>/<repo>` | What an ending session had not pushed, as a patch. See [Changes that were not pushed](#changes-that-were-not-pushed). |
 
 What a pod can do through it:
 
@@ -442,7 +461,7 @@ A session's page shows:
 
 - **Under the title**: the state in words, such as starting, working on a request, waiting for an approval or ready for the next request, and for an ended session when and why it ended. The detail the cluster gave when something went wrong is shown below it.
 - **This session**: who opened it and when, where it comes from (a thread, a workflow, a project), the sessions it [draws on](#sessions-that-know-each-other) and the Slack threads it wrote in, who sent the request in progress or the last one, when it closes, the requests and steps so far and the step limit, **Model use** (calls, tokens in, out and cached) and their cost, and the **Pod**, which is the Job name. No pod means no Job was created.
-- **Files**: what the session [handed over](#attachments), each with its size and the time it is kept until. A file whose time is over stays listed, without its link.
+- **Files**: what the session [handed over](#attachments), and what it [had not pushed](#changes-that-were-not-pushed) when it ended, each with its size and the time it is kept until. A file whose time is over stays listed, without its link.
 - **People**: the opener, who has the session open now and, on a shared session, everyone it is shared with and what they are doing.
 - **What it can reach**: each integration with **Read** or **Read and write** (the ceiling), and under it whether the session has read or written there.
 - **How it was set up**: whether the planner, the skills the request named, the default or the run's descriptor produced it, and notes on why something was left out, for example a planner that did not answer in time. What was put together for this request (the model, the pod size, the context about the asker, the brief, the skills and tools offered) is shown apart from the built-in instructions every session of its kind gets. The model is shown by name with how it was chosen: picked by the planner, chosen by the person, named by the run's descriptor, or the default.

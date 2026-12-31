@@ -57,11 +57,6 @@ type meAnswer struct {
 	API map[string]access.Action `json:"api,omitempty"`
 }
 
-type meContextAnswer struct {
-	commands.UserContextProfile
-	Anonymous bool `json:"anonymous,omitempty"`
-}
-
 type settingsAnswer struct {
 	Header        string `json:"header"`
 	Projects      bool   `json:"projects"`
@@ -207,7 +202,7 @@ func Ops() []apidoc.Op {
 		{Method: http.MethodGet, Path: "/api/me", Tag: consoleTag, Summary: "Who you are signed in as, your roles and what the access policy grants you",
 			Notes: "Answers without a sign-in too, as {\"anonymous\": true}. Called with an API key, it describes the key.", Answer: meAnswer{}},
 		{Method: http.MethodGet, Path: "/api/me/context", Tag: consoleTag, Summary: "What the assistant remembers about you",
-			Answer: meContextAnswer{}},
+			Answer: commands.UserContextProfile{}},
 		{Method: http.MethodGet, Path: "/api/settings", Tag: consoleTag, Summary: "The console's title, the server's build, which optional pages are on and whether the desktop app may connect",
 			Notes: "Answers without a sign-in.", Answer: settingsAnswer{}},
 		{Method: http.MethodGet, Path: "/api/directory", Tag: consoleTag, Summary: "Find who a session can be shared with",

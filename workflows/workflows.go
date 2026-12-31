@@ -31,6 +31,7 @@
 package workflows
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,6 +88,10 @@ const (
 	// TriggerManual disables automatic ticks; only the manual /run endpoint
 	// fires the workflow.
 	TriggerManual = "manual"
+
+	triggerCatchUp = TriggerSchedule + ":catchup"
+	// cutOffWait is how long a run that is cut off at shutdown has to record that it was.
+	cutOffWait = 10 * time.Second
 )
 
 // Pod sizes a workflow's runs can take.
@@ -360,6 +365,11 @@ type runner struct {
 	done   chan struct{}
 }
 
+type tick struct {
+	key    string
+	cancel context.CancelFunc
+}
+
 // Registry is the cached view of the stored workflows plus their goroutines.
 type Registry struct {
 	docs *store.Documents[Workflow]
@@ -387,6 +397,9 @@ type Registry struct {
 	// cut short by a restart is found again. See UseJournal.
 	inflight *journal.Journal
 	items    ItemSource
+	// ticks are the scheduled runs in progress. Each holds a lease of its own, so it may finish while another replica
+	// already schedules; pausing or deleting its workflow still ends it.
+	ticks map[*tick]bool
 }
 
 // UseItems sets where workflows with Items find their work.
@@ -591,6 +604,7 @@ func New(b *store.Backend, exec Executor) *Registry {
 		executor: exec,
 		runners:  make(map[string]*runner),
 		working:  make(map[string]bool),
+		ticks:    make(map[*tick]bool),
 	}
 }
 
@@ -699,6 +713,9 @@ func (r *Registry) applyChanges(changes []store.Change[Workflow]) {
 				r.stopRunner(c.Old.Label, c.Old.ID)
 			}
 		case !active:
+			if c.Old != nil && c.Old.Enabled && !c.New.Enabled {
+				r.stopRunner(c.New.Label, c.New.ID)
+			}
 		case c.Old == nil:
 			if c.New.Enabled {
 				r.startRunner(c.New, startCatchUp)
@@ -1273,6 +1290,7 @@ func (r *Registry) Delete(label, id string) error {
 	delete(r.runners, key(label, id))
 	r.mu.Unlock()
 
+	r.endTicks(func(t *tick) bool { return t.key == key(label, id) })
 	if run != nil {
 		run.cancel()
 		select {
@@ -1363,8 +1381,61 @@ func (r *Registry) retarget(ctx context.Context, from, to string) {
 	}
 }
 
-// StopAll cancels every tick goroutine and stops new ones from starting until
-// StartAllEnabled runs again. Safe to call at shutdown.
+// Drain waits for the scheduled runs in progress and cuts off what is not done when ctx ends, for another replica to resume.
+func (r *Registry) Drain(ctx context.Context) {
+	if !r.finished(ctx) {
+		r.endTicks(func(*tick) bool { return true })
+		last, cancel := context.WithTimeout(context.WithoutCancel(ctx), cutOffWait)
+		defer cancel()
+		r.finished(last)
+	}
+}
+
+func (r *Registry) finished(ctx context.Context) bool {
+	for {
+		r.mu.RLock()
+		left := len(r.ticks)
+		r.mu.RUnlock()
+		if left == 0 {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (r *Registry) startTick(label, id string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t := &tick{key: key(label, id), cancel: cancel}
+	r.mu.Lock()
+	r.ticks[t] = true
+	r.mu.Unlock()
+	safego.Go("workflows: tick "+t.key, func() {
+		defer func() {
+			cancel()
+			r.mu.Lock()
+			delete(r.ticks, t)
+			r.mu.Unlock()
+		}()
+		_, _ = r.runOnce(ctx, label, id, TriggerSchedule, nil)
+	})
+}
+
+func (r *Registry) endTicks(which func(t *tick) bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for t := range r.ticks {
+		if which(t) {
+			t.cancel()
+		}
+	}
+}
+
+// StopAll ends every schedule loop and stops new ones from starting until
+// StartAllEnabled runs again; runs in progress go on. Safe to call at shutdown.
 func (r *Registry) StopAll() {
 	r.mu.Lock()
 	r.active = false
@@ -1386,6 +1457,7 @@ func (r *Registry) stopRunner(label, id string) {
 	if ok {
 		run.cancel()
 	}
+	r.endTicks(func(t *tick) bool { return t.key == key(label, id) })
 }
 
 // StartAllEnabled launches runners for every enabled workflow already loaded
@@ -1427,6 +1499,15 @@ func overdue(w *Workflow, schedule cron.Schedule, now time.Time) string {
 	return "missed expected fire (" + label + ")"
 }
 
+func (w *Workflow) schedule() (cron.Schedule, error) {
+	return cron.ParseStandard(cmp.Or(strings.TrimSpace(w.Cron), DefaultCron))
+}
+
+func (w *Workflow) behind(now time.Time) bool {
+	schedule, err := w.schedule()
+	return err != nil || overdue(w, schedule, now) != ""
+}
+
 // startMode says what a newly launched runner does before it settles onto the
 // cron schedule.
 type startMode int
@@ -1446,9 +1527,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 		r.mu.Unlock()
 		return
 	}
-	if old, ok := r.runners[key(w.Label, w.ID)]; ok {
-		old.cancel()
-	}
+	old := r.runners[key(w.Label, w.ID)]
 	parent := r.baseCtx
 	if parent == nil {
 		parent = context.Background()
@@ -1460,6 +1539,10 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 
 	label := w.Label
 	id := w.ID
+	if old != nil {
+		old.cancel()
+		r.endTicks(func(t *tick) bool { return t.key == key(label, id) })
+	}
 	tType := w.triggerType()
 
 	// Only TriggerSchedule drives a ticker goroutine. Manual + event-triggered
@@ -1470,17 +1553,13 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 		return
 	}
 
-	cronExpr := strings.TrimSpace(w.Cron)
-	if cronExpr == "" {
-		cronExpr = DefaultCron
-	}
-	schedule, err := cron.ParseStandard(cronExpr)
+	schedule, err := w.schedule()
 	if err != nil {
 		// Persisted descriptor was already validated on Create/Update,
 		// but guard against a tampered file or a future incompatible
 		// expression. Log and bail so a bad expression cannot crash the
 		// runner; the workflow simply won't tick until the user fixes it.
-		logger.Error("the cron of a workflow cannot be used, so its runner does not start", logs.WorkflowAttr(label, id), cronAttr(cronExpr), logs.ErrAttr(err))
+		logger.Error("the cron of a workflow cannot be used, so its runner does not start", logs.WorkflowAttr(label, id), cronAttr(w.Cron), logs.ErrAttr(err))
 		close(run.done)
 		return
 	}
@@ -1495,7 +1574,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 				// Through the queue rather than inline: a restart makes every
 				// overdue workflow catch up at once, and the queue spreads
 				// them over the fleet instead of starting them all here.
-				if err := r.Trigger(ctx, label, id, "schedule:catchup", nil); err != nil {
+				if err := r.Trigger(ctx, label, id, triggerCatchUp, nil); err != nil {
 					logger.Warn("an overdue run could not be started", logs.WorkflowAttr(label, id), logs.ErrAttr(err))
 				}
 			}
@@ -1520,9 +1599,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 			// has its own startRunner goroutine). runOnce claims the
 			// workflow so an overlapping tick is skipped rather than run
 			// concurrently.
-			safego.Go("workflows: tick "+label+"/"+id, func() {
-				_, _ = r.runOnce(ctx, label, id, "schedule", nil)
-			})
+			r.startTick(label, id)
 		}
 	}()
 }
@@ -1591,6 +1668,8 @@ func (r *Registry) runOnce(ctx context.Context, label, id, triggeredBy string, g
 			skip = "it is paused"
 		case jr.Waiting(ctx, JournalKind, label+"/"+id):
 			skip = "an interrupted run is resumed first"
+		case triggeredBy == triggerCatchUp && !w.behind(time.Now().UTC()):
+			skip = "another replica finished the run that was due"
 		}
 		if skip != "" {
 			logger.Info("run skipped", logs.WorkflowAttr(label, id), logs.TriggerAttr(triggeredBy), logs.ReasonAttr(skip))

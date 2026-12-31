@@ -891,6 +891,14 @@ func main() {
 	// Whatever does not land in time is recorded in the journal and picked up after the restart.
 	finishing.Go(func() { tasks.Drain(finishCtx) })
 	finishing.Go(func() { rt.Entry.Drain(finishCtx) })
+	finishing.Go(func() {
+		// Once the schedule is handed over no further run starts here.
+		select {
+		case <-leaderDone:
+		case <-finishCtx.Done():
+		}
+		wfRegistry.Drain(finishCtx)
+	})
 	consoleCtx, cancelConsole := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancelConsole()
 	// Not fatal: the lease, the work in progress and the unwritten records below still have to be seen to.

@@ -102,13 +102,13 @@ func New(o Options) *Entry {
 	}
 	e := &Entry{o: o, progress: map[string]progressState{}}
 	git := o.Sessions.ConversationGit(o.Access)
-	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Attached: e.shareFile, Git: git, WrapUp: wrapUpAsk})
+	o.Sessions.Register(sessions.KindThread, sessions.Hooks{Event: e.relayEvent, Ended: e.relayEnded, Ask: e.askInThread, Attached: e.shareFile, Git: git, WrapUp: wrapUpAsk, KeepUnpushed: true})
 	o.Sessions.Register(sessions.KindConsole, sessions.Hooks{
 		Event: func(ctx context.Context, s *sessions.Session, ev sessions.Event) { e.settleTurn(ctx, s, ev) },
 		Git:   git,
 		// A console session's confirmations are shown by the console itself, which lists what is pending.
 		Ask:    func(context.Context, *sessions.Session, sessions.Confirmation) {},
-		WrapUp: wrapUpAsk,
+		WrapUp: wrapUpAsk, KeepUnpushed: true,
 	})
 	return e
 }
@@ -148,7 +148,7 @@ var ErrSkills = errors.New("cannot use these skills")
 
 const wrapUpAsk = `This session has reached its token limit. Only a few steps are left, too few for more of the work, so wrap up now. This message is from arbetern, not from a person.
 
-1. Save your work. Commit the files you changed and push them to their branch, finished or not: what is not pushed is deleted with this session. Open the pull request of a branch that is complete, and of no other.
+1. Save your work. Commit the files you changed and push them to their branch, finished or not: the workspace goes with this session. Open the pull request of a branch that is complete, and of no other.
 2. Then end with your answer: what is done, with links to its branches and pull requests, what is left to do, and what whoever continues would otherwise have to find out again. A new session has your answer to go by, not this conversation.`
 
 // Submit routes a request to the session that holds its key, or opens one. It returns once the request is stored.

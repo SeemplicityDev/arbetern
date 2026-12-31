@@ -21,6 +21,9 @@ type SessionQuery struct {
 	// Transcript asks for every step after After in place of the requests and answers.
 	Transcript bool
 	After      int64
+	// File asks for a file the session handed over in place of anything else, as text or, with Base64, encoded.
+	File   string
+	Base64 bool
 }
 
 // SessionHistory finds and reads arbetern's sessions for another one, as far as whoever that one runs for may open them in the console.
@@ -43,7 +46,9 @@ const (
 	readSessionParams = `{"type":"object","properties":{` +
 		`"session":{"type":"string","description":"The session's id (arb_ and 32 characters) or the link to its console page."},` +
 		`"transcript":{"type":"boolean","description":"True for the steps in place of the requests and answers. Long ones come in parts."},` +
-		`"after":{"type":"integer","description":"With transcript: the number of the last step already read. Each part ends with the one that reads the next part."}},` +
+		`"after":{"type":"integer","description":"With transcript: the number of the last step already read. Each part ends with the one that reads the next part."},` +
+		`"file":{"type":"string","description":"The name of a file the session handed over, to get its content in place of all else. In a session with a shell, call the tool there with arbetern-session tool for a large one and send its output to a file."},` +
+		`"base64":{"type":"boolean","description":"With file: true for one that is not text, which comes encoded."}},` +
 		`"required":["session"]}`
 )
 
@@ -66,6 +71,8 @@ func (h *GeneralHandler) executeSessionTool(ctx context.Context, _, _, name, arg
 		Session    string  `json:"session"`
 		Transcript bool    `json:"transcript"`
 		After      flexInt `json:"after"`
+		File       string  `json:"file"`
+		Base64     bool    `json:"base64"`
 	}](argsJSON)
 	switch {
 	case errMsg != "":
@@ -78,7 +85,7 @@ func (h *GeneralHandler) executeSessionTool(ctx context.Context, _, _, name, arg
 	if name == ToolFindSessions {
 		out, err = h.history.Find(ctx, strings.TrimSpace(args.Of))
 	} else {
-		out, err = h.history.Read(ctx, SessionQuery{Session: strings.TrimSpace(args.Session), Transcript: args.Transcript, After: int64(args.After)})
+		out, err = h.history.Read(ctx, SessionQuery{Session: strings.TrimSpace(args.Session), Transcript: args.Transcript, After: int64(args.After), File: strings.TrimSpace(args.File), Base64: args.Base64})
 	}
 	if err != nil {
 		return fmt.Sprintf("Error: %v", err), true
