@@ -743,6 +743,7 @@ export interface LiveSession {
   seen_at?: string;
   sensitive?: string[];
   share?: SessionsShareEntry[];
+  shown?: AccessGrant;
   source: OriginSource;
   start_by: string;
   state: SessionsState;
@@ -1681,6 +1682,7 @@ export interface SessionView {
   seen_at?: string;
   sensitive?: string[];
   share?: SessionsShareEntry[];
+  shown?: AccessGrant;
   source: OriginSource;
   start_by: string;
   state: SessionsState;

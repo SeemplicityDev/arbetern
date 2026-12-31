@@ -118,7 +118,7 @@ func (a *API) shareViews(ctx context.Context, s *sessions.Session) []shareView {
 			v.Can = canNothing
 			if who, err := a.access.Principal(ctx, id); err == nil && !who.External {
 				have := a.access.Grant(ctx, who)
-				watch, ask := sessions.Lacking(have, s.Used, true), sessions.Lacking(have, s.Used, false)
+				watch, ask := s.Missing(have, true), s.Missing(have, false)
 				switch {
 				case !watch.Empty():
 					v.Missing = &watch
@@ -195,7 +195,7 @@ func (a *API) shareEntryFor(ctx context.Context, s *sessions.Session, in shareIn
 	case !a.access.MayUse(ctx, who).Allow:
 		return entry, shareRefusal(name + " cannot be added: the access policy does not let them use the assistant")
 	}
-	if m := sessions.Lacking(a.access.Grant(ctx, who), s.Used, true); !m.Empty() {
+	if m := s.Missing(a.access.Grant(ctx, who), true); !m.Empty() {
 		return entry, shareRefusal(fmt.Sprintf("%s cannot be added: the session has used %s, which their access does not include", name, missingText(m)))
 	}
 	entry.Subject, entry.Label = userSubject+who.ID, name

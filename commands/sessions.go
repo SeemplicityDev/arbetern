@@ -32,7 +32,7 @@ type SessionHistory interface {
 const (
 	findSessionsDescription = "List the sessions of arbetern behind something: the sessions of a project's tasks with each task's ticket and pull requests, " +
 		"the runs of a workflow, or the sessions that answered or posted in a Slack thread. Use it to find the session behind a message, a ticket or a pull request " +
-		"arbetern wrote, then read that one with read_session. It lists only what read_session may read here."
+		"arbetern wrote, then read that one with read_session. Of a workflow or a thread it lists only what read_session may read here; a project's list names every session of its tasks."
 	findSessionsParams = `{"type":"object","properties":{` +
 		`"of":{"type":"string","description":"A project or a workflow, by the link to its console page or its id, or a link to a Slack message. Leave it out for the Slack thread this session answers in."}}}`
 

@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/justmike1/arbetern/access"
@@ -27,24 +26,19 @@ type Standing struct {
 	Missing access.Grant
 }
 
-// Lacking lists what have does not cover of what a session used: watching takes read on all of it, asking takes all of it.
-func Lacking(have, used access.Grant, watching bool) access.Grant {
-	var out access.Grant
-	if !watching {
-		for _, i := range used.Write {
-			if !have.Allows(i, access.Write) {
-				out.Write = append(out.Write, i)
-			}
-		}
+// Missing is what have lacks for anybody but the opener: read on all the session has used to watch it, the same access to send it requests.
+func (s *Session) Missing(have access.Grant, watching bool) access.Grant {
+	used := s.Used
+	if watching {
+		used = used.ReadOnly()
 	}
-	for _, i := range append(slices.Clone(used.Read), used.Write...) {
-		if !have.Allows(i, access.Read) && !slices.Contains(out.Read, i) && !slices.Contains(out.Write, i) {
-			out.Read = append(out.Read, i)
-		}
-	}
-	slices.Sort(out.Read)
-	slices.Sort(out.Write)
-	return out
+	// What it was shown takes all that opening those sessions does, also to watch.
+	return have.Lacks(used.Plus(s.Shown))
+}
+
+// Admits reports whether somebody with the access may send the session requests, as far as access decides it.
+func (s *Session) Admits(p access.Principal, have access.Grant) bool {
+	return s.Opener.ID == p.ID || s.Missing(have, false).Empty()
 }
 
 // SharedAs is the role a share list gives the principal, "" when it gives none.
@@ -67,7 +61,7 @@ func StandingOf(ctx context.Context, v Visibility, p access.Principal, s *Sessio
 	if observer {
 		return Standing{See: true, Whole: true}
 	}
-	if len(s.Viewers) > 0 && !v.InAudience(ctx, p, s.Viewers) || !v.Grant(ctx, p).Covers(s.Used) {
+	if len(s.Viewers) > 0 && !v.InAudience(ctx, p, s.Viewers) || !s.Missing(v.Grant(ctx, p), false).Empty() {
 		return Standing{}
 	}
 	switch s.Kind {
@@ -93,14 +87,15 @@ func (s *Session) openToOne() bool {
 	return s.Kind == KindConsole && len(s.Share) == 0 || s.Kind == KindThread && s.direct()
 }
 
-// Its opener may show others what only they could open, unless it holds somebody else's private session.
-func (s *Session) belongsTo(p access.Principal) bool {
-	return s.Opener.ID == p.ID && (s.Kind == KindConsole || s.direct()) && !s.NoShare
+// Binds reports whether the session cannot be shared any more once it was shown other: a private one that is not its opener's own.
+func (s *Session) Binds(other *Session) bool {
+	own := other.Opener.ID == s.Opener.ID && (other.Kind == KindConsole || other.direct()) && !other.NoShare
+	return !own && !other.openToAll()
 }
 
 // Within reports whether nobody but someone who may open other is shown the session; it leaves what other has used to DrawOn.
 func (s *Session) Within(other *Session) bool {
-	return other.openToAll() || s.openToOne() || s.Kind == KindThread && other.Kind == KindThread && s.Channel == other.Channel
+	return s.ID == other.ID || other.openToAll() || s.openToOne() || s.Kind == KindThread && other.Kind == KindThread && s.Channel == other.Channel
 }
 
 func sharedStanding(ctx context.Context, v Visibility, p access.Principal, s *Session, observer bool) Standing {
@@ -110,13 +105,13 @@ func sharedStanding(ctx context.Context, v Visibility, p access.Principal, s *Se
 		return st
 	}
 	have := v.Grant(ctx, p)
-	if m := Lacking(have, s.Used, true); !m.Empty() {
+	if m := s.Missing(have, true); !m.Empty() {
 		st.Missing = m
 		return st
 	}
 	st.See, st.Role = true, RoleViewer
 	if role == RoleCollaborator {
-		if st.Missing = Lacking(have, s.Used, false); st.Missing.Empty() {
+		if st.Missing = s.Missing(have, false); st.Missing.Empty() {
 			st.Role, st.MayAsk = RoleCollaborator, true
 		}
 	}

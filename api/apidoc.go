@@ -230,7 +230,7 @@ func Ops() []apidoc.Op {
 			Body:  composeRequest{}, Answer: composeAnswer{}, Status: http.StatusAccepted},
 		{Method: http.MethodGet, Path: "/api/models", Tag: sessionsTag, Summary: "The models a new session can be asked to run on", Answer: modelsAnswer{}},
 		{Method: http.MethodGet, Path: session, Tag: sessionsTag, Summary: "Read a session: its state, harness and usage",
-			Notes:  "posts are the Slack threads it wrote in besides the one it answers in, and draws_on the ids of the sessions whose work it was shown.",
+			Notes:  "posts are the Slack threads it wrote in besides the one it answers in, draws_on the ids of the sessions whose work it was shown, and shown what those had used.",
 			Answer: sessionView{}},
 		{Method: http.MethodGet, Path: session + "/events", Tag: sessionsTag, Summary: "The session's events after a sequence number",
 			Query: []apidoc.Param{{Name: "after", Type: "integer", Doc: "The last sequence number already read; 0 reads from the start."}}, Answer: eventsAnswer{}},

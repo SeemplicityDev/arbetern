@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -134,34 +135,31 @@ func (c *Controller) Cite(ctx context.Context, s *Session, id string) error {
 }
 
 // DrawOn records that the session is about to be shown what other did, before it is; after an error it must not be shown.
-// Whoever sees it must from then on be able to read all that other has used, which covers answers for a request that waits in it already.
+// Whoever sees it must from then on hold all that opening other takes, which covers answers for a request that waits in it already.
 func (c *Controller) DrawOn(ctx context.Context, s, other *Session, covers func(p access.Principal, used access.Grant) bool) error {
 	if s.ID == other.ID {
 		return nil
 	}
-	read := other.Used.ReadOnly()
+	takes := other.Used.Plus(other.Shown)
 	var refused error
 	_, err := c.update(ctx, s.ID, func(cur *Session) bool {
 		refused = nil
-		noShare := cur.NoShare || !other.openToAll() && !other.belongsTo(cur.Opener)
+		noShare := cur.NoShare || cur.Binds(other)
 		switch {
 		case !cur.Within(other):
 			refused = ErrWider
-		case slices.Contains(cur.DrawsOn, other.ID) && cur.Used.Covers(read) && cur.NoShare == noShare:
+		case slices.Contains(cur.DrawsOn, other.ID) && cur.Shown.Covers(takes) && cur.NoShare == noShare:
 			return false
-		case slices.ContainsFunc(cur.Pending, func(p Prompt) bool { return p.Speaker.ID != cur.Opener.ID && !covers(p.Speaker, read) }):
+		case slices.ContainsFunc(cur.Pending, func(p Prompt) bool { return p.Speaker.ID != cur.Opener.ID && !covers(p.Speaker, takes) }):
 			refused = ErrWaiting
 		}
 		if refused != nil {
 			return false
 		}
 		cur.addSource(other.ID)
-		cur.Used = access.NewGrant(append(slices.Clone(cur.Used.Read), read.Read...), cur.Used.Write)
+		cur.Shown = cur.Shown.Plus(takes)
 		cur.NoShare = noShare
 		return true
 	})
-	if err == nil {
-		err = refused
-	}
-	return err
+	return cmp.Or(err, refused)
 }

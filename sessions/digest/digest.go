@@ -26,6 +26,7 @@ const (
 )
 
 const (
+	gap      = "\n\n"
 	maxPosts = 5
 
 	stampLayout = "2006-01-02 15:04 UTC"
@@ -110,6 +111,9 @@ func span(s *sessions.Session) string {
 
 // Line is a session in one line: its id, what it ran for and when.
 func Line(s *sessions.Session) string { return s.ID + ": " + RanFor(s) + ", " + span(s) }
+
+// Unnamed is Line without what the session ran for and for whom.
+func Unnamed(s *sessions.Session) string { return s.ID + ": a private session, " + span(s) }
 
 // Facts says what a session is: what it ran for, when, how it ended and what it has used.
 func Facts(s *sessions.Session, console string) string {
@@ -202,20 +206,17 @@ func Requests(events []sessions.Event, most int) string {
 			all[i].answer = &e
 		}
 	}
-	var kept []string
-	for _, r := range slices.Backward(all) {
-		one := r.text()
-		if len(one) > most && len(kept) > 0 {
-			break
-		}
-		kept = append(kept, one)
-		most -= len(one) + len("\n\n")
+	texts, size := make([]string, len(all)), 0
+	for i, r := range all {
+		texts[i] = r.text()
+		size += len(texts[i]) + len(gap)
 	}
-	if left := len(all) - len(kept); left > 0 {
-		kept = append(kept, fmt.Sprintf("(%d earlier requests are left out)", left))
+	left, note := 0, ""
+	for ; size-len(gap)+len(note) > most && left < len(all)-1; left++ {
+		size -= len(texts[left]) + len(gap)
+		note = fmt.Sprintf("(%d earlier requests are left out)", left+1) + gap
 	}
-	slices.Reverse(kept)
-	return strings.Join(kept, "\n\n")
+	return note + strings.Join(texts[left:], gap)
 }
 
 func call(e sessions.Event) string {

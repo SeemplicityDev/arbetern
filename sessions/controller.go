@@ -418,28 +418,39 @@ func (s *Session) rewrite(key, text string) {
 
 // Deliver queues a prompt; queued is false when the session already has a prompt with that key.
 func (c *Controller) Deliver(ctx context.Context, id string, p Prompt) (queued bool, err error) {
+	return c.deliver(ctx, id, p, func(*Session) bool { return true })
+}
+
+// Join is Deliver for what a speaker with the access in have asks: it returns ErrUncovered when the session takes more by the time it is queued.
+func (c *Controller) Join(ctx context.Context, id string, p Prompt, have access.Grant) (queued bool, err error) {
+	return c.deliver(ctx, id, p, func(s *Session) bool { return s.Admits(p.Speaker, have) })
+}
+
+func (c *Controller) deliver(ctx context.Context, id string, p Prompt, admits func(*Session) bool) (queued bool, err error) {
 	if p.Key == "" {
 		return false, errors.New("sessions: a prompt needs a key")
 	}
 	if p.At.IsZero() {
 		p.At = c.now().UTC()
 	}
-	closed := false
+	var refused error
 	_, err = c.update(ctx, id, func(s *Session) bool {
-		closed, queued = !s.accepting(), false
-		if closed || s.knows(p.Key) {
-			return false
+		refused, queued = nil, false
+		switch {
+		case !s.accepting():
+			refused = ErrClosed
+		case s.knows(p.Key):
+		case !admits(s):
+			refused = ErrUncovered
+		default:
+			s.Pending = append(s.Pending, p)
+			s.ActiveAt = c.now().UTC()
+			queued = true
 		}
-		s.Pending = append(s.Pending, p)
-		s.ActiveAt = c.now().UTC()
-		queued = true
-		return true
+		return queued
 	})
-	if err != nil {
+	if err = cmp.Or(err, refused); err != nil {
 		return false, err
-	}
-	if closed {
-		return false, ErrClosed
 	}
 	c.wake(id)
 	return queued, nil

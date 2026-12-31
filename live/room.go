@@ -228,7 +228,7 @@ func (rm *room) snapshot(now time.Time) (viewers []*viewer, parted []Presence, e
 }
 
 func (rm *room) admit(ctx context.Context, s *sessions.Session, viewers []*viewer, now time.Time) []*viewer {
-	decides, _ := json.Marshal([]any{s.Opener.ID, s.Share, s.Used})
+	decides, _ := json.Marshal([]any{s.Opener.ID, s.Share, s.Used, s.Shown})
 	all := !bytes.Equal(decides, rm.decides) || now.Sub(rm.checkedAt) >= rm.r.cfg.recheck
 	if all {
 		rm.decides, rm.checkedAt = decides, now

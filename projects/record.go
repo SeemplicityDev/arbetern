@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	gap             = "\n\n"
 	maxListedTasks  = 25
 	maxListedErrors = 300
 )
@@ -80,21 +81,27 @@ func reportText(o *Outcome, size reportSize) string {
 	return strings.Join(parts, "\n")
 }
 
-func fitReports(reports []string, limit int) []string {
-	if len(reports) < 2 {
-		return reports
+func fitReports(reports []string, limit int) string {
+	size, left, note := 0, 0, ""
+	for _, one := range reports {
+		size += len(gap) + len(one)
 	}
 	// The first report says why the fix is what it is and the newest where it stands, so both stay.
-	from := len(reports) - 1
-	limit -= len(reports[0]) + len(reports[from])
-	for from > 1 && len(reports[from-1]) <= limit {
-		from--
-		limit -= len(reports[from])
+	for size+len(note) > limit && left < len(reports)-2 {
+		left++
+		size -= len(gap) + len(reports[left])
+		note = gap + "(" + plural(left, "round") + " left out)"
 	}
-	if from == 1 {
-		return reports
+	var b strings.Builder
+	for i, one := range reports {
+		switch {
+		case i == 0:
+			b.WriteString(gap + one + note)
+		case i > left:
+			b.WriteString(gap + one)
+		}
 	}
-	return slices.Concat(reports[:1], []string{"(" + plural(from-1, "round") + " left out)"}, reports[from:])
+	return b.String()
 }
 
 func taskRecord(p *Project, t *Task, limit int) string {
@@ -134,8 +141,7 @@ func taskRecord(p *Project, t *Task, limit int) string {
 		}
 		reports = append(reports, fmt.Sprintf("%s, reported %s, %s:\n%s", head, statusText(o.Status), o.ReportedAt, reportText(o, size)))
 	}
-	parts := append([]string{about}, fitReports(reports, limit-len(about))...)
-	return text.Truncate(strings.Join(parts, "\n\n"), limit)
+	return text.Truncate(about+fitReports(reports, limit-len(about)), limit)
 }
 
 // TaskRecord is what a project recorded of the task a session works on, in at most limit bytes. The console shows it to everyone who may use it.

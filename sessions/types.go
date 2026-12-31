@@ -84,6 +84,8 @@ var (
 	ErrClosed   = errors.New("session is closed")
 	ErrCapacity = errors.New("no session capacity")
 	ErrToken    = errors.New("invalid session token")
+	// ErrUncovered refuses a request whose sender lacks access the session takes.
+	ErrUncovered = errors.New("the session holds what its sender has no access to")
 	// ErrInterrupted marks a run that ended for a reason outside the work itself: no pod, a lost pod, a terminated pod.
 	ErrInterrupted = errors.New("session was interrupted")
 )
@@ -442,6 +444,8 @@ type Session struct {
 	Posts []Post `json:"posts,omitempty"`
 	// DrawsOn are the sessions whose work this one was shown.
 	DrawsOn []string `json:"draws_on,omitempty"`
+	// Shown is what the sessions whose work this one was shown had used, which anybody else who sees this one must hold as well.
+	Shown access.Grant `json:"shown,omitzero"`
 	// NoShare is set once the session was shown a private one that is not its opener's own, so it cannot be shared any more.
 	NoShare bool `json:"no_share,omitempty"`
 }

@@ -114,6 +114,27 @@ func (g Grant) Covers(o Grant) bool {
 	return true
 }
 
+// Lacks returns what o allows and the grant does not; a missing write is not listed as a missing read as well.
+func (g Grant) Lacks(o Grant) Grant {
+	var out Grant
+	for _, v := range o.Write {
+		if !g.Allows(v, Write) {
+			out.Write = append(out.Write, v)
+		}
+	}
+	for _, v := range o.Read {
+		if !g.Allows(v, Read) && !slices.Contains(out.Write, v) {
+			out.Read = append(out.Read, v)
+		}
+	}
+	return out
+}
+
+// Plus returns everything either grant allows.
+func (g Grant) Plus(o Grant) Grant {
+	return NewGrant(slices.Concat(g.Read, o.Read), slices.Concat(g.Write, o.Write))
+}
+
 // With returns the grant extended by one permission.
 func (g Grant) With(integration string, a Action) Grant {
 	if a == Write {

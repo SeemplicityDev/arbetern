@@ -352,9 +352,16 @@ func (h sessionHistory) ofThread(ctx context.Context, channel, threadTS string) 
 func (h sessionHistory) lines(ctx context.Context, ids []string) []string {
 	var out []string
 	for _, id := range ids {
-		if other, err := h.session(ctx, id); err == nil {
-			out = append(out, "- "+digest.Line(other))
+		other, err := h.session(ctx, id)
+		if err != nil {
+			continue
 		}
+		line := digest.Line(other)
+		// A console session can still be shared after a listing, so that does not say whose private session it lists or what for.
+		if h.s.Kind == sessions.KindConsole && h.s.Binds(other) {
+			line = digest.Unnamed(other) + "; a session that reads it can no longer be shared"
+		}
+		out = append(out, "- "+line)
 	}
 	return out
 }

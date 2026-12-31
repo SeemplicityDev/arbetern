@@ -152,32 +152,32 @@ func (e *Entry) Submit(ctx context.Context, a Ask) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("%w: %s", errDenied, d.Reason)
 	}
 	grant := e.o.Access.Grant(ctx, a.Speaker)
+	out, err := e.route(ctx, a, grant)
+	switch {
+	case !errors.Is(err, sessions.ErrUncovered):
+		return out, err
+	case a.Existing:
+		return Outcome{}, fmt.Errorf("%w: your access does not cover what this session has used", errDenied)
+	}
+	a.Key += "#" + a.Speaker.ID
+	return e.route(ctx, a, grant)
+}
+
+func (e *Entry) route(ctx context.Context, a Ask, grant access.Grant) (Outcome, error) {
 	s, err := e.o.Sessions.Find(ctx, a.Key)
-	if err != nil {
+	switch {
+	case err != nil:
 		return Outcome{}, err
-	}
-	if s != nil && s.Opener.ID != a.Speaker.ID && !grant.Covers(s.Used) {
-		if a.Existing {
-			return Outcome{}, fmt.Errorf("%w: your access does not cover what this session has used", errDenied)
-		}
-		a.Key += "#" + a.Speaker.ID
-		if s, err = e.o.Sessions.Find(ctx, a.Key); err != nil {
-			return Outcome{}, err
-		}
-	}
-	if s != nil && a.Existing && e.o.Sessions.Spent(s) {
+	case s == nil && a.Existing, s != nil && a.Existing && e.o.Sessions.Spent(s):
 		return Outcome{}, sessions.ErrClosed
+	case s == nil:
+		return e.open(ctx, a, grant)
 	}
-	if s != nil {
-		out, err := e.followUp(ctx, s, a)
-		if !errors.Is(err, sessions.ErrClosed) {
-			return out, err
-		}
+	out, err := e.followUp(ctx, s, a, grant)
+	if errors.Is(err, sessions.ErrClosed) && !a.Existing {
+		return e.open(ctx, a, grant)
 	}
-	if a.Existing {
-		return Outcome{}, sessions.ErrClosed
-	}
-	return e.open(ctx, a, grant)
+	return out, err
 }
 
 func (e *Entry) request(ctx context.Context, a Ask, grant access.Grant) harness.Request {
@@ -264,7 +264,7 @@ func (e *Entry) open(ctx context.Context, a Ask, grant access.Grant) (Outcome, e
 		return Outcome{}, err
 	}
 	if !created {
-		return e.followUp(ctx, s, a)
+		return e.followUp(ctx, s, a, grant)
 	}
 	safego.Go("entry: start session", func() { e.start(context.WithoutCancel(ctx), s, a, grant) })
 	return Outcome{Session: s, Opened: true, Queued: true}, nil
@@ -362,11 +362,15 @@ func sessionInference(in harness.Inference) sessions.Inference {
 }
 
 // A follow-up goes to its session as written: the session holds the conversation it refers to.
-func (e *Entry) followUp(ctx context.Context, s *sessions.Session, a Ask) (Outcome, error) {
+func (e *Entry) followUp(ctx context.Context, s *sessions.Session, a Ask, grant access.Grant) (Outcome, error) {
+	// Join decides; asking first spares reading the thread for a session they cannot join.
+	if !s.Admits(a.Speaker, grant) {
+		return Outcome{}, sessions.ErrUncovered
+	}
 	prompt := sessions.Prompt{
 		Key: a.PromptKey, Text: withMissed(a.Text, e.missedReplies(s, a)), Original: a.Text, Speaker: a.Speaker, MessageTS: a.MessageTS,
 	}
-	queued, err := e.o.Sessions.Deliver(ctx, s.ID, prompt)
+	queued, err := e.o.Sessions.Join(ctx, s.ID, prompt, grant)
 	if err != nil || !queued {
 		return Outcome{Session: s}, err
 	}

@@ -329,7 +329,7 @@ In practice:
 - Every tool call is checked again, at the time of the call, against the live policy for the person the current request runs for. Access removed while a session is open is gone on the next call.
 - When someone other than the opener writes in the thread, each call must be allowed for that person **and** for the opener. If the opener may not, the call is refused with "the person who opened it is not allowed to, and a session never reaches further than its opener."
 - A person whose own access does not cover what the session has already used does not join it. Their message opens a session of their own in the same thread.
-- A session that [reads another one](SESSIONS.md#sessions-that-know-each-other) takes over what that one had used, as reads, and it reads none that is open to fewer people than itself. So nobody sees through it what they could not see there.
+- A session that [reads another one](SESSIONS.md#sessions-that-know-each-other) takes, from everybody else who sees or joins it, the same access as that one does, and it reads none that is open to fewer people than itself. So nobody sees through it what they could not see there.
 - A console session that its opener [shared](SESSIONS.md#shared-sessions) follows the same rule for collaborators, except that nobody gets a session of their own: a collaborator whose access does not cover what the session has used can only watch it, and is told what is missing.
 - Access the opener gains later does not widen a session that is already open. A new session picks it up.
 - Tool calls and pushes are refused outside a request in progress, so a pod cannot act on its own between requests.
