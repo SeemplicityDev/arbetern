@@ -595,5 +595,5 @@ func (c *Client) record(err error) {
 }
 
 func logCall(kind string, st Stats, err error) {
-	logger.Info("planner call", logs.KindAttr(kind), readTokensAttr(max(st.PromptTokens-st.CachedTokens, 0)), cachedTokensAttr(st.CachedTokens), outputTokensAttr(st.OutputTokens), logs.DurationAttr(st.Took), yieldedAttr(st.Yields), logs.ErrAttr(err))
+	logger.Info("planner call", logs.KindAttr(kind), logs.ReadTokensAttr(max(st.PromptTokens-st.CachedTokens, 0)), logs.CachedTokensAttr(st.CachedTokens), logs.OutputTokensAttr(st.OutputTokens), logs.DurationAttr(st.Took), yieldedAttr(st.Yields), logs.ErrAttr(err))
 }

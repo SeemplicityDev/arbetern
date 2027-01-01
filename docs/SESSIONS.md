@@ -31,7 +31,7 @@ A session id looks like `arb_` followed by 32 hex characters. Its Job is named `
 7. **Lifetime.** A session ends when it reaches `SESSIONS_MAX_LIFETIME` (8 hours), busy or not. The Job carries the same limit, plus a margin, as its `activeDeadlineSeconds`.
 8. **Token limit.** The last tenth of `SESSIONS_MAX_TOKENS` is held back in a session of a thread, the console or a project. When the rest is used, the request in progress stops and arbetern asks the session to wrap up: push its work, then say what is done and what is left; a project's session reports the outcome of its task. The wrap-up runs for the person the stopped request ran for, ahead of every waiting request, and may spend what was held back. A thread's or the console's session then closes and says how to continue in a new one. Requests that were waiting in a thread move to that new session; in the console they are shown as not started. Workflow and dashboard sessions have no wrap-up and may use every token.
 9. **Stop.** The stop word (with a mention where a follow-up needs one) or the Stop button interrupts the request in progress. The session stays open for the next message. Deleting the first message of a thread closes its session.
-10. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job and logs why, as a `session ended` line of the `sessions` component with the `session`, the `reason` and the `detail`. The token stops working the moment the record says the session has ended. The workspace goes with the pod; what a session of a thread or of the console had not pushed is [kept](#changes-that-were-not-pushed) first.
+10. **End.** A session that is asked to close exits on its next poll, and the cluster removes the finished Job, its pod and its Secret after `ttlSecondsAfterFinished`. When arbetern has to end a session itself (a pod that never checked in, a lost pod) it deletes the Job. Either way the server logs the end once, with why the session ended and [what it used](#the-log-line-of-an-ended-session). The token stops working the moment the record says the session has ended. The workspace goes with the pod; what a session of a thread or of the console had not pushed is [kept](#changes-that-were-not-pushed) first.
 
 How a session ended is in its record:
 
@@ -53,6 +53,30 @@ The `interrupted:` reasons are infrastructure failures. A workflow or project ru
 One replica holds the scheduling lease and sweeps the open sessions every 30 seconds to apply these rules. Any replica can serve any pod.
 
 Unattended sessions use shorter limits: a workflow or dashboard session is idle after 10 minutes and lives at most 90 minutes.
+
+### The log line of an ended session
+
+The server logs each session once, when it ends: a `session ended` line of the `sessions` component, written by the replica that ended it. It carries why the session ended and what it used, in the figures of the [session's page](#reading-a-session-in-the-console), so a log collector can add them up by kind of session, by model or by workflow.
+
+```json
+{"time":"2026-01-12T09:31:47.204Z","level":"INFO","msg":"session ended","component":"sessions","session":"arb_5f0c…","session_kind":"workflow","reason":"completed","workflow":"platform/nightly-digest","model":"claude-sonnet","tools_listed":46,"tools_on_request":118,"fixed_tokens":21400,"model_calls":6,"read_tokens":27900,"cache_write_tokens":21400,"cached_tokens":107000,"output_tokens":2300,"cost_usd":0.1002,"summaries":0}
+```
+
+| Key | What it holds |
+|---|---|
+| `reason`, `detail` | Why the session ended, as in the table above, and what the pod or the cluster said about it, when it said anything. |
+| `workflow`, `dashboard`, `project` and `task` | What an unattended session ran for. |
+| `model` | The model the session ran on. |
+| `tools_listed`, `tools_on_request` | How many tools every model call listed, and how many more the session could [look up](#tools-on-request). |
+| `fixed_tokens` | About how many tokens of every model call were instructions and tool definitions. |
+| `model_calls` | How many calls the session made to its model. |
+| `read_tokens`, `cache_write_tokens` | The prompt tokens the model read that did not come from the provider's prompt cache, and how many of those the provider wrote to it. |
+| `cached_tokens` | The prompt tokens the model read from the prompt cache. |
+| `output_tokens` | The tokens the model wrote. |
+| `cost_usd` | What the calls cost in US dollars, at the [price table's](CONFIGURATION.md#planner-and-models) rate for each kind of token. `unpriced_calls` follows it when calls went to a model the table has no price for: the cost leaves those out. |
+| `summaries` | How often the conversation was [summarised](#what-every-model-call-carries). |
+
+A session that ended before it was set up has no `model` and no tool counts.
 
 ## Limits
 
@@ -87,7 +111,7 @@ Every model call of a session carries all the session holds: its instructions, t
 
 A provider keeps its cache for a few minutes after a call, five with Claude models. A session whose next call comes later, after a long command or a person's pause, pays once for writing it again. A longer-lived cache costs more for every write and pays only where calls often lie further apart than that, which a session's calls seldom do, so arbetern does not ask for one.
 
-The [session's page](#reading-a-session-in-the-console) shows what came of all this: the tokens read and read from the cache, about how many tokens of every call are instructions and tool definitions, how often the conversation was summarised, and the cost, at the price table's rate for each kind of token.
+The [session's page](#reading-a-session-in-the-console) shows what came of all this: the tokens read and read from the cache, about how many tokens of every call are instructions and tool definitions, how often the conversation was summarised, and the cost, at the price table's rate for each kind of token. The server's log has the same figures on [the line of an ended session](#the-log-line-of-an-ended-session).
 
 ## Tools on request
 

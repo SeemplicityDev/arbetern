@@ -77,6 +77,15 @@ func SkillAttr(id string) slog.Attr { return slog.String("skill", id) }
 // ModelAttr is the id of a model.
 func ModelAttr(id string) slog.Attr { return slog.String("model", id) }
 
+// ReadTokensAttr is how many prompt tokens a model read afresh, not from its prompt cache.
+func ReadTokensAttr[N int | int64](n N) slog.Attr { return slog.Int64("read_tokens", int64(n)) }
+
+// CachedTokensAttr is how many prompt tokens a model read from its prompt cache.
+func CachedTokensAttr[N int | int64](n N) slog.Attr { return slog.Int64("cached_tokens", int64(n)) }
+
+// OutputTokensAttr is how many tokens a model wrote.
+func OutputTokensAttr[N int | int64](n N) slog.Attr { return slog.Int64("output_tokens", int64(n)) }
+
 // RepoAttr is a repository as owner/name; an empty owner leaves the name alone.
 func RepoAttr(owner, name string) slog.Attr {
 	if owner == "" {

@@ -91,7 +91,6 @@ func (c *Controller) end(ctx context.Context, s *Session, reason, detail string,
 	if cur.State.Open() {
 		return
 	}
-	logger.Info("session ended", logs.SessionAttr(cur.ID), logs.SessionKindAttr(string(cur.Kind)), logs.ReasonAttr(cur.Reason), logs.DetailAttr(cur.Detail))
 	if err := c.runner.Stop(ctx, s); err != nil {
 		logger.Warn("the pod of an ended session could not be stopped", logs.SessionAttr(s.ID), logs.ErrAttr(err))
 	}

@@ -398,7 +398,6 @@ func (g *gateway) handleEnded(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	logger.Info("session ended", logs.SessionAttr(c.s.ID), logs.SessionKindAttr(string(c.s.Kind)), logs.ReasonAttr(reason))
 	w.WriteHeader(http.StatusNoContent)
 }
 

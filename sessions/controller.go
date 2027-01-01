@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -936,6 +937,7 @@ func (c *Controller) finishWhile(ctx context.Context, id, reason, detail string,
 	if err != nil || !ended {
 		return s, err
 	}
+	logger.LogAttrs(ctx, slog.LevelInfo, "session ended", endedAttrs(s)...)
 	c.releaseKey(ctx, s.Key, s.ID)
 	c.indexDone(ctx, s)
 	if hook := c.Hooks(s.Kind).Ended; hook != nil {

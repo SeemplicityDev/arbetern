@@ -69,6 +69,7 @@ An attribute key means the same thing in every line. These are the ones more tha
 | `channel`, `thread` | A Slack channel id, and the timestamp that names a thread in it. |
 | `session`, `session_kind`, `turn` | A session id, what the session was opened for, and the key of one request in it. |
 | `tool`, `integration`, `connector`, `skill`, `model` | The name of a tool, and the id of an integration, an MCP connector, a skill or a model. |
+| `read_tokens`, `cached_tokens`, `output_tokens` | The prompt tokens a model read that did not come from its prompt cache, the ones that did, and the tokens it wrote. |
 | `repo`, `branch`, `pull_request` | A repository as `owner/name`, a branch, and the number of a pull request. |
 | `project`, `task` | A project id and the id of one of its tasks. |
 | `workflow`, `dashboard` | A workflow or a dashboard as `label/id`. |
@@ -90,7 +91,7 @@ kubectl --namespace arbetern logs deployment/arbetern | jq -c 'select(.session =
 kubectl --namespace arbetern logs deployment/arbetern | jq -r 'select(.level == "ERROR") | [.time, .component, .msg, .error] | @tsv'
 ```
 
-A collector that reads container output as JSON takes `level` as the severity and `msg` as the message without further rules. Datadog does, and it dates an event by the moment it received the line unless `time` is added to the date attributes of its JSON preprocessing. To find everything about one session across the server and its pod, search for its id in `session`: the supervisor in the pod logs under the same key.
+A collector that reads container output as JSON takes `level` as the severity and `msg` as the message without further rules. Datadog does, and it dates an event by the moment it received the line unless `time` is added to the date attributes of its JSON preprocessing. To find everything about one session across the server and its pod, search for its id in `session`: the supervisor in the pod logs under the same key. What a session used, in tokens and in cost, is on [the line it ends with](SESSIONS.md#the-log-line-of-an-ended-session).
 
 ## Rules for the code
 
