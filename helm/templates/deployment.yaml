@@ -566,10 +566,6 @@ spec:
               value: {{ include "arbetern.envValue" . | quote }}
             {{- end }}
             {{- end }}
-            {{- if $.Values.planner.narrowTools }}
-            - name: PLANNER_NARROW_TOOLS
-              value: "true"
-            {{- end }}
             {{- $perHour := $.Values.planner.profilesPerHour }}
             {{- if include "arbetern.given" $perHour }}
             - name: PLANNER_PROFILES_PER_HOUR

@@ -120,7 +120,7 @@ type Request struct {
 	Pin          *Pin
 	// Needs are the integrations a run without a plan is known to work with, the surest first.
 	Needs []string
-	// Previous is the session a conversation goes on from; nil for one that starts.
+	// Previous is the session a conversation goes on from, or the run before an unattended one; nil for one that starts.
 	Previous *Previous
 	// Covered reports the models the person's own subscription serves, which cost the deployment nothing; nil covers none.
 	Covered func(model string) bool
@@ -142,6 +142,7 @@ type Harness struct {
 	Effort       string   `json:"effort,omitempty"`
 	MaxContext   int      `json:"max_context,omitempty"` // with MaxOutput, the model's token limits; zero leaves the session engine its own
 	MaxOutput    int      `json:"max_output,omitempty"`
+	LongPrompt   int      `json:"long_prompt,omitempty"` // the prompt length above which the model's tokens cost more; zero when none does
 	Size         Size     `json:"size"`
 	Source       string   `json:"source"`
 	Notes        []string `json:"notes,omitempty"`

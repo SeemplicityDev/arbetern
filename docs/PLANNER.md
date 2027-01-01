@@ -59,11 +59,11 @@ A system that opens sessions through the API may know what a rule asks for, such
 |---|---|---|
 | Prompt | What a short request refers to: words such as "it" or "same as last time" are resolved from the thread and the person's earlier requests. The session is given the person's own words first and this reading after them, marked as one that can be wrong. A request of more than 240 characters, or one with nothing before it, gets none. | 400 characters |
 | Skills | Which of the skills the person may use are worth loading. | 4 |
-| Tool groups | Which integrations the request needs. Asked for only with `PLANNER_NARROW_TOOLS=true`; see [below](#the-tools-a-session-lists). | |
+| Tool groups | Which integrations the request needs; see [below](#the-tools-a-session-lists). | |
 
 What the planner reads for a plan, and why so little: on a CPU every token it reads or writes is time the person waits for.
 
-- **The catalogue**, in the system message: the fixed instructions, then each skill the person may use with the start of its description, and the tool groups when narrowing is on. People with the same access get the same bytes, so llama.cpp serves this part from its prompt cache and reads it only once.
+- **The catalogue**, in the system message: the fixed instructions, then each skill the person may use with the start of its description, and the tool groups: each integration the person may use, with the names of its tools, apart from Slack and arbetern itself, whose tools every session lists. People with the same access get the same bytes, so llama.cpp serves this part from its prompt cache and reads it only once.
 - **The request** and what resolves it, in the user message: three of the person's earlier requests (120 characters each, oldest first), 500 characters of the thread (its first 200 and its newest whole lines) and the request itself. A reply under an alert or a report most often means that first message, and one late in a long thread what was said last: on 15 such requests the planner read 4 right from the newest lines alone and 14 from both. The three are the latest request, for "same as last time", and, with an [S3 Vectors index](STATE.md#semantic-memory-s3-vectors), the two closest to this one; a request that repeats one already chosen is skipped, and the newest requests fill what the matches leave. Without an index they are the newest three. A request longer than 1,200 characters is planned from its first 1,200.
 
 The answer is held to a grammar of one JSON object on one line, so the planner writes nothing but the fields.
@@ -74,7 +74,7 @@ The planner picks from a catalogue arbetern gives it, and the catalogue holds on
 
 ### The tools a session lists
 
-A session lists the tools it most likely needs and looks up the others: see [Tools on request](SESSIONS.md#tools-on-request). The integrations that the picked skills name are among the ones it needs. With `PLANNER_NARROW_TOOLS=true` the plan also names the integrations the request needs, and a session whose skills or plan name any lists those and no others. Without a plan, or with one that names none, it lists as many as fit.
+A session lists the tools it most likely needs and looks up the others: see [Tools on request](SESSIONS.md#tools-on-request). The plan names the integrations the request needs, and the integrations that the picked skills name are among them. A session whose plan or skills name any lists those and leaves the rest on request. Without a plan, or with one that names none, it goes by what its request says itself, and lists as many as fit when that says nothing either.
 
 The session's page in the console shows the model, how it was chosen (picked by the planner, chosen by the person, or the default) and whether the harness came from the planner, from the skills the request named, or the default. In Slack the model is named in small print under each answer.
 
@@ -135,7 +135,6 @@ A session that fell back says why in the notes of its harness, for example "The 
 | `PLANNER_SLOTS` | `planner.slots` | `2` | Routes and plans in flight at once, per arbetern replica. Match `parallel` of `helm-planner`. |
 | `PLANNER_ROUTE_TIMEOUT` | `planner.routeTimeout` | `15s` | Longest wait for a route. A new session's pod is not started before the route answered or this ran out. |
 | `PLANNER_PLAN_TIMEOUT` | `planner.planTimeout` | `1m` | Longest wait for a plan. |
-| `PLANNER_NARROW_TOOLS` | `planner.narrowTools` | `false` | List only the tools a session is known to need; the rest stay [on request](SESSIONS.md#tools-on-request). |
 | `PLANNER_PROFILES_PER_HOUR` | `planner.profilesPerHour` | `6` | Profiles the hourly pass asks for; `0` turns profile writing off. |
 | `PLANNER_RULES` | `planner.rules` | none | Your own cases of how a request is routed, as a JSON list. See [Rules of your own](#rules-of-your-own). |
 | `MODELS` | `models.lineup` | the built-in Claude lineup | The models sessions run on and what each is picked for. See [CONFIGURATION.md](CONFIGURATION.md#models). |
@@ -226,7 +225,7 @@ A route reads its 1,100 tokens of instructions from the cache, about 36 tokens o
 
 [Rules](#rules-of-your-own) were measured with two sets, one for reviews with a rated risk and one of five unrelated cases, on 38 requests written to be close calls. The planner took the right rule, or rightly none, for 32. Three requests that only mentioned what a rule is about took it, and three that fitted a loosely worded rule did not. None of the 140 requests above took a rule, and their sizes and levels stayed as accurate. A route with rules writes about three tokens more.
 
-The tools a session lists were measured on 72 requests written for the purpose, for a person who may use the 23 built-in integrations and four connectors, one of them with definitions of 567 KB. All definitions together are about 462,000 tokens. A session listed about 93,000 of them by what fits, and 8 of the requests started without a tool they needed. With `PLANNER_NARROW_TOOLS` it listed about 23,000, and 14 did. Each of those costs the session a look-up.
+The tools a session lists were measured on 72 requests written for the purpose, for a person who may use the 23 built-in integrations and four connectors, one of them with definitions of 567 KB. All definitions together are about 462,000 tokens. Listing what fits took about 93,000 of them on every model call, and 8 of the requests started without a tool they needed. Listing what the plan and its skills name, as a session does, took about 23,000, and 14 did. Each of those costs the session a look-up, which is far less than the 70,000 tokens every one of its calls is spared.
 
 A plan of 1.3 s on the Mac took 10 s beside a profile call that did not give way, and 2.9 s beside one that gave way with `batchSize` 256 (5.1 s with llama.cpp's default of 2048): the plan waits for the step the server is in. On the cluster one step of 256 tokens is about 5 seconds.
 

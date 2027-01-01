@@ -65,7 +65,7 @@ function recentView(d: BillingSummary) {
 export function costView(d: BillingSummary) {
   const t = d.totals || {};
   const points = d.daily || [];
-  const read = (t.prompt_tokens || 0) + (t.cached_prompt_tokens || 0);
+  const read = (t.prompt_tokens || 0) + (t.cache_write_tokens || 0) + (t.cached_prompt_tokens || 0);
   return html`<div class="split-columns usage-top">
       <div>
         <p class="figure">${money(t.cost_usd)}</p>

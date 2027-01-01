@@ -16,15 +16,43 @@ const (
 
 const wrapUpKey = "wrap-up"
 
+// NoteSummarised is the note a pod records when its engine summarised a conversation and went on from the summary.
+const NoteSummarised = "the conversation had grown long, so what came before was summarised"
+
 // Spent reports whether a session can serve no further request: the tokens for its work are used up, or it has no room to work in.
 func (c *Controller) Spent(s *Session) bool { return c.tokensSpent(s) || c.NoRoom(s) }
 
+// MinContext is the least a limit on conversations may be: instructions and tool definitions alone take tens of thousands of
+// tokens of every call, so less would leave a session summarising instead of working.
+const MinContext = 200_000
+
+// ConversationLimit is how many tokens a conversation may hold before it is summarised, by the deployment's limit and the model; zero is no limit.
+func ConversationLimit(limit, window, longPrompt int) int {
+	// A deployment without a limit wants the model's whole window, whatever a long prompt costs.
+	if limit <= 0 {
+		return window
+	}
+	if window > 0 && window < limit {
+		limit = window
+	}
+	// A price that rises earlier than a conversation can be worked in is paid, not avoided.
+	if longPrompt >= MinContext && longPrompt < limit {
+		limit = longPrompt
+	}
+	return limit
+}
+
+// ConversationLimit is the limit of a session's conversation, by its model.
+func (c *Controller) ConversationLimit(s *Session) int {
+	if s.Harness == nil {
+		return ConversationLimit(c.cfg.MaxContext, 0, 0)
+	}
+	return ConversationLimit(c.cfg.MaxContext, s.Harness.MaxContext, s.Harness.LongPrompt)
+}
+
 // NoRoom reports whether the instructions and tools of a session alone fill its conversation, so that it would be summarised after every step.
 func (c *Controller) NoRoom(s *Session) bool {
-	limit := int64(c.cfg.MaxContext)
-	if s.Harness != nil && s.Harness.MaxContext > 0 && (limit == 0 || int64(s.Harness.MaxContext) < limit) {
-		limit = int64(s.Harness.MaxContext)
-	}
+	limit := int64(c.ConversationLimit(s))
 	return limit > 0 && s.Fixed >= compactsAt(limit)
 }
 

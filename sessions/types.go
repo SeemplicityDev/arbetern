@@ -116,6 +116,7 @@ type Harness struct {
 	Effort       string   `json:"effort,omitempty"`
 	MaxContext   int      `json:"max_context,omitempty"` // with MaxOutput, the model's token limits; zero leaves the session engine its own
 	MaxOutput    int      `json:"max_output,omitempty"`
+	LongPrompt   int      `json:"long_prompt,omitempty"` // the prompt length above which the model's tokens cost more; zero when none does
 	Size         Size     `json:"size"`
 	Subagents    bool     `json:"subagents,omitempty"` // a turn of the session may run some; its Prompt says how many
 	Source       string   `json:"source,omitempty"`
@@ -441,7 +442,9 @@ type Session struct {
 	Turns       int               `json:"turns"`
 	Usage       Usage             `json:"usage"`
 	// Fixed is about how many tokens of every model call are instructions and tool definitions, as the first call showed.
-	Fixed      int64 `json:"fixed_tokens,omitempty"`
+	Fixed int64 `json:"fixed_tokens,omitempty"`
+	// Summaries is how many times a conversation of the session grew long and went on from a summary.
+	Summaries  int64 `json:"summaries,omitempty"`
 	ToolCalls  int64 `json:"tool_calls,omitempty"`
 	Inferences int   `json:"inferences,omitempty"`
 	// Attachments are the files the session handed over, in the order it did.

@@ -106,7 +106,7 @@ func (x *exchange) observe(e engineEvent) {
 	case "session.retry.scheduled":
 		x.note(fmt.Sprintf("the model call failed (%s); attempt %d is scheduled", orDefault(clip(d.errorText(), 200), "no detail"), d.Attempt))
 	case "session.compaction.ended":
-		x.note("the conversation had grown long, so what came before was summarised")
+		x.note(sessions.NoteSummarised)
 	case "permission.asked":
 		x.refuse(d)
 	}

@@ -1,13 +1,16 @@
 package billing
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +27,12 @@ import (
 type Price struct {
 	In  float64 `json:"in"`  // USD per 1M prompt tokens
 	Out float64 `json:"out"` // USD per 1M completion tokens
+	// CacheRead and CacheWrite price the prompt tokens read from and written to the provider's cache; zero takes the usual share of In.
+	CacheRead  float64 `json:"cache_read,omitempty"`
+	CacheWrite float64 `json:"cache_write,omitempty"`
+	// Long prices the whole of a request whose prompt is longer than LongPrompt tokens; nil when one price covers every length.
+	LongPrompt int    `json:"long_prompt,omitempty"`
+	Long       *Price `json:"long,omitempty"`
 }
 
 // Limits are a model's token limits as the price source lists them: what it reads at most and what it writes at most.
@@ -168,30 +177,80 @@ func fetchPrices(url string) (map[string]Price, map[string]Limits, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil, errStatus(resp.StatusCode)
 	}
-	var raw map[string]struct {
-		In  *float64 `json:"input_cost_per_token"`
-		Out *float64 `json:"output_cost_per_token"`
-		// Untyped: the file's own sample entry describes the limits in words.
-		MaxIn  any `json:"max_input_tokens"`
-		MaxOut any `json:"max_output_tokens"`
-	}
+	// Untyped: the file's own sample entry describes its fields in words.
+	var raw map[string]map[string]any
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&raw); err != nil {
 		return nil, nil, err
 	}
 	out := make(map[string]Price, len(raw))
 	limits := map[string]Limits{}
-	for name, c := range raw {
+	for name, entry := range raw {
 		name = strings.ToLower(name)
-		if c.In != nil && c.Out != nil {
-			out[name] = Price{In: *c.In * 1e6, Out: *c.Out * 1e6}
+		if p, ok := feedPrice(entry); ok {
+			out[name] = p
 		}
 		// An answer limit as large as the context window is a placeholder, not the model's.
-		maxIn, _ := c.MaxIn.(float64)
-		if maxOut, _ := c.MaxOut.(float64); maxOut >= 1 && maxOut < maxIn {
+		maxIn, _ := entry["max_input_tokens"].(float64)
+		if maxOut, _ := entry["max_output_tokens"].(float64); maxOut >= 1 && maxOut < maxIn {
 			limits[name] = Limits{Context: int(maxIn), Output: int(maxOut)}
 		}
 	}
 	return out, limits, nil
+}
+
+// The feed's names for a model's rates, in US dollars per token; a long prompt's rates carry the prompt length in thousands after "above_".
+const (
+	feedIn         = "input_cost_per_token"
+	feedOut        = "output_cost_per_token"
+	feedCacheRead  = "cache_read_input_token_cost"
+	feedCacheWrite = "cache_creation_input_token_cost"
+)
+
+// maxFeedRate is far above any real price: a rate outside of it is a mistake in the feed, and is left out.
+const maxFeedRate = 1e6
+
+var feedLongRe = regexp.MustCompile(`^` + feedIn + `(_above_(\d{1,6})k_tokens)$`)
+
+func feedPrice(entry map[string]any) (Price, bool) {
+	rate := func(key string) float64 {
+		v, _ := entry[key].(float64)
+		if v *= 1e6; v > 0 && v <= maxFeedRate {
+			return v
+		}
+		return 0
+	}
+	_, hasIn := entry[feedIn].(float64)
+	_, hasOut := entry[feedOut].(float64)
+	if !hasIn || !hasOut {
+		return Price{}, false
+	}
+	p := Price{In: rate(feedIn), Out: rate(feedOut), CacheRead: rate(feedCacheRead), CacheWrite: rate(feedCacheWrite)}
+	above := ""
+	for key := range entry {
+		m := feedLongRe.FindStringSubmatch(key)
+		if m == nil {
+			continue
+		}
+		// Of several steps only the first is kept: it is the one a conversation is kept under.
+		if n, _ := strconv.Atoi(m[2]); n > 0 && rate(key) > p.In && (p.LongPrompt == 0 || n*1000 < p.LongPrompt) {
+			p.LongPrompt, above = n*1000, m[1]
+		}
+	}
+	if p.LongPrompt == 0 {
+		return p, true
+	}
+	long := Price{In: rate(feedIn + above), Out: cmp.Or(rate(feedOut+above), p.Out)}
+	// A cache rate the feed leaves out for long prompts rises as the input rate does.
+	risen := func(base float64) float64 {
+		if v := base * long.In / p.In; base > 0 && v <= maxFeedRate {
+			return v
+		}
+		return 0
+	}
+	long.CacheRead = cmp.Or(rate(feedCacheRead+above), risen(p.CacheRead))
+	long.CacheWrite = cmp.Or(rate(feedCacheWrite+above), risen(p.CacheWrite))
+	p.Long = &long
+	return p, true
 }
 
 // LimitsFor returns the token limits the price source lists under exactly this name.
@@ -228,26 +287,44 @@ func PriceFor(model string) (Price, bool) {
 	return Price{}, false
 }
 
+// LongPromptFor returns the prompt length above which a model's tokens cost more, or zero when none is known.
+func LongPromptFor(model string) int {
+	p, _ := PriceFor(model)
+	if p.Long == nil {
+		return 0
+	}
+	return p.LongPrompt
+}
+
 // cacheReadFactor is the fraction of the input rate charged for prompt tokens
-// served from the provider's cache. Anthropic bills cache reads at ~0.1x.
+// served from the provider's cache, for a model whose price names no rate of its own.
 const cacheReadFactor = 0.1
 
 // cacheWriteFactor is the multiple of the input rate charged for writing the
-// cache. Anthropic bills 1.25x at the default 5-minute TTL (2x at one hour);
-// the shorter TTL is what this client asks for.
+// cache, for a model whose price names no rate of its own: 1.25x at the
+// 5-minute lifetime sessions ask for.
 const cacheWriteFactor = 1.25
 
+func (p Price) forPrompt(tokens int) Price {
+	if p.Long != nil && p.LongPrompt > 0 && tokens > p.LongPrompt {
+		return *p.Long
+	}
+	return p
+}
+
 // Cost returns the dollar cost of a turn and whether the model was priced.
-// The three input categories bill at different rates: promptTokens at the base
-// input rate, writeTokens above it, cachedTokens far below it.
+// The three input categories bill at different rates: promptTokens at the
+// input rate, writeTokens above it, cachedTokens far below it. All of them
+// count towards the length of the prompt, which some models price by.
 func Cost(model string, promptTokens, cachedTokens, writeTokens, completionTokens int) (float64, bool) {
 	p, ok := PriceFor(model)
 	if !ok {
 		return 0, false
 	}
+	p = p.forPrompt(promptTokens + cachedTokens + writeTokens)
 	c := p.In*float64(promptTokens)/1e6 +
-		p.In*cacheWriteFactor*float64(writeTokens)/1e6 +
-		p.In*cacheReadFactor*float64(cachedTokens)/1e6 +
+		cmp.Or(p.CacheWrite, p.In*cacheWriteFactor)*float64(writeTokens)/1e6 +
+		cmp.Or(p.CacheRead, p.In*cacheReadFactor)*float64(cachedTokens)/1e6 +
 		p.Out*float64(completionTokens)/1e6
 	return c, true
 }

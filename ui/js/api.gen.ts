@@ -769,6 +769,7 @@ export interface LiveSession {
   start_by: string;
   state: SessionsState;
   stop?: string;
+  summaries?: number;
   thread_ts?: string;
   title?: string;
   token_hash?: string;
@@ -1727,6 +1728,7 @@ export interface SessionView {
   start_by: string;
   state: SessionsState;
   stop?: string;
+  summaries?: number;
   thread_ts?: string;
   title?: string;
   token_hash?: string;
@@ -1800,6 +1802,7 @@ export interface SessionsHarness {
   effort?: string;
   instructions: string;
   level?: number;
+  long_prompt?: number;
   max_context?: number;
   max_output?: number;
   model: string;

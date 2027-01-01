@@ -11,6 +11,7 @@ import (
 	"github.com/justmike1/arbetern/access"
 	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/planner"
+	"github.com/justmike1/arbetern/sessions"
 )
 
 // MaxSkills is how many skills a plan or a pin may give a session.
@@ -30,8 +31,9 @@ type Compiler struct {
 	planner    *planner.Client
 	models     Models
 	cost       func(model string) (float64, bool)
-	narrow     bool
 	toolTokens int
+	maxContext int
+	longPrompt func(model string) int
 }
 
 // NewCompiler returns a compiler; without a planner every harness is the default one.
@@ -39,11 +41,13 @@ func NewCompiler(p *planner.Client, models Models, cost func(model string) (floa
 	return &Compiler{planner: p, models: models, cost: cost}
 }
 
-// NarrowTools leaves out of a session's tool list what neither its plan nor its skills name; the session looks those up when it needs one.
-func (c *Compiler) NarrowTools(on bool) { c.narrow = on }
-
 // LimitTools bounds the tokens the definitions of a session's listed tools take; zero does not.
 func (c *Compiler) LimitTools(tokens int) { c.toolTokens = tokens }
+
+// LimitConversations sizes a session's tools by what its conversation may hold and by the prompt length its model's price rises at, which may be nil.
+func (c *Compiler) LimitConversations(tokens int, longPrompt func(model string) int) {
+	c.maxContext, c.longPrompt = tokens, longPrompt
+}
 
 type seat struct {
 	model  llm.Model
@@ -158,7 +162,7 @@ func (c *Compiler) Start(ctx context.Context, r Request) (Harness, *Inference) {
 	}
 	skills, source, notes := unplanned(r)
 	st.notes = append(st.notes, notes...)
-	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, c.unplannedChoice(skills, source), source, st), inf
+	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, unplannedChoice(skills, source), source, st), inf
 }
 
 // Compile applies the planner's plan to a started session's harness and prompt; its model, effort and pod size stay. Pinned skills need no plan.
@@ -170,7 +174,7 @@ func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Har
 	tools := allowedTools(r.Grant, r.Tools)
 	skills, source, _ := unplanned(r)
 	if strings.TrimSpace(r.Text) == "" || source == SourcePinned {
-		return c.assemble(r, tools, skills, c.unplannedChoice(skills, source), source, st), verbatim(r.Text), nil
+		return c.assemble(r, tools, skills, unplannedChoice(skills, source), source, st), verbatim(r.Text), nil
 	}
 	plan, trace, err := c.planner.Plan(ctx, planner.PlanInput{
 		Request: r.Text,
@@ -186,7 +190,7 @@ func (c *Compiler) Compile(ctx context.Context, r Request, started Harness) (Har
 	p := rewritten(plan.Prompt, r.Text)
 	picked := pickSkills(skills, slices.Concat(plan.Skills, r.Previous.skills()))
 	needs := slices.Concat(integrationsOf(picked), plan.ToolGroups)
-	return c.assemble(r, tools, picked, choice{needs: needs, narrow: c.narrow && len(needs) > 0}, SourcePlanner, st),
+	return c.assemble(r, tools, picked, choice{needs: needs, narrow: true}, SourcePlanner, st),
 		p, &Inference{Trace: trace, Outcome: OutcomeUsed, Rewrote: p.Rewritten}
 }
 
@@ -200,12 +204,11 @@ func (c *Compiler) Warm(ctx context.Context, rs []Request) error {
 }
 
 // unplannedChoice goes by the skills only where somebody chose them: every skill there is names every integration.
-func (c *Compiler) unplannedChoice(skills []Skill, source string) choice {
+func unplannedChoice(skills []Skill, source string) choice {
 	if source != SourcePinned {
 		return choice{}
 	}
-	needs := integrationsOf(skills)
-	return choice{needs: needs, narrow: c.narrow && len(needs) > 0}
+	return choice{needs: integrationsOf(skills), narrow: true}
 }
 
 // Static builds a harness without the planner, from the request's pin, for workflows, dashboards and projects.
@@ -213,19 +216,26 @@ func (c *Compiler) Static(r Request) (Harness, Prompt) {
 	st := c.pinned(r.Pin)
 	skills, notes := pinnedSkills(eligibleSkills(r), r.Pin.skills())
 	st.notes = append(st.notes, notes...)
-	chosen := choice{needs: slices.Concat(r.Needs, integrationsOf(skills)), narrow: c.narrow && len(r.Needs) > 0}
+	// A run's prompt says what it works with, so its skills add to the tools it lists and leave none out.
+	chosen := choice{needs: slices.Concat(r.Needs, integrationsOf(skills)), narrow: len(r.Needs) > 0}
 	return c.assemble(r, allowedTools(r.Grant, r.Tools), skills, chosen, SourceDefault, st), verbatim(r.Text)
 }
 
 func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, chosen choice, source string, st seat) Harness {
-	// A choice that names no integration of these tools is no choice: nothing is left out for it.
-	chosen.narrow = chosen.narrow && slices.ContainsFunc(tools, func(t Tool) bool { return slices.Contains(chosen.needs, t.Integration) })
 	needs := named(r.Text, tools)
+	// A choice that names no integration of these tools is no choice: nothing is left out for it. The tools a prompt calls by name
+	// are one, unless they are only tools every session lists: those say where an answer goes, not what the work needs.
+	said := slices.ContainsFunc(needs, func(id string) bool { return !slices.Contains(alwaysOffered, id) })
+	chosen.narrow = (chosen.narrow && offers(tools, chosen.needs)) || said
 	if st.size == Code {
 		needs = append(needs, codeHost)
 	}
 	chosen.needs = slices.Concat(needs, chosen.needs, r.Previous.integrations())
-	offered, onRequest := c.offer(tools, chosen, st.model.Context)
+	long := 0
+	if c.longPrompt != nil {
+		long = c.longPrompt(st.model.ID)
+	}
+	offered, onRequest := c.offer(tools, chosen, sessions.ConversationLimit(c.maxContext, st.model.Context, long))
 	return Harness{
 		Instructions: r.Instructions,
 		Context:      contextSection(r) + onRequestSection(onRequest),
@@ -241,6 +251,7 @@ func (c *Compiler) assemble(r Request, tools []Tool, skills []Skill, chosen choi
 		Effort:       st.effort,
 		MaxContext:   st.model.Context,
 		MaxOutput:    st.model.Output,
+		LongPrompt:   long,
 		Size:         st.size,
 		Source:       source,
 		Notes:        slices.Clone(st.notes),
@@ -284,9 +295,6 @@ func (c *Compiler) catalog(skills []Skill, tools []Tool) planner.Catalog {
 			desc = s.Name
 		}
 		cat.Skills = append(cat.Skills, planner.Option{ID: s.ID, Description: desc})
-	}
-	if !c.narrow {
-		return cat
 	}
 	for _, g := range toolGroups(tools) {
 		if !slices.Contains(alwaysOffered, g.integration) {

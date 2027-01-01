@@ -76,7 +76,7 @@ func (g *gateway) handleCheckIn(w http.ResponseWriter, req *http.Request) {
 	if s.MaxSteps > 0 {
 		out.MaxSteps = s.MaxSteps
 	}
-	out.MaxContext = cfg.MaxContext
+	out.MaxContext = g.c.ConversationLimit(s)
 	out.PollSeconds = int(cfg.PollWait / time.Second)
 	out.Browser = g.browserFor(s)
 	out.Downloads = g.downloadsFor(s)

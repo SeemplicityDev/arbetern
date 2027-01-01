@@ -224,7 +224,7 @@ func SessionHarness(h harness.Harness) sessions.Harness {
 	out := sessions.Harness{
 		Instructions: h.Instructions, Context: h.Context, Brief: h.Brief, Tools: h.Tools, OnRequest: h.OnRequest,
 		Model: h.Model, ModelName: h.ModelName, ModelSource: h.ModelSource, API: h.API, Level: h.Level, Effort: h.Effort,
-		MaxContext: h.MaxContext, MaxOutput: h.MaxOutput,
+		MaxContext: h.MaxContext, MaxOutput: h.MaxOutput, LongPrompt: h.LongPrompt,
 		Size: sessions.Size(h.Size), Source: h.Source, Notes: h.Notes,
 	}
 	for _, s := range h.Skills {

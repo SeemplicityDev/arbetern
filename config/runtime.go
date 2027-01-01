@@ -38,9 +38,6 @@ const (
 	DefaultSessionsMaxContext    = 400_000
 	DefaultSessionsMaxToolTokens = 100_000
 	DefaultSessionsMaxSubagents  = sessions.MaxSubagents
-	// The tools and instructions alone take tens of thousands of tokens of every call, so a lower cap would leave a
-	// session summarising instead of working.
-	minSessionsMaxContext = 200_000
 
 	DefaultSessionsAttachmentMaxMB = 100
 	DefaultSessionsAttachmentDays  = 7
@@ -87,7 +84,6 @@ type Runtime struct {
 	PlannerSlots        int
 	PlannerRouteTimeout time.Duration
 	PlannerPlanTimeout  time.Duration
-	PlannerNarrowTools  bool
 	// PlannerProfilesPerHour caps the profiles the hourly pass asks the planner for; zero turns profile writing off.
 	PlannerProfilesPerHour int
 	// PlannerRules are the deployment's own cases of how a request is routed.
@@ -191,7 +187,6 @@ func loadRuntime() (Runtime, error) {
 		SessionsOpencodeBin:   strings.TrimSpace(os.Getenv("SESSIONS_OPENCODE_BIN")),
 		PlannerURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("PLANNER_URL")), "/"),
 		PlannerModel:          strings.TrimSpace(os.Getenv("PLANNER_MODEL")),
-		PlannerNarrowTools:    strings.EqualFold(strings.TrimSpace(os.Getenv("PLANNER_NARROW_TOOLS")), "true"),
 		ModelProvider:         strings.ToLower(strings.TrimSpace(os.Getenv("MODEL_PROVIDER"))),
 		DatabricksModelPrefix: strings.TrimSpace(os.Getenv("DATABRICKS_MODEL_PREFIX")),
 		AnthropicBaseURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL")), "/"),
@@ -263,8 +258,8 @@ func loadRuntime() (Runtime, error) {
 			return r, err
 		}
 	}
-	if n := r.SessionsMaxContext; n != 0 && n < minSessionsMaxContext {
-		return r, fmt.Errorf("invalid SESSIONS_MAX_CONTEXT %d: must be 0 or at least %d", n, minSessionsMaxContext)
+	if n := r.SessionsMaxContext; n != 0 && n < sessions.MinContext {
+		return r, fmt.Errorf("invalid SESSIONS_MAX_CONTEXT %d: must be 0 or at least %d", n, sessions.MinContext)
 	}
 	if n := r.SessionsMaxSubagents; n > sessions.MaxSubagents {
 		return r, fmt.Errorf("invalid SESSIONS_MAX_SUBAGENTS %d: must be from 0, which turns them off, to %d", n, sessions.MaxSubagents)

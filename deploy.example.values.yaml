@@ -98,7 +98,6 @@ planner:
   url: "http://arbetern-planner.arbetern.svc:9931"
   # model: "planner"
   # slots: "2"
-  # narrowTools: false
   # rules:
   #   - {when: changes the code or configuration of payments, level: 3}
 

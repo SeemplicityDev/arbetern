@@ -105,7 +105,7 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 	h, _ := rt.compiler.Static(harness.Request{
 		Dest: job.Source, Grant: grant, Text: promptsOf(job.Steps), Now: time.Now(), Organization: rt.organization(ctx), Deployment: rt.deployment,
 		Instructions: rt.catalog.Instructions(job.Source), Tools: rt.catalog.Tools(), Skills: rt.catalog.Skills(),
-		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model, Size: job.Size},
+		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model, Size: job.Size}, Previous: rt.runBefore(ctx, job.Key),
 	})
 	sh := entry.SessionHarness(h)
 	if slices.ContainsFunc(job.Steps, func(st workflows.Step) bool { return len(st.ResultSchema) > 0 }) {
@@ -176,6 +176,33 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 		}
 	}
 	return answers, nil
+}
+
+const (
+	// Far enough back for a workflow that runs once a week.
+	runBeforeDays = 8
+	// An attempt that was cut short used nothing, so the ones before it are asked as well.
+	runsBefore    = 3
+	runBeforeWait = 5 * time.Second
+)
+
+// runBefore carries only what the run before this one used: its tools are listed again, and nothing else follows from it.
+func (rt *Runtime) runBefore(ctx context.Context, key string) *harness.Previous {
+	if key == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, runBeforeWait)
+	defer cancel()
+	runs, err := rt.Sessions.Newest(ctx, runBeforeDays, runsBefore, func(s sessions.Summary) bool { return s.Key == key })
+	if err != nil {
+		return nil
+	}
+	for _, run := range runs {
+		if s, err := rt.Sessions.Get(ctx, run.ID); err == nil && len(s.Used.Read) > 0 {
+			return &harness.Previous{Integrations: s.Used.Read}
+		}
+	}
+	return nil
 }
 
 func promptsOf(steps []workflows.Step) string {

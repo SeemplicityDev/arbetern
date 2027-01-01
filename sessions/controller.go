@@ -844,8 +844,12 @@ func (c *Controller) Record(ctx context.Context, id string, events []Event) erro
 		run = false
 		now := c.now().UTC()
 		for _, e := range events {
-			if e.Seq > s.Events && e.Type == EventToolCalled {
+			switch {
+			case e.Seq <= s.Events:
+			case e.Type == EventToolCalled:
 				s.ToolCalls++
+			case e.Type == EventNote && e.Text == NoteSummarised:
+				s.Summaries++
 			}
 		}
 		if t := s.Turn; t != nil {

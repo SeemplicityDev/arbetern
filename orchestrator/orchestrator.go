@@ -188,8 +188,8 @@ func New(ctx context.Context, d Deps) (*Runtime, error) {
 	logger.Info("models ready", logs.CountAttr(len(rt.Models.Lineup())), logs.ProviderAttr(provider.Name()), logs.TargetAttr(provider.URL(llm.APIMessages).Host))
 	rt.deployment = describeDeployment(d.Config, rt.Models.Lineup(), box.Catalog())
 	rt.compiler = harness.NewCompiler(rt.Planner, rt.Models, modelCost(provider))
-	rt.compiler.NarrowTools(cfg.PlannerNarrowTools)
 	rt.compiler.LimitTools(cfg.SessionsMaxToolTokens)
+	rt.compiler.LimitConversations(cfg.SessionsMaxContext, longPrompt(provider))
 	if !rt.Planner.Enabled() {
 		logger.Info("PLANNER_URL is not set, so every request runs on the default model, on a pod for any kind of work, with the default harness")
 	}
@@ -305,11 +305,16 @@ func (rt *Runtime) nextAsks(ctx context.Context) []harness.Request {
 	return out
 }
 
-// modelCost prices a session's usual mix of tokens: five read for each one written.
+// modelCost prices a session's usual mix of tokens at a model's usual rates: five read for each one written.
 func modelCost(p llm.Provider) func(model string) (float64, bool) {
 	return func(model string) (float64, bool) {
-		return billing.Cost(p.PriceName(model), 1_000_000, 0, 0, 200_000)
+		price, ok := billing.PriceFor(p.PriceName(model))
+		return price.In + price.Out/5, ok
 	}
+}
+
+func longPrompt(p llm.Provider) func(model string) int {
+	return func(model string) int { return billing.LongPromptFor(p.PriceName(model)) }
 }
 
 // modelLimits reads a model's token limits from the price table, for a provider whose own list gives none.
