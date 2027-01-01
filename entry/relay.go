@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -564,7 +565,11 @@ func withMissed(text, missed string) string {
 }
 
 func renderMessage(m slacklib.Message, bot string) string {
-	text := strings.TrimSpace(m.Text)
+	if m.User == bot {
+		// The line arbetern prints under its own message, its model or where it came from, is no part of what it said.
+		m.Attachments = nil
+	}
+	text := strings.TrimSpace(slack.MessageText(m))
 	if text == "" || strings.HasPrefix(text, "_:hourglass_flowing_sand:") {
 		return ""
 	}
@@ -573,7 +578,15 @@ func renderMessage(m slacklib.Message, bot string) string {
 	case m.User == bot:
 		sender = "you"
 	case m.BotID != "":
-		sender = "bot " + m.Username
+		sender = "bot " + botName(m)
 	}
 	return "[" + sender + "] " + clip(text, messageMax)
+}
+
+func botName(m slacklib.Message) string {
+	profile := ""
+	if m.BotProfile != nil {
+		profile = m.BotProfile.Name
+	}
+	return cmp.Or(m.Username, profile, m.BotID)
 }

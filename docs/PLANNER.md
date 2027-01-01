@@ -8,7 +8,7 @@ For a new session of a person (a Slack thread or a console conversation) the pla
 
 ### The route: model and pod size
 
-The route reads the request (its first 400 and last 300 characters) and the newest 500 characters of the thread. It answers with three short strings: what has to be done, in a few words, and the two things arbetern acts on:
+The route reads the request (its first 400 and last 300 characters) and 500 characters of the thread: its first 200, which say what the thread is about, and its newest whole lines. It answers with three short strings: what has to be done, in a few words, and the two things arbetern acts on:
 
 | Field | Values | What it decides |
 |---|---|---|
@@ -64,7 +64,7 @@ A system that opens sessions through the API may know what a rule asks for, such
 What the planner reads for a plan, and why so little: on a CPU every token it reads or writes is time the person waits for.
 
 - **The catalogue**, in the system message: the fixed instructions, then each skill the person may use with the start of its description, and the tool groups when narrowing is on. People with the same access get the same bytes, so llama.cpp serves this part from its prompt cache and reads it only once.
-- **The request** and what resolves it, in the user message: three of the person's earlier requests (120 characters each, oldest first), the newest 500 characters of the thread (whole lines) and the request itself. The three are the latest request, for "same as last time", and, with an [S3 Vectors index](STATE.md#semantic-memory-s3-vectors), the two closest to this one; a request that repeats one already chosen is skipped, and the newest requests fill what the matches leave. Without an index they are the newest three. A request longer than 1,200 characters is planned from its first 1,200.
+- **The request** and what resolves it, in the user message: three of the person's earlier requests (120 characters each, oldest first), 500 characters of the thread (its first 200 and its newest whole lines) and the request itself. A reply under an alert or a report most often means that first message, and one late in a long thread what was said last: on 15 such requests the planner read 4 right from the newest lines alone and 14 from both. The three are the latest request, for "same as last time", and, with an [S3 Vectors index](STATE.md#semantic-memory-s3-vectors), the two closest to this one; a request that repeats one already chosen is skipped, and the newest requests fill what the matches leave. Without an index they are the newest three. A request longer than 1,200 characters is planned from its first 1,200.
 
 The answer is held to a grammar of one JSON object on one line, so the planner writes nothing but the fields.
 

@@ -1,5 +1,7 @@
 [data-page="gateway"] .page > * { max-width: 1120px; }
-[data-page="gateway"] .page > section { margin-top: 40px; }
+[data-page="gateway"] .page > section,
+[data-page="gateway"] .page > .connect { margin-top: 40px; }
+[data-page="gateway"] .page > .page-head + section { margin-top: 0; }
 [data-page="gateway"] section .filters { margin-top: 14px; }
 [data-page="gateway"] section > p { max-width: 72ch; margin-top: 12px; }
 [data-page="gateway"] .connect .output { margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

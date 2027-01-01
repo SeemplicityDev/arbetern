@@ -109,6 +109,7 @@ When arbetern has connected, its log shows `listener connected` from the `slack`
 - **In a channel**, mention the bot: `@Arbetern why did the last deploy fail?`. The bot reacts with :eyes: and answers in a thread under your message.
 - **In a direct message**, just write. No mention is needed. Messages outside a thread share one session per conversation; a thread in the direct message has its own.
 - **In a group direct message**, mention the bot, as in a channel.
+- **In a thread that is already there**, for example under an alert, a build notice or a report, mention the bot in a reply. The session is given the thread so far, its first message included, so "why did this fire?" is about that message. See [Threads](#threads) for how a thread is read.
 - A mention with no text gets a short help message.
 
 With the `message.channels` or `message.groups` event subscribed, a message that mentions the bot arrives twice from Slack, once as a mention and once as a message. arbetern handles it once.
@@ -123,6 +124,7 @@ A thread the bot answers in belongs to one session while that session is open. O
 - **Where a mention is needed, a reply without one is left alone**: no reaction, no answer and no work, so people can talk to each other in the thread. This includes answers to a question the bot asked: mention it in the reply.
 - **A request carries the replies the session has not seen** as context: those posted since its previous request, oldest first, up to 16,000 characters. The bot's own messages and other messages that mention it are left out.
 - **After the session has ended** (idle for 30 minutes by default, or stopped by a limit) mention the bot in the thread to continue, also in a thread you started: a new session opens, is told of [changes the last one had not pushed](SESSIONS.md#changes-that-were-not-pushed), and is given the thread so far as context: its first message and its latest replies, up to 200 messages and 16,000 characters, with a note where replies in between were left out.
+- **A message is read as people see it**, whoever posted it: its text, what its attachments and blocks show (the title, text and fields of an alert, the sections of a card or a report, the links of its buttons), and the names of its files. What a picture or a file holds is not read, and a message of more than 2,000 characters is cut there. The bot's own earlier answers are read without the small print under them.
 - **Under something the bot posted for a workflow or a project**, mention it to ask about that work, for example "why did you leave this out?". The session that answers is told what the run behind the post did and can read its steps, as far as you may open that run in the console. See [SESSIONS.md](SESSIONS.md#sessions-that-know-each-other).
 - **Another person can join** by mentioning the bot. Their requests run with their own access, and never with more than the opener's. Each reaches the session with a line naming its writer, so "assign it to me" means the person who wrote it. If their access does not cover what the session has already used, their message opens a session of their own in the same thread. The thread hears once that its sessions expired, from the last one to go idle. See [ACCESS.md](ACCESS.md#a-session-never-reaches-further-than-its-opener).
 - **Deleting the first message of the thread** closes its session, when the `message.channels` or `message.groups` event is subscribed.
@@ -172,6 +174,7 @@ Which writes ask is in [ACCESS.md](ACCESS.md#confirmations).
 - No reaction on a mention: the bot is not in the channel, the `app_mention` event is not subscribed, or no replica is connected (look for `listener connected` in the log).
 - A reply without a mention gets no answer: someone else has written in the thread or started it, its session has ended, or the `message.channels` or `message.groups` event is not subscribed. A mention works in all of these cases.
 - A session does not know what was said in its thread, or no reply without a mention is ever answered: the matching `*:history` scope is missing, and the log has Slack's error for that thread or message.
+- A session knows the thread but not a message in it: the message shows only a picture or a file, which is named and not read.
 - Buttons do nothing: Interactivity is off.
 - `group:` subjects never match: `usergroups:read` is missing.
 - Nobody can sign in to the console although the proxy works: `users:read.email` is missing, so no address maps to a member.

@@ -4,7 +4,7 @@ A person can connect their own AI client, such as Claude Code, Cursor or anythin
 
 Two other things have a similar name. The [session gateway](SESSIONS.md) is what session pods call, and [MCP connectors](MCP.md) are the opposite direction: other people's MCP servers whose tools arbetern calls.
 
-![The Gateway page: how to connect a client, what it can read, and what it read](../assets/design-gateway.png)
+![The Gateway page: your clients and what they read, then how to connect one and what it can read](../assets/design-gateway.png)
 
 ## Connect a client
 
@@ -64,7 +64,7 @@ With an auth proxy of your own there is no such cookie to hand out. Clients can 
 
 ## Who is connected
 
-**Gateway** shows a person their own clients: the name and version each one gave, when it was first and last used, how many calls it made and what it read in the last 30 days.
+**Gateway** shows a person their own clients at the top of the page: the name and version each one gave, when it was first and last used, how many calls it made and what it read in the last 30 days. A client shows up there with its first request. The page looks again every half a minute, and for up to a minute the counts can differ from one look to the next, until every server has heard of the calls.
 
 Access admins see everyone's under **Access**, on the tab **Gateways**, and every single call in the audit log.
 

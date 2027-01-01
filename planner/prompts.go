@@ -337,6 +337,15 @@ func routeGrammar(rules []Rule) string {
 	return root + ` "]"` + "\n" + strings.Join(lines, "\n") + "\n"
 }
 
+// threadView is what is read of a thread, max bytes of it: its start, which says what it is about, and its newest whole lines.
+func threadView(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	start := text.TruncatePlain(s, threadStartMax)
+	return start + text.Ellipsis + "\n" + tailLines(s[len(start):], max-len(start)-len(text.Ellipsis)-1)
+}
+
 // tailLines keeps the newest max bytes of s from the first whole line in them.
 func tailLines(s string, max int) string {
 	if len(s) <= max {

@@ -1,10 +1,13 @@
 package slack
 
 import (
+	"cmp"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/slack-go/slack"
 )
@@ -27,96 +30,97 @@ func MessageTime(ts string) time.Time {
 	return time.Unix(s, us*int64(time.Microsecond)).UTC()
 }
 
-// MessageText renders a message as the tools show it: its text, then each attachment's parts and the links of its buttons.
+// MessageText renders a message as its readers see it: its text, what its blocks and attachments show besides, and the names of its files.
 func MessageText(msg slack.Message) string {
+	text := expandSlackLinks(msg.Text)
+	said := text
+	if standIn(text) {
+		said = ""
+	}
 	var parts []string
-
-	if msg.Text != "" {
-		parts = append(parts, expandSlackLinks(msg.Text))
+	if lines := unsaid(blockLines(msg.Blocks.BlockSet), said); len(lines) > 0 {
+		parts = append(parts, strings.Join(lines, "\n"))
 	}
-
 	for _, att := range msg.Attachments {
-		var attParts []string
-		if att.Pretext != "" {
-			attParts = append(attParts, expandSlackLinks(att.Pretext))
-		}
-		if att.Title != "" {
-			title := att.Title
-			if att.TitleLink != "" {
-				title += " (" + att.TitleLink + ")"
-			}
-			attParts = append(attParts, title)
-		}
-		if att.Text != "" {
-			attParts = append(attParts, expandSlackLinks(att.Text))
-		}
-		for _, f := range att.Fields {
-			attParts = append(attParts, f.Title+": "+f.Value)
-		}
-		for _, action := range att.Actions {
-			if action.URL != "" {
-				attParts = append(attParts, action.Text+": "+action.URL)
-			}
-		}
-		attParts = append(attParts, contextTexts(att.Blocks.BlockSet)...)
-		attParts = append(attParts, extractBlockURLs(att.Blocks.BlockSet)...)
-		if len(attParts) == 0 && att.Fallback != "" {
-			attParts = append(attParts, expandSlackLinks(att.Fallback))
-		}
-		if len(attParts) > 0 {
-			parts = append(parts, strings.Join(attParts, "\n"))
+		if lines := attachmentLines(att); len(lines) > 0 {
+			parts = append(parts, strings.Join(lines, "\n"))
 		}
 	}
-
-	parts = append(parts, extractBlockURLs(msg.Blocks.BlockSet)...)
-
+	if names := fileNames(msg.Files); names != "" {
+		parts = append(parts, names)
+	}
+	if text != "" && (said != "" || len(parts) == 0) {
+		parts = append([]string{text}, parts...)
+	}
 	return strings.Join(parts, "\n---\n")
 }
 
-func contextTexts(blocks []slack.Block) []string {
-	var texts []string
-	for _, block := range blocks {
-		note, ok := block.(*slack.ContextBlock)
-		if !ok {
-			continue
+func attachmentLines(att slack.Attachment) []string {
+	var lines []string
+	if att.Pretext != "" {
+		lines = append(lines, expandSlackLinks(att.Pretext))
+	}
+	if att.Title != "" {
+		title := att.Title
+		if att.TitleLink != "" {
+			title += " (" + att.TitleLink + ")"
 		}
-		for _, element := range note.ContextElements.Elements {
-			if text, ok := element.(*slack.TextBlockObject); ok && text.Text != "" {
-				texts = append(texts, expandSlackLinks(text.Text))
-			}
+		lines = append(lines, title)
+	}
+	if att.Text != "" {
+		lines = append(lines, expandSlackLinks(att.Text))
+	}
+	for _, f := range att.Fields {
+		lines = append(lines, f.Title+": "+f.Value)
+	}
+	for _, action := range att.Actions {
+		if action.URL != "" {
+			lines = append(lines, action.Text+": "+action.URL)
 		}
 	}
-	return texts
+	lines = append(lines, blockLines(att.Blocks.BlockSet)...)
+	if len(lines) == 0 && att.Fallback != "" && !standIn(att.Fallback) {
+		lines = append(lines, expandSlackLinks(att.Fallback))
+	}
+	return lines
 }
 
-func extractBlockURLs(blocks []slack.Block) []string {
-	var urls []string
-	for _, block := range blocks {
-		switch b := block.(type) {
-		case *slack.ActionBlock:
-			if b.Elements != nil {
-				for _, elem := range b.Elements.ElementSet {
-					if btn, ok := elem.(*slack.ButtonBlockElement); ok && btn.URL != "" {
-						label := btn.ActionID
-						if btn.Text != nil {
-							label = btn.Text.Text
-						}
-						urls = append(urls, label+": "+btn.URL)
-					}
-				}
-			}
-		case *slack.SectionBlock:
-			if b.Accessory != nil && b.Accessory.ButtonElement != nil && b.Accessory.ButtonElement.URL != "" {
-				btn := b.Accessory.ButtonElement
-				label := btn.ActionID
-				if btn.Text != nil {
-					label = btn.Text.Text
-				}
-				urls = append(urls, label+": "+btn.URL)
-			}
+func fileNames(files []slack.File) string {
+	var names []string
+	for _, f := range files {
+		if name := cmp.Or(f.Title, f.Name); name != "" {
+			names = append(names, name)
 		}
 	}
-	return urls
+	if len(names) == 0 {
+		return ""
+	}
+	return "Files: " + strings.Join(names, ", ")
+}
+
+// What Slack puts where it cannot show a message or an attachment as text.
+var standIns = []string{"This content can't be displayed.", "[no preview available]"}
+
+func standIn(text string) bool {
+	return slices.Contains(standIns, strings.ReplaceAll(strings.TrimSpace(text), "’", "'"))
+}
+
+// unsaid drops the lines whose every word is in text: what a person writes arrives as the message's text and again as a block.
+func unsaid(lines []string, text string) []string {
+	if text == "" {
+		return lines
+	}
+	said := map[string]bool{}
+	for _, w := range words(text) {
+		said[w] = true
+	}
+	return slices.DeleteFunc(lines, func(line string) bool {
+		return !slices.ContainsFunc(words(line), func(w string) bool { return !said[w] })
+	})
+}
+
+func words(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 // expandSlackLinks strips the angle brackets from bare <https://url> links so the

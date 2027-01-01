@@ -143,9 +143,9 @@ function pageView(s: State, on: Handlers) {
     return html`<main class="page">${head}${s.error ? couldNotLoad({ title: 'The gateway could not be read', error: s.error, retry: on.retry }) : loading('the gateway', 4)}</main>`;
   }
   return html`<main class="page">${head}
-    <div class="split-columns connect">${connectView(s, on)}${offerView(s, s.data)}</div>
     ${clientsView(s.data.clients || [])}
     ${usageView(s, s.data)}
+    <div class="split-columns connect">${connectView(s, on)}${offerView(s, s.data)}</div>
   </main>`;
 }
 

@@ -27,6 +27,7 @@ const (
 	routeTailMax    = 300
 	routeTaskMax    = 80
 	threadViewMax   = 500
+	threadStartMax  = 200
 	profileTurnsMax = 20
 	turnQuestionMax = 160
 	backgroundMax   = 4000
@@ -157,7 +158,7 @@ func (c *Client) routeCall(request, thread string) call {
 		timeout: c.cfg.RouteTimeout,
 		system:  c.routeSystem,
 		input: data(
-			Block{"thread", tailLines(clean(thread), threadViewMax)},
+			Block{"thread", threadView(clean(thread), threadViewMax)},
 			Block{"request", ends(request, routeHeadMax, routeTailMax)},
 		),
 		grammar:      c.routeGrammar,
@@ -281,7 +282,7 @@ func (c *Client) Plan(ctx context.Context, in PlanInput) (Plan, Trace, error) {
 		system:  planSystem(catalog),
 		input: data(
 			Block{"earlier requests", bullets(newest(in.Recent))},
-			Block{"thread", tailLines(clean(in.Thread), threadViewMax)},
+			Block{"thread", threadView(clean(in.Thread), threadViewMax)},
 			Block{label, view},
 		),
 		grammar:   planGrammar(catalog, rewrite),
