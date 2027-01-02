@@ -121,6 +121,8 @@ type Harness struct {
 	Subagents    bool     `json:"subagents,omitempty"` // a turn of the session may run some; its Prompt says how many
 	Source       string   `json:"source,omitempty"`
 	Notes        []string `json:"notes,omitempty"`
+	// HourCache has the gateway ask the provider to keep the instructions and tools for an hour: the same work asks for them again by then.
+	HourCache bool `json:"hour_cache,omitempty"`
 }
 
 // Block is one named piece of text.
@@ -209,7 +211,9 @@ type Usage struct {
 	Output     int64 `json:"output,omitempty"`
 	CacheRead  int64 `json:"cache_read,omitempty"`
 	CacheWrite int64 `json:"cache_write,omitempty"`
-	ModelMS    int64 `json:"model_ms,omitempty"`
+	// CacheWriteHour is the part of CacheWrite the provider keeps for an hour.
+	CacheWriteHour int64 `json:"cache_write_hour,omitempty"`
+	ModelMS        int64 `json:"model_ms,omitempty"`
 	// CostUSD is priced as each request is made; Unpriced counts the requests whose model had no price, which it leaves out.
 	CostUSD  float64 `json:"cost_usd,omitempty"`
 	Unpriced int64   `json:"unpriced,omitempty"`

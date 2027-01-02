@@ -461,7 +461,9 @@ schedules start:
 - **Workflows.** A workflow whose next fire is already in the past, measured
   from its last run (or from its creation, for one that has never run), fires
   one catch-up run through the queue. Only the most recent missed fire is made
-  up: a week of downtime owes one daily report, not seven.
+  up: a week of downtime owes one daily report, not seven. A workflow whose
+  next fire is still ahead waits for it, measured the same way, so an interval
+  such as `@every 15m` goes on from its last run instead of starting again.
 - **Dashboards.** A dashboard whose stored data is already older than its own
   sync interval refreshes once on boot. The catch-ups are staggered over 90
   seconds, by a hash of the dashboard, so a restart does not put every upstream

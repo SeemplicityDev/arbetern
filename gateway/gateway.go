@@ -85,6 +85,7 @@ type gateway struct {
 	tunnels *tunnels
 	fetch   *httputil.ReverseProxy
 	bursts  *burstLog
+	noHour  hourRefusals
 }
 
 type caller struct {
@@ -94,6 +95,8 @@ type caller struct {
 	asked []byte
 	// fixed is the share of a model call that is not the conversation.
 	fixed float64
+	// plain is a model call that asks for the hour's cache, as it goes upstream without asking; nil for any other call.
+	plain []byte
 }
 
 func (c *caller) fixedTokens(read int64) int64 { return int64(float64(read) * c.fixed) }
@@ -104,6 +107,8 @@ func (c *caller) effort() string {
 	}
 	return c.s.Harness.Effort
 }
+
+func (c *caller) hourCache() bool { return c.s.Harness != nil && c.s.Harness.HourCache }
 
 type callerKey struct{}
 

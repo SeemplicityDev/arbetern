@@ -20,6 +20,7 @@ import (
 	"github.com/justmike1/arbetern/internal/origin"
 	"github.com/justmike1/arbetern/internal/resultschema"
 	"github.com/justmike1/arbetern/internal/text"
+	"github.com/justmike1/arbetern/llm"
 	"github.com/justmike1/arbetern/sessions"
 	"github.com/justmike1/arbetern/workflows"
 )
@@ -43,6 +44,8 @@ type unattended struct {
 	Model   string
 	Size    harness.Size
 	Steps   []workflows.Step
+	// Clocked says every prompt of Steps tells the time itself.
+	Clocked bool
 }
 
 // CheckService tells whoever names a service principal the access policy lacks what to do about it.
@@ -102,12 +105,14 @@ func (rt *Runtime) runUnattended(ctx context.Context, job unattended) ([]answer,
 		return nil, rt.CheckService(job.Service)
 	}
 	grant := rt.Access.Grant(ctx, principal)
+	before, now := rt.runBefore(ctx, job.Key), time.Now()
 	h, _ := rt.compiler.Static(harness.Request{
-		Dest: job.Source, Grant: grant, Text: promptsOf(job.Steps), Now: time.Now(), Organization: rt.organization(ctx), Deployment: rt.deployment,
+		Dest: job.Source, Grant: grant, Text: promptsOf(job.Steps), Now: now, Clocked: job.Clocked, Organization: rt.organization(ctx), Deployment: rt.deployment,
 		Instructions: rt.catalog.Instructions(job.Source), Tools: rt.catalog.Tools(), Skills: rt.catalog.Skills(),
-		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model, Size: job.Size}, Previous: rt.runBefore(ctx, job.Key),
+		Pin: &harness.Pin{Skills: job.Skills, Model: job.Model, Size: job.Size}, Previous: before,
 	})
 	sh := entry.SessionHarness(h)
+	sh.HourCache = recurs(before, now) && llm.IsClaude(sh.Model)
 	if slices.ContainsFunc(job.Steps, func(st workflows.Step) bool { return len(st.ResultSchema) > 0 }) {
 		sh.Tools = append(sh.Tools, sessions.SubmitResultTool)
 	}
@@ -184,9 +189,12 @@ const (
 	// An attempt that was cut short used nothing, so the ones before it are asked as well.
 	runsBefore    = 3
 	runBeforeWait = 5 * time.Second
+	// The provider keeps what a run asks it to for an hour. Five minutes short of that leave the pod of the next run
+	// the time to start before its first call.
+	hourCacheReach = 55 * time.Minute
 )
 
-// runBefore carries only what the run before this one used: its tools are listed again, and nothing else follows from it.
+// runBefore carries only when the run before this one began and what it used: its tools are listed again, and nothing else follows from it.
 func (rt *Runtime) runBefore(ctx context.Context, key string) *harness.Previous {
 	if key == "" {
 		return nil
@@ -194,15 +202,27 @@ func (rt *Runtime) runBefore(ctx context.Context, key string) *harness.Previous 
 	ctx, cancel := context.WithTimeout(ctx, runBeforeWait)
 	defer cancel()
 	runs, err := rt.Sessions.Newest(ctx, runBeforeDays, runsBefore, func(s sessions.Summary) bool { return s.Key == key })
-	if err != nil {
+	if err != nil || len(runs) == 0 {
 		return nil
+	}
+	before := &harness.Previous{}
+	for _, run := range runs {
+		if run.CreatedAt.After(before.Began) {
+			before.Began = run.CreatedAt
+		}
 	}
 	for _, run := range runs {
 		if s, err := rt.Sessions.Get(ctx, run.ID); err == nil && len(s.Used.Read) > 0 {
-			return &harness.Previous{Integrations: s.Used.Read}
+			before.Integrations = s.Used.Read
+			break
 		}
 	}
-	return nil
+	return before
+}
+
+// A run that follows the one before it closely is taken for one of a series, in which each reads what the one before had the provider keep.
+func recurs(before *harness.Previous, now time.Time) bool {
+	return before != nil && !before.Began.IsZero() && now.Sub(before.Began) < hourCacheReach
 }
 
 func promptsOf(steps []workflows.Step) string {
@@ -498,7 +518,7 @@ func (e workflowRuns) Run(ctx context.Context, w *workflows.Workflow, item strin
 	}
 	answers, err := e.rt.runUnattended(ctx, unattended{
 		Kind: sessions.KindWorkflow, Key: workflowKeyPrefix + w.Label + "/" + w.ID, Source: origin.Workflow, Service: w.ServiceName(), Title: name,
-		Model: w.Model, Size: harness.Size(w.Size), Skills: w.Skills, Steps: steps, Ref: ref,
+		Model: w.Model, Size: harness.Size(w.Size), Skills: w.Skills, Steps: steps, Clocked: true, Ref: ref,
 	})
 	out := make([]workflows.Outcome, len(answers))
 	for i, a := range answers {

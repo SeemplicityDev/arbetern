@@ -55,7 +55,6 @@ RUN set -eu; \
 FROM scratch AS runner-inputs
 
 FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS layout
-COPY --from=supervisor /out/arbetern-session /opt/arbetern/bin/
 COPY --from=opencode /out/opencode /opt/arbetern/bin/
 RUN chown -R root:root /opt/arbetern && chmod -R 0555 /opt/arbetern
 
@@ -88,5 +87,8 @@ RUN --mount=type=bind,from=tools,source=/out/tools,target=/run/tools \
 ENV ARBETERN_OPENCODE_BIN=/opt/arbetern/bin/opencode
 # Light sessions mount no volume here and run on a read-only root, so the directory has to exist in the image.
 WORKDIR /workspace
+# The supervisor changes with most commits. As the last layer it is the only one a rebuild replaces, so the tools
+# are not installed again and a node that has them pulls only this layer.
+COPY --from=supervisor --chmod=0555 /out/arbetern-session /opt/arbetern/bin/arbetern-session
 USER 10001:10001
 ENTRYPOINT ["/opt/arbetern/bin/arbetern-session"]

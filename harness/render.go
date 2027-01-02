@@ -49,16 +49,18 @@ func rewritten(planned, original string) Prompt {
 }
 
 func contextSection(r Request) string {
-	now := r.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
 	var b strings.Builder
-	b.WriteString("Asked by: " + who(r.Person) + "\n")
-	b.WriteString("Time now: " + now.UTC().Format("Monday 2006-01-02 15:04") + " UTC")
-	if tz := oneLine(r.Person.Timezone, maxFieldRunes); tz != "" && tz != "Local" {
-		if loc, err := time.LoadLocation(tz); err == nil {
-			b.WriteString("; for the person it is " + now.In(loc).Format("Monday 2006-01-02 15:04") + " in " + tz)
+	b.WriteString("Asked by: " + who(r.Person))
+	if !r.Clocked {
+		now := r.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		b.WriteString("\nTime now: " + now.UTC().Format("Monday 2006-01-02 15:04") + " UTC")
+		if tz := oneLine(r.Person.Timezone, maxFieldRunes); tz != "" && tz != "Local" {
+			if loc, err := time.LoadLocation(tz); err == nil {
+				b.WriteString("; for the person it is " + now.In(loc).Format("Monday 2006-01-02 15:04") + " in " + tz)
+			}
 		}
 	}
 	b.WriteString("\nAnswer goes to: " + destination(r.Dest))

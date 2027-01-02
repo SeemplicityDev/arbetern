@@ -68,9 +68,11 @@ The server logs each session once, when it ends: a `session ended` line of the `
 | `workflow`, `dashboard`, `project` and `task` | What an unattended session ran for. |
 | `model` | The model the session ran on. |
 | `tools_listed`, `tools_on_request` | How many tools every model call listed, and how many more the session could [look up](#tools-on-request). |
+| `hour_cache` | `true` for a workflow run that follows another closely enough to have its instructions and tool definitions [kept for an hour](#what-every-model-call-carries). Left out for every other session. |
 | `fixed_tokens` | About how many tokens of every model call were instructions and tool definitions. |
 | `model_calls` | How many calls the session made to its model. |
 | `read_tokens`, `cache_write_tokens` | The prompt tokens the model read that did not come from the provider's prompt cache, and how many of those the provider wrote to it. |
+| `cache_write_hour_tokens` | How many of the written tokens the provider keeps for an hour, as its answers say. Left out when there are none: a run with `hour_cache` and without this key read all of its instructions and tools from the cache, or its provider does not keep anything that long. |
 | `cached_tokens` | The prompt tokens the model read from the prompt cache. |
 | `output_tokens` | The tokens the model wrote. |
 | `cost_usd` | What the calls cost in US dollars, at the [price table's](CONFIGURATION.md#planner-and-models) rate for each kind of token. `unpriced_calls` follows it when calls went to a model the table has no price for: the cost leaves those out. |
@@ -109,7 +111,11 @@ Every model call of a session carries all the session holds: its instructions, t
 - **The conversation** is summarised when it reaches [its limit](#limits). The engine writes the summary under fixed headings (the objective, the requirements, the decisions made, the state of the work, the next move, the files that matter and what else the work cannot go on without), keeps the newest exchanges beside it and goes on from there. Between two summaries nothing in the conversation is edited or dropped: a changed past would cost the provider's cache and, with current models, the thinking that went before. The transcript notes each summary, and the session's page counts them.
 - **A price that depends on the length.** Some models cost more for every token once a prompt passes a certain length. The [price table](CONFIGURATION.md#planner-and-models) says which. Where that length leaves a conversation room to work in, it is summarised before it, and the tools the session lists are sized to it. The cost of a call follows the table either way.
 
-A provider keeps its cache for a few minutes after a call, five with Claude models. A session whose next call comes later, after a long command or a person's pause, pays once for writing it again. A longer-lived cache costs more for every write and pays only where calls often lie further apart than that, which a session's calls seldom do, so arbetern does not ask for one.
+A provider keeps its cache for a few minutes after a call, five with Claude models. A session whose next call comes later, after a long command or a person's pause, pays once for writing it again. A provider of Claude models can be asked to keep an entry for an hour, at a higher price for the write. Within one session that seldom pays: its calls rarely lie that far apart.
+
+It pays between the runs of a workflow that come less than an hour apart, since each run sends the same instructions and tool definitions as the one before it. A run that starts within 55 minutes of the run before it asks for the hour, for its instructions and tool definitions only. It reads what the run before left, at a small part of the price, and leaves them for the next run, where each run would otherwise pay for writing them again. The bytes are the same from run to run because a run's tool list follows from its prompt and from what the run before it used, and because its instructions tell no time: every prompt of a run [opens with it](WORKFLOWS.md#workflows). A run whose tool list differs from the earlier ones writes an entry of its own.
+
+The first run of such a series keeps the five minutes, as does a run that comes later than that, a dashboard, a project and every session a person opened, and so does the conversation of every session. Asking never fails a call. When the provider does not answer a call that asked for the hour, the gateway sends the same call once more without it, unless the provider said that it is busy, and the session gets the second answer. A provider that does not know the longer life refuses the first as a wrong request and answers the second: sessions on that model then ask for five minutes until the server restarts, and the server's log says so, once for each model. After any other kind of failure that takes three such calls in a row.
 
 The [session's page](#reading-a-session-in-the-console) shows what came of all this: the tokens read and read from the cache, about how many tokens of every call are instructions and tool definitions, how often the conversation was summarised, and the cost, at the price table's rate for each kind of token. The server's log has the same figures on [the line of an ended session](#the-log-line-of-an-ended-session).
 
@@ -367,6 +373,8 @@ It contains:
 - `opencode`, at the version and checksum pinned in the Dockerfile (`OPENCODE_VERSION` and the two integrity arguments). To move to another version, change all of them together.
 - `git`, `ripgrep` and CA certificates on Debian slim.
 - The tools [runner/tools.yaml](../runner/tools.yaml) lists, among them `prek`, the browser: Chromium's headless shell with Playwright ([BROWSER.md](BROWSER.md#the-session-image)), pytest with Playwright for Python in `/opt/checks` for the scripts of run tasks ([BROWSER.md](BROWSER.md#scripts)), `uv` for a repository's own Python tooling, and the container engine: Docker with its compose and buildx plugins ([CONTAINERS.md](CONTAINERS.md)). The engine and `uv` add about 330 MiB to the image.
+
+The layers are in the order of how seldom they change: the base system, opencode, the tools and, last, the supervisor, which changes with most commits. A rebuild that still has the build cache of the one before it installs no tool again and replaces only that last layer, so a node that has the image pulls a few megabytes. A change to the tools file, to the opencode version or to a base image replaces the large layers, and the first session on each node then waits for the pull.
 
 ### Tools
 

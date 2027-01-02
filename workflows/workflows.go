@@ -245,7 +245,8 @@ type Workflow struct {
 	// for every 15 minutes, "0 18 * * 4" for Thursday 18:00,
 	// "0 5 * * 0-4" for Sunday–Thursday at 05:00). Descriptors like
 	// "@every 1h", "@daily", "@hourly" are also accepted. The next fire
-	// time is always the next match of the expression after now (in UTC).
+	// time is the next match of the expression after now (in UTC); an
+	// "@every" interval counts from LastRun when its runner starts.
 	// On server restart, if the most recent expected fire time is after
 	// LastRun, the runner fires a single catch-up tick immediately so a
 	// missed daily report is delivered after a redeploy. Required for
@@ -1484,19 +1485,32 @@ func (r *Registry) StartAllEnabled(ctx context.Context) {
 // boot. Only the most recent missed fire is made up: a week of outage owes one
 // daily report, not seven.
 func overdue(w *Workflow, schedule cron.Schedule, now time.Time) string {
-	baseline, label := time.Time{}, ""
-	if w.LastRun != "" {
-		baseline, _ = time.Parse(time.RFC3339, w.LastRun)
-		label = "last_run=" + w.LastRun
-	}
-	if baseline.IsZero() && w.CreatedAt != "" {
-		baseline, _ = time.Parse(time.RFC3339, w.CreatedAt)
-		label = "never ran, created_at=" + w.CreatedAt
-	}
-	if baseline.IsZero() || schedule.Next(baseline.UTC()).After(now) {
+	from, label := w.countedFrom()
+	if from.IsZero() || schedule.Next(from).After(now) {
 		return ""
 	}
 	return "missed expected fire (" + label + ")"
+}
+
+func (w *Workflow) countedFrom() (time.Time, string) {
+	if ran, err := time.Parse(time.RFC3339, w.LastRun); err == nil && !ran.IsZero() {
+		return ran.UTC(), "last_run=" + w.LastRun
+	}
+	if created, err := time.Parse(time.RFC3339, w.CreatedAt); err == nil {
+		return created.UTC(), "never ran, created_at=" + w.CreatedAt
+	}
+	return time.Time{}, ""
+}
+
+// An interval ("@every 15m") fires one interval after the moment it is asked about. Asked about its runner's
+// start, it would begin again whenever scheduling moves to another replica, so it is asked about the last run.
+func firstFire(w *Workflow, schedule cron.Schedule, now time.Time) time.Time {
+	if from, _ := w.countedFrom(); !from.IsZero() && !from.After(now) {
+		if due := schedule.Next(from); due.After(now) {
+			return due
+		}
+	}
+	return schedule.Next(now)
 }
 
 func (w *Workflow) schedule() (cron.Schedule, error) {
@@ -1580,12 +1594,9 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 			}
 		}
 
+		next := firstFire(w, schedule, time.Now().UTC())
 		for {
-			next := schedule.Next(time.Now().UTC())
-			delay := time.Until(next)
-			if delay < 0 {
-				delay = 0
-			}
+			delay := max(time.Until(next), 0)
 			logger.Info("next run scheduled", logs.WorkflowAttr(label, id), nextRunAttr(next), logs.DelayAttr(delay))
 			select {
 			case <-ctx.Done():
@@ -1600,6 +1611,7 @@ func (r *Registry) startRunner(w *Workflow, mode startMode) {
 			// workflow so an overlapping tick is skipped rather than run
 			// concurrently.
 			r.startTick(label, id)
+			next = schedule.Next(time.Now().UTC())
 		}
 	}()
 }
@@ -1871,7 +1883,9 @@ func (r *Registry) fireListeners(parent context.Context, srcLabel, srcID string,
 }
 
 // Tasks share a session, so a later task reads the earlier answers from the
-// conversation and its prompt carries no summary of them.
+// conversation and its prompt carries no summary of them. Every prompt opens
+// with the time: a run's instructions tell none, so that they stay the same
+// from one run to the next.
 func runSteps(w *Workflow, values map[string]string) []Step {
 	if len(w.Tasks) == 0 {
 		return []Step{{Prompt: withClock(text.FillPlaceholders(w.Prompt, values))}}

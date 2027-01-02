@@ -45,7 +45,9 @@ A workflow is a prompt, or an ordered list of task prompts, with a trigger.
 
 Behaviour:
 
-- **Scheduling** happens on the replica that holds the scheduling lease. When that replica starts and a workflow's most recent expected run is later than its last run, it runs once to catch up.
+- **Scheduling** happens on the replica that holds the scheduling lease. When that replica starts and a workflow's most recent expected run is later than its last run, it runs once to catch up. An interval such as `@every 15m` counts from the workflow's last run, so it keeps its pace when scheduling moves to another replica.
+- **The time.** Every prompt of a run opens with the time the run started, in UTC and to the second, so a prompt can speak of "the last 15 minutes" or "yesterday". The run's instructions tell no time, which keeps them the same from one run to the next.
+- **Runs less than an hour apart.** A run that starts within 55 minutes of the run before it has the model provider keep its instructions and tool definitions ready for an hour, so that the next run reads them at a small part of the price where it would pay for them in full. Nothing has to be set for it: see [SESSIONS.md](SESSIONS.md#what-every-model-call-carries).
 - **Failures.** After 3 failed runs in a row a workflow disables itself and records why; re-enabling it clears that. A run that ended because its pod was lost or never started is not counted as a failure.
 - **History.** Each workflow keeps its last 20 runs (`WORKFLOW_RUN_HISTORY`), with the result and duration of each task.
 - **Questions about a run.** Under a message a run posted in Slack, people can ask about that run by mentioning the bot, also once it has ended. The session that answers is told what the run did and can read its steps: see [SESSIONS.md](SESSIONS.md#sessions-that-know-each-other).

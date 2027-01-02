@@ -290,7 +290,7 @@ func (s *Store) Record(e Event) {
 	}
 	e.Source = e.Source.OrDefault()
 	if e.CostUSD == 0 {
-		cost, ok := Cost(e.Model, e.PromptTokens, e.CachedPromptTokens, e.CacheWriteTokens, e.CompletionTokens)
+		cost, ok := Cost(e.Model, Tokens{Input: e.PromptTokens, CacheRead: e.CachedPromptTokens, CacheWrite: e.CacheWriteTokens, Output: e.CompletionTokens})
 		e.CostUSD = cost
 		e.Unpriced = !ok
 	}

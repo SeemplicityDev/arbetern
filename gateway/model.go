@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -61,6 +62,8 @@ type modelAPI struct {
 	headers     []string
 	toolType    string
 	edits       func(model, effort string, streaming bool) map[string]edit
+	// hour asks the provider to keep a call's instructions and tools for an hour; nil for an API without such a life.
+	hour func(model string, body []byte) (kept []byte, ok bool)
 	// usage reads one event of a stream or a whole plain answer; end marks the event that closes a stream.
 	usage func(data []byte) (u apiUsage, end bool)
 }
@@ -84,6 +87,13 @@ var (
 			// Another family's model takes this API through the provider's translation, which reads the effort from a thinking budget.
 			thinking := jsonValue(map[string]any{"type": "enabled", "budget_tokens": thinkingBudget(effort)})
 			return map[string]edit{"thinking": func(json.RawMessage) json.RawMessage { return thinking }}
+		},
+		// Only Claude models have a cache life of an hour.
+		hour: func(model string, body []byte) ([]byte, bool) {
+			if !llm.IsClaude(model) {
+				return nil, false
+			}
+			return hourBody(body)
 		},
 		usage: messagesUsage,
 	}
@@ -196,7 +206,7 @@ func (g *gateway) newModelProxy(p llm.Provider, api modelAPI) *httputil.ReverseP
 			pr.Out.Header = out
 		},
 		FlushInterval: -1,
-		Transport:     signed{p: p, next: upstreamTransport()},
+		Transport:     withoutHour{next: signed{p: p, next: upstreamTransport()}, g: g},
 		ModifyResponse: func(resp *http.Response) error {
 			for name := range resp.Header {
 				if !modelResponseHeaders[name] {
@@ -363,6 +373,12 @@ func (g *gateway) admit(w http.ResponseWriter, req *http.Request, c *caller, api
 	}
 	c.model, c.asked, c.fixed = model, body, fixedShare(body, fields)
 	body = adapt(g.o.Provider, body, fields, api.edits(model, c.effort(), streams(body, fields)))
+	// Only a call the model answers writes to the cache.
+	if api.hour != nil && c.hourCache() && req.URL.Path == api.prefix+api.meteredPath && !g.noHour.has(model) {
+		if kept, ok := api.hour(model, body); ok {
+			c.plain, body = body, kept
+		}
+	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
 	req.TransferEncoding = nil
@@ -521,11 +537,27 @@ type apiUsage struct {
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 	OutputTokens             int `json:"output_tokens"`
+	// CacheCreation says how many of the tokens written to the cache the provider keeps for an hour.
+	CacheCreation cacheSplit `json:"cache_creation"`
+}
+
+type cacheSplit struct{ Hour int }
+
+// A split in a form that is not the API's counts none for an hour: it must not cost an answer the rest of its usage.
+func (s *cacheSplit) UnmarshalJSON(raw []byte) error {
+	var split struct {
+		Hour float64 `json:"ephemeral_1h_input_tokens"`
+	}
+	if json.Unmarshal(raw, &split) == nil && split.Hour > 0 && split.Hour < math.MaxInt32 {
+		s.Hour = int(split.Hour)
+	}
+	return nil
 }
 
 func (u *apiUsage) merge(o apiUsage) {
 	u.InputTokens = max(u.InputTokens, o.InputTokens)
 	u.CacheCreationInputTokens = max(u.CacheCreationInputTokens, o.CacheCreationInputTokens)
+	u.CacheCreation.Hour = max(u.CacheCreation.Hour, o.CacheCreation.Hour)
 	u.CacheReadInputTokens = max(u.CacheReadInputTokens, o.CacheReadInputTokens)
 	u.OutputTokens = max(u.OutputTokens, o.OutputTokens)
 }
@@ -660,11 +692,14 @@ func (g *gateway) recordUsage(c *caller, u apiUsage, took time.Duration) {
 	s, model := c.s, c.model
 	ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 	defer cancel()
-	cost, priced := billing.Cost(g.o.Provider.PriceName(model), u.InputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.OutputTokens)
+	hour := min(u.CacheCreation.Hour, u.CacheCreationInputTokens)
+	cost, priced := billing.Cost(g.o.Provider.PriceName(model), billing.Tokens{
+		Input: u.InputTokens, CacheRead: u.CacheReadInputTokens, CacheWrite: u.CacheCreationInputTokens, CacheWriteHour: hour, Output: u.OutputTokens,
+	})
 	spent := sessions.Usage{
 		Requests: 1, Input: int64(u.InputTokens), Output: int64(u.OutputTokens),
-		CacheRead: int64(u.CacheReadInputTokens), CacheWrite: int64(u.CacheCreationInputTokens), ModelMS: took.Milliseconds(),
-		CostUSD: cost,
+		CacheRead: int64(u.CacheReadInputTokens), CacheWrite: int64(u.CacheCreationInputTokens), CacheWriteHour: int64(hour),
+		ModelMS: took.Milliseconds(), CostUSD: cost,
 	}
 	if !priced {
 		spent.Unpriced = 1

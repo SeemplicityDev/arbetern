@@ -638,6 +638,7 @@ func (c *Controller) AddUsage(ctx context.Context, id string, u Usage, fixed int
 		s.Usage.Output += u.Output
 		s.Usage.CacheRead += u.CacheRead
 		s.Usage.CacheWrite += u.CacheWrite
+		s.Usage.CacheWriteHour += u.CacheWriteHour
 		s.Usage.ModelMS += u.ModelMS
 		s.Usage.CostUSD += u.CostUSD
 		s.Usage.Unpriced += u.Unpriced

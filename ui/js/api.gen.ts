@@ -1800,6 +1800,7 @@ export interface SessionsHarness {
   brief?: string;
   context?: string;
   effort?: string;
+  hour_cache?: boolean;
   instructions: string;
   level?: number;
   long_prompt?: number;
@@ -1937,6 +1938,7 @@ export interface SessionsUnpushed {
 export interface SessionsUsage {
   cache_read?: number;
   cache_write?: number;
+  cache_write_hour?: number;
   cost_usd?: number;
   input?: number;
   model_ms?: number;

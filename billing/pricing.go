@@ -30,6 +30,8 @@ type Price struct {
 	// CacheRead and CacheWrite price the prompt tokens read from and written to the provider's cache; zero takes the usual share of In.
 	CacheRead  float64 `json:"cache_read,omitempty"`
 	CacheWrite float64 `json:"cache_write,omitempty"`
+	// CacheWriteHour prices the tokens written to be kept for an hour in place of the usual five minutes; zero takes twice In.
+	CacheWriteHour float64 `json:"cache_write_hour,omitempty"`
 	// Long prices the whole of a request whose prompt is longer than LongPrompt tokens; nil when one price covers every length.
 	LongPrompt int    `json:"long_prompt,omitempty"`
 	Long       *Price `json:"long,omitempty"`
@@ -204,6 +206,7 @@ const (
 	feedOut        = "output_cost_per_token"
 	feedCacheRead  = "cache_read_input_token_cost"
 	feedCacheWrite = "cache_creation_input_token_cost"
+	feedCacheHour  = feedCacheWrite + "_above_1hr"
 )
 
 // maxFeedRate is far above any real price: a rate outside of it is a mistake in the feed, and is left out.
@@ -224,7 +227,7 @@ func feedPrice(entry map[string]any) (Price, bool) {
 	if !hasIn || !hasOut {
 		return Price{}, false
 	}
-	p := Price{In: rate(feedIn), Out: rate(feedOut), CacheRead: rate(feedCacheRead), CacheWrite: rate(feedCacheWrite)}
+	p := Price{In: rate(feedIn), Out: rate(feedOut), CacheRead: rate(feedCacheRead), CacheWrite: rate(feedCacheWrite), CacheWriteHour: rate(feedCacheHour)}
 	above := ""
 	for key := range entry {
 		m := feedLongRe.FindStringSubmatch(key)
@@ -249,6 +252,7 @@ func feedPrice(entry map[string]any) (Price, bool) {
 	}
 	long.CacheRead = cmp.Or(rate(feedCacheRead+above), risen(p.CacheRead))
 	long.CacheWrite = cmp.Or(rate(feedCacheWrite+above), risen(p.CacheWrite))
+	long.CacheWriteHour = cmp.Or(rate(feedCacheHour+above), risen(p.CacheWriteHour))
 	p.Long = &long
 	return p, true
 }
@@ -300,10 +304,13 @@ func LongPromptFor(model string) int {
 // served from the provider's cache, for a model whose price names no rate of its own.
 const cacheReadFactor = 0.1
 
-// cacheWriteFactor is the multiple of the input rate charged for writing the
-// cache, for a model whose price names no rate of its own: 1.25x at the
-// 5-minute lifetime sessions ask for.
-const cacheWriteFactor = 1.25
+// cacheWriteFactor and cacheWriteHourFactor are the multiples of the input rate
+// charged for writing the cache, for a model whose price names no rate of its
+// own: 1.25x for what is kept five minutes, 2x for what is kept an hour.
+const (
+	cacheWriteFactor     = 1.25
+	cacheWriteHourFactor = 2
+)
 
 func (p Price) forPrompt(tokens int) Price {
 	if p.Long != nil && p.LongPrompt > 0 && tokens > p.LongPrompt {
@@ -312,19 +319,31 @@ func (p Price) forPrompt(tokens int) Price {
 	return p
 }
 
+// Tokens are the tokens of one model call, by the rate each kind is billed at.
+type Tokens struct {
+	Input      int
+	CacheRead  int
+	CacheWrite int
+	// CacheWriteHour is the part of CacheWrite the provider keeps for an hour.
+	CacheWriteHour int
+	Output         int
+}
+
 // Cost returns the dollar cost of a turn and whether the model was priced.
-// The three input categories bill at different rates: promptTokens at the
-// input rate, writeTokens above it, cachedTokens far below it. All of them
-// count towards the length of the prompt, which some models price by.
-func Cost(model string, promptTokens, cachedTokens, writeTokens, completionTokens int) (float64, bool) {
+// The input categories bill at different rates: Input at the input rate,
+// CacheWrite above it, CacheRead far below it. All of them count towards the
+// length of the prompt, which some models price by.
+func Cost(model string, t Tokens) (float64, bool) {
 	p, ok := PriceFor(model)
 	if !ok {
 		return 0, false
 	}
-	p = p.forPrompt(promptTokens + cachedTokens + writeTokens)
-	c := p.In*float64(promptTokens)/1e6 +
-		cmp.Or(p.CacheWrite, p.In*cacheWriteFactor)*float64(writeTokens)/1e6 +
-		cmp.Or(p.CacheRead, p.In*cacheReadFactor)*float64(cachedTokens)/1e6 +
-		p.Out*float64(completionTokens)/1e6
+	p = p.forPrompt(t.Input + t.CacheRead + t.CacheWrite)
+	hour := min(t.CacheWriteHour, t.CacheWrite)
+	c := p.In*float64(t.Input)/1e6 +
+		cmp.Or(p.CacheWrite, p.In*cacheWriteFactor)*float64(t.CacheWrite-hour)/1e6 +
+		cmp.Or(p.CacheWriteHour, p.In*cacheWriteHourFactor)*float64(hour)/1e6 +
+		cmp.Or(p.CacheRead, p.In*cacheReadFactor)*float64(t.CacheRead)/1e6 +
+		p.Out*float64(t.Output)/1e6
 	return c, true
 }

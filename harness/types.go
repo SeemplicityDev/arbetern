@@ -82,6 +82,8 @@ type Previous struct {
 	// Skills are the ones that were chosen for it; none when it was offered every skill there is.
 	Skills       []string
 	Integrations []string
+	// Began is when the newest run before an unattended one was opened; zero for a conversation's last session.
+	Began time.Time
 }
 
 func (p *Previous) skills() []string {
@@ -117,7 +119,9 @@ type Request struct {
 	Tools        []Tool
 	Skills       []Skill
 	Now          time.Time
-	Pin          *Pin
+	// Clocked says that Text tells the time itself, so the context leaves it out and is the same from one run to the next.
+	Clocked bool
+	Pin     *Pin
 	// Needs are the integrations a run without a plan is known to work with, the surest first.
 	Needs []string
 	// Previous is the session a conversation goes on from, or the run before an unattended one; nil for one that starts.
